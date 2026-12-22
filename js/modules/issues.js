@@ -8,8 +8,106 @@
   // 默认聚焦“未销号”，避免历史已销号记录与当前在办事项混排
   let filterStatus = "未销号";
   let filterSource = "全部";
+  let filterTag = "全部";
   let searchKeyword = "";
   let highlightedIssueId = null;
+
+  /**
+   * 问题描述自动分类标签规则（覆盖方向、节点、高频路政业务类型）。
+   * 命中多个维度时同时打标，均未命中时兜底归入“其他事项”。
+   */
+  const AUTO_TAG_RULES = [
+    { label: "广西方向", pattern: /广西方向|往广西|贺州方向|怀集方向|下行/ },
+    { label: "广州方向", pattern: /广州方向|往广州|三水方向|肇庆方向|上行/ },
+    { label: "双向", pattern: /双向|双幅/ },
+    { label: "收费站", pattern: /收费站|站口|入口|出口|广场|治超|拒超|广宁站|怀集站|四会站|宾亨站|古水站/ },
+    { label: "服务区", pattern: /服务区|停车区|加油站/ },
+    { label: "隧道", pattern: /隧道/ },
+    { label: "桥梁", pattern: /大桥|高架桥|桥梁|立交|匝道|互通/ },
+    { label: "撞障碍物", pattern: /撞障碍物|障碍物|散落物|轮胎皮|铁块|木板|抛洒物|滴漏/ },
+    { label: "逃逸", pattern: /逃逸|肇事逃逸|逃费|冲卡/ },
+    { label: "事故/清障", pattern: /事故|追尾|碰撞|侧翻|起火|自燃|清障|拖车|故障车|坏车/ },
+    { label: "路产受损", pattern: /护栏|波形梁|防眩板|立柱|标牌|隔离栅|赔补偿|路产|撞坏|受损/ },
+    { label: "路面病害", pattern: /坑槽|裂缝|沉降|积水|塌方|滑坡|边坡|泥石流/ },
+    { label: "涉路施工", pattern: /施工|占道|封路|改道|养护作业|建控区|违建/ },
+    { label: "行人/动物", pattern: /行人|非机动车|摩托车|牛|狗|动物|上高速/ },
+    { label: "设施报修", pattern: /报修|照明|路灯|反光|监控|情报板|机电/ }
+  ];
+
+  /**
+   * 根据问题文本自动提取分类标签（方向 + 节点 + 业务类型）。
+   * @param {string} text - 问题描述及备注文本
+   * @returns {string[]} 去重后的分类标签数组（至少 1 个）
+   */
+  function extractAutoTags(text) {
+    const content = String(text || "").trim();
+    if (!content) {
+      return [];
+    }
+    const tags = [];
+    AUTO_TAG_RULES.forEach(function (rule) {
+      if (rule.pattern.test(content) && tags.indexOf(rule.label) === -1) {
+        tags.push(rule.label);
+      }
+    });
+    return tags.length > 0 ? tags : ["其他事项"];
+  }
+
+  /**
+   * 获取单条问题的分类标签（兼容历史未保存 autoTags 的旧记录，自动即时推导）。
+   * @param {object} item - 问题对象
+   * @returns {string[]} 分类标签数组
+   */
+  function getIssueAutoTags(item) {
+    if (!item || typeof item !== "object") {
+      return [];
+    }
+    if (Array.isArray(item.autoTags) && item.autoTags.length > 0) {
+      return item.autoTags;
+    }
+    const combined = [item.description, item.stake, item.note].filter(Boolean).join(" ");
+    return extractAutoTags(combined);
+  }
+
+  /**
+   * 获取自动分类标签的展示语义色。
+   * @param {string} tag - 标签名
+   * @returns {"primary"|"warning"|"neutral"} 徽章颜色
+   */
+  function getAutoTagTone(tag) {
+    if (tag === "广西方向" || tag === "广州方向" || tag === "双向") {
+      return "primary";
+    }
+    if (tag === "逃逸" || tag === "撞障碍物" || tag === "事故/清障" || tag === "路产受损") {
+      return "warning";
+    }
+    return "neutral";
+  }
+
+  /**
+   * 计算“当班结束前”推荐提醒时间（按三班制取交班前 30 分钟；不足 30 分钟则取交班整点）。
+   * 早班 08:00-16:00 -> 15:30；中班 16:00-24:00 -> 23:30；晚班 00:00-08:00 -> 07:30。
+   * @param {Date} [nowDate=new Date()] - 参考时间
+   * @returns {Date} 目标提醒时间
+   */
+  function getShiftEndReminderDate(nowDate) {
+    const now = nowDate instanceof Date ? new Date(nowDate.getTime()) : new Date();
+    const hour = now.getHours();
+    const shiftEnd = new Date(now.getTime());
+    shiftEnd.setMinutes(0, 0, 0);
+
+    if (hour >= 8 && hour < 16) {
+      shiftEnd.setHours(16, 0, 0, 0);
+    } else if (hour >= 16) {
+      shiftEnd.setDate(shiftEnd.getDate() + 1);
+      shiftEnd.setHours(0, 0, 0, 0);
+    } else {
+      shiftEnd.setHours(8, 0, 0, 0);
+    }
+
+    const before30 = new Date(shiftEnd.getTime() - 30 * 60 * 1000);
+    return before30.getTime() > now.getTime() ? before30 : shiftEnd;
+  }
 
   /**
    * 规范化单条问题的跟进进展时间线数组，兼容旧版无 progressLogs 的记录。
@@ -120,6 +218,7 @@
     const options = opts || {};
     const status = options.status || "全部";
     const source = options.source || "全部";
+    const tag = options.tag || "全部";
     const now = typeof options.nowTs === "number" ? options.nowTs : Date.now();
     const terms = String(options.keyword || "")
       .trim()
@@ -150,13 +249,20 @@
         return false;
       }
 
+      const itemTags = getIssueAutoTags(item);
+      if (tag !== "全部" && itemTags.indexOf(tag) === -1) {
+        return false;
+      }
+
       if (terms.length > 0) {
         const progressText = normalizeProgressLogs(item.progressLogs)
           .map(function (p) {
             return p.text;
           })
           .join(" ");
-        const haystack = [item.description, item.stake, item.note, progressText].join(" ").toLowerCase();
+        const haystack = [item.description, item.stake, item.note, progressText, itemTags.join(" ")]
+          .join(" ")
+          .toLowerCase();
         return terms.every(function (kw) {
           return haystack.indexOf(kw) !== -1;
         });
@@ -482,14 +588,20 @@
     plus2hBtn.className = "btn btn-primary btn-block";
     plus2hBtn.textContent = "顺延 +2小时";
 
-    const tomorrowBtn = document.createElement("button");
-    tomorrowBtn.type = "button";
-    tomorrowBtn.className = "btn btn-secondary btn-block";
-    tomorrowBtn.textContent = "顺延至明天此时";
+    const shiftEndBtn = document.createElement("button");
+    shiftEndBtn.type = "button";
+    shiftEndBtn.className = "btn btn-secondary btn-block";
+    shiftEndBtn.textContent = "当班结束前";
 
     quickRow.appendChild(plus2hBtn);
-    quickRow.appendChild(tomorrowBtn);
+    quickRow.appendChild(shiftEndBtn);
     body.appendChild(quickRow);
+
+    const tomorrowBtn = document.createElement("button");
+    tomorrowBtn.type = "button";
+    tomorrowBtn.className = "btn btn-outline btn-block";
+    tomorrowBtn.textContent = "顺延至明天此时";
+    body.appendChild(tomorrowBtn);
 
     const customInput = document.createElement("input");
     customInput.type = "datetime-local";
@@ -528,6 +640,11 @@
       applyNewTime(new Date(base + 2 * 60 * 60 * 1000).toISOString(), "提醒已顺延 2 小时");
     });
 
+    shiftEndBtn.addEventListener("click", function () {
+      const target = getShiftEndReminderDate();
+      applyNewTime(target.toISOString(), "已设为当班结束前提醒");
+    });
+
     tomorrowBtn.addEventListener("click", function () {
       applyNewTime(new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(), "提醒已顺延至明天此时");
     });
@@ -552,11 +669,11 @@
     const isEdit = Boolean(existingIssue);
     const form = document.createElement("div");
 
-    // 1. 问题描述 + 自定义快捷标签栏
+    // 1. 问题描述 + 自定义快捷标签栏 + 实时自动分类标签预览
     const descInput = document.createElement("textarea");
     descInput.id = "issue-desc-input";
     descInput.className = "form-control";
-    descInput.placeholder = "请输入具体问题描述，也可点击下方自定义标签快速追加...";
+    descInput.placeholder = "直接输入一条完整描述（如：广西方向K2689+500逃逸 / 收费站入口拒超），系统自动生成分类标签...";
     descInput.value = isEdit ? existingIssue.description || "" : "";
 
     const manageTagBtn = document.createElement("button");
@@ -569,10 +686,33 @@
       rightEl: manageTagBtn
     });
 
+    const autoTagPreview = document.createElement("div");
+    autoTagPreview.className = "auto-tag-preview";
+    descGroup.appendChild(autoTagPreview);
+
     const quickTagBox = document.createElement("div");
     quickTagBox.className = "quick-tags-box";
     descGroup.appendChild(quickTagBox);
     form.appendChild(descGroup);
+
+    function renderAutoTagPreview() {
+      autoTagPreview.textContent = "";
+      const previewTags = extractAutoTags(descInput.value + " " + (noteInput ? noteInput.value : ""));
+      const label = document.createElement("span");
+      label.className = "auto-tag-preview-label";
+      label.textContent = "自动分类：";
+      autoTagPreview.appendChild(label);
+      if (previewTags.length === 0) {
+        const emptyHint = document.createElement("span");
+        emptyHint.className = "text-muted";
+        emptyHint.textContent = "输入描述后自动识别（如广西方向、收费站、撞障碍物等）";
+        autoTagPreview.appendChild(emptyHint);
+        return;
+      }
+      previewTags.forEach(function (t) {
+        autoTagPreview.appendChild(App.UI.createBadge(t, getAutoTagTone(t)));
+      });
+    }
 
     function renderQuickTags() {
       quickTagBox.textContent = "";
@@ -594,6 +734,7 @@
           const sep = current && !/[\s，。；、]$/.test(current) ? " " : "";
           descInput.value = current + sep + tag;
           descInput.focus();
+          renderAutoTagPreview();
         });
         quickTagBox.appendChild(btn);
       });
@@ -604,16 +745,7 @@
     });
     renderQuickTags();
 
-    // 2. 桩号/位置
-    const stakeInput = document.createElement("input");
-    stakeInput.id = "issue-stake-input";
-    stakeInput.type = "text";
-    stakeInput.className = "form-control";
-    stakeInput.placeholder = "如：K2668+300 上行 / 某收费站出口";
-    stakeInput.value = isEdit ? existingIssue.stake || "" : "";
-    form.appendChild(App.UI.createFormGroup("桩号 / 位置", stakeInput));
-
-    // 3. 来源分类 + 状态
+    // 2. 来源分类 + 状态
     const row2 = document.createElement("div");
     row2.className = "form-row-2";
 
@@ -673,16 +805,9 @@
         }
       },
       {
-        label: "今天18点",
+        label: "当班结束前",
         getDate: function () {
-          const now = new Date();
-          const target = new Date();
-          target.setHours(18, 0, 0, 0);
-          if (target.getTime() <= now.getTime()) {
-            target.setDate(target.getDate() + 1);
-            App.UI.showToast("当前已过18点，已自动设为明天18点", "info");
-          }
-          return target;
+          return getShiftEndReminderDate();
         }
       },
       {
@@ -723,12 +848,16 @@
     form.appendChild(remindGroup);
 
     // 5. 备注
-    const noteInput = document.createElement("textarea");
+    var noteInput = document.createElement("textarea");
     noteInput.id = "issue-note-input";
     noteInput.className = "form-control";
     noteInput.placeholder = "补充现场处置情况、对接人或后续跟进要点...";
     noteInput.value = isEdit ? existingIssue.note || "" : "";
     form.appendChild(App.UI.createFormGroup("备注", noteInput));
+
+    descInput.addEventListener("input", renderAutoTagPreview);
+    noteInput.addEventListener("input", renderAutoTagPreview);
+    renderAutoTagPreview();
 
     // 6. 现场照片（仅保存 imageIds 至 localStorage，图片本体存入 IndexedDB）
     const imagePicker = App.UI.createImagePicker({
@@ -782,6 +911,8 @@
       const now = Date.now();
       const data = App.getData();
       const nextImageIds = imagePicker.getImageIds();
+      const noteText = noteInput.value.trim();
+      const autoTags = extractAutoTags(description + " " + noteText);
 
       if (isEdit) {
         data.issues = data.issues.map(function (item) {
@@ -791,10 +922,11 @@
             return {
               id: item.id,
               description: description,
-              stake: stakeInput.value.trim(),
+              stake: item.stake || "",
               source: sourceSelect.value,
               status: nextStatus,
-              note: noteInput.value.trim(),
+              note: noteText,
+              autoTags: autoTags,
               remindAt: remindVal,
               imageIds: nextImageIds,
               progressLogs: normalizeProgressLogs(item.progressLogs),
@@ -809,10 +941,11 @@
         data.issues.unshift({
           id: App.Utils.generateId("issue"),
           description: description,
-          stake: stakeInput.value.trim(),
+          stake: "",
           source: sourceSelect.value,
           status: nextStatus,
-          note: noteInput.value.trim(),
+          note: noteText,
+          autoTags: autoTags,
           remindAt: remindVal,
           imageIds: nextImageIds,
           progressLogs: [],
@@ -1039,6 +1172,41 @@
       sourceChips.appendChild(btn);
     });
     filterCard.appendChild(sourceChips);
+
+    // 4.3 按自动分类标签筛选（动态汇总当前问题中出现的标签）
+    const tagSet = new Set();
+    (data.issues || []).forEach(function (it) {
+      getIssueAutoTags(it).forEach(function (t) {
+        tagSet.add(t);
+      });
+    });
+    const availableTags = Array.from(tagSet);
+    if (filterTag !== "全部" && availableTags.indexOf(filterTag) === -1) {
+      filterTag = "全部";
+    }
+    if (availableTags.length > 0) {
+      const tagLabel = document.createElement("div");
+      tagLabel.className = "text-muted";
+      tagLabel.style.margin = "10px 0 6px";
+      tagLabel.textContent = "按分类标签筛选";
+      filterCard.appendChild(tagLabel);
+
+      const tagChips = document.createElement("div");
+      tagChips.className = "chip-scroll-x";
+      ["全部"].concat(availableTags).forEach(function (tg) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "chip-btn" + (filterTag === tg ? " is-active" : "");
+        btn.textContent = tg === "全部" ? "全部标签" : tg;
+        btn.addEventListener("click", function () {
+          filterTag = tg;
+          App.renderCurrentTab();
+        });
+        tagChips.appendChild(btn);
+      });
+      filterCard.appendChild(tagChips);
+    }
+
     wrap.appendChild(filterCard);
 
     // 5. 问题列表容器（局部重绘，保持搜索框输入焦点）
@@ -1051,6 +1219,7 @@
       const filtered = filterIssues(data.issues, {
         status: filterStatus,
         source: filterSource,
+        tag: filterTag,
         keyword: searchKeyword
       })
         .slice()
@@ -1135,6 +1304,17 @@
     head.appendChild(title);
     head.appendChild(badges);
     card.appendChild(head);
+
+    const itemTags = getIssueAutoTags(item);
+    if (itemTags.length > 0) {
+      const tagRow = document.createElement("div");
+      tagRow.className = "badge-row";
+      tagRow.style.marginTop = "6px";
+      itemTags.forEach(function (tg) {
+        tagRow.appendChild(App.UI.createBadge(tg, getAutoTagTone(tg)));
+      });
+      card.appendChild(tagRow);
+    }
 
     const metaRow = document.createElement("div");
     metaRow.className = "card-meta";
@@ -1360,6 +1540,9 @@
     getUrgentIssues: getUrgentIssues,
     computeStats: computeStats,
     filterIssues: filterIssues,
+    extractAutoTags: extractAutoTags,
+    getIssueAutoTags: getIssueAutoTags,
+    getShiftEndReminderDate: getShiftEndReminderDate,
     normalizeProgressLogs: normalizeProgressLogs,
     formatIssueReportLine: formatIssueReportLine,
     buildSingleIssueText: buildSingleIssueText,
