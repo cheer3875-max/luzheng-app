@@ -79,6 +79,52 @@
   }
 
   /**
+   * 安全地将日期值转为 ISO 字符串；遇到无效日期返回空字符串而不抛 RangeError。
+   * @param {Date|string|number} value - 原始日期值
+   * @returns {string} ISO 时间字符串或空字符串
+   */
+  function toSafeIsoString(value) {
+    if (!value) {
+      return "";
+    }
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return "";
+    }
+    return date.toISOString();
+  }
+
+  /**
+   * 将时间值格式化为“MM月DD日 HH:mm”（兼容“MM-DD HH:mm”简写与标准 ISO 字符串）。
+   * @param {Date|string|number} value - 日期对象、简写月日时分或 ISO 字符串
+   * @returns {string} 中文月日时分文本
+   */
+  function formatMonthDayTime(value) {
+    if (!value) {
+      return "";
+    }
+    if (typeof value === "string") {
+      const m = value.trim().match(/^(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{1,2})$/);
+      if (m) {
+        return pad2(Number(m[1])) + "月" + pad2(Number(m[2])) + "日 " + pad2(Number(m[3])) + ":" + pad2(Number(m[4]));
+      }
+    }
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return String(value);
+    }
+    return (
+      pad2(date.getMonth() + 1) +
+      "月" +
+      pad2(date.getDate()) +
+      "日 " +
+      pad2(date.getHours()) +
+      ":" +
+      pad2(date.getMinutes())
+    );
+  }
+
+  /**
    * 获取当前日期字符串“YYYY-MM-DD”。
    * @param {Date} [date=new Date()] - 日期对象
    * @returns {string} 年-月-日
@@ -339,7 +385,9 @@
   App.Utils = {
     generateId: generateId,
     formatDateTime: formatDateTime,
+    formatMonthDayTime: formatMonthDayTime,
     toDateTimeLocalValue: toDateTimeLocalValue,
+    toSafeIsoString: toSafeIsoString,
     formatDateOnly: formatDateOnly,
     getCurrentMonthKey: getCurrentMonthKey,
     formatMonthLabel: formatMonthLabel,

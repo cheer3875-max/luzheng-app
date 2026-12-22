@@ -1,11 +1,13 @@
-// 每次更新静态文件或标准数据时递增版本号，触发客户端平滑刷新缓存
-const CACHE_NAME = "luzheng-workbench-cache-v2";
+// 每次更新静态文件或标准数据时递增版本号，触发客户端平滑清理旧缓存
+const CACHE_NAME = "luzheng-workbench-cache-v6";
 
 const CORE_ASSETS = [
   "./",
   "./index.html",
   "./manifest.json",
   "./icons/icon.svg",
+  "./icons/icon-192.png",
+  "./icons/icon-512.png",
   "./css/styles.css",
   "./js/utils.js",
   "./js/storage.js",
@@ -16,16 +18,26 @@ const CORE_ASSETS = [
   "./js/modules/control-zone.js",
   "./js/modules/routine.js",
   "./js/modules/contacts.js",
+  "./js/modules/shift-stats.js",
   "./js/app.js"
 ];
 
-// 安装阶段预缓存核心页面、脚本与两份结构化赔偿标准，保证户外无信号离线可用
+// 安装阶段强制绕过浏览器 HTTP 缓存拉取最新核心资源，避免部署新版本后预缓存到旧文件
 self.addEventListener("install", function (event) {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
       .then(function (cache) {
-        return cache.addAll(CORE_ASSETS);
+        return Promise.all(
+          CORE_ASSETS.map(function (assetUrl) {
+            return fetch(new Request(assetUrl, { cache: "no-cache" })).then(function (response) {
+              if (response && response.ok) {
+                return cache.put(assetUrl, response);
+              }
+              return null;
+            });
+          })
+        );
       })
       .then(function () {
         return self.skipWaiting();
@@ -33,7 +45,7 @@ self.addEventListener("install", function (event) {
   );
 });
 
-// 激活阶段清理旧版本缓存，避免手机长期占用过期资源
+// 激活阶段清理旧版本缓存并立即接管所有页面，避免手机长期停留在旧版本
 self.addEventListener("activate", function (event) {
   event.waitUntil(
     caches
@@ -55,7 +67,7 @@ self.addEventListener("activate", function (event) {
   );
 });
 
-// 网络优先、失败回退离线缓存：有网时获取最新版本，断网时立即返回本地缓存
+// 网络优先（绕过 HTTP 强缓存）、断网回退离线缓存：在线必拿最新版，户外断网秒开
 self.addEventListener("fetch", function (event) {
   if (event.request.method !== "GET") {
     return;
@@ -67,7 +79,7 @@ self.addEventListener("fetch", function (event) {
   }
 
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: "no-cache" })
       .then(function (networkResponse) {
         if (networkResponse && networkResponse.status === 200) {
           const clone = networkResponse.clone();

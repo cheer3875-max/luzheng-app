@@ -5,7 +5,7 @@
 
   const TAB_SUBTITLES = {
     issues: "问题跟踪 · 逾期强提醒",
-    compensation: "赔补偿计算 · 现场算价留痕",
+    "shift-stats": "上班统计 · 班次交接与赔补偿计算",
     "control-zone": "建筑控制区 · 巡查管控台账",
     routine: "固定工作 · 月度模板清单",
     contacts: "辖区协作单位 · 一键拨号"
@@ -15,6 +15,7 @@
     activeTab: "issues",
     data: null,
     quickTags: [],
+    shiftReminders: null,
     deferredInstallPrompt: null
   };
 
@@ -42,6 +43,43 @@
   App.setQuickTags = function (nextTags) {
     state.quickTags = nextTags;
     App.Storage.saveQuickTags(nextTags);
+  };
+
+  /**
+   * 获取三班次自定义工作侧重点提醒。
+   * @returns {{morning: string[], middle: string[], night: string[]}} 班次提醒对象
+   */
+  App.getShiftReminders = function () {
+    if (!state.shiftReminders) {
+      state.shiftReminders = App.Storage.createEmptyShiftReminders();
+    }
+    return state.shiftReminders;
+  };
+
+  /**
+   * 更新并持久化三班次自定义工作侧重点提醒（独立 localStorage 键）。
+   * @param {{morning: string[], middle: string[], night: string[]}} nextReminders - 新的提醒对象
+   * @returns {void}
+   */
+  App.setShiftReminders = function (nextReminders) {
+    state.shiftReminders = nextReminders;
+    App.Storage.saveShiftReminders(nextReminders);
+  };
+
+  /**
+   * 切换主视图到指定模块并回到页面顶部。
+   * @param {string} tabName - 模块键名（含底部 5 Tab 及 shift-stats）
+   * @returns {void}
+   */
+  App.navigateTo = function (tabName) {
+    if (!tabName) {
+      return;
+    }
+    if (tabName !== state.activeTab) {
+      state.activeTab = tabName;
+      App.renderCurrentTab();
+    }
+    global.scrollTo(0, 0);
   };
 
   /**
@@ -117,6 +155,8 @@
     const infoCard = document.createElement("div");
     infoCard.className = "card";
     const d = state.data;
+    const rem = App.getShiftReminders();
+    const totalReminders = rem.morning.length + rem.middle.length + rem.night.length;
     const summaryLines = [
       "问题跟踪：" + d.issues.length + " 条（快捷标签 " + state.quickTags.length + " 个）",
       "赔补偿记录：" + d.compensations.length + " 条（已记单价 " + d.priceMemory.length + " 项）",
@@ -127,7 +167,8 @@
         " / 重点区域 " +
         d.controlZone.focusAreas.length,
       "固定工作模板：" + d.routine.templates.length + " 项",
-      "协作联系人：" + d.contacts.length + " 位"
+      "协作联系人：" + d.contacts.length + " 位",
+      "上班统计：" + (d.shiftLogs || []).length + " 条（班次提醒 " + totalReminders + " 条）"
     ];
     const p = document.createElement("p");
     p.className = "card-note";
@@ -141,7 +182,7 @@
     exportBtn.className = "btn btn-primary btn-block";
     exportBtn.textContent = "导出全部数据为 JSON";
     exportBtn.addEventListener("click", function () {
-      const payload = App.Storage.buildBackupPayload(state.data, state.quickTags);
+      const payload = App.Storage.buildBackupPayload(state.data, state.quickTags, App.getShiftReminders());
       const filename = "路政工作台备份-" + App.Utils.formatDateOnly(new Date()) + ".json";
       App.Utils.triggerBlobDownload(JSON.stringify(payload, null, 2), filename, "application/json;charset=utf-8");
       App.UI.showToast("已导出全部数据备份文件", "success");
@@ -195,6 +236,16 @@
       "• 安卓手机（Chrome/Edge/系统浏览器）：点击右上角菜单 → 选择“添加到主屏幕”或“安装应用”。\n" +
       "• 离线生效前提：通过 HTTPS 网址或局域网 HTTP 首次打开后，页面与两份赔偿标准将自动缓存在本机。";
     pwaCard.appendChild(pwaGuide);
+
+    const updateBtn = document.createElement("button");
+    updateBtn.type = "button";
+    updateBtn.className = "btn btn-outline btn-block";
+    updateBtn.style.marginTop = "10px";
+    updateBtn.textContent = "检查更新并刷新缓存";
+    updateBtn.addEventListener("click", function () {
+      forceCheckUpdate();
+    });
+    pwaCard.appendChild(updateBtn);
     body.appendChild(pwaCard);
 
     const footer = document.createElement("button");
@@ -233,8 +284,10 @@
               }
               state.data = parsed.data;
               state.quickTags = parsed.quickTags;
+              state.shiftReminders = parsed.shiftReminders;
               App.Storage.saveData(state.data);
               App.Storage.saveQuickTags(state.quickTags);
+              App.Storage.saveShiftReminders(state.shiftReminders);
               updateUrgentBadge();
               App.renderCurrentTab();
               close();
@@ -264,12 +317,7 @@
     const navTabs = document.querySelectorAll(".nav-tab");
     navTabs.forEach(function (btn) {
       btn.addEventListener("click", function () {
-        const tab = btn.dataset.tab;
-        if (tab && tab !== state.activeTab) {
-          state.activeTab = tab;
-          App.renderCurrentTab();
-          global.scrollTo({ top: 0, behavior: "instant" });
-        }
+        App.navigateTo(btn.dataset.tab);
       });
     });
 
@@ -294,9 +342,14 @@
 
     // 多标签页打开时同步最新本地数据
     global.addEventListener("storage", function (event) {
-      if (event.key === App.Storage.DATA_KEY || event.key === App.Storage.QUICK_TAGS_KEY) {
+      if (
+        event.key === App.Storage.DATA_KEY ||
+        event.key === App.Storage.QUICK_TAGS_KEY ||
+        event.key === App.Storage.SHIFT_REMINDERS_KEY
+      ) {
         state.data = App.Storage.loadData();
         state.quickTags = App.Storage.loadQuickTags();
+        state.shiftReminders = App.Storage.loadShiftReminders();
         updateUrgentBadge();
         App.renderCurrentTab();
       }
@@ -314,7 +367,51 @@
   }
 
   /**
-   * 在 http/https 环境下注册 Service Worker，实现手机端离线缓存与 PWA 安装。
+   * 手动检查 Service Worker 更新并清理旧缓存后重载，解决极端情况下手机卡旧版的问题。
+   * @returns {void}
+   */
+  function forceCheckUpdate() {
+    if (!("serviceWorker" in navigator)) {
+      global.location.reload();
+      return;
+    }
+    const protocol = global.location && global.location.protocol;
+    if (protocol !== "https:" && protocol !== "http:") {
+      global.location.reload();
+      return;
+    }
+    App.UI.showToast("正在检查最新版本...", "info");
+    navigator.serviceWorker
+      .getRegistration()
+      .then(function (reg) {
+        if (reg) {
+          return reg.update();
+        }
+        return null;
+      })
+      .then(function () {
+        if (global.caches && typeof global.caches.keys === "function") {
+          return global.caches.keys().then(function (keys) {
+            return Promise.all(
+              keys.map(function (k) {
+                return global.caches.delete(k);
+              })
+            );
+          });
+        }
+        return null;
+      })
+      .then(function () {
+        global.location.reload();
+      })
+      .catch(function (error) {
+        console.error("[luzheng-pwa] 手动刷新缓存失败:", error);
+        App.UI.showToast("当前可能处于离线状态，暂无法拉取更新", "warning");
+      });
+  }
+
+  /**
+   * 在 http/https 环境下注册 Service Worker，实现手机端离线缓存与平滑自动更新。
    * 本地 file:// 直接双击打开时自动跳过，避免控制台报错。
    * @returns {void}
    */
@@ -326,9 +423,32 @@
     if (protocol !== "https:" && protocol !== "http:") {
       return;
     }
-    navigator.serviceWorker.register("./sw.js").catch(function (error) {
-      console.error("[luzheng-pwa] Service Worker 注册失败:", error);
+
+    let hasReloadedForUpdate = false;
+    navigator.serviceWorker.addEventListener("controllerchange", function () {
+      if (hasReloadedForUpdate) {
+        return;
+      }
+      hasReloadedForUpdate = true;
+      App.UI.showToast("检测到新版本，正在自动更新...", "info");
+      global.setTimeout(function () {
+        global.location.reload();
+      }, 400);
     });
+
+    navigator.serviceWorker
+      .register("./sw.js", { updateViaCache: "none" })
+      .then(function (registration) {
+        // 手机从后台切回前台时主动检查一次是否有新版本发布
+        document.addEventListener("visibilitychange", function () {
+          if (document.visibilityState === "visible") {
+            registration.update().catch(function () {});
+          }
+        });
+      })
+      .catch(function (error) {
+        console.error("[luzheng-pwa] Service Worker 注册失败:", error);
+      });
   }
 
   /**
@@ -348,6 +468,7 @@
 
     state.data = App.Storage.loadData();
     state.quickTags = App.Storage.loadQuickTags();
+    state.shiftReminders = App.Storage.loadShiftReminders();
 
     bindGlobalEvents();
     updateUrgentBadge();

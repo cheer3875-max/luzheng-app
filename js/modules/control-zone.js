@@ -57,8 +57,16 @@
     const clean = App.Utils.sanitizePhone(phone);
     const a = document.createElement("a");
     a.className = "btn btn-sm btn-call";
-    a.href = clean ? "tel:" + clean : "#";
     a.textContent = (prefixLabel ? prefixLabel + " " : "拨打 ") + phone;
+    if (clean) {
+      a.href = "tel:" + clean;
+    } else {
+      a.href = "javascript:void(0)";
+      a.addEventListener("click", function (event) {
+        event.preventDefault();
+        App.UI.showToast("该号码不含有效数字，无法直接拨号", "warning");
+      });
+    }
     return a;
   }
 
@@ -744,7 +752,7 @@
         riskType: riskType,
         checklist: checklistInput.value.trim(),
         controlStatus: statusSelect.value,
-        lastCheckedAt: checkedInput.value ? new Date(checkedInput.value).toISOString() : "",
+        lastCheckedAt: App.Utils.toSafeIsoString(checkedInput.value),
         updatedAt: Date.now()
       };
 

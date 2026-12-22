@@ -7,6 +7,114 @@
 
   let filterStatus = "全部";
   let filterSource = "全部";
+  let searchKeyword = "";
+
+  /**
+   * 判断问题是否为“今日到期”（未销号、尚未逾期且提醒日期为今天）。
+   * @param {object} item - 问题记录
+   * @param {number} [nowTs=Date.now()] - 参考时间戳
+   * @returns {boolean} 是否今日到期
+   */
+  function isDueToday(item, nowTs) {
+    if (!item || !item.remindAt || item.status === "已销号") {
+      return false;
+    }
+    const target = new Date(item.remindAt);
+    const targetTs = target.getTime();
+    if (Number.isNaN(targetTs)) {
+      return false;
+    }
+    const now = typeof nowTs === "number" ? nowTs : Date.now();
+    if (targetTs < now) {
+      return false;
+    }
+    const today = new Date(now);
+    return (
+      target.getFullYear() === today.getFullYear() &&
+      target.getMonth() === today.getMonth() &&
+      target.getDate() === today.getDate()
+    );
+  }
+
+  /**
+   * 统计问题概览栏所需的 4 项实时数量（待处理 / 已逾期 / 今日到期 / 已销号）。
+   * @param {Array<object>} issues - 全部问题列表
+   * @param {number} [nowTs=Date.now()] - 参考时间戳
+   * @returns {{pending: number, overdue: number, dueToday: number, closed: number}} 统计计数
+   */
+  function computeStats(issues, nowTs) {
+    const now = typeof nowTs === "number" ? nowTs : Date.now();
+    const stats = { pending: 0, overdue: 0, dueToday: 0, closed: 0 };
+    (issues || []).forEach(function (item) {
+      if (!item) {
+        return;
+      }
+      if (item.status === "待处理") {
+        stats.pending += 1;
+      } else if (item.status === "已销号") {
+        stats.closed += 1;
+      }
+      if (item.status !== "已销号" && item.remindAt) {
+        const targetTs = new Date(item.remindAt).getTime();
+        if (!Number.isNaN(targetTs)) {
+          if (targetTs < now) {
+            stats.overdue += 1;
+          } else if (isDueToday(item, now)) {
+            stats.dueToday += 1;
+          }
+        }
+      }
+    });
+    return stats;
+  }
+
+  /**
+   * 按状态（含“已逾期”“今日到期”）、来源分类和关键词过滤问题列表。
+   * @param {Array<object>} issues - 全部问题列表
+   * @param {{status?: string, source?: string, keyword?: string, nowTs?: number}} [opts] - 筛选条件
+   * @returns {Array<object>} 匹配的问题数组
+   */
+  function filterIssues(issues, opts) {
+    const options = opts || {};
+    const status = options.status || "全部";
+    const source = options.source || "全部";
+    const now = typeof options.nowTs === "number" ? options.nowTs : Date.now();
+    const terms = String(options.keyword || "")
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean);
+
+    return (issues || []).filter(function (item) {
+      if (!item) {
+        return false;
+      }
+      let matchStatus = true;
+      if (status === "已逾期") {
+        const ts = item.remindAt ? new Date(item.remindAt).getTime() : NaN;
+        matchStatus = item.status !== "已销号" && !Number.isNaN(ts) && ts < now;
+      } else if (status === "今日到期") {
+        matchStatus = isDueToday(item, now);
+      } else if (status !== "全部") {
+        matchStatus = item.status === status;
+      }
+      if (!matchStatus) {
+        return false;
+      }
+
+      if (source !== "全部" && item.source !== source) {
+        return false;
+      }
+
+      if (terms.length > 0) {
+        const haystack = [item.description, item.stake, item.note].join(" ").toLowerCase();
+        return terms.every(function (kw) {
+          return haystack.indexOf(kw) !== -1;
+        });
+      }
+      return true;
+    });
+  }
 
   /**
    * 统计未销号且已逾期或即将到期的问题，用于顶部横幅与底部导航角标。
@@ -295,9 +403,15 @@
       {
         label: "今天18点",
         getDate: function () {
-          const d = new Date();
-          d.setHours(18, 0, 0, 0);
-          return d;
+          const now = new Date();
+          const target = new Date();
+          target.setHours(18, 0, 0, 0);
+          // 若当前已过今日 18:00，自动顺延至明日 18:00，避免录入即逾期
+          if (target.getTime() <= now.getTime()) {
+            target.setDate(target.getDate() + 1);
+            App.UI.showToast("当前已过18点，已自动设为明天18点", "info");
+          }
+          return target;
         }
       },
       {
@@ -375,7 +489,7 @@
         return;
       }
 
-      const remindVal = remindInput.value ? new Date(remindInput.value).toISOString() : "";
+      const remindVal = App.Utils.toSafeIsoString(remindInput.value);
       const now = Date.now();
       const data = App.getData();
 
@@ -454,9 +568,53 @@
       wrap.appendChild(banner);
     }
 
-    // 2. 状态与来源筛选卡片
+    // 2. 紧凑数据概览栏（待处理 / 已逾期 / 今日到期 / 已销号，点击即筛选）
+    const stats = computeStats(data.issues);
+    const statsBar = document.createElement("section");
+    statsBar.className = "issue-stats-bar";
+    statsBar.setAttribute("aria-label", "问题数据概览");
+
+    [
+      { key: "待处理", label: "待处理", count: stats.pending, cls: "is-pending" },
+      { key: "已逾期", label: "已逾期", count: stats.overdue, cls: "is-overdue" },
+      { key: "今日到期", label: "今日到期", count: stats.dueToday, cls: "is-today" },
+      { key: "已销号", label: "已销号", count: stats.closed, cls: "is-closed" }
+    ].forEach(function (stat) {
+      const cardBtn = document.createElement("button");
+      cardBtn.type = "button";
+      cardBtn.className =
+        "issue-stat-card " + stat.cls + (filterStatus === stat.key ? " is-active" : "");
+
+      const numEl = document.createElement("span");
+      numEl.className = "issue-stat-num";
+      numEl.textContent = String(stat.count);
+
+      const labelEl = document.createElement("span");
+      labelEl.className = "issue-stat-label";
+      labelEl.textContent = stat.label;
+
+      cardBtn.appendChild(numEl);
+      cardBtn.appendChild(labelEl);
+      cardBtn.addEventListener("click", function () {
+        // 再次点击当前选中的统计项可恢复“全部”视图
+        filterStatus = filterStatus === stat.key ? "全部" : stat.key;
+        App.renderCurrentTab();
+      });
+      statsBar.appendChild(cardBtn);
+    });
+    wrap.appendChild(statsBar);
+
+    // 3. 搜索与单行横向滑动筛选卡片
     const filterCard = document.createElement("section");
     filterCard.className = "card";
+
+    const searchInput = document.createElement("input");
+    searchInput.type = "search";
+    searchInput.className = "form-control";
+    searchInput.placeholder = "搜索问题描述、桩号/位置或备注...";
+    searchInput.value = searchKeyword;
+    searchInput.style.marginBottom = "10px";
+    filterCard.appendChild(searchInput);
 
     const statusLabel = document.createElement("div");
     statusLabel.className = "text-muted";
@@ -465,11 +623,21 @@
     filterCard.appendChild(statusLabel);
 
     const statusChips = document.createElement("div");
-    statusChips.className = "chip-scroll";
-    ["全部"].concat(STATUSES).forEach(function (st) {
+    statusChips.className = "chip-scroll-x";
+    const statusOptions = ["全部", "已逾期"].concat(STATUSES);
+    if (filterStatus === "今日到期") {
+      statusOptions.splice(2, 0, "今日到期");
+    }
+    statusOptions.forEach(function (st) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "chip-btn" + (filterStatus === st ? " is-active" : "");
+      let extraCls = "";
+      if (st === "已逾期") {
+        extraCls = " chip-btn-danger";
+      } else if (st === "今日到期") {
+        extraCls = " chip-btn-warning";
+      }
+      btn.className = "chip-btn" + extraCls + (filterStatus === st ? " is-active" : "");
       btn.textContent = st;
       btn.addEventListener("click", function () {
         filterStatus = st;
@@ -486,7 +654,7 @@
     filterCard.appendChild(sourceLabel);
 
     const sourceChips = document.createElement("div");
-    sourceChips.className = "chip-scroll";
+    sourceChips.className = "chip-scroll-x";
     ["全部"].concat(SOURCES).forEach(function (src) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -501,43 +669,58 @@
     filterCard.appendChild(sourceChips);
     wrap.appendChild(filterCard);
 
-    // 3. 问题列表（未销号且逾期项优先排在前面）
-    const filtered = data.issues
-      .filter(function (item) {
-        const matchStatus = filterStatus === "全部" || item.status === filterStatus;
-        const matchSource = filterSource === "全部" || item.source === filterSource;
-        return matchStatus && matchSource;
-      })
-      .slice()
-      .sort(function (a, b) {
-        const weight = { overdue: 0, soon: 1, normal: 2, none: 3 };
-        const ma = App.Utils.getReminderMeta(a.remindAt, a.status);
-        const mb = App.Utils.getReminderMeta(b.remindAt, b.status);
-        if (weight[ma.state] !== weight[mb.state]) {
-          return weight[ma.state] - weight[mb.state];
-        }
-        return (b.createdAt || 0) - (a.createdAt || 0);
-      });
+    // 4. 问题列表容器（仅局部重绘，保证关键词连续输入时不丢失焦点）
+    const listBox = document.createElement("div");
+    listBox.className = "section-stack";
+    wrap.appendChild(listBox);
 
-    if (filtered.length === 0) {
-      wrap.appendChild(
-        App.UI.createEmptyState(
-          data.issues.length === 0 ? "暂无问题跟踪记录" : "当前筛选条件下暂无记录",
-          data.issues.length === 0
-            ? "点击右下角蓝色“+”按钮，随时快速录入现场巡查、会议或监控转办问题。"
-            : "可切换上方状态或来源筛选条件查看其他事项。",
-          "快速录入问题",
-          function () {
-            openIssueModal(null);
+    function renderIssueList() {
+      listBox.textContent = "";
+      const filtered = filterIssues(data.issues, {
+        status: filterStatus,
+        source: filterSource,
+        keyword: searchKeyword
+      })
+        .slice()
+        .sort(function (a, b) {
+          const weight = { overdue: 0, soon: 1, normal: 2, none: 3 };
+          const ma = App.Utils.getReminderMeta(a.remindAt, a.status);
+          const mb = App.Utils.getReminderMeta(b.remindAt, b.status);
+          if (weight[ma.state] !== weight[mb.state]) {
+            return weight[ma.state] - weight[mb.state];
           }
-        )
-      );
-    } else {
+          return (b.createdAt || 0) - (a.createdAt || 0);
+        });
+
+      if (filtered.length === 0) {
+        listBox.appendChild(
+          App.UI.createEmptyState(
+            data.issues.length === 0 ? "暂无问题跟踪记录" : "当前筛选条件下暂无记录",
+            data.issues.length === 0
+              ? "点击右下角蓝色“+”按钮，随时快速录入现场巡查、会议或监控转办问题。"
+              : "可清除搜索关键词或切换上方状态/来源筛选条件。",
+            data.issues.length === 0 ? "快速录入问题" : "",
+            function () {
+              openIssueModal(null);
+            }
+          )
+        );
+        return;
+      }
+
+      const fragment = document.createDocumentFragment();
       filtered.forEach(function (item) {
-        wrap.appendChild(createIssueCard(item));
+        fragment.appendChild(createIssueCard(item));
       });
+      listBox.appendChild(fragment);
     }
 
+    searchInput.addEventListener("input", function () {
+      searchKeyword = searchInput.value;
+      renderIssueList();
+    });
+
+    renderIssueList();
     container.appendChild(wrap);
   }
 
@@ -615,16 +798,30 @@
     const actions = document.createElement("div");
     actions.className = "card-actions";
 
+    if (item.status === "待处理") {
+      const followBtn = document.createElement("button");
+      followBtn.type = "button";
+      followBtn.className = "btn btn-sm btn-secondary";
+      followBtn.textContent = "转跟进";
+      followBtn.addEventListener("click", function () {
+        item.status = "跟进中";
+        item.updatedAt = Date.now();
+        App.commitData();
+        App.UI.showToast("已转为跟进中", "info");
+      });
+      actions.appendChild(followBtn);
+    }
+
     if (item.status !== "已销号") {
       const doneBtn = document.createElement("button");
       doneBtn.type = "button";
       doneBtn.className = "btn btn-sm btn-primary";
-      doneBtn.textContent = "标记已销号";
+      doneBtn.textContent = "一键销号";
       doneBtn.addEventListener("click", function () {
         item.status = "已销号";
         item.updatedAt = Date.now();
         App.commitData();
-        App.UI.showToast("已标记为销号", "success");
+        App.UI.showToast("已一键销号", "success");
       });
       actions.appendChild(doneBtn);
     } else {
@@ -692,6 +889,8 @@
   App.Modules.issues = {
     render: render,
     openIssueModal: openIssueModal,
-    getUrgentIssues: getUrgentIssues
+    getUrgentIssues: getUrgentIssues,
+    computeStats: computeStats,
+    filterIssues: filterIssues
   };
 })(window);

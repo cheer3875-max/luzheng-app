@@ -53,12 +53,17 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-button,
+button {
+  font-family: inherit;
+  font-size: 15px;
+}
+
+/* iOS Safari 输入控件字号小于 16px 时聚焦会强制放大页面，统一设为 16px 保证单手输入不缩放 */
 input,
 select,
 textarea {
   font-family: inherit;
-  font-size: 15px;
+  font-size: 16px;
 }
 
 .app-shell {
@@ -67,11 +72,12 @@ textarea {
   flex-direction: column;
 }
 
-/* 顶部栏 */
+/* 顶部栏：适配 iOS 全屏 PWA 刘海屏顶部安全区 */
 .top-bar {
   position: sticky;
   top: 0;
   z-index: 30;
+  padding-top: env(safe-area-inset-top, 0px);
   background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
   color: #FFFFFF;
   box-shadow: 0 2px 10px rgba(29, 78, 216, 0.24);
@@ -584,6 +590,26 @@ textarea {
   gap: 8px;
 }
 
+/* 问题跟踪专用：手机端单行横向滑动筛选条，节省纵向屏幕空间 */
+.chip-scroll-x {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.chip-scroll-x::-webkit-scrollbar {
+  display: none;
+}
+
+.chip-scroll-x .chip-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .chip-btn {
   min-height: 36px;
   padding: 0 13px;
@@ -600,6 +626,106 @@ textarea {
   background-color: var(--primary);
   border-color: var(--primary);
   color: #FFFFFF;
+}
+
+.chip-btn-danger {
+  border-color: var(--danger-border);
+  background-color: var(--danger-bg);
+  color: var(--danger);
+}
+
+.chip-btn-danger.is-active {
+  background-color: var(--danger);
+  border-color: var(--danger);
+  color: #FFFFFF;
+}
+
+.chip-btn-warning {
+  border-color: var(--warning-border);
+  background-color: var(--warning-bg);
+  color: var(--warning);
+}
+
+.chip-btn-warning.is-active {
+  background-color: var(--warning);
+  border-color: var(--warning);
+  color: #FFFFFF;
+}
+
+/* 问题跟踪顶部 4 格紧凑数据概览栏 */
+.issue-stats-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.issue-stat-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 62px;
+  padding: 8px 4px;
+  background-color: #FFFFFF;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.1s ease;
+}
+
+.issue-stat-card:active {
+  transform: scale(0.97);
+}
+
+.issue-stat-num {
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.issue-stat-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-sub);
+  white-space: nowrap;
+}
+
+.issue-stat-card.is-pending .issue-stat-num {
+  color: var(--primary);
+}
+
+.issue-stat-card.is-pending.is-active {
+  border-color: var(--primary);
+  background-color: var(--primary-soft);
+}
+
+.issue-stat-card.is-overdue .issue-stat-num {
+  color: var(--danger);
+}
+
+.issue-stat-card.is-overdue.is-active {
+  border-color: var(--danger);
+  background-color: var(--danger-bg);
+}
+
+.issue-stat-card.is-today .issue-stat-num {
+  color: var(--warning);
+}
+
+.issue-stat-card.is-today.is-active {
+  border-color: var(--warning);
+  background-color: var(--warning-bg);
+}
+
+.issue-stat-card.is-closed .issue-stat-num {
+  color: var(--success);
+}
+
+.issue-stat-card.is-closed.is-active {
+  border-color: var(--success);
+  background-color: var(--success-bg);
 }
 
 /* 表单元素 */
@@ -958,6 +1084,147 @@ textarea.form-control {
 .text-muted {
   color: var(--text-muted);
   font-size: 13px;
+}
+
+/* 上班统计：三班次按钮、里程高亮与大按钮步进器 */
+.shift-btn-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.shift-choice-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 60px;
+  padding: 8px 4px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-strong);
+  background-color: var(--bg-subtle);
+  color: var(--text-main);
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.shift-choice-btn.is-active {
+  background-color: var(--primary);
+  border-color: var(--primary);
+  color: #FFFFFF;
+  box-shadow: 0 4px 12px rgba(29, 78, 216, 0.25);
+}
+
+.shift-choice-name {
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.shift-choice-time {
+  font-size: 11px;
+  opacity: 0.88;
+  white-space: nowrap;
+}
+
+.shift-reminder-card {
+  border-left: 4px solid var(--primary);
+}
+
+.shift-reminder-list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-main);
+  font-size: 14px;
+}
+
+.shift-reminder-list li + li {
+  margin-top: 6px;
+}
+
+.km-highlight-box {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  color: var(--primary-dark);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.km-highlight-box.is-error {
+  background-color: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.counter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.counter-label {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.counter-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.counter-step-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background-color: #FFFFFF;
+  color: var(--text-main);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.counter-step-btn.is-plus {
+  background-color: var(--primary);
+  border-color: var(--primary);
+  color: #FFFFFF;
+}
+
+.counter-step-btn:active {
+  transform: scale(0.95);
+}
+
+.counter-value-input {
+  width: 64px;
+  height: 44px;
+  padding: 0 6px;
+  text-align: center;
+  font-weight: 800;
+  color: var(--primary-dark);
+  background-color: #FFFFFF;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  outline: none;
+}
+
+.counter-value-input:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.15);
 }
 
 @media (min-width: 640px) {

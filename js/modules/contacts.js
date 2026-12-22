@@ -391,8 +391,16 @@
         const cleanPhone = App.Utils.sanitizePhone(item.phone);
         const callBtn = document.createElement("a");
         callBtn.className = "btn btn-sm btn-call";
-        callBtn.href = cleanPhone ? "tel:" + cleanPhone : "#";
         callBtn.textContent = "拨打 " + item.phone;
+        if (cleanPhone) {
+          callBtn.href = "tel:" + cleanPhone;
+        } else {
+          callBtn.href = "javascript:void(0)";
+          callBtn.addEventListener("click", function (event) {
+            event.preventDefault();
+            App.UI.showToast("该号码不含有效数字，无法直接拨号", "warning");
+          });
+        }
         actions.appendChild(callBtn);
 
         const editBtn = document.createElement("button");
