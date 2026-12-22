@@ -1,0 +1,785 @@
+(function (global) {
+  "use strict";
+
+  const App = (global.LuzhengApp = global.LuzhengApp || {});
+
+  const SHIFT_NAME_TO_KEY = {
+    早班: "morning",
+    中班: "middle",
+    晚班: "night"
+  };
+
+  const VALID_STATUSES = ["待处理", "跟进中", "已销号"];
+  const VALID_SOURCES = ["现场巡查", "会议要求", "监控转办"];
+
+  /**
+   * 规范化文本以便用于去重比对（忽略大小写与多余空白）。
+   * @param {string} str - 原始字符串
+   * @returns {string} 规范化键
+   */
+  function normalizeKey(str) {
+    return String(str || "")
+      .trim()
+      .replace(/\s+/g, "")
+      .toLowerCase();
+  }
+
+  /**
+   * 解析“撞障碍物：N起（...）”行内的逐条记录。
+   * @param {string} content - 括号内的内容
+   * @returns {Array<object>} 撞障碍物记录数组
+   */
+  function parseObstacleEntries(content) {
+    if (!content || !content.trim()) {
+      return [];
+    }
+    return content
+      .split(/[；;]/)
+      .map(function (seg) {
+        return seg.trim();
+      })
+      .filter(Boolean)
+      .map(function (seg) {
+        const parts = seg.split(/[，,]/).map(function (p) {
+          return p.trim();
+        });
+        let plate = "";
+        let time = "";
+        let stake = "";
+        let obstacle = "";
+        let note = "";
+
+        parts.forEach(function (part, idx) {
+          if (!part) {
+            return;
+          }
+          if (/^备注[:：]/.test(part)) {
+            note = part.replace(/^备注[:：]/, "").trim();
+          } else if (idx === 0) {
+            plate = part.toUpperCase();
+          } else if (/^\d{1,2}:\d{2}$/.test(part)) {
+            time = part;
+          } else if (/^K\d+/i.test(part)) {
+            stake = part;
+          } else if (!obstacle) {
+            obstacle = part;
+          } else {
+            note = note ? note + " " + part : part;
+          }
+        });
+
+        return {
+          id: App.Utils.generateId("obs"),
+          plate: plate,
+          time: time,
+          stake: stake,
+          obstacle: obstacle,
+          note: note
+        };
+      })
+      .filter(function (hit) {
+        return hit.plate !== "";
+      });
+  }
+
+  /**
+   * 解析进展串（如“12-22 14:20 已拍照；12-22 15:30 已围蔽”）为进展对象数组。
+   * @param {string} raw - 进展文本
+   * @returns {Array<{id: string, time: string, text: string}>} 进展列表
+   */
+  function parseProgressSegment(raw) {
+    if (!raw || !raw.trim()) {
+      return [];
+    }
+    return raw
+      .split(/[；;]/)
+      .map(function (seg) {
+        return seg.trim();
+      })
+      .filter(Boolean)
+      .map(function (seg) {
+        const m = seg.match(/^(\d{1,2}-\d{1,2}\s+\d{1,2}:\d{2})\s+(.+)$/);
+        if (m) {
+          return {
+            id: App.Utils.generateId("prg"),
+            time: m[1].trim(),
+            text: m[2].trim()
+          };
+        }
+        return {
+          id: App.Utils.generateId("prg"),
+          time: "",
+          text: seg
+        };
+      });
+  }
+
+  /**
+   * 解析单行问题文本（兼容带编号清单行和单条分享行）。
+   * 例：`1. [跟进中][现场巡查] 桩号：K2668+200 ｜ 护栏撞损（备注：xxx ｜ 进展：12-22 15:30 已通知养护）`
+   * @param {string} rawLine - 原始文本行
+   * @returns {object | null} 解析出的问题对象，非问题行返回 null
+   */
+  function parseIssueLine(rawLine) {
+    let line = String(rawLine || "").trim();
+    if (!line) {
+      return null;
+    }
+
+    // 去掉开头的序号（如 "1. "、"1、"）
+    line = line.replace(/^\d+[\.、]\s*/, "");
+
+    // 必须包含至少一个 [状态] 或 [来源] 标签，避免误把普通备注当成问题
+    const tagMatches = [];
+    while (/^\[([^\]]+)\]/.test(line)) {
+      const m = line.match(/^\[([^\]]+)\]\s*/);
+      tagMatches.push(m[1].trim());
+      line = line.slice(m[0].length);
+    }
+    if (tagMatches.length === 0 || !line) {
+      return null;
+    }
+
+    let status = "待处理";
+    let source = "现场巡查";
+    tagMatches.forEach(function (tag) {
+      if (VALID_STATUSES.indexOf(tag) !== -1) {
+        status = tag;
+      } else if (VALID_SOURCES.indexOf(tag) !== -1) {
+        source = tag;
+      }
+    });
+
+    // 提取末尾括号内的（备注：... ｜ 进展：...）
+    let note = "";
+    let progressLogs = [];
+    const tailMatch = line.match(/（([^（）]*(?:备注[:：]|进展[:：])[^（）]*)）\s*$/);
+    if (tailMatch) {
+      line = line.slice(0, tailMatch.index).trim();
+      const extraSegments = tailMatch[1].split(/\s*[｜|]\s*/);
+      extraSegments.forEach(function (seg) {
+        if (/^备注[:：]/.test(seg)) {
+          note = seg.replace(/^备注[:：]/, "").trim();
+        } else if (/^进展[:：]/.test(seg)) {
+          progressLogs = progressLogs.concat(parseProgressSegment(seg.replace(/^进展[:：]/, "")));
+        }
+      });
+    }
+
+    // 提取“桩号：xxx ｜ 问题描述”
+    let stake = "";
+    let description = line.trim();
+    const stakeMatch = description.match(/^桩号[:：]\s*([^｜|]+?)\s*[｜|]\s*(.+)$/);
+    if (stakeMatch) {
+      stake = stakeMatch[1].trim();
+      description = stakeMatch[2].trim();
+    }
+
+    if (!description) {
+      return null;
+    }
+
+    return {
+      description: description,
+      stake: stake,
+      source: source,
+      status: status,
+      note: note,
+      progressLogs: progressLogs
+    };
+  }
+
+  /**
+   * 统一解析微信群粘贴的交接班文本，同时提取“上班统计记录”与“问题跟踪清单”。
+   * @param {string} rawText - 用户粘贴的纯文本
+   * @returns {{shiftLog: object | null, issues: Array<object>}} 解析结果
+   */
+  function parseHandoverText(rawText) {
+    const text = String(rawText || "").replace(/\r\n/g, "\n").trim();
+    if (!text) {
+      return { shiftLog: null, issues: [] };
+    }
+
+    const lines = text.split("\n").map(function (l) {
+      return l.trim();
+    });
+
+    let shiftLog = null;
+    const issues = [];
+    let hasShiftMarker = false;
+
+    const shiftDraft = {
+      date: "",
+      shiftKey: "",
+      mainStartKm: "",
+      mainEndKm: "",
+      mainDistance: 0,
+      mobilePeople: 0,
+      mobileKmMode: "direct",
+      mobileStartKm: "",
+      mobileEndKm: "",
+      mobileDirectKm: "",
+      mobileDistance: 0,
+      mobileNote: "",
+      totalDistance: 0,
+      constructionChecks: 0,
+      clearanceCount: 0,
+      serviceAreaChecks: 0,
+      obstacleHits: [],
+      handoverNote: ""
+    };
+
+    lines.forEach(function (line) {
+      if (!line) {
+        return;
+      }
+
+      if (line.indexOf("路政上班统计与交接班报告") !== -1) {
+        hasShiftMarker = true;
+        return;
+      }
+
+      // 优先尝试解析问题行
+      const parsedIssue = parseIssueLine(line);
+      if (parsedIssue) {
+        issues.push(parsedIssue);
+        return;
+      }
+
+      let m;
+      if ((m = line.match(/^日期[:：]\s*(\d{4}-\d{1,2}-\d{1,2})/))) {
+        shiftDraft.date = m[1];
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^班次[:：]\s*(早班|中班|晚班)/))) {
+        shiftDraft.shiftKey = SHIFT_NAME_TO_KEY[m[1]] || "morning";
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^主巡查车里程[:：]\s*([0-9.]+)/))) {
+        shiftDraft.mainDistance = Number(m[1]) || 0;
+        const rangeMatch = line.match(/接班\s*([0-9.]+)\s*[→\-~至]+\s*交班\s*([0-9.]+)/);
+        if (rangeMatch) {
+          shiftDraft.mainStartKm = rangeMatch[1];
+          shiftDraft.mainEndKm = rangeMatch[2];
+        }
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^机动班人数[:：]\s*(\d+)/))) {
+        shiftDraft.mobilePeople = Number(m[1]) || 0;
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^机动班里程[:：]\s*([0-9.]+)/))) {
+        shiftDraft.mobileDistance = Number(m[1]) || 0;
+        const mRange = line.match(/接班\s*([0-9.]+)\s*[→\-~至]+\s*交班\s*([0-9.]+)/);
+        if (mRange) {
+          shiftDraft.mobileKmMode = "range";
+          shiftDraft.mobileStartKm = mRange[1];
+          shiftDraft.mobileEndKm = mRange[2];
+        } else {
+          shiftDraft.mobileKmMode = "direct";
+          shiftDraft.mobileDirectKm = m[1];
+        }
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^机动班备注[:：]\s*(.+)$/))) {
+        shiftDraft.mobileNote = m[1].trim() === "无" ? "" : m[1].trim();
+      } else if ((m = line.match(/^本班总行驶里程[:：]\s*([0-9.]+)/))) {
+        shiftDraft.totalDistance = Number(m[1]) || 0;
+      } else if ((m = line.match(/^施工检查[:：]\s*(\d+)/))) {
+        shiftDraft.constructionChecks = Number(m[1]) || 0;
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^清障次数[:：]\s*(\d+)/))) {
+        shiftDraft.clearanceCount = Number(m[1]) || 0;
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^服务区巡查[:：]\s*(\d+)/))) {
+        shiftDraft.serviceAreaChecks = Number(m[1]) || 0;
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^撞障碍物[:：]\s*(\d+)起(?:（(.+)）)?/))) {
+        shiftDraft.obstacleHits = m[2] ? parseObstacleEntries(m[2]) : [];
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^交接班备注[:：]\s*(.+)$/))) {
+        shiftDraft.handoverNote = m[1].trim() === "无" ? "" : m[1].trim();
+        hasShiftMarker = true;
+      }
+    });
+
+    if (hasShiftMarker && (shiftDraft.date || shiftDraft.shiftKey)) {
+      if (!shiftDraft.date) {
+        shiftDraft.date = App.Utils.formatDateOnly(new Date());
+      }
+      if (!shiftDraft.shiftKey) {
+        shiftDraft.shiftKey = "morning";
+      }
+      if (!shiftDraft.totalDistance) {
+        shiftDraft.totalDistance = App.Utils.roundMoney(shiftDraft.mainDistance + shiftDraft.mobileDistance);
+      }
+      shiftLog = shiftDraft;
+    }
+
+    return { shiftLog: shiftLog, issues: issues };
+  }
+
+  /**
+   * 对比本机已有数据，计算交班导入的智能去重与合并计划（新增 / 更新合并 / 跳过重复）。
+   * @param {{shiftLog: object | null, issues: Array<object>}} parsed - 解析结果
+   * @param {object} existingData - 当前本机业务数据
+   * @returns {{shiftPlan: object | null, issuePlans: Array<object>}} 去重合并计划
+   */
+  function buildImportPlan(parsed, existingData) {
+    const data = existingData || App.Storage.createEmptyData();
+    let shiftPlan = null;
+
+    if (parsed.shiftLog) {
+      const matchShift = (data.shiftLogs || []).find(function (rec) {
+        return rec && rec.date === parsed.shiftLog.date && rec.shiftKey === parsed.shiftLog.shiftKey;
+      });
+      shiftPlan = {
+        mode: matchShift ? "update" : "new",
+        incoming: parsed.shiftLog,
+        existingId: matchShift ? matchShift.id : null,
+        checked: true
+      };
+    }
+
+    const existingIssues = data.issues || [];
+    const issuePlans = (parsed.issues || []).map(function (inc) {
+      const incDescKey = normalizeKey(inc.description);
+      const incStakeKey = normalizeKey(inc.stake);
+
+      // 优先匹配“桩号 + 描述”完全一致；若其中一方未填桩号且描述一致也视为同一问题，杜绝重复录入
+      const existing = existingIssues.find(function (ex) {
+        if (!ex) {
+          return false;
+        }
+        const exDescKey = normalizeKey(ex.description);
+        if (exDescKey !== incDescKey) {
+          return false;
+        }
+        const exStakeKey = normalizeKey(ex.stake);
+        return exStakeKey === incStakeKey || !exStakeKey || !incStakeKey;
+      });
+
+      if (!existing) {
+        return {
+          mode: "new",
+          incoming: inc,
+          existing: null,
+          newLogs: inc.progressLogs || [],
+          statusChanged: false,
+          noteChanged: false,
+          checked: true
+        };
+      }
+
+      const exLogs =
+        App.Modules && App.Modules.issues
+          ? App.Modules.issues.normalizeProgressLogs(existing.progressLogs)
+          : Array.isArray(existing.progressLogs)
+            ? existing.progressLogs
+            : [];
+      const exLogKeys = new Set(
+        exLogs.map(function (l) {
+          return normalizeKey(l.text);
+        })
+      );
+
+      const newLogs = (inc.progressLogs || []).filter(function (l) {
+        return !exLogKeys.has(normalizeKey(l.text));
+      });
+
+      const statusChanged = Boolean(inc.status) && inc.status !== existing.status;
+      const noteChanged = Boolean(inc.note) && normalizeKey(inc.note) !== normalizeKey(existing.note);
+      const stakeAdded = Boolean(inc.stake) && !existing.stake;
+
+      if (newLogs.length === 0 && !statusChanged && !noteChanged && !stakeAdded) {
+        return {
+          mode: "same",
+          incoming: inc,
+          existing: existing,
+          newLogs: [],
+          statusChanged: false,
+          noteChanged: false,
+          checked: false
+        };
+      }
+
+      return {
+        mode: "update",
+        incoming: inc,
+        existing: existing,
+        newLogs: newLogs,
+        statusChanged: statusChanged,
+        noteChanged: noteChanged,
+        stakeAdded: stakeAdded,
+        checked: true
+      };
+    });
+
+    return { shiftPlan: shiftPlan, issuePlans: issuePlans };
+  }
+
+  /**
+   * 按用户勾选的导入计划执行合并落库，返回各项导入统计。
+   * @param {{shiftPlan: object | null, issuePlans: Array<object>}} plan - 导入计划
+   * @param {object} targetData - 目标业务数据对象
+   * @returns {{shiftImported: boolean, issuesAdded: number, issuesUpdated: number, issuesSkipped: number}} 导入结果统计
+   */
+  function applyImportPlan(plan, targetData) {
+    const now = Date.now();
+    let shiftImported = false;
+    let issuesAdded = 0;
+    let issuesUpdated = 0;
+    let issuesSkipped = 0;
+
+    if (plan.shiftPlan && plan.shiftPlan.checked) {
+      const inc = plan.shiftPlan.incoming;
+      if (!Array.isArray(targetData.shiftLogs)) {
+        targetData.shiftLogs = [];
+      }
+      const record = Object.assign({}, inc, {
+        id: plan.shiftPlan.existingId || App.Utils.generateId("shift"),
+        createdAt: now,
+        updatedAt: now
+      });
+
+      if (plan.shiftPlan.existingId) {
+        targetData.shiftLogs = targetData.shiftLogs.map(function (item) {
+          if (item.id === plan.shiftPlan.existingId) {
+            record.createdAt = item.createdAt || now;
+            return record;
+          }
+          return item;
+        });
+      } else {
+        targetData.shiftLogs.unshift(record);
+      }
+      shiftImported = true;
+    }
+
+    (plan.issuePlans || []).forEach(function (itemPlan) {
+      if (itemPlan.mode === "same" || !itemPlan.checked) {
+        issuesSkipped += 1;
+        return;
+      }
+
+      if (itemPlan.mode === "new") {
+        const inc = itemPlan.incoming;
+        targetData.issues.unshift({
+          id: App.Utils.generateId("issue"),
+          description: inc.description,
+          stake: inc.stake || "",
+          source: inc.source || "现场巡查",
+          status: inc.status || "待处理",
+          note: inc.note || "",
+          remindAt: "",
+          progressLogs: (inc.progressLogs || []).slice(),
+          closedAt: inc.status === "已销号" ? now : "",
+          createdAt: now,
+          updatedAt: now
+        });
+        issuesAdded += 1;
+        return;
+      }
+
+      if (itemPlan.mode === "update" && itemPlan.existing) {
+        const ex = itemPlan.existing;
+        const inc = itemPlan.incoming;
+        if (itemPlan.statusChanged) {
+          ex.status = inc.status;
+          ex.closedAt = inc.status === "已销号" ? ex.closedAt || now : "";
+        }
+        if (itemPlan.noteChanged) {
+          ex.note = inc.note;
+        }
+        if (itemPlan.stakeAdded) {
+          ex.stake = inc.stake;
+        }
+        if (itemPlan.newLogs && itemPlan.newLogs.length > 0) {
+          const baseLogs = Array.isArray(ex.progressLogs) ? ex.progressLogs.slice() : [];
+          ex.progressLogs = baseLogs.concat(itemPlan.newLogs);
+        }
+        ex.updatedAt = now;
+        issuesUpdated += 1;
+      }
+    });
+
+    return {
+      shiftImported: shiftImported,
+      issuesAdded: issuesAdded,
+      issuesUpdated: issuesUpdated,
+      issuesSkipped: issuesSkipped
+    };
+  }
+
+  /**
+   * 打开“粘贴导入交班”弹窗：支持一键读取剪贴板或粘贴文本，预览去重合并后一键导入。
+   * @returns {void}
+   */
+  function openImportModal() {
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    const tip = document.createElement("p");
+    tip.className = "text-muted";
+    tip.style.margin = "0";
+    tip.textContent =
+      "直接复制队友在微信群发的「交接班报告」或「未销号问题清单」，粘贴到下方即可自动识别并去重合并（不会重复录入相同问题）。";
+    body.appendChild(tip);
+
+    const textarea = document.createElement("textarea");
+    textarea.className = "form-control";
+    textarea.style.minHeight = "130px";
+    textarea.placeholder = "在此长按粘贴交接班报告或问题清单文本...";
+
+    const readClipBtn = document.createElement("button");
+    readClipBtn.type = "button";
+    readClipBtn.className = "btn btn-sm btn-secondary";
+    readClipBtn.textContent = "读取剪贴板";
+    readClipBtn.addEventListener("click", function () {
+      if (navigator.clipboard && typeof navigator.clipboard.readText === "function") {
+        navigator.clipboard.readText().then(
+          function (txt) {
+            if (!txt) {
+              App.UI.showToast("剪贴板为空，请先复制交班文字", "warning");
+              return;
+            }
+            textarea.value = txt;
+            runParsePreview();
+          },
+          function () {
+            App.UI.showToast("浏览器限制自动读取，请在下方输入框长按手动粘贴", "info");
+            textarea.focus();
+          }
+        );
+      } else {
+        App.UI.showToast("请在下方输入框长按粘贴文本", "info");
+        textarea.focus();
+      }
+    });
+
+    body.appendChild(App.UI.createFormGroup("粘贴交接班文本", textarea, { rightEl: readClipBtn }));
+
+    const parseBtn = document.createElement("button");
+    parseBtn.type = "button";
+    parseBtn.className = "btn btn-secondary btn-block";
+    parseBtn.textContent = "识别并预览去重结果";
+    body.appendChild(parseBtn);
+
+    const previewBox = document.createElement("div");
+    previewBox.className = "section-stack";
+    body.appendChild(previewBox);
+
+    let currentPlan = null;
+
+    const footer = document.createDocumentFragment();
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-outline";
+    cancelBtn.textContent = "取消";
+
+    const confirmBtn = document.createElement("button");
+    confirmBtn.type = "button";
+    confirmBtn.className = "btn btn-primary";
+    confirmBtn.textContent = "确认导入";
+    confirmBtn.disabled = true;
+
+    footer.appendChild(cancelBtn);
+    footer.appendChild(confirmBtn);
+
+    function runParsePreview() {
+      previewBox.textContent = "";
+      const raw = textarea.value.trim();
+      if (!raw) {
+        currentPlan = null;
+        confirmBtn.disabled = true;
+        App.UI.showToast("请先粘贴交接班文本", "warning");
+        return;
+      }
+
+      const parsed = parseHandoverText(raw);
+      if (!parsed.shiftLog && parsed.issues.length === 0) {
+        currentPlan = null;
+        confirmBtn.disabled = true;
+        previewBox.appendChild(
+          App.UI.createEmptyState(
+            "未识别到标准交接班或问题条目",
+            "请确认粘贴的是本工作台生成的交接班报告或带 [状态][来源] 标记的问题清单。"
+          )
+        );
+        return;
+      }
+
+      currentPlan = buildImportPlan(parsed, App.getData());
+
+      // 渲染上班统计识别预览
+      if (currentPlan.shiftPlan) {
+        const sp = currentPlan.shiftPlan;
+        const shiftLabelMap = { morning: "早班", middle: "中班", night: "晚班" };
+        const row = document.createElement("label");
+        row.className = "routine-item";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.className = "routine-checkbox";
+        cb.checked = sp.checked;
+        cb.addEventListener("change", function () {
+          sp.checked = cb.checked;
+        });
+
+        const info = document.createElement("div");
+        info.className = "routine-body";
+        const headLine = document.createElement("div");
+        headLine.className = "badge-row";
+        headLine.appendChild(App.UI.createBadge(sp.mode === "new" ? "新增班次" : "更新同班次", sp.mode === "new" ? "primary" : "warning"));
+        const titleTxt = document.createElement("strong");
+        titleTxt.textContent = sp.incoming.date + " " + (shiftLabelMap[sp.incoming.shiftKey] || "班次");
+        headLine.appendChild(titleTxt);
+        info.appendChild(headLine);
+
+        const sub = document.createElement("div");
+        sub.className = "text-muted";
+        sub.style.marginTop = "4px";
+        sub.textContent =
+          "总里程 " +
+          sp.incoming.totalDistance +
+          " km" +
+          (sp.incoming.mainEndKm ? "（导入后自动预填下班接班公里数 " + sp.incoming.mainEndKm + "）" : "") +
+          " · 撞障碍物 " +
+          (sp.incoming.obstacleHits || []).length +
+          " 起";
+        info.appendChild(sub);
+
+        row.appendChild(cb);
+        row.appendChild(info);
+        previewBox.appendChild(row);
+      }
+
+      // 渲染问题去重合并预览
+      if (currentPlan.issuePlans.length > 0) {
+        const addedN = currentPlan.issuePlans.filter(function (x) {
+          return x.mode === "new";
+        }).length;
+        const updatedN = currentPlan.issuePlans.filter(function (x) {
+          return x.mode === "update";
+        }).length;
+        const sameN = currentPlan.issuePlans.filter(function (x) {
+          return x.mode === "same";
+        }).length;
+
+        const sumLine = document.createElement("div");
+        sumLine.className = "text-muted";
+        sumLine.textContent =
+          "识别到问题 " +
+          currentPlan.issuePlans.length +
+          " 条：新增 " +
+          addedN +
+          " · 合并进展/状态 " +
+          updatedN +
+          " · 跳过重复 " +
+          sameN;
+        previewBox.appendChild(sumLine);
+
+        currentPlan.issuePlans.forEach(function (ip) {
+          const row = document.createElement("label");
+          row.className = "routine-item" + (ip.mode === "same" ? " is-done" : "");
+
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.className = "routine-checkbox";
+          cb.checked = ip.checked;
+          cb.disabled = ip.mode === "same";
+          cb.addEventListener("change", function () {
+            ip.checked = cb.checked;
+          });
+
+          const info = document.createElement("div");
+          info.className = "routine-body";
+
+          const topLine = document.createElement("div");
+          topLine.className = "badge-row";
+          if (ip.mode === "new") {
+            topLine.appendChild(App.UI.createBadge("新增", "primary"));
+          } else if (ip.mode === "update") {
+            topLine.appendChild(App.UI.createBadge("合并更新", "warning"));
+          } else {
+            topLine.appendChild(App.UI.createBadge("已存在·跳过", "neutral"));
+          }
+          topLine.appendChild(App.UI.createBadge(ip.incoming.status, "neutral"));
+          info.appendChild(topLine);
+
+          const descEl = document.createElement("div");
+          descEl.style.fontWeight = "600";
+          descEl.style.marginTop = "4px";
+          descEl.textContent = (ip.incoming.stake ? "[" + ip.incoming.stake + "] " : "") + ip.incoming.description;
+          info.appendChild(descEl);
+
+          if (ip.mode === "update") {
+            const diffParts = [];
+            if (ip.statusChanged) {
+              diffParts.push("状态变更：" + ip.existing.status + " → " + ip.incoming.status);
+            }
+            if (ip.newLogs.length > 0) {
+              diffParts.push("新增 " + ip.newLogs.length + " 条进展");
+            }
+            if (ip.noteChanged) {
+              diffParts.push("更新备注");
+            }
+            const diffEl = document.createElement("div");
+            diffEl.className = "text-muted";
+            diffEl.textContent = diffParts.join("；");
+            info.appendChild(diffEl);
+          }
+
+          row.appendChild(cb);
+          row.appendChild(info);
+          previewBox.appendChild(row);
+        });
+      }
+
+      const hasActionable =
+        Boolean(currentPlan.shiftPlan && currentPlan.shiftPlan.checked) ||
+        currentPlan.issuePlans.some(function (x) {
+          return x.checked;
+        });
+      confirmBtn.disabled = !hasActionable;
+    }
+
+    parseBtn.addEventListener("click", runParsePreview);
+
+    const close = App.UI.openModal({
+      title: "粘贴导入交班记录",
+      bodyEl: body,
+      footerEl: footer
+    });
+
+    cancelBtn.addEventListener("click", close);
+    confirmBtn.addEventListener("click", function () {
+      if (!currentPlan) {
+        return;
+      }
+      const res = applyImportPlan(currentPlan, App.getData());
+      // 若导入了上班统计，同步把最新交班公里数预填到本班草稿的接班公里数
+      if (res.shiftImported && App.Modules && App.Modules["shift-stats"] && App.Modules["shift-stats"].syncDraftFromLatest) {
+        App.Modules["shift-stats"].syncDraftFromLatest();
+      }
+      App.commitData();
+      close();
+
+      const parts = [];
+      if (res.shiftImported) {
+        parts.push("上班记录 1 条");
+      }
+      if (res.issuesAdded > 0) {
+        parts.push("新增问题 " + res.issuesAdded + " 条");
+      }
+      if (res.issuesUpdated > 0) {
+        parts.push("合并更新 " + res.issuesUpdated + " 条");
+      }
+      if (res.issuesSkipped > 0) {
+        parts.push("跳过重复 " + res.issuesSkipped + " 条");
+      }
+      App.UI.showToast("导入完成：" + (parts.join("，") || "无新增变更"), "success");
+    });
+  }
+
+  App.HandoverSync = {
+    parseHandoverText: parseHandoverText,
+    buildImportPlan: buildImportPlan,
+    applyImportPlan: applyImportPlan,
+    openImportModal: openImportModal
+  };
+})(window);

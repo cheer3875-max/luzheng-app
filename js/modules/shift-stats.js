@@ -48,6 +48,23 @@
   /** @type {object | null} */
   let draft = null;
   let activeSubTab = "shift";
+  let includeOpenIssuesOnCopy = true;
+
+  /**
+   * 同步刷新新建草稿的接班公里数（在粘贴导入上一班交接记录后调用）。
+   * 若用户已在编辑旧记录或已手动输入接班公里数，则不覆盖用户输入。
+   * @returns {void}
+   */
+  function syncDraftFromLatest() {
+    if (!draft || draft.editingId) {
+      return;
+    }
+    const lastEnd = getLastMainEndKm();
+    if (lastEnd && (!draft.mainStartKm || draft.autoFilledStartKm)) {
+      draft.mainStartKm = lastEnd;
+      draft.autoFilledStartKm = true;
+    }
+  }
 
   /**
    * 格式化公里数，保留合理小数精度并去掉无意义的 .00 尾数，避免二进制浮点误差。
@@ -169,6 +186,63 @@
   }
 
   /**
+   * 获取当前时间的“HH:mm”字符串，供撞障碍物记录默认时间使用。
+   * @returns {string} 时:分
+   */
+  function getCurrentTimeHHmm() {
+    const now = new Date();
+    return String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
+  }
+
+  /**
+   * 清洗并规范化当班“车辆撞障碍物记录”数组，兼容旧历史数据与损坏条目。
+   * @param {unknown} rawList - 原始列表
+   * @returns {Array<{id: string, plate: string, time: string, stake: string, obstacle: string, note: string}>} 规范化数组
+   */
+  function normalizeObstacleHits(rawList) {
+    if (!Array.isArray(rawList)) {
+      return [];
+    }
+    return rawList
+      .filter(function (item) {
+        return Boolean(item) && typeof item === "object";
+      })
+      .map(function (item) {
+        return {
+          id: typeof item.id === "string" && item.id ? item.id : App.Utils.generateId("obs"),
+          plate: String(item.plate || "").trim().toUpperCase(),
+          time: String(item.time || "").trim(),
+          stake: String(item.stake || "").trim(),
+          obstacle: String(item.obstacle || "").trim(),
+          note: String(item.note || "").trim()
+        };
+      })
+      .filter(function (item) {
+        return item.plate !== "";
+      });
+  }
+
+  /**
+   * 将当班撞障碍物记录格式化为单行汇总文案（如：撞障碍物：1起（粤HXXXXX，14:20，K26XX，路面铁块））。
+   * @param {Array<object>} hits - 撞障碍物记录列表
+   * @returns {string} 汇总文本
+   */
+  function formatObstacleSummary(hits) {
+    const list = normalizeObstacleHits(hits);
+    if (list.length === 0) {
+      return "撞障碍物：0起";
+    }
+    const details = list.map(function (item) {
+      const parts = [item.plate, item.time, item.stake, item.obstacle].filter(Boolean);
+      if (item.note) {
+        parts.push("备注：" + item.note);
+      }
+      return parts.join("，");
+    });
+    return "撞障碍物：" + list.length + "起（" + details.join("；") + "）";
+  }
+
+  /**
    * 创建新的上班统计表单草稿，并自动带入上一条记录的交班公里数。
    * @param {string} [preferredShift] - 保持的班次键
    * @returns {object} 表单草稿对象
@@ -191,6 +265,7 @@
       constructionChecks: 0,
       clearanceCount: 0,
       serviceAreaChecks: 0,
+      obstacleHits: [],
       handoverNote: ""
     };
   }
@@ -248,9 +323,112 @@
     lines.push("施工检查：" + (Number(rec.constructionChecks) || 0) + " 次");
     lines.push("清障次数：" + (Number(rec.clearanceCount) || 0) + " 次");
     lines.push("服务区巡查：" + (Number(rec.serviceAreaChecks) || 0) + " 次");
+    lines.push(formatObstacleSummary(rec.obstacleHits));
     lines.push("交接班备注：" + (rec.handoverNote && String(rec.handoverNote).trim() ? String(rec.handoverNote).trim() : "无"));
 
     return lines.join("\n");
+  }
+
+  /**
+   * 打开“车辆撞障碍物记录”精简录入/编辑弹窗（不做预设选项，方便现场手填）。
+   * @param {object} targetDraft - 当前上班统计草稿
+   * @param {object | null} [existingHit=null] - 编辑时传入原记录
+   * @param {number} [editIndex=-1] - 编辑索引
+   * @returns {void}
+   */
+  function openObstacleHitModal(targetDraft, existingHit, editIndex) {
+    const isEdit = Boolean(existingHit) && typeof editIndex === "number" && editIndex >= 0;
+    const form = document.createElement("div");
+
+    const plateInput = document.createElement("input");
+    plateInput.type = "text";
+    plateInput.className = "form-control";
+    plateInput.placeholder = "如：粤H12345";
+    plateInput.value = isEdit ? existingHit.plate || "" : "";
+
+    const timeInput = document.createElement("input");
+    timeInput.type = "time";
+    timeInput.className = "form-control";
+    timeInput.value = isEdit ? existingHit.time || getCurrentTimeHHmm() : getCurrentTimeHHmm();
+
+    const stakeInput = document.createElement("input");
+    stakeInput.type = "text";
+    stakeInput.className = "form-control";
+    stakeInput.placeholder = "选填，如：K2668+200";
+    stakeInput.value = isEdit ? existingHit.stake || "" : "";
+
+    const obstacleInput = document.createElement("input");
+    obstacleInput.type = "text";
+    obstacleInput.className = "form-control";
+    obstacleInput.placeholder = "如：路面铁块、轮胎皮、木板等";
+    obstacleInput.value = isEdit ? existingHit.obstacle || "" : "";
+
+    const noteInput = document.createElement("textarea");
+    noteInput.className = "form-control";
+    noteInput.placeholder = "选填：车辆受损或现场清理情况...";
+    noteInput.value = isEdit ? existingHit.note || "" : "";
+
+    const rowTop = document.createElement("div");
+    rowTop.className = "form-row-2";
+    rowTop.appendChild(App.UI.createFormGroup("车牌号", plateInput, { required: true }));
+    rowTop.appendChild(App.UI.createFormGroup("发生时间", timeInput));
+
+    form.appendChild(rowTop);
+    form.appendChild(App.UI.createFormGroup("桩号 / 位置（选填）", stakeInput));
+    form.appendChild(App.UI.createFormGroup("障碍物名称", obstacleInput));
+    form.appendChild(App.UI.createFormGroup("备注（选填）", noteInput));
+
+    const footer = document.createDocumentFragment();
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-outline";
+    cancelBtn.textContent = "取消";
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn btn-primary";
+    saveBtn.textContent = isEdit ? "保存修改" : "添加到本班";
+
+    footer.appendChild(cancelBtn);
+    footer.appendChild(saveBtn);
+
+    const close = App.UI.openModal({
+      title: isEdit ? "编辑撞障碍物记录" : "添加车辆撞障碍物记录",
+      bodyEl: form,
+      footerEl: footer
+    });
+
+    cancelBtn.addEventListener("click", close);
+    saveBtn.addEventListener("click", function () {
+      const plate = plateInput.value.trim().toUpperCase();
+      if (!plate) {
+        App.UI.showToast("请填写车牌号", "warning");
+        plateInput.focus();
+        return;
+      }
+
+      const hit = {
+        id: isEdit ? existingHit.id : App.Utils.generateId("obs"),
+        plate: plate,
+        time: timeInput.value || getCurrentTimeHHmm(),
+        stake: stakeInput.value.trim(),
+        obstacle: obstacleInput.value.trim(),
+        note: noteInput.value.trim()
+      };
+
+      if (!Array.isArray(targetDraft.obstacleHits)) {
+        targetDraft.obstacleHits = [];
+      }
+      if (isEdit) {
+        targetDraft.obstacleHits[editIndex] = hit;
+      } else {
+        targetDraft.obstacleHits.push(hit);
+      }
+
+      close();
+      App.renderCurrentTab();
+      App.UI.showToast(isEdit ? "已更新撞障碍物记录" : "已添加撞障碍物记录", "success");
+    });
   }
 
   /**
@@ -505,6 +683,17 @@
         App.renderCurrentTab();
       });
       shiftHead.appendChild(cancelEditBtn);
+    } else {
+      const pasteShiftBtn = document.createElement("button");
+      pasteShiftBtn.type = "button";
+      pasteShiftBtn.className = "btn btn-sm btn-secondary";
+      pasteShiftBtn.textContent = "粘贴导入交班";
+      pasteShiftBtn.addEventListener("click", function () {
+        if (App.HandoverSync && typeof App.HandoverSync.openImportModal === "function") {
+          App.HandoverSync.openImportModal();
+        }
+      });
+      shiftHead.appendChild(pasteShiftBtn);
     }
     shiftCard.appendChild(shiftHead);
 
@@ -917,6 +1106,97 @@
     });
     counterCard.appendChild(counterList);
 
+    // 4.2 车辆撞障碍物记录（同一班次支持 0 条或多条，自动汇总至交接班报告）
+    const obsSection = document.createElement("div");
+    obsSection.style.marginBottom = "14px";
+
+    const currentHits = normalizeObstacleHits(current.obstacleHits);
+    current.obstacleHits = currentHits;
+
+    const obsHead = document.createElement("div");
+    obsHead.className = "form-label-row";
+    obsHead.style.marginBottom = "8px";
+
+    const obsLabel = document.createElement("span");
+    obsLabel.className = "form-label";
+    obsLabel.textContent = "车辆撞障碍物记录（" + currentHits.length + " 起）";
+
+    const addObsBtn = document.createElement("button");
+    addObsBtn.type = "button";
+    addObsBtn.className = "btn btn-sm btn-secondary";
+    addObsBtn.textContent = "+ 添加记录";
+    addObsBtn.addEventListener("click", function () {
+      openObstacleHitModal(current, null, -1);
+    });
+
+    obsHead.appendChild(obsLabel);
+    obsHead.appendChild(addObsBtn);
+    obsSection.appendChild(obsHead);
+
+    if (currentHits.length === 0) {
+      const obsEmpty = document.createElement("p");
+      obsEmpty.className = "text-muted";
+      obsEmpty.style.margin = "0";
+      obsEmpty.textContent = "本班暂无撞障碍物记录；如有发生，点击右侧“+ 添加记录”登记。";
+      obsSection.appendChild(obsEmpty);
+    } else {
+      const obsList = document.createElement("div");
+      obsList.className = "section-stack";
+      currentHits.forEach(function (hit, idx) {
+        const itemEl = document.createElement("div");
+        itemEl.className = "obstacle-item";
+
+        const headRow = document.createElement("div");
+        headRow.className = "obstacle-item-head";
+
+        const titleEl = document.createElement("span");
+        titleEl.className = "obstacle-item-title";
+        titleEl.textContent = hit.plate + (hit.time ? " · " + hit.time : "");
+
+        const btnGroup = document.createElement("div");
+        btnGroup.className = "badge-row";
+
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "btn btn-sm btn-outline";
+        editBtn.textContent = "编辑";
+        editBtn.addEventListener("click", function () {
+          openObstacleHitModal(current, hit, idx);
+        });
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-sm btn-danger-outline";
+        delBtn.textContent = "删除";
+        delBtn.addEventListener("click", function () {
+          current.obstacleHits.splice(idx, 1);
+          App.renderCurrentTab();
+        });
+
+        btnGroup.appendChild(editBtn);
+        btnGroup.appendChild(delBtn);
+        headRow.appendChild(titleEl);
+        headRow.appendChild(btnGroup);
+        itemEl.appendChild(headRow);
+
+        const metaParts = [
+          hit.stake ? "桩号/位置：" + hit.stake : "",
+          hit.obstacle ? "障碍物：" + hit.obstacle : "",
+          hit.note ? "备注：" + hit.note : ""
+        ].filter(Boolean);
+        if (metaParts.length > 0) {
+          const metaEl = document.createElement("div");
+          metaEl.className = "obstacle-item-meta";
+          metaEl.textContent = metaParts.join(" ｜ ");
+          itemEl.appendChild(metaEl);
+        }
+
+        obsList.appendChild(itemEl);
+      });
+      obsSection.appendChild(obsList);
+    }
+    counterCard.appendChild(obsSection);
+
     const handoverInput = document.createElement("textarea");
     handoverInput.id = "shift-handover-note";
     handoverInput.className = "form-control";
@@ -926,6 +1206,24 @@
       current.handoverNote = handoverInput.value;
     });
     counterCard.appendChild(App.UI.createFormGroup("交接班备注", handoverInput));
+
+    // 一键复制交接班报告时可选择同时附带未销号问题清单，方便下一班一键粘贴导入
+    const attachRow = document.createElement("label");
+    attachRow.className = "inline-check-row";
+    attachRow.style.marginBottom = "12px";
+    const attachCb = document.createElement("input");
+    attachCb.type = "checkbox";
+    attachCb.className = "routine-checkbox";
+    attachCb.style.marginTop = "0";
+    attachCb.checked = includeOpenIssuesOnCopy;
+    attachCb.addEventListener("change", function () {
+      includeOpenIssuesOnCopy = attachCb.checked;
+    });
+    const attachText = document.createElement("span");
+    attachText.textContent = "复制交接班报告时附带「未销号问题清单」（供下一班粘贴导入）";
+    attachRow.appendChild(attachCb);
+    attachRow.appendChild(attachText);
+    counterCard.appendChild(attachRow);
 
     // 操作按钮：一键复制交接班报告 + 保存记录
     const actionRow = document.createElement("div");
@@ -953,7 +1251,13 @@
       if (!validateBeforeAction()) {
         return;
       }
-      const reportText = buildHandoverReport(current);
+      let reportText = buildHandoverReport(current);
+      if (includeOpenIssuesOnCopy && App.Modules && App.Modules.issues && App.Modules.issues.buildOpenIssuesReport) {
+        const openIssuesText = App.Modules.issues.buildOpenIssuesReport(data.issues);
+        if (openIssuesText) {
+          reportText += "\n\n" + openIssuesText;
+        }
+      }
       App.Utils.copyText(reportText).then(function (ok) {
         App.UI.showToast(ok ? "已复制交接班报告" : "复制失败，请检查浏览器权限", ok ? "success" : "error");
       });
@@ -990,6 +1294,7 @@
         constructionChecks: Math.max(0, Math.floor(Number(current.constructionChecks) || 0)),
         clearanceCount: Math.max(0, Math.floor(Number(current.clearanceCount) || 0)),
         serviceAreaChecks: Math.max(0, Math.floor(Number(current.serviceAreaChecks) || 0)),
+        obstacleHits: normalizeObstacleHits(current.obstacleHits),
         handoverNote: String(current.handoverNote || "").trim(),
         createdAt: now,
         updatedAt: now
@@ -1085,13 +1390,24 @@
         meta.appendChild(m2);
         card.appendChild(meta);
 
+        const recHits = normalizeObstacleHits(rec.obstacleHits);
         const badgeRow = document.createElement("div");
         badgeRow.className = "badge-row";
         badgeRow.style.marginTop = "8px";
         badgeRow.appendChild(App.UI.createBadge("施工检查 " + (Number(rec.constructionChecks) || 0) + "次", "neutral"));
         badgeRow.appendChild(App.UI.createBadge("清障 " + (Number(rec.clearanceCount) || 0) + "次", "neutral"));
         badgeRow.appendChild(App.UI.createBadge("服务区巡查 " + (Number(rec.serviceAreaChecks) || 0) + "次", "neutral"));
+        if (recHits.length > 0) {
+          badgeRow.appendChild(App.UI.createBadge("撞障碍物 " + recHits.length + "起", "warning"));
+        }
         card.appendChild(badgeRow);
+
+        if (recHits.length > 0) {
+          const obsSummary = document.createElement("p");
+          obsSummary.className = "card-note";
+          obsSummary.textContent = formatObstacleSummary(recHits);
+          card.appendChild(obsSummary);
+        }
 
         if (rec.mobileNote) {
           const mn = document.createElement("p");
@@ -1141,6 +1457,7 @@
             constructionChecks: Number(rec.constructionChecks) || 0,
             clearanceCount: Number(rec.clearanceCount) || 0,
             serviceAreaChecks: Number(rec.serviceAreaChecks) || 0,
+            obstacleHits: normalizeObstacleHits(rec.obstacleHits),
             handoverNote: rec.handoverNote || ""
           };
           App.renderCurrentTab();
@@ -1183,6 +1500,9 @@
 
   App.Modules = App.Modules || {};
   App.Modules["shift-stats"] = {
-    render: render
+    render: render,
+    buildHandoverReport: buildHandoverReport,
+    formatObstacleSummary: formatObstacleSummary,
+    syncDraftFromLatest: syncDraftFromLatest
   };
 })(window);

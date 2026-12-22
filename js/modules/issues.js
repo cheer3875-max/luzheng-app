@@ -5,9 +5,46 @@
   const SOURCES = ["现场巡查", "会议要求", "监控转办"];
   const STATUSES = ["待处理", "跟进中", "已销号"];
 
-  let filterStatus = "全部";
+  // 默认聚焦“未销号”，避免历史已销号记录与当前在办事项混排
+  let filterStatus = "未销号";
   let filterSource = "全部";
   let searchKeyword = "";
+  let highlightedIssueId = null;
+
+  /**
+   * 规范化单条问题的跟进进展时间线数组，兼容旧版无 progressLogs 的记录。
+   * @param {unknown} rawLogs - 原始进展列表
+   * @returns {Array<{id: string, time: string, text: string}>} 规范化后的进展时间线
+   */
+  function normalizeProgressLogs(rawLogs) {
+    if (!Array.isArray(rawLogs)) {
+      return [];
+    }
+    return rawLogs
+      .filter(function (entry) {
+        return Boolean(entry) && typeof entry === "object" && typeof entry.text === "string" && entry.text.trim();
+      })
+      .map(function (entry) {
+        return {
+          id: typeof entry.id === "string" && entry.id ? entry.id : App.Utils.generateId("prg"),
+          time: String(entry.time || "").trim(),
+          text: entry.text.trim()
+        };
+      });
+  }
+
+  /**
+   * 获取当前简短时间戳“MM-DD HH:mm”，用于进展时间线展示。
+   * @param {Date} [date=new Date()] - 日期对象
+   * @returns {string} 月-日 时:分
+   */
+  function getShortTimestamp(date) {
+    const d = date || new Date();
+    const pad = function (n) {
+      return String(n).padStart(2, "0");
+    };
+    return pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
 
   /**
    * 判断问题是否为“今日到期”（未销号、尚未逾期且提醒日期为今天）。
@@ -37,24 +74,29 @@
   }
 
   /**
-   * 统计问题概览栏所需的 4 项实时数量（待处理 / 已逾期 / 今日到期 / 已销号）。
+   * 统计问题概览栏所需的实时数量（未销号 / 待处理 / 跟进中 / 已逾期 / 今日到期 / 已销号）。
    * @param {Array<object>} issues - 全部问题列表
    * @param {number} [nowTs=Date.now()] - 参考时间戳
-   * @returns {{pending: number, overdue: number, dueToday: number, closed: number}} 统计计数
+   * @returns {{open: number, pending: number, inProgress: number, overdue: number, dueToday: number, closed: number}} 统计计数
    */
   function computeStats(issues, nowTs) {
     const now = typeof nowTs === "number" ? nowTs : Date.now();
-    const stats = { pending: 0, overdue: 0, dueToday: 0, closed: 0 };
+    const stats = { open: 0, pending: 0, inProgress: 0, overdue: 0, dueToday: 0, closed: 0 };
     (issues || []).forEach(function (item) {
       if (!item) {
         return;
       }
+      if (item.status === "已销号") {
+        stats.closed += 1;
+        return;
+      }
+      stats.open += 1;
       if (item.status === "待处理") {
         stats.pending += 1;
-      } else if (item.status === "已销号") {
-        stats.closed += 1;
+      } else if (item.status === "跟进中") {
+        stats.inProgress += 1;
       }
-      if (item.status !== "已销号" && item.remindAt) {
+      if (item.remindAt) {
         const targetTs = new Date(item.remindAt).getTime();
         if (!Number.isNaN(targetTs)) {
           if (targetTs < now) {
@@ -69,7 +111,7 @@
   }
 
   /**
-   * 按状态（含“已逾期”“今日到期”）、来源分类和关键词过滤问题列表。
+   * 按状态（含“未销号”“已逾期”“今日到期”）、来源分类和关键词过滤问题列表。
    * @param {Array<object>} issues - 全部问题列表
    * @param {{status?: string, source?: string, keyword?: string, nowTs?: number}} [opts] - 筛选条件
    * @returns {Array<object>} 匹配的问题数组
@@ -90,7 +132,9 @@
         return false;
       }
       let matchStatus = true;
-      if (status === "已逾期") {
+      if (status === "未销号") {
+        matchStatus = item.status !== "已销号";
+      } else if (status === "已逾期") {
         const ts = item.remindAt ? new Date(item.remindAt).getTime() : NaN;
         matchStatus = item.status !== "已销号" && !Number.isNaN(ts) && ts < now;
       } else if (status === "今日到期") {
@@ -107,7 +151,12 @@
       }
 
       if (terms.length > 0) {
-        const haystack = [item.description, item.stake, item.note].join(" ").toLowerCase();
+        const progressText = normalizeProgressLogs(item.progressLogs)
+          .map(function (p) {
+            return p.text;
+          })
+          .join(" ");
+        const haystack = [item.description, item.stake, item.note, progressText].join(" ").toLowerCase();
         return terms.every(function (kw) {
           return haystack.indexOf(kw) !== -1;
         });
@@ -136,9 +185,63 @@
   }
 
   /**
+   * 将单条问题格式化为规整的一行文本（既便于微信群阅读，也可被交班导入器精准解析）。
+   * @param {object} item - 问题对象
+   * @param {number} [index] - 可选序号（从 1 开始）
+   * @returns {string} 规整文本行
+   */
+  function formatIssueReportLine(item, index) {
+    const prefix = typeof index === "number" ? index + ". " : "";
+    const statusTag = "[" + (item.status || "待处理") + "]";
+    const sourceTag = "[" + (item.source || "现场巡查") + "]";
+    const stakePart = item.stake ? "桩号：" + item.stake + " ｜ " : "";
+    const extras = [];
+    if (item.note && String(item.note).trim()) {
+      extras.push("备注：" + String(item.note).trim().replace(/\r?\n/g, " "));
+    }
+    const logs = normalizeProgressLogs(item.progressLogs);
+    if (logs.length > 0) {
+      const logStr = logs
+        .map(function (entry) {
+          return (entry.time ? entry.time + " " : "") + entry.text.replace(/\r?\n/g, " ");
+        })
+        .join("；");
+      extras.push("进展：" + logStr);
+    }
+    const extraSuffix = extras.length > 0 ? "（" + extras.join(" ｜ ") + "）" : "";
+    return prefix + statusTag + sourceTag + " " + stakePart + (item.description || "") + extraSuffix;
+  }
+
+  /**
+   * 生成单条问题的可复制分享文本。
+   * @param {object} item - 问题对象
+   * @returns {string} 分享文本
+   */
+  function buildSingleIssueText(item) {
+    return "【路政问题】\n" + formatIssueReportLine(item);
+  }
+
+  /**
+   * 生成全部未销号问题的汇总清单文本（供发群汇报或粘贴导入给下一班）。
+   * @param {Array<object>} issues - 全部问题数组
+   * @returns {string} 未销号汇总文本；无未销号时返回空字符串
+   */
+  function buildOpenIssuesReport(issues) {
+    const openList = filterIssues(issues, { status: "未销号" });
+    if (openList.length === 0) {
+      return "";
+    }
+    const lines = ["【未销号问题清单（共 " + openList.length + " 项）】"];
+    openList.forEach(function (item, idx) {
+      lines.push(formatIssueReportLine(item, idx + 1));
+    });
+    return lines.join("\n");
+  }
+
+  /**
    * 获取问题状态对应的徽章语义色。
    * @param {string} status - 问题状态
-   * @returns {"danger"|"warning"|"success"|"neutral"} 颜色类别
+   * @returns {"danger"|"warning"|"primary"|"success"|"neutral"} 颜色类别
    */
   function getStatusTone(status) {
     if (status === "待处理") {
@@ -272,6 +375,175 @@
   }
 
   /**
+   * 打开单条问题的“写进展”轻量弹窗，追加带时间戳的跟进记录。
+   * @param {object} item - 目标问题对象
+   * @returns {void}
+   */
+  function openProgressModal(item) {
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    const summary = document.createElement("p");
+    summary.className = "card-note";
+    summary.style.marginTop = "0";
+    summary.textContent = (item.stake ? "[" + item.stake + "] " : "") + item.description;
+    body.appendChild(summary);
+
+    const progressInput = document.createElement("textarea");
+    progressInput.className = "form-control";
+    progressInput.placeholder = "输入本次跟进情况（如：已下发整改通知、已联系养护到场围蔽）...";
+    body.appendChild(App.UI.createFormGroup("新增进展记录", progressInput, { required: true }));
+
+    let autoFollowCheck = null;
+    if (item.status === "待处理") {
+      const checkRow = document.createElement("label");
+      checkRow.className = "inline-check-row";
+      autoFollowCheck = document.createElement("input");
+      autoFollowCheck.type = "checkbox";
+      autoFollowCheck.className = "routine-checkbox";
+      autoFollowCheck.style.marginTop = "0";
+      autoFollowCheck.checked = true;
+      const checkText = document.createElement("span");
+      checkText.textContent = "同时将状态转为“跟进中”";
+      checkRow.appendChild(autoFollowCheck);
+      checkRow.appendChild(checkText);
+      body.appendChild(checkRow);
+    }
+
+    const footer = document.createDocumentFragment();
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-outline";
+    cancelBtn.textContent = "取消";
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn btn-primary";
+    saveBtn.textContent = "保存进展";
+
+    footer.appendChild(cancelBtn);
+    footer.appendChild(saveBtn);
+
+    const close = App.UI.openModal({
+      title: "记录跟进进展",
+      bodyEl: body,
+      footerEl: footer
+    });
+
+    cancelBtn.addEventListener("click", close);
+    saveBtn.addEventListener("click", function () {
+      const text = progressInput.value.trim();
+      if (!text) {
+        App.UI.showToast("请输入进展内容", "warning");
+        progressInput.focus();
+        return;
+      }
+      const logs = normalizeProgressLogs(item.progressLogs);
+      logs.push({
+        id: App.Utils.generateId("prg"),
+        time: getShortTimestamp(new Date()),
+        text: text
+      });
+      item.progressLogs = logs;
+      if (autoFollowCheck && autoFollowCheck.checked) {
+        item.status = "跟进中";
+      }
+      item.updatedAt = Date.now();
+      App.commitData();
+      close();
+      App.UI.showToast("已追加跟进进展", "success");
+    });
+
+    global.requestAnimationFrame(function () {
+      progressInput.focus();
+    });
+  }
+
+  /**
+   * 打开“提醒快捷顺延”弹窗，无需进入完整编辑表单即可推迟提醒时间。
+   * @param {object} item - 目标问题对象
+   * @returns {void}
+   */
+  function openPostponeModal(item) {
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    const tip = document.createElement("p");
+    tip.className = "text-muted";
+    tip.style.margin = "0";
+    tip.textContent = "当前提醒：" + (item.remindAt ? App.Utils.formatDateTime(item.remindAt) : "未设置");
+    body.appendChild(tip);
+
+    const quickRow = document.createElement("div");
+    quickRow.className = "form-row-2";
+
+    const plus2hBtn = document.createElement("button");
+    plus2hBtn.type = "button";
+    plus2hBtn.className = "btn btn-primary btn-block";
+    plus2hBtn.textContent = "顺延 +2小时";
+
+    const tomorrowBtn = document.createElement("button");
+    tomorrowBtn.type = "button";
+    tomorrowBtn.className = "btn btn-secondary btn-block";
+    tomorrowBtn.textContent = "顺延至明天此时";
+
+    quickRow.appendChild(plus2hBtn);
+    quickRow.appendChild(tomorrowBtn);
+    body.appendChild(quickRow);
+
+    const customInput = document.createElement("input");
+    customInput.type = "datetime-local";
+    customInput.className = "form-control";
+    customInput.value = item.remindAt ? App.Utils.toDateTimeLocalValue(item.remindAt) : "";
+    body.appendChild(App.UI.createFormGroup("或指定新提醒时间", customInput));
+
+    const footer = document.createDocumentFragment();
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-outline";
+    cancelBtn.textContent = "取消";
+    const applyCustomBtn = document.createElement("button");
+    applyCustomBtn.type = "button";
+    applyCustomBtn.className = "btn btn-primary";
+    applyCustomBtn.textContent = "保存指定时间";
+    footer.appendChild(cancelBtn);
+    footer.appendChild(applyCustomBtn);
+
+    const close = App.UI.openModal({
+      title: "快捷顺延提醒",
+      bodyEl: body,
+      footerEl: footer
+    });
+
+    function applyNewTime(isoStr, toastMsg) {
+      item.remindAt = isoStr;
+      item.updatedAt = Date.now();
+      App.commitData();
+      close();
+      App.UI.showToast(toastMsg, "success");
+    }
+
+    plus2hBtn.addEventListener("click", function () {
+      const base = Math.max(Date.now(), item.remindAt ? new Date(item.remindAt).getTime() || 0 : 0);
+      applyNewTime(new Date(base + 2 * 60 * 60 * 1000).toISOString(), "提醒已顺延 2 小时");
+    });
+
+    tomorrowBtn.addEventListener("click", function () {
+      applyNewTime(new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(), "提醒已顺延至明天此时");
+    });
+
+    cancelBtn.addEventListener("click", close);
+    applyCustomBtn.addEventListener("click", function () {
+      const iso = App.Utils.toSafeIsoString(customInput.value);
+      if (!iso) {
+        App.UI.showToast("请选择有效的提醒时间", "warning");
+        return;
+      }
+      applyNewTime(iso, "已更新提醒时间");
+    });
+  }
+
+  /**
    * 打开问题极速录入/编辑弹窗（可由任意页面的右下角悬浮 + 按钮唤起）。
    * @param {object | null} [existingIssue=null] - 编辑模式时传入原问题对象
    * @returns {void}
@@ -337,7 +609,7 @@
     stakeInput.id = "issue-stake-input";
     stakeInput.type = "text";
     stakeInput.className = "form-control";
-    stakeInput.placeholder = "如：K125+300 上行 / 某收费站出口";
+    stakeInput.placeholder = "如：K2668+300 上行 / 某收费站出口";
     stakeInput.value = isEdit ? existingIssue.stake || "" : "";
     form.appendChild(App.UI.createFormGroup("桩号 / 位置", stakeInput));
 
@@ -406,7 +678,6 @@
           const now = new Date();
           const target = new Date();
           target.setHours(18, 0, 0, 0);
-          // 若当前已过今日 18:00，自动顺延至明日 18:00，避免录入即逾期
           if (target.getTime() <= now.getTime()) {
             target.setDate(target.getDate() + 1);
             App.UI.showToast("当前已过18点，已自动设为明天18点", "info");
@@ -438,7 +709,7 @@
             try {
               remindInput.showPicker();
             } catch (_) {
-              // 部分移动端浏览器限制非直接交互触发 showPicker，静默回退到聚焦即可
+              // 忽略移动端浏览器限制
             }
           }
           return;
@@ -490,20 +761,25 @@
       }
 
       const remindVal = App.Utils.toSafeIsoString(remindInput.value);
+      const nextStatus = statusSelect.value;
       const now = Date.now();
       const data = App.getData();
 
       if (isEdit) {
         data.issues = data.issues.map(function (item) {
           if (item.id === existingIssue.id) {
+            const nextClosedAt =
+              nextStatus === "已销号" ? item.closedAt || now : "";
             return {
               id: item.id,
               description: description,
               stake: stakeInput.value.trim(),
               source: sourceSelect.value,
-              status: statusSelect.value,
+              status: nextStatus,
               note: noteInput.value.trim(),
               remindAt: remindVal,
+              progressLogs: normalizeProgressLogs(item.progressLogs),
+              closedAt: nextClosedAt,
               createdAt: item.createdAt,
               updatedAt: now
             };
@@ -516,9 +792,11 @@
           description: description,
           stake: stakeInput.value.trim(),
           source: sourceSelect.value,
-          status: statusSelect.value,
+          status: nextStatus,
           note: noteInput.value.trim(),
           remindAt: remindVal,
+          progressLogs: [],
+          closedAt: nextStatus === "已销号" ? now : "",
           createdAt: now,
           updatedAt: now
         });
@@ -527,6 +805,35 @@
       App.commitData();
       close();
       App.UI.showToast(isEdit ? "问题已更新" : "问题已录入", "success");
+    });
+  }
+
+  /**
+   * 定位并短暂高亮指定问题卡片（供顶部逾期预警横幅点击跳转使用）。
+   * @param {string} issueId - 问题 ID
+   * @returns {void}
+   */
+  function focusIssueCard(issueId) {
+    if (!issueId) {
+      return;
+    }
+    filterStatus = "未销号";
+    filterSource = "全部";
+    searchKeyword = "";
+    highlightedIssueId = issueId;
+    App.renderCurrentTab();
+
+    global.requestAnimationFrame(function () {
+      const el = document.querySelector('[data-issue-id="' + issueId + '"]');
+      if (el && typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      global.setTimeout(function () {
+        highlightedIssueId = null;
+        if (el) {
+          el.classList.remove("is-flash");
+        }
+      }, 1800);
     });
   }
 
@@ -540,7 +847,7 @@
     const wrap = document.createElement("div");
     wrap.className = "section-stack";
 
-    // 1. 顶部置顶强提醒横幅（已逾期 / 即将到期）
+    // 1. 顶部置顶强提醒横幅（已逾期 / 即将到期，支持点击直达对应卡片）
     const urgent = getUrgentIssues(data.issues);
     if (urgent.overdue.length > 0 || urgent.soon.length > 0) {
       const banner = document.createElement("section");
@@ -553,32 +860,42 @@
         urgent.overdue.length > 0
           ? "预警：有 " + urgent.overdue.length + " 项已逾期" + (urgent.soon.length > 0 ? "，" + urgent.soon.length + " 项即将到期" : "")
           : "提醒：有 " + urgent.soon.length + " 项即将在24小时内到期";
+      const hintSpan = document.createElement("span");
+      hintSpan.style.fontSize = "12px";
+      hintSpan.style.fontWeight = "500";
+      hintSpan.textContent = "点击直达";
       title.appendChild(titleText);
+      title.appendChild(hintSpan);
       banner.appendChild(title);
 
-      const ul = document.createElement("ul");
-      ul.className = "alert-banner-list";
+      const listDiv = document.createElement("div");
+      listDiv.className = "alert-banner-links";
       urgent.overdue.concat(urgent.soon).slice(0, 5).forEach(function (entry) {
-        const li = document.createElement("li");
+        const itemBtn = document.createElement("button");
+        itemBtn.type = "button";
+        itemBtn.className = "alert-banner-item-btn";
         const prefix = entry.item.stake ? "[" + entry.item.stake + "] " : "";
-        li.textContent = prefix + entry.item.description + "（" + entry.meta.label + "）";
-        ul.appendChild(li);
+        itemBtn.textContent = "• " + prefix + entry.item.description + "（" + entry.meta.label + "）";
+        itemBtn.addEventListener("click", function () {
+          focusIssueCard(entry.item.id);
+        });
+        listDiv.appendChild(itemBtn);
       });
-      banner.appendChild(ul);
+      banner.appendChild(listDiv);
       wrap.appendChild(banner);
     }
 
-    // 2. 紧凑数据概览栏（待处理 / 已逾期 / 今日到期 / 已销号，点击即筛选）
+    // 2. 紧凑 4 格数据概览栏（未销号 / 待处理 / 已逾期 / 今日到期，点击即筛选）
     const stats = computeStats(data.issues);
     const statsBar = document.createElement("section");
     statsBar.className = "issue-stats-bar";
     statsBar.setAttribute("aria-label", "问题数据概览");
 
     [
-      { key: "待处理", label: "待处理", count: stats.pending, cls: "is-pending" },
+      { key: "未销号", label: "未销号", count: stats.open, cls: "is-pending" },
+      { key: "待处理", label: "待处理", count: stats.pending, cls: "is-today" },
       { key: "已逾期", label: "已逾期", count: stats.overdue, cls: "is-overdue" },
-      { key: "今日到期", label: "今日到期", count: stats.dueToday, cls: "is-today" },
-      { key: "已销号", label: "已销号", count: stats.closed, cls: "is-closed" }
+      { key: "今日到期", label: "今日到期", count: stats.dueToday, cls: "is-closed" }
     ].forEach(function (stat) {
       const cardBtn = document.createElement("button");
       cardBtn.type = "button";
@@ -596,22 +913,55 @@
       cardBtn.appendChild(numEl);
       cardBtn.appendChild(labelEl);
       cardBtn.addEventListener("click", function () {
-        // 再次点击当前选中的统计项可恢复“全部”视图
-        filterStatus = filterStatus === stat.key ? "全部" : stat.key;
+        // 再次点击当前已激活格恢复默认“未销号”视图
+        filterStatus = filterStatus === stat.key ? "未销号" : stat.key;
         App.renderCurrentTab();
       });
       statsBar.appendChild(cardBtn);
     });
     wrap.appendChild(statsBar);
 
-    // 3. 搜索与单行横向滑动筛选卡片
+    // 3. 中队交接快捷栏：复制未销号汇总 + 粘贴导入交班
+    const syncBar = document.createElement("div");
+    syncBar.className = "form-row-2";
+
+    const copySummaryBtn = document.createElement("button");
+    copySummaryBtn.type = "button";
+    copySummaryBtn.className = "btn btn-sm btn-secondary btn-block";
+    copySummaryBtn.textContent = "复制未销号汇总（" + stats.open + "）";
+    copySummaryBtn.addEventListener("click", function () {
+      const text = buildOpenIssuesReport(data.issues);
+      if (!text) {
+        App.UI.showToast("当前没有未销号问题", "info");
+        return;
+      }
+      App.Utils.copyText(text).then(function (ok) {
+        App.UI.showToast(ok ? "已复制未销号问题汇总，可发群或交接" : "复制失败", ok ? "success" : "error");
+      });
+    });
+
+    const pasteImportBtn = document.createElement("button");
+    pasteImportBtn.type = "button";
+    pasteImportBtn.className = "btn btn-sm btn-primary btn-block";
+    pasteImportBtn.textContent = "粘贴导入交班";
+    pasteImportBtn.addEventListener("click", function () {
+      if (App.HandoverSync && typeof App.HandoverSync.openImportModal === "function") {
+        App.HandoverSync.openImportModal();
+      }
+    });
+
+    syncBar.appendChild(copySummaryBtn);
+    syncBar.appendChild(pasteImportBtn);
+    wrap.appendChild(syncBar);
+
+    // 4. 搜索与单行横向滑动筛选卡片
     const filterCard = document.createElement("section");
     filterCard.className = "card";
 
     const searchInput = document.createElement("input");
     searchInput.type = "search";
     searchInput.className = "form-control";
-    searchInput.placeholder = "搜索问题描述、桩号/位置或备注...";
+    searchInput.placeholder = "搜索问题描述、桩号/位置、备注或进展...";
     searchInput.value = searchKeyword;
     searchInput.style.marginBottom = "10px";
     filterCard.appendChild(searchInput);
@@ -619,12 +969,12 @@
     const statusLabel = document.createElement("div");
     statusLabel.className = "text-muted";
     statusLabel.style.marginBottom = "6px";
-    statusLabel.textContent = "按状态筛选";
+    statusLabel.textContent = "按状态筛选（跟进中 " + stats.inProgress + " · 已销号 " + stats.closed + "）";
     filterCard.appendChild(statusLabel);
 
     const statusChips = document.createElement("div");
     statusChips.className = "chip-scroll-x";
-    const statusOptions = ["全部", "已逾期"].concat(STATUSES);
+    const statusOptions = ["未销号", "已逾期", "待处理", "跟进中", "已销号", "全部"];
     if (filterStatus === "今日到期") {
       statusOptions.splice(2, 0, "今日到期");
     }
@@ -669,7 +1019,7 @@
     filterCard.appendChild(sourceChips);
     wrap.appendChild(filterCard);
 
-    // 4. 问题列表容器（仅局部重绘，保证关键词连续输入时不丢失焦点）
+    // 5. 问题列表容器（局部重绘，保持搜索框输入焦点）
     const listBox = document.createElement("div");
     listBox.className = "section-stack";
     wrap.appendChild(listBox);
@@ -689,17 +1039,20 @@
           if (weight[ma.state] !== weight[mb.state]) {
             return weight[ma.state] - weight[mb.state];
           }
-          return (b.createdAt || 0) - (a.createdAt || 0);
+          return (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
         });
 
       if (filtered.length === 0) {
+        const hasAny = data.issues.length > 0;
         listBox.appendChild(
           App.UI.createEmptyState(
-            data.issues.length === 0 ? "暂无问题跟踪记录" : "当前筛选条件下暂无记录",
-            data.issues.length === 0
-              ? "点击右下角蓝色“+”按钮，随时快速录入现场巡查、会议或监控转办问题。"
-              : "可清除搜索关键词或切换上方状态/来源筛选条件。",
-            data.issues.length === 0 ? "快速录入问题" : "",
+            !hasAny ? "暂无问题跟踪记录" : filterStatus === "未销号" ? "当前已全部销号" : "当前筛选条件下暂无记录",
+            !hasAny
+              ? "点击右下角蓝色“+”快速录入，或点上方“粘贴导入交班”一键接收上一班问题。"
+              : filterStatus === "未销号"
+                ? "所有记录均已销号，可点击“已销号”或“全部”查看历史台账。"
+                : "可清除搜索关键词或切换上方状态/来源筛选条件。",
+            !hasAny ? "快速录入问题" : "",
             function () {
               openIssueModal(null);
             }
@@ -725,13 +1078,14 @@
   }
 
   /**
-   * 构建单条问题卡片。
+   * 构建单条问题卡片（含进展时间线、销号时间留痕、顺延提醒与一键复制）。
    * @param {object} item - 问题对象
    * @returns {HTMLElement} 卡片节点
    */
   function createIssueCard(item) {
     const card = document.createElement("article");
-    card.className = "card";
+    card.className = "card" + (highlightedIssueId === item.id ? " is-flash" : "");
+    card.setAttribute("data-issue-id", item.id);
     const meta = App.Utils.getReminderMeta(item.remindAt, item.status);
 
     if (meta.state === "overdue") {
@@ -773,10 +1127,18 @@
     createdEl.textContent = "录入：" + App.Utils.formatDateTime(item.createdAt);
     metaRow.appendChild(createdEl);
 
-    if (item.remindAt) {
+    if (item.remindAt && item.status !== "已销号") {
       const remindEl = document.createElement("span");
       remindEl.textContent = "提醒：" + App.Utils.formatDateTime(item.remindAt);
       metaRow.appendChild(remindEl);
+    }
+
+    if (item.status === "已销号" && item.closedAt) {
+      const closedEl = document.createElement("span");
+      closedEl.style.color = "var(--success)";
+      closedEl.style.fontWeight = "600";
+      closedEl.textContent = "销号：" + App.Utils.formatDateTime(item.closedAt);
+      metaRow.appendChild(closedEl);
     }
     card.appendChild(metaRow);
 
@@ -795,13 +1157,51 @@
       card.appendChild(note);
     }
 
+    // 跟进进展时间线展示
+    const logs = normalizeProgressLogs(item.progressLogs);
+    if (logs.length > 0) {
+      const timeline = document.createElement("div");
+      timeline.className = "progress-timeline";
+      const tlTitle = document.createElement("div");
+      tlTitle.className = "progress-timeline-title";
+      tlTitle.textContent = "跟进进展（" + logs.length + "）";
+      timeline.appendChild(tlTitle);
+
+      logs.forEach(function (entry) {
+        const line = document.createElement("div");
+        line.className = "progress-timeline-item";
+        if (entry.time) {
+          const tSpan = document.createElement("span");
+          tSpan.className = "progress-timeline-time";
+          tSpan.textContent = entry.time;
+          line.appendChild(tSpan);
+        }
+        const txtSpan = document.createElement("span");
+        txtSpan.textContent = entry.text;
+        line.appendChild(txtSpan);
+        timeline.appendChild(line);
+      });
+      card.appendChild(timeline);
+    }
+
     const actions = document.createElement("div");
     actions.className = "card-actions";
+
+    if (item.status !== "已销号") {
+      const progressBtn = document.createElement("button");
+      progressBtn.type = "button";
+      progressBtn.className = "btn btn-sm btn-secondary";
+      progressBtn.textContent = "写进展";
+      progressBtn.addEventListener("click", function () {
+        openProgressModal(item);
+      });
+      actions.appendChild(progressBtn);
+    }
 
     if (item.status === "待处理") {
       const followBtn = document.createElement("button");
       followBtn.type = "button";
-      followBtn.className = "btn btn-sm btn-secondary";
+      followBtn.className = "btn btn-sm btn-outline";
       followBtn.textContent = "转跟进";
       followBtn.addEventListener("click", function () {
         item.status = "跟进中";
@@ -818,10 +1218,12 @@
       doneBtn.className = "btn btn-sm btn-primary";
       doneBtn.textContent = "一键销号";
       doneBtn.addEventListener("click", function () {
+        const now = Date.now();
         item.status = "已销号";
-        item.updatedAt = Date.now();
+        item.closedAt = now;
+        item.updatedAt = now;
         App.commitData();
-        App.UI.showToast("已一键销号", "success");
+        App.UI.showToast("已一键销号并记录办结时间", "success");
       });
       actions.appendChild(doneBtn);
     } else {
@@ -831,6 +1233,7 @@
       reopenBtn.textContent = "恢复跟进";
       reopenBtn.addEventListener("click", function () {
         item.status = "跟进中";
+        item.closedAt = "";
         item.updatedAt = Date.now();
         App.commitData();
         App.UI.showToast("已恢复为跟进中", "info");
@@ -838,11 +1241,33 @@
       actions.appendChild(reopenBtn);
     }
 
+    if (item.remindAt && item.status !== "已销号") {
+      const postponeBtn = document.createElement("button");
+      postponeBtn.type = "button";
+      postponeBtn.className = "btn btn-sm btn-outline";
+      postponeBtn.textContent = "顺延";
+      postponeBtn.addEventListener("click", function () {
+        openPostponeModal(item);
+      });
+      actions.appendChild(postponeBtn);
+    }
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "btn btn-sm btn-outline";
+    copyBtn.textContent = "复制";
+    copyBtn.addEventListener("click", function () {
+      App.Utils.copyText(buildSingleIssueText(item)).then(function (ok) {
+        App.UI.showToast(ok ? "已复制该条问题文本" : "复制失败", ok ? "success" : "error");
+      });
+    });
+    actions.appendChild(copyBtn);
+
     if (item.remindAt) {
       const icsBtn = document.createElement("button");
       icsBtn.type = "button";
-      icsBtn.className = "btn btn-sm btn-secondary";
-      icsBtn.textContent = "导出日历提醒 (.ics)";
+      icsBtn.className = "btn btn-sm btn-outline";
+      icsBtn.textContent = "日历(.ics)";
       icsBtn.addEventListener("click", function () {
         const ok = App.Utils.downloadIssueIcs(item);
         App.UI.showToast(ok ? "已生成日历提醒文件 (.ics)" : "提醒时间无效，无法导出", ok ? "success" : "error");
@@ -891,6 +1316,10 @@
     openIssueModal: openIssueModal,
     getUrgentIssues: getUrgentIssues,
     computeStats: computeStats,
-    filterIssues: filterIssues
+    filterIssues: filterIssues,
+    normalizeProgressLogs: normalizeProgressLogs,
+    formatIssueReportLine: formatIssueReportLine,
+    buildSingleIssueText: buildSingleIssueText,
+    buildOpenIssuesReport: buildOpenIssuesReport
   };
 })(window);

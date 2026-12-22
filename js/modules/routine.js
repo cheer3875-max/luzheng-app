@@ -4,6 +4,7 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
 
   let selectedMonth = App.Utils.getCurrentMonthKey();
+  let activeSubTab = "monthly";
 
   /**
    * 计算相对偏移后的月份键“YYYY-MM”。
@@ -194,11 +195,51 @@
   }
 
   /**
-   * 渲染固定工作主视图。
+   * 渲染固定工作主视图（含“月度固定工作 / 建控区施工 / 重点关注区域”3 个子 Tab）。
    * @param {HTMLElement} container - 主内容挂载容器
    * @returns {void}
    */
   function render(container) {
+    const wrap = document.createElement("div");
+    wrap.className = "section-stack";
+
+    const subTabs = document.createElement("div");
+    subTabs.className = "sub-tabs";
+    [
+      { key: "monthly", label: "月度固定工作" },
+      { key: "projects", label: "建控区施工" },
+      { key: "focusAreas", label: "重点关注区域" }
+    ].forEach(function (tab) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "sub-tab-btn" + (activeSubTab === tab.key ? " is-active" : "");
+      btn.textContent = tab.label;
+      btn.addEventListener("click", function () {
+        if (activeSubTab !== tab.key) {
+          activeSubTab = tab.key;
+          App.renderCurrentTab();
+        }
+      });
+      subTabs.appendChild(btn);
+    });
+    wrap.appendChild(subTabs);
+
+    const czMod = App.Modules && App.Modules["control-zone"];
+    if (activeSubTab === "projects") {
+      if (czMod && typeof czMod.renderProjects === "function") {
+        czMod.renderProjects(wrap);
+      }
+      container.appendChild(wrap);
+      return;
+    }
+    if (activeSubTab === "focusAreas") {
+      if (czMod && typeof czMod.renderFocusAreas === "function") {
+        czMod.renderFocusAreas(wrap);
+      }
+      container.appendChild(wrap);
+      return;
+    }
+
     const data = App.getData();
     const monthItems = Array.isArray(data.routine.months[selectedMonth]) ? data.routine.months[selectedMonth] : [];
     const total = monthItems.length;
@@ -206,9 +247,6 @@
       return x.completed;
     }).length;
     const percent = total > 0 ? Math.round((doneCount / total) * 100) : 0;
-
-    const wrap = document.createElement("div");
-    wrap.className = "section-stack";
 
     // 1. 顶部月份切换与完成进度卡片
     const headerCard = document.createElement("section");

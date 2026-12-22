@@ -947,6 +947,9 @@
 
   App.Modules = App.Modules || {};
   App.Modules["control-zone"] = {
-    render: render
+    render: render,
+    renderProjects: renderProjects,
+    renderVillages: renderVillages,
+    renderFocusAreas: renderFocusAreas
   };
 })(window);

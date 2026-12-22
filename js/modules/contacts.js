@@ -8,6 +8,7 @@
 
   let selectedCategory = "全部";
   let keyword = "";
+  let activeSubTab = "units";
 
   /**
    * 汇总当前可用于筛选的分类列表（来自自定义分类与已录入联系人）。
@@ -260,14 +261,44 @@
   }
 
   /**
-   * 渲染辖区协作联系人主视图。
+   * 渲染辖区协作联系人主视图（含“协作单位 / 村委负责人”双子 Tab）。
    * @param {HTMLElement} container - 主内容挂载容器
    * @returns {void}
    */
   function render(container) {
-    const data = App.getData();
     const wrap = document.createElement("div");
     wrap.className = "section-stack";
+
+    const subTabs = document.createElement("div");
+    subTabs.className = "sub-tabs sub-tabs-2";
+    [
+      { key: "units", label: "协作单位" },
+      { key: "villages", label: "村委负责人" }
+    ].forEach(function (tab) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "sub-tab-btn" + (activeSubTab === tab.key ? " is-active" : "");
+      btn.textContent = tab.label;
+      btn.addEventListener("click", function () {
+        if (activeSubTab !== tab.key) {
+          activeSubTab = tab.key;
+          App.renderCurrentTab();
+        }
+      });
+      subTabs.appendChild(btn);
+    });
+    wrap.appendChild(subTabs);
+
+    if (activeSubTab === "villages") {
+      const czMod = App.Modules && App.Modules["control-zone"];
+      if (czMod && typeof czMod.renderVillages === "function") {
+        czMod.renderVillages(wrap);
+      }
+      container.appendChild(wrap);
+      return;
+    }
+
+    const data = App.getData();
 
     // 1. 顶部操作、关键词秒搜与分类筛选
     const topCard = document.createElement("section");

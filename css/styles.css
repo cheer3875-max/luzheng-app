@@ -42,6 +42,14 @@
 }
 
 html,
+body,
+button,
+a,
+input {
+  touch-action: manipulation;
+}
+
+html,
 body {
   margin: 0;
   padding: 0;
@@ -186,7 +194,7 @@ textarea {
   padding: 14px 12px calc(var(--bottom-nav-height) + 84px + env(safe-area-inset-bottom, 0px));
 }
 
-/* 底部固定 5 Tab 导航 */
+/* 底部固定 4 个高频主导航 Tab */
 .bottom-nav {
   position: fixed;
   left: 0;
@@ -194,7 +202,7 @@ textarea {
   bottom: 0;
   z-index: 40;
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   background-color: #FFFFFF;
   border-top: 1px solid var(--border);
   padding-bottom: env(safe-area-inset-bottom, 0px);
@@ -379,6 +387,81 @@ textarea {
 
 .alert-banner-list li + li {
   margin-top: 4px;
+}
+
+.alert-banner-links {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.alert-banner-item-btn {
+  width: 100%;
+  padding: 6px 8px;
+  text-align: left;
+  border: none;
+  border-radius: var(--radius-sm);
+  background-color: rgba(255, 255, 255, 0.65);
+  color: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.alert-banner-item-btn:active {
+  background-color: rgba(255, 255, 255, 0.92);
+}
+
+/* 问题跟进进展时间线与高亮定位反馈 */
+.progress-timeline {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background-color: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  border-radius: var(--radius-sm);
+}
+
+.progress-timeline-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--primary-dark);
+  margin-bottom: 6px;
+}
+
+.progress-timeline-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-main);
+  word-break: break-word;
+}
+
+.progress-timeline-item + .progress-timeline-item {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--primary-border);
+}
+
+.progress-timeline-time {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.inline-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.card.is-flash {
+  box-shadow: 0 0 0 3px var(--primary), var(--shadow-sm);
 }
 
 /* 标签与状态徽章 */
@@ -1225,6 +1308,35 @@ textarea.form-control {
 .counter-value-input:focus {
   border-color: var(--primary);
   box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.15);
+}
+
+/* 车辆撞障碍物记录条目样式 */
+.obstacle-item {
+  padding: 10px 12px;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warning);
+  border-radius: var(--radius-md);
+}
+
+.obstacle-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.obstacle-item-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.obstacle-item-meta {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--text-sub);
+  word-break: break-word;
 }
 
 @media (min-width: 640px) {

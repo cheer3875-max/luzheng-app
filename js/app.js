@@ -4,11 +4,10 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
 
   const TAB_SUBTITLES = {
-    issues: "问题跟踪 · 逾期强提醒",
+    issues: "问题跟踪 · 进展闭环与交接导入",
     "shift-stats": "上班统计 · 班次交接与赔补偿计算",
-    "control-zone": "建筑控制区 · 巡查管控台账",
-    routine: "固定工作 · 月度模板清单",
-    contacts: "辖区协作单位 · 一键拨号"
+    routine: "固定工作 · 月度任务与建控区台账",
+    contacts: "联系人 · 协作单位与村委负责人"
   };
 
   let state = {
