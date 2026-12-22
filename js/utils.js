@@ -1,0 +1,354 @@
+(function (global) {
+  "use strict";
+
+  const App = (global.LuzhengApp = global.LuzhengApp || {});
+
+  /**
+   * 生成带前缀的唯一标识符。
+   * 优先使用 crypto.randomUUID，在非 HTTPS 或旧移动端浏览器下自动回退。
+   * @param {string} [prefix="id"] - 业务前缀
+   * @returns {string} 唯一 ID
+   */
+  function generateId(prefix) {
+    const tag = prefix || "id";
+    if (global.crypto && typeof global.crypto.randomUUID === "function") {
+      return tag + "_" + global.crypto.randomUUID();
+    }
+    return tag + "_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
+  }
+
+  /**
+   * 两位补零辅助函数。
+   * @param {number} num - 非负整数
+   * @returns {string} 至少两位的字符串
+   */
+  function pad2(num) {
+    return String(num).padStart(2, "0");
+  }
+
+  /**
+   * 将 Date 或时间字符串格式化为“YYYY-MM-DD HH:mm”。
+   * @param {Date|string|number} value - 日期对象、ISO 字符串或时间戳
+   * @returns {string} 格式化后的中文习惯日期时间，无效值返回空字符串
+   */
+  function formatDateTime(value) {
+    if (!value) {
+      return "";
+    }
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return "";
+    }
+    return (
+      date.getFullYear() +
+      "-" +
+      pad2(date.getMonth() + 1) +
+      "-" +
+      pad2(date.getDate()) +
+      " " +
+      pad2(date.getHours()) +
+      ":" +
+      pad2(date.getMinutes())
+    );
+  }
+
+  /**
+   * 将 Date 转为 <input type="datetime-local"> 所需的本地时间格式“YYYY-MM-DDTHH:mm”。
+   * @param {Date|string|number} value - 日期值
+   * @returns {string} datetime-local 输入框值
+   */
+  function toDateTimeLocalValue(value) {
+    if (!value) {
+      return "";
+    }
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return "";
+    }
+    return (
+      date.getFullYear() +
+      "-" +
+      pad2(date.getMonth() + 1) +
+      "-" +
+      pad2(date.getDate()) +
+      "T" +
+      pad2(date.getHours()) +
+      ":" +
+      pad2(date.getMinutes())
+    );
+  }
+
+  /**
+   * 获取当前日期字符串“YYYY-MM-DD”。
+   * @param {Date} [date=new Date()] - 日期对象
+   * @returns {string} 年-月-日
+   */
+  function formatDateOnly(date) {
+    const d = date || new Date();
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+  }
+
+  /**
+   * 获取当前月份键“YYYY-MM”。
+   * @param {Date} [date=new Date()] - 日期对象
+   * @returns {string} 年-月键
+   */
+  function getCurrentMonthKey(date) {
+    const d = date || new Date();
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1);
+  }
+
+  /**
+   * 将“YYYY-MM”转为中文月份展示“YYYY年M月”。
+   * @param {string} monthKey - 月份键
+   * @returns {string} 中文月份文案
+   */
+  function formatMonthLabel(monthKey) {
+    const parts = String(monthKey || "").split("-");
+    if (parts.length !== 2) {
+      return monthKey || "";
+    }
+    return parts[0] + "年" + Number(parts[1]) + "月";
+  }
+
+  /**
+   * 将毫秒差值格式化为易读的中文时长（如“2天3小时”或“45分钟”）。
+   * @param {number} absMs - 绝对毫秒数
+   * @returns {string} 中文时长文本
+   */
+  function formatDuration(absMs) {
+    const totalMinutes = Math.max(1, Math.floor(absMs / 60000));
+    const days = Math.floor(totalMinutes / (60 * 24));
+    const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+    const minutes = totalMinutes % 60;
+
+    if (days > 0) {
+      return hours > 0 ? days + "天" + hours + "小时" : days + "天";
+    }
+    if (hours > 0) {
+      return minutes > 0 ? hours + "小时" + minutes + "分钟" : hours + "小时";
+    }
+    return minutes + "分钟";
+  }
+
+  /**
+   * 计算问题事项的提醒状态与倒计时/逾期文案。
+   * 已销号或未设提醒的事项不触发逾期预警。
+   * @param {string} remindAt - ISO 或 datetime-local 时间字符串
+   * @param {string} status - 问题状态
+   * @returns {{state: "none"|"overdue"|"soon"|"normal", label: string}} 提醒元信息
+   */
+  function getReminderMeta(remindAt, status) {
+    if (!remindAt || status === "已销号") {
+      return { state: "none", label: "" };
+    }
+    const target = new Date(remindAt).getTime();
+    if (Number.isNaN(target)) {
+      return { state: "none", label: "" };
+    }
+    const diff = target - Date.now();
+    if (diff < 0) {
+      return { state: "overdue", label: "已逾期 " + formatDuration(Math.abs(diff)) };
+    }
+    // 24 小时内归类为“即将到期”，便于巡查人员提前处置
+    if (diff <= 24 * 60 * 60 * 1000) {
+      return { state: "soon", label: "剩余 " + formatDuration(diff) };
+    }
+    return { state: "normal", label: "剩余 " + formatDuration(diff) };
+  }
+
+  /**
+   * 计算精确到分的金额，避免二进制浮点运算误差（如 0.1 + 0.2）。
+   * @param {number} value - 原始数值
+   * @returns {number} 保留两位小数的数值
+   */
+  function roundMoney(value) {
+    const num = Number(value);
+    if (!Number.isFinite(num)) {
+      return 0;
+    }
+    return Math.round((num + Number.EPSILON) * 100) / 100;
+  }
+
+  /**
+   * 格式化金额为两位小数字符串。
+   * @param {number} value - 金额数值
+   * @returns {string} 两位小数文本
+   */
+  function formatMoney(value) {
+    return roundMoney(value).toFixed(2);
+  }
+
+  /**
+   * 清洗电话号码以生成合规的 tel: 协议链接。
+   * @param {string} phone - 原始电话号码
+   * @returns {string} 仅保留数字、+、*、# 的号码串
+   */
+  function sanitizePhone(phone) {
+    return String(phone || "").replace(/[^\d+*#]/g, "");
+  }
+
+  /**
+   * 转义 iCalendar (.ics) 文本字段中的保留字符。
+   * @param {string} text - 原始文本
+   * @returns {string} 符合 RFC 5545 的转义文本
+   */
+  function escapeIcsText(text) {
+    return String(text || "")
+      .replace(/\\/g, "\\\\")
+      .replace(/\r?\n/g, "\\n")
+      .replace(/,/g, "\\,")
+      .replace(/;/g, "\\;");
+  }
+
+  /**
+   * 将 Date 转为 iCalendar UTC 时间戳“YYYYMMDDTHHMMSSZ”。
+   * @param {Date} date - 日期对象
+   * @returns {string} ICS UTC 时间字符串
+   */
+  function toIcsUtc(date) {
+    return (
+      date.getUTCFullYear() +
+      pad2(date.getUTCMonth() + 1) +
+      pad2(date.getUTCDate()) +
+      "T" +
+      pad2(date.getUTCHours()) +
+      pad2(date.getUTCMinutes()) +
+      pad2(date.getUTCSeconds()) +
+      "Z"
+    );
+  }
+
+  /**
+   * 为带提醒时间的问题生成标准 iCalendar (.ics) 文件并触发下载。
+   * 包含 VALARM 提醒，导入手机系统日历后可准时响铃。
+   * @param {{id: string, description: string, stake: string, source: string, status: string, note: string, remindAt: string}} issue - 问题记录
+   * @returns {boolean} 是否成功触发下载
+   */
+  function downloadIssueIcs(issue) {
+    if (!issue || !issue.remindAt) {
+      return false;
+    }
+    const startDate = new Date(issue.remindAt);
+    if (Number.isNaN(startDate.getTime())) {
+      return false;
+    }
+    const endDate = new Date(startDate.getTime() + 30 * 60 * 1000);
+    const nowDate = new Date();
+
+    const summary = "[路政待办] " + (issue.description || "未命名问题");
+    const descParts = [
+      "来源：" + (issue.source || "未填写"),
+      "状态：" + (issue.status || "待处理"),
+      issue.stake ? "桩号/位置：" + issue.stake : "",
+      issue.note ? "备注：" + issue.note : ""
+    ].filter(Boolean);
+
+    const lines = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//Luzheng Workbench//Road Admin//ZH-CN",
+      "CALSCALE:GREGORIAN",
+      "METHOD:PUBLISH",
+      "BEGIN:VEVENT",
+      "UID:" + escapeIcsText(issue.id) + "@luzheng-workbench",
+      "DTSTAMP:" + toIcsUtc(nowDate),
+      "DTSTART:" + toIcsUtc(startDate),
+      "DTEND:" + toIcsUtc(endDate),
+      "SUMMARY:" + escapeIcsText(summary),
+      issue.stake ? "LOCATION:" + escapeIcsText(issue.stake) : "",
+      "DESCRIPTION:" + escapeIcsText(descParts.join("\n")),
+      "BEGIN:VALARM",
+      "ACTION:DISPLAY",
+      "DESCRIPTION:" + escapeIcsText(summary),
+      "TRIGGER:PT0M",
+      "END:VALARM",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ].filter(Boolean);
+
+    const content = lines.join("\r\n");
+    triggerBlobDownload(content, "路政提醒-" + formatDateOnly(startDate) + ".ics", "text/calendar;charset=utf-8");
+    return true;
+  }
+
+  /**
+   * 触发浏览器下载文本或 JSON 文件。
+   * @param {string} content - 文件文本内容
+   * @param {string} filename - 下载文件名
+   * @param {string} mimeType - MIME 类型
+   * @returns {void}
+   */
+  function triggerBlobDownload(content, filename, mimeType) {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    // 延迟释放对象 URL，防止部分移动端浏览器尚未启动下载即被回收
+    global.setTimeout(function () {
+      URL.revokeObjectURL(url);
+    }, 1000);
+  }
+
+  /**
+   * 复制纯文本到剪贴板；优先使用 Clipboard API，在非安全上下文（如 file://）下自动降级。
+   * @param {string} text - 待复制文本
+   * @returns {Promise<boolean>} 是否复制成功
+   */
+  function copyText(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function" && global.isSecureContext) {
+      return navigator.clipboard.writeText(text).then(
+        function () {
+          return true;
+        },
+        function () {
+          return fallbackCopyText(text);
+        }
+      );
+    }
+    return Promise.resolve(fallbackCopyText(text));
+  }
+
+  /**
+   * 剪贴板降级复制实现。
+   * @param {string} text - 待复制文本
+   * @returns {boolean} 是否成功
+   */
+  function fallbackCopyText(text) {
+    try {
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      textarea.setAttribute("readonly", "readonly");
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      const copied = document.execCommand("copy");
+      document.body.removeChild(textarea);
+      return Boolean(copied);
+    } catch (error) {
+      console.error("[luzheng] 复制文本失败:", error);
+      return false;
+    }
+  }
+
+  App.Utils = {
+    generateId: generateId,
+    formatDateTime: formatDateTime,
+    toDateTimeLocalValue: toDateTimeLocalValue,
+    formatDateOnly: formatDateOnly,
+    getCurrentMonthKey: getCurrentMonthKey,
+    formatMonthLabel: formatMonthLabel,
+    getReminderMeta: getReminderMeta,
+    roundMoney: roundMoney,
+    formatMoney: formatMoney,
+    sanitizePhone: sanitizePhone,
+    downloadIssueIcs: downloadIssueIcs,
+    triggerBlobDownload: triggerBlobDownload,
+    copyText: copyText
+  };
+})(window);

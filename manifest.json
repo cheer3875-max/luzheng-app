@@ -1,0 +1,20 @@
+{
+  "name": "路政工作台",
+  "short_name": "路政工作台",
+  "description": "面向路政外业巡查、路产赔补偿算价与标准速查、建控区台账和协作联系的移动端工作台",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F1F5F9",
+  "theme_color": "#1D4ED8",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

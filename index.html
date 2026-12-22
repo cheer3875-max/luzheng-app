@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#1D4ED8">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="路政工作台">
+  <title>路政工作台</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+  <link rel="apple-touch-icon" href="icons/icon.svg">
+  <link rel="stylesheet" href="css/styles.css">
+  <!-- 使用经典 defer 脚本按依赖顺序加载，确保双击本地 HTML 文件（file://）也可正常运行 -->
+  <script defer src="js/utils.js"></script>
+  <script defer src="js/storage.js"></script>
+  <script defer src="js/ui.js"></script>
+  <script defer src="js/data/compensation-standards.js"></script>
+  <script defer src="js/modules/issues.js"></script>
+  <script defer src="js/modules/compensation.js"></script>
+  <script defer src="js/modules/control-zone.js"></script>
+  <script defer src="js/modules/routine.js"></script>
+  <script defer src="js/modules/contacts.js"></script>
+  <script defer src="js/app.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶部栏：标题、当前模块与数据备份恢复入口 -->
+    <header class="top-bar">
+      <div class="top-bar-inner">
+        <div class="brand">
+          <span class="brand-badge" aria-hidden="true">路政</span>
+          <div>
+            <h1 class="brand-title">路政工作台</h1>
+            <p id="top-subtitle" class="brand-subtitle">外业巡查与日常协同</p>
+          </div>
+        </div>
+        <button id="data-backup-btn" class="icon-pill-btn" type="button" aria-label="数据备份与恢复">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          <span>备份/恢复</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 全局存储异常提示条：避免 localStorage 故障被静默吞掉 -->
+    <div id="global-alert" class="global-alert" role="alert" hidden>
+      <span id="global-alert-text"></span>
+      <button id="global-alert-close" class="global-alert-close" type="button" aria-label="关闭提示">×</button>
+    </div>
+
+    <!-- 主内容区域：按底部 5 个 Tab 动态渲染对应模块 -->
+    <main id="main-content" class="main-content" aria-live="polite"></main>
+
+    <!-- 全局右下角悬浮 + 按钮：任意页面点击均可快速录入问题 -->
+    <button id="global-fab" class="fab-btn" type="button" aria-label="快速录入问题" title="快速录入问题">
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true">
+        <line x1="12" y1="5" x2="12" y2="19"/>
+        <line x1="5" y1="12" x2="19" y2="12"/>
+      </svg>
+    </button>
+
+    <!-- 底部固定 5 个主导航 Tab -->
+    <nav class="bottom-nav" aria-label="主导航">
+      <button class="nav-tab is-active" type="button" data-tab="issues" aria-current="page">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 11l3 3L22 4"/>
+          <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+        </svg>
+        <span class="nav-label">问题跟踪</span>
+        <span id="nav-issues-badge" class="nav-badge" hidden>0</span>
+      </button>
+
+      <button class="nav-tab" type="button" data-tab="compensation">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="2" width="16" height="20" rx="2"/>
+          <line x1="8" y1="6" x2="16" y2="6"/>
+          <line x1="8" y1="11" x2="10" y2="11"/>
+          <line x1="14" y1="11" x2="16" y2="11"/>
+          <line x1="8" y1="15" x2="10" y2="15"/>
+          <line x1="14" y1="15" x2="16" y2="15"/>
+          <line x1="8" y1="19" x2="16" y2="19"/>
+        </svg>
+        <span class="nav-label">赔补偿</span>
+      </button>
+
+      <button class="nav-tab" type="button" data-tab="control-zone">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 21h18"/>
+          <path d="M5 21V7l8-4v18"/>
+          <path d="M19 21V11l-6-4"/>
+          <line x1="9" y1="9" x2="9" y2="9.01"/>
+          <line x1="9" y1="13" x2="9" y2="13.01"/>
+          <line x1="9" y1="17" x2="9" y2="17.01"/>
+        </svg>
+        <span class="nav-label">建控区</span>
+      </button>
+
+      <button class="nav-tab" type="button" data-tab="routine">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="18" rx="2"/>
+          <line x1="16" y1="2" x2="16" y2="6"/>
+          <line x1="8" y1="2" x2="8" y2="6"/>
+          <line x1="3" y1="10" x2="21" y2="10"/>
+          <path d="M9 16l2 2 4-4"/>
+        </svg>
+        <span class="nav-label">固定工作</span>
+      </button>
+
+      <button class="nav-tab" type="button" data-tab="contacts">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>
+        </svg>
+        <span class="nav-label">联系人</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- 弹窗栈挂载容器（支持二级弹窗，如极速录入内打开标签管理） -->
+  <div id="modal-root" class="modal-root"></div>
+
+  <!-- 轻提示（Toast）挂载容器 -->
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+  <!-- 隐藏文件选择器，供 JSON 导入恢复使用 -->
+  <input id="json-import-input" type="file" accept="application/json,.json" hidden>
+</body>
+</html>
