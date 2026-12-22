@@ -3,6 +3,8 @@
 
   const App = (global.LuzhengApp = global.LuzhengApp || {});
 
+  const TAB_ORDER = ["issues", "shift-stats", "routine", "contacts"];
+
   const TAB_SUBTITLES = {
     issues: "问题跟踪 · 进展闭环与交接导入",
     "shift-stats": "上班统计 · 班次交接与赔补偿计算",
@@ -111,6 +113,39 @@
   }
 
   /**
+   * 获取当前页面（含子 Tab 与通讯稿灵感子视图）对应的右下角悬浮 + 按钮配置。
+   * @returns {{label: string, action: Function}} FAB 标签与触发回调
+   */
+  function getActiveFabConfig() {
+    const mod = App.Modules && App.Modules[state.activeTab];
+    if (mod && typeof mod.getFabConfig === "function") {
+      return mod.getFabConfig();
+    }
+    return {
+      label: "新增问题",
+      action: function () {
+        if (App.Modules && App.Modules.issues) {
+          App.Modules.issues.openIssueModal(null);
+        }
+      }
+    };
+  }
+
+  /**
+   * 同步更新右下角悬浮 + 按钮的 title 与 aria-label，避免切换页面后误操作。
+   * @returns {void}
+   */
+  App.updateFabState = function () {
+    const fab = document.getElementById("global-fab");
+    if (!fab) {
+      return;
+    }
+    const cfg = getActiveFabConfig();
+    fab.setAttribute("aria-label", cfg.label);
+    fab.setAttribute("title", cfg.label);
+  };
+
+  /**
    * 按当前选中的底部 Tab 渲染对应模块内容。
    * @returns {void}
    */
@@ -131,6 +166,9 @@
       btn.classList.toggle("is-active", active);
       if (active) {
         btn.setAttribute("aria-current", "page");
+        if (typeof btn.scrollIntoView === "function") {
+          btn.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" });
+        }
       } else {
         btn.removeAttribute("aria-current");
       }
@@ -141,6 +179,8 @@
     if (mod && typeof mod.render === "function") {
       mod.render(main);
     }
+
+    App.updateFabState();
   };
 
   /**
@@ -167,7 +207,8 @@
         d.controlZone.focusAreas.length,
       "固定工作模板：" + d.routine.templates.length + " 项",
       "协作联系人：" + d.contacts.length + " 位",
-      "上班统计：" + (d.shiftLogs || []).length + " 条（班次提醒 " + totalReminders + " 条）"
+      "上班统计：" + (d.shiftLogs || []).length + " 条（班次提醒 " + totalReminders + " 条）",
+      "通讯稿灵感：" + (d.newsIdeas || []).length + " 条"
     ];
     const p = document.createElement("p");
     p.className = "card-note";
@@ -195,11 +236,106 @@
     const tip = document.createElement("p");
     tip.className = "text-muted";
     tip.style.margin = "0";
-    tip.textContent = "说明：所有数据均保存在本机浏览器 localStorage 中，建议定期导出 JSON 文件备份至手机或电脑。";
+    tip.textContent = "说明：JSON 备份仅导出纯文字数据（体积小、秒导出），建议定期备份至手机或电脑。";
 
     body.appendChild(exportBtn);
     body.appendChild(importBtn);
     body.appendChild(tip);
+
+    // 本地图片存储空间估算与已销号清理区
+    const imgCard = document.createElement("div");
+    imgCard.className = "card";
+    const imgTitle = document.createElement("h3");
+    imgTitle.className = "card-title";
+    imgTitle.style.marginBottom = "6px";
+    imgTitle.textContent = "本地图片存储（IndexedDB）";
+    imgCard.appendChild(imgTitle);
+
+    const imgStatsEl = document.createElement("p");
+    imgStatsEl.className = "card-note";
+    imgStatsEl.style.marginTop = "0";
+    imgStatsEl.textContent = "正在统计本机图片占用空间...";
+    imgCard.appendChild(imgStatsEl);
+
+    const imgNotice = document.createElement("p");
+    imgNotice.className = "text-muted";
+    imgNotice.style.margin = "6px 0 10px";
+    imgNotice.textContent =
+      "提示：图片存储在当前设备 IndexedDB 中，清理浏览器数据或换手机前请先保存重要原图。";
+    imgCard.appendChild(imgNotice);
+
+    const cleanClosedBtn = document.createElement("button");
+    cleanClosedBtn.type = "button";
+    cleanClosedBtn.className = "btn btn-outline btn-block";
+    cleanClosedBtn.textContent = "清空已销号记录的图片";
+    imgCard.appendChild(cleanClosedBtn);
+
+    function refreshImageStorageStats() {
+      if (!App.ImageStore) {
+        imgStatsEl.textContent = "图片存储模块未加载。";
+        return;
+      }
+      Promise.all([App.ImageStore.getImageStats(), App.ImageStore.getStorageEstimate()]).then(function (results) {
+        const imgStat = results[0] || { count: 0, totalBytes: 0 };
+        const est = results[1] || { usage: 0, quota: 0, persisted: false, supported: false };
+        const lines = [
+          "本机已存现场照片：" + imgStat.count + " 张（约 " + App.ImageStore.formatBytes(imgStat.totalBytes) + "）"
+        ];
+        if (est.supported) {
+          lines.push(
+            "浏览器存储占用估算：" +
+              App.ImageStore.formatBytes(est.usage) +
+              (est.quota > 0 ? " / 可用配额 " + App.ImageStore.formatBytes(est.quota) : "")
+          );
+          lines.push("持久化存储保护：" + (est.persisted ? "已开启" : "系统自动管理"));
+        }
+        imgStatsEl.textContent = lines.join("\n");
+      });
+    }
+
+    cleanClosedBtn.addEventListener("click", function () {
+      const closedIssues = (state.data.issues || []).filter(function (item) {
+        return item && item.status === "已销号" && Array.isArray(item.imageIds) && item.imageIds.length > 0;
+      });
+      if (closedIssues.length === 0) {
+        App.UI.showToast("当前没有需要清理的已销号记录图片", "info");
+        return;
+      }
+      const idsToDelete = [];
+      closedIssues.forEach(function (item) {
+        item.imageIds.forEach(function (id) {
+          if (idsToDelete.indexOf(id) === -1) {
+            idsToDelete.push(id);
+          }
+        });
+      });
+
+      App.UI.confirmDialog(
+        "清空已销号记录的图片",
+        "将从本机删除 " +
+          closedIssues.length +
+          " 条已销号问题关联的 " +
+          idsToDelete.length +
+          " 张现场照片（文字记录不受影响），是否继续？",
+        { confirmText: "确认清理", danger: true }
+      ).then(function (confirmed) {
+        if (!confirmed) {
+          return;
+        }
+        const delPromise = App.ImageStore ? App.ImageStore.deleteImages(idsToDelete) : Promise.resolve(0);
+        delPromise.then(function () {
+          closedIssues.forEach(function (item) {
+            item.imageIds = [];
+          });
+          App.commitData();
+          refreshImageStorageStats();
+          App.UI.showToast("已清理 " + idsToDelete.length + " 张已销号记录照片", "success");
+        });
+      });
+    });
+
+    refreshImageStorageStats();
+    body.appendChild(imgCard);
 
     // 手机安装为桌面 App（PWA）指引区
     const pwaCard = document.createElement("div");
@@ -323,10 +459,70 @@
     const fab = document.getElementById("global-fab");
     if (fab) {
       fab.addEventListener("click", function () {
-        if (App.Modules && App.Modules.issues) {
-          App.Modules.issues.openIssueModal(null);
+        const cfg = getActiveFabConfig();
+        if (cfg && typeof cfg.action === "function") {
+          cfg.action();
         }
       });
+    }
+
+    // 主内容区支持左右轻滑切换底部 Tab（避开横向筛选条、输入框与打开的弹窗，防止误触）
+    const mainEl = document.getElementById("main-content");
+    if (mainEl) {
+      let touchStartX = 0;
+      let touchStartY = 0;
+      let swipeIgnored = false;
+
+      mainEl.addEventListener(
+        "touchstart",
+        function (event) {
+          if (!event.touches || event.touches.length !== 1) {
+            swipeIgnored = true;
+            return;
+          }
+          const modalRoot = document.getElementById("modal-root");
+          if (modalRoot && modalRoot.children.length > 0) {
+            swipeIgnored = true;
+            return;
+          }
+          const target = event.target;
+          if (
+            target &&
+            typeof target.closest === "function" &&
+            target.closest(".chip-scroll-x, input, textarea, select")
+          ) {
+            swipeIgnored = true;
+            return;
+          }
+          swipeIgnored = false;
+          touchStartX = event.touches[0].clientX;
+          touchStartY = event.touches[0].clientY;
+        },
+        { passive: true }
+      );
+
+      mainEl.addEventListener(
+        "touchend",
+        function (event) {
+          if (swipeIgnored || !event.changedTouches || event.changedTouches.length !== 1) {
+            return;
+          }
+          const dx = event.changedTouches[0].clientX - touchStartX;
+          const dy = event.changedTouches[0].clientY - touchStartY;
+          if (Math.abs(dx) < 72 || Math.abs(dx) < Math.abs(dy) * 1.8) {
+            return;
+          }
+          const currentIdx = TAB_ORDER.indexOf(state.activeTab);
+          if (currentIdx === -1) {
+            return;
+          }
+          const nextIdx = dx < 0 ? currentIdx + 1 : currentIdx - 1;
+          if (nextIdx >= 0 && nextIdx < TAB_ORDER.length) {
+            App.navigateTo(TAB_ORDER[nextIdx]);
+          }
+        },
+        { passive: true }
+      );
     }
 
     const backupBtn = document.getElementById("data-backup-btn");
@@ -472,6 +668,9 @@
     bindGlobalEvents();
     updateUrgentBadge();
     App.renderCurrentTab();
+    if (App.ImageStore && typeof App.ImageStore.requestPersistence === "function") {
+      App.ImageStore.requestPersistence();
+    }
     registerServiceWorker();
   }
 

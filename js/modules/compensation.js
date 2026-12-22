@@ -720,9 +720,21 @@
     container.appendChild(wrap);
   }
 
+  /**
+   * 供右下角悬浮 + 按钮调用：新增一条空白赔补偿项目行并滚动到顶部。
+   * @returns {void}
+   */
+  function addEmptyItem() {
+    draft.items.push({ name: "", unit: "", unitPrice: "", quantity: "1" });
+    App.renderCurrentTab();
+    global.scrollTo(0, 0);
+    App.UI.showToast("已新增项目行", "info");
+  }
+
   App.Modules = App.Modules || {};
   App.Modules.compensation = {
     render: render,
-    calculateTotals: calculateTotals
+    calculateTotals: calculateTotals,
+    addEmptyItem: addEmptyItem
   };
 })(window);

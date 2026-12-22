@@ -49,7 +49,123 @@
   /** @type {object | null} */
   let draft = null;
   let activeSubTab = "shift";
+  let showNewsIdeas = false;
   let includeOpenIssuesOnCopy = true;
+
+  /**
+   * 进入“通讯稿灵感”子视图并同步右下角悬浮按钮状态。
+   * @returns {void}
+   */
+  function openNewsIdeasView() {
+    showNewsIdeas = true;
+    App.renderCurrentTab();
+    global.scrollTo(0, 0);
+  }
+
+  /**
+   * 退出“通讯稿灵感”子视图返回上班统计。
+   * @returns {void}
+   */
+  function closeNewsIdeasView() {
+    showNewsIdeas = false;
+    App.renderCurrentTab();
+    global.scrollTo(0, 0);
+  }
+
+  /**
+   * 打开“新建上班统计”快捷弹窗，选择日期与班次后初始化空白表单（不跳转其他页面）。
+   * @returns {void}
+   */
+  function openNewShiftModal() {
+    const form = document.createElement("div");
+
+    const dateInput = document.createElement("input");
+    dateInput.type = "date";
+    dateInput.className = "form-control";
+    dateInput.value = App.Utils.formatDateOnly(new Date());
+
+    const shiftSelect = document.createElement("select");
+    shiftSelect.className = "form-control";
+    SHIFTS.forEach(function (s) {
+      const opt = document.createElement("option");
+      opt.value = s.key;
+      opt.textContent = s.name + "（" + s.timeRange + "）";
+      shiftSelect.appendChild(opt);
+    });
+    shiftSelect.value = inferDefaultShiftKey();
+
+    form.appendChild(App.UI.createFormGroup("当班日期", dateInput));
+    form.appendChild(App.UI.createFormGroup("选择班次", shiftSelect));
+
+    const tip = document.createElement("p");
+    tip.className = "text-muted";
+    tip.style.margin = "0";
+    tip.textContent = "确认后将新建一份空白上班统计草稿，并定位到填写区顶部。";
+    form.appendChild(tip);
+
+    const footer = document.createDocumentFragment();
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-outline";
+    cancelBtn.textContent = "取消";
+
+    const confirmBtn = document.createElement("button");
+    confirmBtn.type = "button";
+    confirmBtn.className = "btn btn-primary";
+    confirmBtn.textContent = "开始新建";
+
+    footer.appendChild(cancelBtn);
+    footer.appendChild(confirmBtn);
+
+    const close = App.UI.openModal({
+      title: "新建上班统计",
+      bodyEl: form,
+      footerEl: footer
+    });
+
+    cancelBtn.addEventListener("click", close);
+    confirmBtn.addEventListener("click", function () {
+      draft = createDraft(shiftSelect.value);
+      draft.date = dateInput.value || App.Utils.formatDateOnly(new Date());
+      activeSubTab = "shift";
+      showNewsIdeas = false;
+      close();
+      App.renderCurrentTab();
+      global.scrollTo(0, 0);
+      App.UI.showToast("已新建空白上班统计", "success");
+    });
+  }
+
+  /**
+   * 返回当前上班统计视图下右下角悬浮 + 按钮的标签与点击行为。
+   * @returns {{label: string, action: Function}} FAB 配置
+   */
+  function getFabConfig() {
+    if (showNewsIdeas) {
+      return {
+        label: "新增灵感",
+        action: function () {
+          if (App.Modules && App.Modules["news-ideas"]) {
+            App.Modules["news-ideas"].openIdeaModal(null);
+          }
+        }
+      };
+    }
+    if (activeSubTab === "compensation") {
+      return {
+        label: "新增赔补偿项目行",
+        action: function () {
+          if (App.Modules && App.Modules.compensation && App.Modules.compensation.addEmptyItem) {
+            App.Modules.compensation.addEmptyItem();
+          }
+        }
+      };
+    }
+    return {
+      label: "新建上班统计",
+      action: openNewShiftModal
+    };
+  }
 
   /**
    * 格式化公里数，保留合理小数精度并消除二进制浮点尾数。
@@ -250,7 +366,12 @@
           time: String(item.time || "").trim(),
           stake: String(item.stake || "").trim(),
           obstacle: String(item.obstacle || "").trim(),
-          note: String(item.note || "").trim()
+          note: String(item.note || "").trim(),
+          imageIds: App.ImageStore
+            ? App.ImageStore.normalizeImageIds(item.imageIds)
+            : Array.isArray(item.imageIds)
+            ? item.imageIds.slice()
+            : []
         };
       })
       .filter(function (item) {
@@ -428,6 +549,12 @@
     form.appendChild(App.UI.createFormGroup("障碍物名称", obstacleInput));
     form.appendChild(App.UI.createFormGroup("备注（选填）", noteInput));
 
+    const imagePicker = App.UI.createImagePicker({
+      initialIds: isEdit ? existingHit.imageIds : [],
+      label: "现场照片（异物 / 受损部位，最多 6 张）"
+    });
+    form.appendChild(imagePicker.element);
+
     const footer = document.createDocumentFragment();
     const cancelBtn = document.createElement("button");
     cancelBtn.type = "button";
@@ -442,14 +569,24 @@
     footer.appendChild(cancelBtn);
     footer.appendChild(saveBtn);
 
+    let saved = false;
     const close = App.UI.openModal({
       title: isEdit ? "编辑撞障碍物记录" : "添加车辆撞障碍物记录",
       bodyEl: form,
-      footerEl: footer
+      footerEl: footer,
+      onClose: function () {
+        if (!saved) {
+          imagePicker.discardNewUploads();
+        }
+      }
     });
 
     cancelBtn.addEventListener("click", close);
     saveBtn.addEventListener("click", function () {
+      if (imagePicker.isUploading()) {
+        App.UI.showToast("照片正在压缩保存，请稍候片刻", "warning");
+        return;
+      }
       const plate = plateInput.value.trim().toUpperCase();
       if (!plate) {
         App.UI.showToast("请填写车牌号", "warning");
@@ -463,7 +600,8 @@
         time: timeInput.value || getCurrentTimeHHmm(),
         stake: stakeInput.value.trim(),
         obstacle: obstacleInput.value.trim(),
-        note: noteInput.value.trim()
+        note: noteInput.value.trim(),
+        imageIds: imagePicker.getImageIds()
       };
 
       if (!Array.isArray(targetDraft.obstacleHits)) {
@@ -475,6 +613,8 @@
         targetDraft.obstacleHits.push(hit);
       }
 
+      saved = true;
+      imagePicker.commitDeletions();
       close();
       App.renderCurrentTab();
       App.UI.showToast(isEdit ? "已更新撞障碍物记录" : "已添加撞障碍物记录", "success");
@@ -750,6 +890,17 @@
     const outerWrap = document.createElement("div");
     outerWrap.className = "section-stack";
 
+    // 若当前处于“通讯稿灵感”子视图，独立渲染灵感模块并提供返回按钮
+    if (showNewsIdeas) {
+      if (App.Modules && App.Modules["news-ideas"]) {
+        App.Modules["news-ideas"].render(outerWrap, {
+          onBack: closeNewsIdeasView
+        });
+      }
+      container.appendChild(outerWrap);
+      return;
+    }
+
     const subTabs = document.createElement("div");
     subTabs.className = "sub-tabs sub-tabs-2";
     [
@@ -769,6 +920,30 @@
       subTabs.appendChild(btn);
     });
     outerWrap.appendChild(subTabs);
+
+    // 顶部醒目「通讯稿灵感」快捷入口条（不新增底部 Tab）
+    const dataForCount = App.getData();
+    const ideaCount = Array.isArray(dataForCount.newsIdeas) ? dataForCount.newsIdeas.length : 0;
+    const ideaEntryBtn = document.createElement("button");
+    ideaEntryBtn.type = "button";
+    ideaEntryBtn.className = "idea-entry-bar";
+    const ideaLeft = document.createElement("div");
+    ideaLeft.className = "idea-entry-left";
+    const ideaTitle = document.createElement("span");
+    ideaTitle.className = "idea-entry-title";
+    ideaTitle.textContent = "通讯稿灵感（" + ideaCount + "）";
+    const ideaSub = document.createElement("span");
+    ideaSub.className = "idea-entry-sub";
+    ideaSub.textContent = "随手记五要素 · 一键复制成稿素材";
+    ideaLeft.appendChild(ideaTitle);
+    ideaLeft.appendChild(ideaSub);
+    const ideaGo = document.createElement("span");
+    ideaGo.className = "idea-entry-go";
+    ideaGo.textContent = "进入 ›";
+    ideaEntryBtn.appendChild(ideaLeft);
+    ideaEntryBtn.appendChild(ideaGo);
+    ideaEntryBtn.addEventListener("click", openNewsIdeasView);
+    outerWrap.appendChild(ideaEntryBtn);
 
     if (activeSubTab === "compensation") {
       if (App.Modules && App.Modules.compensation) {
@@ -1154,6 +1329,29 @@
         const btnGroup = document.createElement("div");
         btnGroup.className = "badge-row";
 
+        // 与通讯稿灵感联动：一键带入时间、桩号、车牌与障碍物名称
+        const ideaBtn = document.createElement("button");
+        ideaBtn.type = "button";
+        ideaBtn.className = "btn btn-sm btn-secondary";
+        ideaBtn.textContent = "记灵感";
+        ideaBtn.addEventListener("click", function () {
+          if (App.Modules && App.Modules["news-ideas"]) {
+            const timeText = [current.date || App.Utils.formatDateOnly(new Date()), hit.time].filter(Boolean).join(" ");
+            const detailParts = [
+              "涉事车牌：" + hit.plate,
+              hit.obstacle ? "障碍物：" + hit.obstacle : "",
+              hit.note ? "现场情况：" + hit.note : ""
+            ].filter(Boolean);
+            App.Modules["news-ideas"].openIdeaModal({
+              title: (hit.stake ? hit.stake + " " : "") + "快速处置" + (hit.obstacle || "路面障碍物"),
+              category: "应急处突",
+              time: timeText,
+              location: hit.stake || "",
+              highlights: detailParts.join("；")
+            });
+          }
+        });
+
         const editBtn = document.createElement("button");
         editBtn.type = "button";
         editBtn.className = "btn btn-sm btn-outline";
@@ -1167,10 +1365,14 @@
         delBtn.className = "btn btn-sm btn-danger-outline";
         delBtn.textContent = "删除";
         delBtn.addEventListener("click", function () {
+          if (App.ImageStore && Array.isArray(hit.imageIds) && hit.imageIds.length > 0) {
+            App.ImageStore.deleteImages(hit.imageIds);
+          }
           current.obstacleHits.splice(idx, 1);
           App.renderCurrentTab();
         });
 
+        btnGroup.appendChild(ideaBtn);
         btnGroup.appendChild(editBtn);
         btnGroup.appendChild(delBtn);
         headRow.appendChild(titleEl);
@@ -1187,6 +1389,23 @@
           metaEl.className = "obstacle-item-meta";
           metaEl.textContent = metaParts.join(" ｜ ");
           itemEl.appendChild(metaEl);
+        }
+
+        const hitStrip = App.UI.createImageStrip({
+          imageIds: hit.imageIds,
+          onDeleteImage: function (deletedId) {
+            hit.imageIds = (hit.imageIds || []).filter(function (id) {
+              return id !== deletedId;
+            });
+            if (App.ImageStore) {
+              App.ImageStore.deleteImage(deletedId);
+            }
+            App.renderCurrentTab();
+            App.UI.showToast("已删除该现场照片", "info");
+          }
+        });
+        if (hitStrip) {
+          itemEl.appendChild(hitStrip);
         }
 
         obsList.appendChild(itemEl);
@@ -1400,6 +1619,19 @@
           obsSummary.className = "card-note";
           obsSummary.textContent = formatObstacleSummary(recHits);
           card.appendChild(obsSummary);
+
+          const histImageIds = [];
+          recHits.forEach(function (h) {
+            (h.imageIds || []).forEach(function (id) {
+              if (histImageIds.indexOf(id) === -1) {
+                histImageIds.push(id);
+              }
+            });
+          });
+          const histStrip = App.UI.createImageStrip({ imageIds: histImageIds });
+          if (histStrip) {
+            card.appendChild(histStrip);
+          }
         }
 
         if (rec.handoverNote) {
@@ -1459,6 +1691,15 @@
             if (!confirmed) {
               return;
             }
+            const obsIdsToDelete = [];
+            normalizeObstacleHits(rec.obstacleHits).forEach(function (h) {
+              (h.imageIds || []).forEach(function (id) {
+                obsIdsToDelete.push(id);
+              });
+            });
+            if (App.ImageStore && obsIdsToDelete.length > 0) {
+              App.ImageStore.deleteImages(obsIdsToDelete);
+            }
             data.shiftLogs = (data.shiftLogs || []).filter(function (x) {
               return x.id !== rec.id;
             });
@@ -1487,6 +1728,9 @@
     buildHandoverReport: buildHandoverReport,
     formatObstacleSummary: formatObstacleSummary,
     normalizeMileageFields: normalizeMileageFields,
-    calculateMileageSummary: calculateMileageSummary
+    calculateMileageSummary: calculateMileageSummary,
+    getFabConfig: getFabConfig,
+    openNewsIdeasView: openNewsIdeasView,
+    closeNewsIdeasView: closeNewsIdeasView
   };
 })(window);

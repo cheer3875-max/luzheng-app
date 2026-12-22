@@ -404,8 +404,41 @@
     container.appendChild(wrap);
   }
 
+  /**
+   * 根据当前子 Tab（月度固定工作 / 建控区施工 / 重点关注区域）返回动态悬浮 + 按钮配置。
+   * @returns {{label: string, action: Function}} FAB 配置
+   */
+  function getFabConfig() {
+    const czMod = App.Modules && App.Modules["control-zone"];
+    if (activeSubTab === "projects") {
+      return {
+        label: "新增施工项目",
+        action: function () {
+          if (czMod && czMod.openProjectModal) {
+            czMod.openProjectModal(null);
+          }
+        }
+      };
+    }
+    if (activeSubTab === "focusAreas") {
+      return {
+        label: "新增重点关注区域",
+        action: function () {
+          if (czMod && czMod.openFocusAreaModal) {
+            czMod.openFocusAreaModal(null);
+          }
+        }
+      };
+    }
+    return {
+      label: "新增固定工作",
+      action: openTemplateManager
+    };
+  }
+
   App.Modules = App.Modules || {};
   App.Modules.routine = {
-    render: render
+    render: render,
+    getFabConfig: getFabConfig
   };
 })(window);

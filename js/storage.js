@@ -35,7 +35,8 @@
       contacts: [],
       contactCategories: [],
       riskTypes: [],
-      shiftLogs: []
+      shiftLogs: [],
+      newsIdeas: []
     };
   }
 
@@ -150,7 +151,8 @@
       contacts: normalizeObjectArray(raw.contacts),
       contactCategories: normalizeStringArray(raw.contactCategories),
       riskTypes: normalizeStringArray(raw.riskTypes),
-      shiftLogs: normalizeObjectArray(raw.shiftLogs)
+      shiftLogs: normalizeObjectArray(raw.shiftLogs),
+      newsIdeas: normalizeObjectArray(raw.newsIdeas)
     };
   }
 

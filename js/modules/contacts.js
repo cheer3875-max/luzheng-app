@@ -479,8 +479,33 @@
     container.appendChild(wrap);
   }
 
+  /**
+   * 根据当前子 Tab（协作单位 / 村委负责人）返回动态悬浮 + 按钮配置。
+   * @returns {{label: string, action: Function}} FAB 配置
+   */
+  function getFabConfig() {
+    const czMod = App.Modules && App.Modules["control-zone"];
+    if (activeSubTab === "villages") {
+      return {
+        label: "新增村委负责人",
+        action: function () {
+          if (czMod && czMod.openVillageModal) {
+            czMod.openVillageModal(null);
+          }
+        }
+      };
+    }
+    return {
+      label: "新增联系人",
+      action: function () {
+        openContactModal(null);
+      }
+    };
+  }
+
   App.Modules = App.Modules || {};
   App.Modules.contacts = {
-    render: render
+    render: render,
+    getFabConfig: getFabConfig
   };
 })(window);

@@ -730,6 +730,13 @@
     noteInput.value = isEdit ? existingIssue.note || "" : "";
     form.appendChild(App.UI.createFormGroup("备注", noteInput));
 
+    // 6. 现场照片（仅保存 imageIds 至 localStorage，图片本体存入 IndexedDB）
+    const imagePicker = App.UI.createImagePicker({
+      initialIds: isEdit ? existingIssue.imageIds : [],
+      label: "现场照片（选填，最多 6 张）"
+    });
+    form.appendChild(imagePicker.element);
+
     // 底部按钮
     const footer = document.createDocumentFragment();
     const cancelBtn = document.createElement("button");
@@ -745,14 +752,24 @@
     footer.appendChild(cancelBtn);
     footer.appendChild(saveBtn);
 
+    let saved = false;
     const close = App.UI.openModal({
       title: isEdit ? "编辑问题事项" : "快速录入问题",
       bodyEl: form,
-      footerEl: footer
+      footerEl: footer,
+      onClose: function () {
+        if (!saved) {
+          imagePicker.discardNewUploads();
+        }
+      }
     });
 
     cancelBtn.addEventListener("click", close);
     saveBtn.addEventListener("click", function () {
+      if (imagePicker.isUploading()) {
+        App.UI.showToast("照片正在压缩保存，请稍候片刻", "warning");
+        return;
+      }
       const description = descInput.value.trim();
       if (!description) {
         App.UI.showToast("请填写问题描述", "warning");
@@ -764,6 +781,7 @@
       const nextStatus = statusSelect.value;
       const now = Date.now();
       const data = App.getData();
+      const nextImageIds = imagePicker.getImageIds();
 
       if (isEdit) {
         data.issues = data.issues.map(function (item) {
@@ -778,6 +796,7 @@
               status: nextStatus,
               note: noteInput.value.trim(),
               remindAt: remindVal,
+              imageIds: nextImageIds,
               progressLogs: normalizeProgressLogs(item.progressLogs),
               closedAt: nextClosedAt,
               createdAt: item.createdAt,
@@ -795,6 +814,7 @@
           status: nextStatus,
           note: noteInput.value.trim(),
           remindAt: remindVal,
+          imageIds: nextImageIds,
           progressLogs: [],
           closedAt: nextStatus === "已销号" ? now : "",
           createdAt: now,
@@ -802,6 +822,8 @@
         });
       }
 
+      saved = true;
+      imagePicker.commitDeletions();
       App.commitData();
       close();
       App.UI.showToast(isEdit ? "问题已更新" : "问题已录入", "success");
@@ -1184,6 +1206,24 @@
       card.appendChild(timeline);
     }
 
+    const photoStrip = App.UI.createImageStrip({
+      imageIds: item.imageIds,
+      onDeleteImage: function (deletedId) {
+        item.imageIds = (item.imageIds || []).filter(function (id) {
+          return id !== deletedId;
+        });
+        item.updatedAt = Date.now();
+        if (App.ImageStore) {
+          App.ImageStore.deleteImage(deletedId);
+        }
+        App.commitData();
+        App.UI.showToast("已删除该现场照片", "info");
+      }
+    });
+    if (photoStrip) {
+      card.appendChild(photoStrip);
+    }
+
     const actions = document.createElement("div");
     actions.className = "card-actions";
 
@@ -1300,6 +1340,9 @@
         data.issues = data.issues.filter(function (x) {
           return x.id !== item.id;
         });
+        if (App.ImageStore && Array.isArray(item.imageIds) && item.imageIds.length > 0) {
+          App.ImageStore.deleteImages(item.imageIds);
+        }
         App.commitData();
         App.UI.showToast("已删除问题记录", "info");
       });

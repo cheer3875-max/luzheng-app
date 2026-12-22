@@ -950,6 +950,9 @@
     render: render,
     renderProjects: renderProjects,
     renderVillages: renderVillages,
-    renderFocusAreas: renderFocusAreas
+    renderFocusAreas: renderFocusAreas,
+    openProjectModal: openProjectModal,
+    openVillageModal: openVillageModal,
+    openFocusAreaModal: openFocusAreaModal
   };
 })(window);
