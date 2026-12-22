@@ -375,6 +375,25 @@
 
     // ==================== 2. 收费项目速查并一键添加 ====================
     if (stdLib && Array.isArray(stdLib.items)) {
+      // 清单有项目时提供吸顶汇总条，方便下方连续查价后一键回到顶部算价区
+      if (draft.items.length > 0) {
+        const calcNow = calculateTotals(draft.items);
+        const stickyBar = document.createElement("div");
+        stickyBar.className = "comp-sticky-bar";
+        const stickyText = document.createElement("span");
+        stickyText.textContent = "已选 " + draft.items.length + " 项 · 合计 ¥ " + App.Utils.formatMoney(calcNow.total);
+        const topBtn = document.createElement("button");
+        topBtn.type = "button";
+        topBtn.className = "btn btn-sm btn-primary";
+        topBtn.textContent = "回到清单 ↑";
+        topBtn.addEventListener("click", function () {
+          global.scrollTo(0, 0);
+        });
+        stickyBar.appendChild(stickyText);
+        stickyBar.appendChild(topBtn);
+        wrap.appendChild(stickyBar);
+      }
+
       const filterCard = document.createElement("section");
       filterCard.className = "card";
 

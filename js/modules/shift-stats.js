@@ -39,10 +39,11 @@
     SHIFT_MAP[s.key] = s;
   });
 
+  // 当班核心次数统计：施工检查次数、清障次数、报修处数
   const COUNTER_FIELDS = [
     { key: "constructionChecks", label: "施工检查次数", unit: "次" },
     { key: "clearanceCount", label: "清障次数", unit: "次" },
-    { key: "serviceAreaChecks", label: "服务区巡查次数", unit: "次" }
+    { key: "repairCount", label: "报修处数", unit: "处" }
   ];
 
   /** @type {object | null} */
@@ -51,38 +52,18 @@
   let includeOpenIssuesOnCopy = true;
 
   /**
-   * 同步刷新新建草稿的接班公里数（在粘贴导入上一班交接记录后调用）。
-   * 若用户已在编辑旧记录或已手动输入接班公里数，则不覆盖用户输入。
-   * @returns {void}
-   */
-  function syncDraftFromLatest() {
-    if (!draft || draft.editingId) {
-      return;
-    }
-    const lastEnd = getLastMainEndKm();
-    if (lastEnd && (!draft.mainStartKm || draft.autoFilledStartKm)) {
-      draft.mainStartKm = lastEnd;
-      draft.autoFilledStartKm = true;
-    }
-  }
-
-  /**
-   * 格式化公里数，保留合理小数精度并去掉无意义的 .00 尾数，避免二进制浮点误差。
+   * 格式化公里数，保留合理小数精度并消除二进制浮点尾数。
    * @param {number} value - 公里数值
    * @returns {string} 易读公里数文本
    */
   function formatKm(value) {
-    const rounded = App.Utils.roundMoney(value);
-    if (Number.isInteger(rounded)) {
-      return String(rounded);
-    }
-    return String(rounded);
+    return String(App.Utils.roundMoney(value));
   }
 
   /**
-   * 解析非负数字输入，空白或非法值返回 null 以便区分“未填写”与“0”。
+   * 解析非负数字输入，空白或非法值返回 null 以区分“未填”与“0”。
    * @param {string|number} raw - 原始输入
-   * @returns {number | null} 有效数字或 null
+   * @returns {number | null} 有效非负数或 null
    */
   function parseOptionalNumber(raw) {
     const str = String(raw === null || raw === undefined ? "" : raw).trim();
@@ -97,10 +78,10 @@
   }
 
   /**
-   * 计算起止公里数差值；遇到交班小于接班时标记异常并将有效里程归零防止负数错误。
+   * 计算基础车辆起止公里数差值；交班小于接班时标记异常并归零防负数。
    * @param {string|number} startRaw - 接班公里数
    * @param {string|number} endRaw - 交班公里数
-   * @returns {{distance: number, isNegative: boolean, hasRange: boolean}} 里程计算结果
+   * @returns {{distance: number, isNegative: boolean, hasRange: boolean}} 计算结果
    */
   function calcRangeDistance(startRaw, endRaw) {
     const start = parseOptionalNumber(startRaw);
@@ -116,22 +97,96 @@
   }
 
   /**
-   * 计算机动班本班行驶里程（兼容“起止表盘自动算”与“直接填行驶里程”两种模式）。
-   * @param {object} targetDraft - 当前表单数据
-   * @returns {{distance: number, isNegative: boolean}} 机动班里程结果
+   * 从新旧结构记录中统一提取基础车辆起止公里数与机动班直接公里数列表，保证历史数据完全兼容。
+   * @param {object} rec - 上班统计记录或草稿
+   * @returns {{baseStartKm: string, baseEndKm: string, mobileKmList: Array<{id: string, km: string}>}} 规范化公里数结构
    */
-  function calcMobileDistance(targetDraft) {
-    if (targetDraft.mobileKmMode === "direct") {
-      const directVal = parseOptionalNumber(targetDraft.mobileDirectKm);
+  function normalizeMileageFields(rec) {
+    if (!rec || typeof rec !== "object") {
+      return { baseStartKm: "", baseEndKm: "", mobileKmList: [] };
+    }
+
+    // 1. 新结构（baseStartKm/baseEndKm + mobileKmList）
+    if (
+      rec.baseStartKm !== undefined ||
+      rec.baseEndKm !== undefined ||
+      Array.isArray(rec.mobileKmList)
+    ) {
+      const list = Array.isArray(rec.mobileKmList)
+        ? rec.mobileKmList
+            .filter(function (item) {
+              return Boolean(item) && typeof item === "object";
+            })
+            .map(function (item) {
+              return {
+                id: typeof item.id === "string" && item.id ? item.id : App.Utils.generateId("mkm"),
+                km: item.km !== undefined && item.km !== null ? String(item.km).trim() : ""
+              };
+            })
+        : [];
       return {
-        distance: directVal !== null ? App.Utils.roundMoney(directVal) : 0,
-        isNegative: false
+        baseStartKm: rec.baseStartKm !== undefined && rec.baseStartKm !== null ? String(rec.baseStartKm).trim() : "",
+        baseEndKm: rec.baseEndKm !== undefined && rec.baseEndKm !== null ? String(rec.baseEndKm).trim() : "",
+        mobileKmList: list
       };
     }
-    const range = calcRangeDistance(targetDraft.mobileStartKm, targetDraft.mobileEndKm);
+
+    // 2. 兼容上一版 kmEntries 结构（第 1 段视作基础起止，其余段换算为机动班直接公里数）
+    if (Array.isArray(rec.kmEntries) && rec.kmEntries.length > 0) {
+      const first = rec.kmEntries[0] || {};
+      const mobileList = [];
+      for (let i = 1; i < rec.kmEntries.length; i += 1) {
+        const seg = rec.kmEntries[i] || {};
+        const dist = calcRangeDistance(seg.startKm, seg.endKm).distance;
+        if (dist > 0) {
+          mobileList.push({ id: App.Utils.generateId("mkm"), km: formatKm(dist) });
+        }
+      }
+      return {
+        baseStartKm: first.startKm !== undefined && first.startKm !== null ? String(first.startKm).trim() : "",
+        baseEndKm: first.endKm !== undefined && first.endKm !== null ? String(first.endKm).trim() : "",
+        mobileKmList: mobileList
+      };
+    }
+
+    // 3. 兼容更早版本（mainStartKm/mainEndKm + mobileDistance/mobileDirectKm）
+    const legacyMobile = [];
+    const oldMobileDist = parseOptionalNumber(rec.mobileDistance || rec.mobileDirectKm);
+    if (oldMobileDist !== null && oldMobileDist > 0) {
+      legacyMobile.push({ id: App.Utils.generateId("mkm"), km: formatKm(oldMobileDist) });
+    } else if (rec.mobileStartKm || rec.mobileEndKm) {
+      const d = calcRangeDistance(rec.mobileStartKm, rec.mobileEndKm).distance;
+      if (d > 0) {
+        legacyMobile.push({ id: App.Utils.generateId("mkm"), km: formatKm(d) });
+      }
+    }
     return {
-      distance: range.distance,
-      isNegative: range.isNegative
+      baseStartKm: String(rec.mainStartKm || "").trim(),
+      baseEndKm: String(rec.mainEndKm || "").trim(),
+      mobileKmList: legacyMobile
+    };
+  }
+
+  /**
+   * 汇总基础车辆里程与全部机动班直接公里数。
+   * @param {object} rec - 草稿或历史记录
+   * @returns {{base: {distance: number, isNegative: boolean, hasRange: boolean}, mobileTotal: number, mobileValues: number[], total: number}} 汇总结果
+   */
+  function calculateMileageSummary(rec) {
+    const fields = normalizeMileageFields(rec);
+    const base = calcRangeDistance(fields.baseStartKm, fields.baseEndKm);
+    let mobileTotal = 0;
+    const mobileValues = fields.mobileKmList.map(function (item) {
+      const val = parseOptionalNumber(item.km);
+      const safe = val !== null ? App.Utils.roundMoney(val) : 0;
+      mobileTotal = App.Utils.roundMoney(mobileTotal + safe);
+      return safe;
+    });
+    return {
+      base: base,
+      mobileTotal: mobileTotal,
+      mobileValues: mobileValues,
+      total: App.Utils.roundMoney(base.distance + mobileTotal)
     };
   }
 
@@ -149,25 +204,6 @@
       }
       return (b.createdAt || 0) - (a.createdAt || 0);
     });
-  }
-
-  /**
-   * 查找最新一条记录的主巡查车“交班公里数”，用于新建记录时自动预填“接班公里数”。
-   * @returns {string} 上一班交班公里数（无记录则返回空字符串）
-   */
-  function getLastMainEndKm() {
-    const data = typeof App.getData === "function" ? App.getData() : null;
-    if (!data || !Array.isArray(data.shiftLogs) || data.shiftLogs.length === 0) {
-      return "";
-    }
-    const sorted = getSortedLogs(data.shiftLogs);
-    for (let i = 0; i < sorted.length; i += 1) {
-      const endVal = parseOptionalNumber(sorted[i].mainEndKm);
-      if (endVal !== null) {
-        return formatKm(endVal);
-      }
-    }
-    return "";
   }
 
   /**
@@ -243,86 +279,100 @@
   }
 
   /**
-   * 创建新的上班统计表单草稿，并自动带入上一条记录的交班公里数。
+   * 创建全新的上班统计表单草稿。
+   * 不同班次可能驾驶不同车辆，因此基础接/交班公里数保持空白不自动预填。
    * @param {string} [preferredShift] - 保持的班次键
    * @returns {object} 表单草稿对象
    */
   function createDraft(preferredShift) {
-    const lastEnd = getLastMainEndKm();
     return {
       editingId: null,
       date: App.Utils.formatDateOnly(new Date()),
       shiftKey: preferredShift || inferDefaultShiftKey(),
-      mainStartKm: lastEnd,
-      mainEndKm: "",
-      autoFilledStartKm: Boolean(lastEnd),
-      mobilePeople: "0",
-      mobileKmMode: "range",
-      mobileStartKm: "",
-      mobileEndKm: "",
-      mobileDirectKm: "",
-      mobileNote: "",
+      baseStartKm: "",
+      baseEndKm: "",
+      mobilePeople: 0,
+      mobileKmList: [],
       constructionChecks: 0,
       clearanceCount: 0,
-      serviceAreaChecks: 0,
+      repairCount: 0,
       obstacleHits: [],
       handoverNote: ""
     };
   }
 
   /**
-   * 延迟初始化草稿，确保在 App.getData() 加载后自动读取上一条交班公里数。
+   * 获取当前编辑中的表单草稿。
    * @returns {object} 当前草稿
    */
   function ensureDraft() {
     if (!draft) {
       draft = createDraft();
     }
+    if (!Array.isArray(draft.mobileKmList)) {
+      draft.mobileKmList = [];
+    }
     return draft;
   }
 
   /**
-   * 生成规整的交接班纯文本报告，供一键复制发群汇报。
+   * 生成规整的交接班纯文本报告，汇总所有最新字段供一键复制发群与下班粘贴导入。
    * @param {object} rec - 统计记录（草稿或已保存历史记录）
    * @returns {string} 规整纯文本
    */
   function buildHandoverReport(rec) {
     const shiftMeta = SHIFT_MAP[rec.shiftKey] || SHIFTS[0];
-    const mainCalc = calcRangeDistance(rec.mainStartKm, rec.mainEndKm);
-    const mobileCalc = calcMobileDistance(rec);
-    const totalKm = App.Utils.roundMoney(mainCalc.distance + mobileCalc.distance);
-
-    let mainKmLine = "主巡查车里程：" + formatKm(mainCalc.distance) + " 公里";
-    if (mainCalc.hasRange) {
-      mainKmLine += "（接班 " + rec.mainStartKm + " → 交班 " + rec.mainEndKm + "）";
-    }
-
-    let mobileKmLine = "机动班里程：" + formatKm(mobileCalc.distance) + " 公里";
-    if (rec.mobileKmMode !== "direct") {
-      const mRange = calcRangeDistance(rec.mobileStartKm, rec.mobileEndKm);
-      if (mRange.hasRange) {
-        mobileKmLine += "（接班 " + rec.mobileStartKm + " → 交班 " + rec.mobileEndKm + "）";
-      }
-    }
-
+    const fields = normalizeMileageFields(rec);
+    const summary = calculateMileageSummary(fields);
     const people = Math.max(0, Math.floor(Number(rec.mobilePeople) || 0));
+
     const lines = [
       "【路政上班统计与交接班报告】",
       "日期：" + (rec.date || App.Utils.formatDateOnly(new Date())),
-      "班次：" + shiftMeta.name + "（" + shiftMeta.timeRange + "）",
-      mainKmLine,
-      "机动班人数：" + people + " 人",
-      mobileKmLine
+      "班次：" + shiftMeta.name + "（" + shiftMeta.timeRange + "）"
     ];
 
-    if (rec.mobileNote && String(rec.mobileNote).trim()) {
-      lines.push("机动班备注：" + String(rec.mobileNote).trim());
+    if (summary.base.hasRange) {
+      lines.push(
+        "车辆公里数：" +
+          formatKm(summary.base.distance) +
+          " 公里（接班 " +
+          fields.baseStartKm +
+          " → 交班 " +
+          fields.baseEndKm +
+          "）"
+      );
+    } else if (fields.baseStartKm || fields.baseEndKm) {
+      lines.push("车辆公里数：接班 " + (fields.baseStartKm || "未填") + " → 交班 " + (fields.baseEndKm || "未填"));
+    } else {
+      lines.push("车辆公里数：0 公里");
     }
 
-    lines.push("本班总行驶里程：" + formatKm(totalKm) + " 公里");
+    lines.push("机动班人数：" + people + " 人");
+
+    const nonZeroMobile = summary.mobileValues
+      .map(function (val, idx) {
+        return { idx: idx + 1, val: val };
+      })
+      .filter(function (x) {
+        return x.val > 0;
+      });
+
+    if (nonZeroMobile.length > 0) {
+      const mobileDetail = nonZeroMobile
+        .map(function (x) {
+          return "机动班" + x.idx + "：" + formatKm(x.val) + " 公里";
+        })
+        .join("；");
+      lines.push("机动班公里数：" + formatKm(summary.mobileTotal) + " 公里（" + mobileDetail + "）");
+    } else if (fields.mobileKmList.length > 0) {
+      lines.push("机动班公里数：0 公里");
+    }
+
+    lines.push("总行驶里程：" + formatKm(summary.total) + " 公里");
     lines.push("施工检查：" + (Number(rec.constructionChecks) || 0) + " 次");
     lines.push("清障次数：" + (Number(rec.clearanceCount) || 0) + " 次");
-    lines.push("服务区巡查：" + (Number(rec.serviceAreaChecks) || 0) + " 次");
+    lines.push("报修处数：" + (Number(rec.repairCount) || 0) + " 处");
     lines.push(formatObstacleSummary(rec.obstacleHits));
     lines.push("交接班备注：" + (rec.handoverNote && String(rec.handoverNote).trim() ? String(rec.handoverNote).trim() : "无"));
 
@@ -441,7 +491,6 @@
     const body = document.createElement("div");
     body.className = "section-stack";
 
-    // 新增条目输入区
     const addCard = document.createElement("div");
     addCard.className = "card";
 
@@ -471,7 +520,6 @@
     addCard.appendChild(addBtnRow);
     body.appendChild(addCard);
 
-    // 已有提醒编辑/删除列表
     const listBox = document.createElement("div");
     listBox.className = "section-stack";
     body.appendChild(listBox);
@@ -618,6 +666,82 @@
   }
 
   /**
+   * 创建通用单手大按钮计数行（- / 数字输入 / +），供机动班人数与三项核心次数复用。
+   * @param {string} labelText - 显示名称
+   * @param {number} initialValue - 初始数值
+   * @param {Function} onValueChange - 数值变更回调
+   * @returns {HTMLDivElement} 计数行元素
+   */
+  function createCounterRow(labelText, initialValue, onValueChange) {
+    const row = document.createElement("div");
+    row.className = "counter-row";
+
+    const labelEl = document.createElement("span");
+    labelEl.className = "counter-label";
+    labelEl.textContent = labelText;
+
+    const stepper = document.createElement("div");
+    stepper.className = "counter-stepper";
+
+    const minusBtn = document.createElement("button");
+    minusBtn.type = "button";
+    minusBtn.className = "counter-step-btn";
+    minusBtn.setAttribute("aria-label", labelText + "减1");
+    minusBtn.textContent = "−";
+
+    const numInput = document.createElement("input");
+    numInput.type = "number";
+    numInput.inputMode = "numeric";
+    numInput.min = "0";
+    numInput.step = "1";
+    numInput.className = "counter-value-input";
+    numInput.setAttribute("aria-label", labelText);
+    let currentVal = Math.max(0, Math.floor(Number(initialValue) || 0));
+    numInput.value = String(currentVal);
+
+    const plusBtn = document.createElement("button");
+    plusBtn.type = "button";
+    plusBtn.className = "counter-step-btn is-plus";
+    plusBtn.setAttribute("aria-label", labelText + "加1");
+    plusBtn.textContent = "+";
+
+    function applyValue(nextVal) {
+      currentVal = Math.max(0, Math.floor(Number(nextVal) || 0));
+      numInput.value = String(currentVal);
+      onValueChange(currentVal);
+    }
+
+    minusBtn.addEventListener("click", function () {
+      applyValue(currentVal - 1);
+    });
+
+    plusBtn.addEventListener("click", function () {
+      applyValue(currentVal + 1);
+    });
+
+    numInput.addEventListener("input", function () {
+      if (numInput.value === "") {
+        currentVal = 0;
+        onValueChange(0);
+        return;
+      }
+      currentVal = Math.max(0, Math.floor(Number(numInput.value) || 0));
+      onValueChange(currentVal);
+    });
+
+    numInput.addEventListener("blur", function () {
+      applyValue(currentVal);
+    });
+
+    stepper.appendChild(minusBtn);
+    stepper.appendChild(numInput);
+    stepper.appendChild(plusBtn);
+    row.appendChild(labelEl);
+    row.appendChild(stepper);
+    return row;
+  }
+
+  /**
    * 渲染「上班统计」主视图（含“班次与交接 / 赔补偿计算”双子 Tab）。
    * @param {HTMLElement} container - 主内容挂载容器
    * @returns {void}
@@ -659,7 +783,6 @@
     const activeShift = SHIFT_MAP[current.shiftKey] || SHIFTS[0];
     const remindersObj = App.getShiftReminders();
     const activeReminders = remindersObj[current.shiftKey] || [];
-
     const wrap = outerWrap;
 
     // ==================== 1. 三班次大号切换区 ====================
@@ -721,7 +844,6 @@
     });
     shiftCard.appendChild(shiftGrid);
 
-    // 当班日期选择
     const dateInput = document.createElement("input");
     dateInput.id = "shift-date-input";
     dateInput.type = "date";
@@ -793,239 +915,174 @@
     }
     wrap.appendChild(reminderCard);
 
-    // ==================== 3. 车辆公里数与机动班统计 ====================
+    // ==================== 3. 车辆公里数记录与机动班 ====================
     const kmCard = document.createElement("section");
     kmCard.className = "card";
 
     const kmTitle = document.createElement("h2");
     kmTitle.className = "card-title";
     kmTitle.style.marginBottom = "12px";
-    kmTitle.textContent = "车辆公里数与机动班统计";
+    kmTitle.textContent = "车辆公里数记录";
     kmCard.appendChild(kmTitle);
 
-    // 3.1 主巡查车
-    const mainSubTitle = document.createElement("div");
-    mainSubTitle.className = "form-label-row";
-    mainSubTitle.style.marginBottom = "8px";
-    const mainLabel = document.createElement("strong");
-    mainLabel.style.color = "var(--primary-dark)";
-    mainLabel.textContent = "主巡查车";
-    mainSubTitle.appendChild(mainLabel);
-    if (current.autoFilledStartKm && !current.editingId) {
-      mainSubTitle.appendChild(App.UI.createBadge("已自动预填上次交班里程", "primary"));
-    }
-    kmCard.appendChild(mainSubTitle);
+    // 3.1 基础车辆起止公里数（不预填上一班，避免换车误填）
+    const baseRow = document.createElement("div");
+    baseRow.className = "form-row-2";
 
-    const mainRow = document.createElement("div");
-    mainRow.className = "form-row-2";
+    const baseStartInput = document.createElement("input");
+    baseStartInput.type = "number";
+    baseStartInput.inputMode = "decimal";
+    baseStartInput.min = "0";
+    baseStartInput.step = "0.1";
+    baseStartInput.className = "form-control";
+    baseStartInput.placeholder = "接班公里数";
+    baseStartInput.value = current.baseStartKm;
 
-    const mainStartInput = document.createElement("input");
-    mainStartInput.type = "number";
-    mainStartInput.inputMode = "decimal";
-    mainStartInput.min = "0";
-    mainStartInput.step = "0.1";
-    mainStartInput.className = "form-control";
-    mainStartInput.placeholder = "接班公里数";
-    mainStartInput.value = current.mainStartKm;
+    const baseEndInput = document.createElement("input");
+    baseEndInput.type = "number";
+    baseEndInput.inputMode = "decimal";
+    baseEndInput.min = "0";
+    baseEndInput.step = "0.1";
+    baseEndInput.className = "form-control";
+    baseEndInput.placeholder = "交班公里数";
+    baseEndInput.value = current.baseEndKm;
 
-    const mainEndInput = document.createElement("input");
-    mainEndInput.type = "number";
-    mainEndInput.inputMode = "decimal";
-    mainEndInput.min = "0";
-    mainEndInput.step = "0.1";
-    mainEndInput.className = "form-control";
-    mainEndInput.placeholder = "交班公里数";
-    mainEndInput.value = current.mainEndKm;
+    baseRow.appendChild(App.UI.createFormGroup("接班公里数", baseStartInput));
+    baseRow.appendChild(App.UI.createFormGroup("交班公里数", baseEndInput));
+    kmCard.appendChild(baseRow);
 
-    mainRow.appendChild(App.UI.createFormGroup("接班公里数", mainStartInput));
-    mainRow.appendChild(App.UI.createFormGroup("交班公里数", mainEndInput));
-    kmCard.appendChild(mainRow);
+    const baseKmResultEl = document.createElement("div");
+    baseKmResultEl.className = "km-highlight-box";
+    kmCard.appendChild(baseKmResultEl);
 
-    const mainKmResultEl = document.createElement("div");
-    mainKmResultEl.className = "km-highlight-box";
-    kmCard.appendChild(mainKmResultEl);
-
-    // 分割线
+    // 3.2 机动班区块（机动班人数 + 直接填公里数，如 30 公里、20 公里）
     const divider = document.createElement("div");
     divider.className = "divider";
     kmCard.appendChild(divider);
 
-    // 3.2 机动班
     const mobileHead = document.createElement("div");
     mobileHead.className = "form-label-row";
     mobileHead.style.marginBottom = "10px";
-    const mobileLabel = document.createElement("strong");
-    mobileLabel.style.color = "var(--primary-dark)";
-    mobileLabel.textContent = "机动班";
+    const mobileTitle = document.createElement("strong");
+    mobileTitle.style.color = "var(--primary-dark)";
+    mobileTitle.textContent = "机动班";
 
-    const modeSwitch = document.createElement("div");
-    modeSwitch.className = "badge-row";
-    [
-      { key: "range", label: "按起止公里算" },
-      { key: "direct", label: "直接填里程" }
-    ].forEach(function (mode) {
-      const mBtn = document.createElement("button");
-      mBtn.type = "button";
-      mBtn.className = "chip-btn" + (current.mobileKmMode === mode.key ? " is-active" : "");
-      mBtn.style.minHeight = "32px";
-      mBtn.style.padding = "0 10px";
-      mBtn.textContent = mode.label;
-      mBtn.addEventListener("click", function () {
-        if (current.mobileKmMode !== mode.key) {
-          current.mobileKmMode = mode.key;
-          App.renderCurrentTab();
-        }
+    const addMobileKmBtn = document.createElement("button");
+    addMobileKmBtn.type = "button";
+    addMobileKmBtn.className = "btn btn-sm btn-secondary";
+    addMobileKmBtn.textContent = "+ 新增机动班公里数";
+    addMobileKmBtn.addEventListener("click", function () {
+      current.mobileKmList.push({
+        id: App.Utils.generateId("mkm"),
+        km: ""
       });
-      modeSwitch.appendChild(mBtn);
+      App.renderCurrentTab();
     });
-    mobileHead.appendChild(mobileLabel);
-    mobileHead.appendChild(modeSwitch);
+
+    mobileHead.appendChild(mobileTitle);
+    mobileHead.appendChild(addMobileKmBtn);
     kmCard.appendChild(mobileHead);
 
-    const mobilePeopleInput = document.createElement("input");
-    mobilePeopleInput.type = "number";
-    mobilePeopleInput.inputMode = "numeric";
-    mobilePeopleInput.min = "0";
-    mobilePeopleInput.step = "1";
-    mobilePeopleInput.className = "form-control";
-    mobilePeopleInput.placeholder = "0";
-    mobilePeopleInput.value = current.mobilePeople;
-    mobilePeopleInput.addEventListener("input", function () {
-      current.mobilePeople = mobilePeopleInput.value;
+    const mobilePeopleRow = createCounterRow("机动班人数（人）", current.mobilePeople, function (val) {
+      current.mobilePeople = val;
     });
-    kmCard.appendChild(App.UI.createFormGroup("机动班人数（人）", mobilePeopleInput));
+    mobilePeopleRow.style.marginBottom = current.mobileKmList.length > 0 ? "10px" : "0";
+    kmCard.appendChild(mobilePeopleRow);
 
-    let mobileStartInput = null;
-    let mobileEndInput = null;
-    let mobileDirectInput = null;
+    const totalSub = document.createElement("div");
+    totalSub.className = "text-muted";
+    const totalVal = document.createElement("span");
+    totalVal.className = "total-bar-value";
 
-    if (current.mobileKmMode === "direct") {
-      mobileDirectInput = document.createElement("input");
-      mobileDirectInput.type = "number";
-      mobileDirectInput.inputMode = "decimal";
-      mobileDirectInput.min = "0";
-      mobileDirectInput.step = "0.1";
-      mobileDirectInput.className = "form-control";
-      mobileDirectInput.placeholder = "直接输入机动班本班行驶里程（公里）";
-      mobileDirectInput.value = current.mobileDirectKm;
-      kmCard.appendChild(App.UI.createFormGroup("机动班行驶里程（公里）", mobileDirectInput));
-    } else {
-      const mobileRow = document.createElement("div");
-      mobileRow.className = "form-row-2";
+    function refreshMileageDisplays() {
+      const summary = calculateMileageSummary(current);
+      if (summary.base.isNegative) {
+        baseKmResultEl.className = "km-highlight-box is-error";
+        baseKmResultEl.textContent = "里程异常：交班公里数不能小于接班公里数，请核对";
+      } else {
+        baseKmResultEl.className = "km-highlight-box";
+        baseKmResultEl.textContent = "本班车辆行驶里程：" + formatKm(summary.base.distance) + " 公里";
+      }
 
-      mobileStartInput = document.createElement("input");
-      mobileStartInput.type = "number";
-      mobileStartInput.inputMode = "decimal";
-      mobileStartInput.min = "0";
-      mobileStartInput.step = "0.1";
-      mobileStartInput.className = "form-control";
-      mobileStartInput.placeholder = "机动班接班公里数";
-      mobileStartInput.value = current.mobileStartKm;
-
-      mobileEndInput = document.createElement("input");
-      mobileEndInput.type = "number";
-      mobileEndInput.inputMode = "decimal";
-      mobileEndInput.min = "0";
-      mobileEndInput.step = "0.1";
-      mobileEndInput.className = "form-control";
-      mobileEndInput.placeholder = "机动班交班公里数";
-      mobileEndInput.value = current.mobileEndKm;
-
-      mobileRow.appendChild(App.UI.createFormGroup("机动班接班公里数", mobileStartInput));
-      mobileRow.appendChild(App.UI.createFormGroup("机动班交班公里数", mobileEndInput));
-      kmCard.appendChild(mobileRow);
+      totalSub.textContent =
+        "车辆 " + formatKm(summary.base.distance) + " + 机动班 " + formatKm(summary.mobileTotal) + " 公里";
+      totalVal.textContent = formatKm(summary.total) + " km";
     }
 
-    const mobileKmResultEl = document.createElement("div");
-    mobileKmResultEl.className = "km-highlight-box";
-    kmCard.appendChild(mobileKmResultEl);
+    if (current.mobileKmList.length > 0) {
+      const mobileListBox = document.createElement("div");
+      mobileListBox.className = "section-stack";
+      current.mobileKmList.forEach(function (item, idx) {
+        const row = document.createElement("div");
+        row.className = "mobile-km-row";
 
-    const mobileNoteInput = document.createElement("input");
-    mobileNoteInput.type = "text";
-    mobileNoteInput.className = "form-control";
-    mobileNoteInput.placeholder = "选填：机动班执勤路段或任务说明";
-    mobileNoteInput.value = current.mobileNote;
-    mobileNoteInput.addEventListener("input", function () {
-      current.mobileNote = mobileNoteInput.value;
+        const label = document.createElement("span");
+        label.className = "mobile-km-label";
+        label.textContent = "机动班 " + (idx + 1);
+
+        const input = document.createElement("input");
+        input.type = "number";
+        input.inputMode = "decimal";
+        input.min = "0";
+        input.step = "0.1";
+        input.className = "form-control mobile-km-input";
+        input.placeholder = "行驶公里数（如 30）";
+        input.value = item.km;
+        input.addEventListener("input", function () {
+          item.km = input.value;
+          refreshMileageDisplays();
+        });
+
+        const unit = document.createElement("span");
+        unit.className = "text-muted";
+        unit.style.flexShrink = "0";
+        unit.textContent = "km";
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-sm btn-danger-outline";
+        delBtn.textContent = "删除";
+        delBtn.addEventListener("click", function () {
+          current.mobileKmList.splice(idx, 1);
+          App.renderCurrentTab();
+        });
+
+        row.appendChild(label);
+        row.appendChild(input);
+        row.appendChild(unit);
+        row.appendChild(delBtn);
+        mobileListBox.appendChild(row);
+      });
+      kmCard.appendChild(mobileListBox);
+    }
+
+    baseStartInput.addEventListener("input", function () {
+      current.baseStartKm = baseStartInput.value;
+      refreshMileageDisplays();
     });
-    const mNoteGroup = App.UI.createFormGroup("机动班备注", mobileNoteInput);
-    mNoteGroup.style.marginTop = "12px";
-    kmCard.appendChild(mNoteGroup);
+    baseEndInput.addEventListener("input", function () {
+      current.baseEndKm = baseEndInput.value;
+      refreshMileageDisplays();
+    });
 
-    // 3.3 总行驶里程汇总区
+    // 3.3 底部总行驶里程汇总区
     const totalBar = document.createElement("div");
     totalBar.className = "total-bar";
     totalBar.style.marginBottom = "0";
     const totalLeft = document.createElement("div");
     const totalLabel = document.createElement("div");
     totalLabel.className = "total-bar-label";
-    totalLabel.textContent = "本班总行驶里程";
-    const totalSub = document.createElement("div");
-    totalSub.className = "text-muted";
+    totalLabel.textContent = "总行驶里程";
     totalLeft.appendChild(totalLabel);
     totalLeft.appendChild(totalSub);
-
-    const totalVal = document.createElement("span");
-    totalVal.className = "total-bar-value";
     totalBar.appendChild(totalLeft);
     totalBar.appendChild(totalVal);
     kmCard.appendChild(totalBar);
 
-    function refreshMileageDisplays() {
-      const mainRes = calcRangeDistance(current.mainStartKm, current.mainEndKm);
-      const mobileRes = calcMobileDistance(current);
-      const sumKm = App.Utils.roundMoney(mainRes.distance + mobileRes.distance);
-
-      if (mainRes.isNegative) {
-        mainKmResultEl.className = "km-highlight-box is-error";
-        mainKmResultEl.textContent = "主班里程异常：交班公里数不能小于接班公里数，请核对表盘读数";
-      } else {
-        mainKmResultEl.className = "km-highlight-box";
-        mainKmResultEl.textContent = "主巡查车本班行驶里程：" + formatKm(mainRes.distance) + " 公里";
-      }
-
-      if (mobileRes.isNegative) {
-        mobileKmResultEl.className = "km-highlight-box is-error";
-        mobileKmResultEl.textContent = "机动班里程异常：交班公里数不能小于接班公里数，请核对";
-      } else {
-        mobileKmResultEl.className = "km-highlight-box";
-        mobileKmResultEl.textContent = "机动班行驶里程：" + formatKm(mobileRes.distance) + " 公里";
-      }
-
-      totalSub.textContent = "主班 " + formatKm(mainRes.distance) + " + 机动班 " + formatKm(mobileRes.distance) + " 公里";
-      totalVal.textContent = formatKm(sumKm) + " km";
-    }
-
-    mainStartInput.addEventListener("input", function () {
-      current.mainStartKm = mainStartInput.value;
-      current.autoFilledStartKm = false;
-      refreshMileageDisplays();
-    });
-    mainEndInput.addEventListener("input", function () {
-      current.mainEndKm = mainEndInput.value;
-      refreshMileageDisplays();
-    });
-    if (mobileStartInput && mobileEndInput) {
-      mobileStartInput.addEventListener("input", function () {
-        current.mobileStartKm = mobileStartInput.value;
-        refreshMileageDisplays();
-      });
-      mobileEndInput.addEventListener("input", function () {
-        current.mobileEndKm = mobileEndInput.value;
-        refreshMileageDisplays();
-      });
-    }
-    if (mobileDirectInput) {
-      mobileDirectInput.addEventListener("input", function () {
-        current.mobileDirectKm = mobileDirectInput.value;
-        refreshMileageDisplays();
-      });
-    }
-
     refreshMileageDisplays();
     wrap.appendChild(kmCard);
 
-    // ==================== 4. 当班核心次数统计与交接班备注 ====================
+    // ==================== 4. 当班核心次数统计、撞障碍物与交接备注 ====================
     const counterCard = document.createElement("section");
     counterCard.className = "card";
 
@@ -1040,73 +1097,14 @@
     counterList.style.marginBottom = "14px";
 
     COUNTER_FIELDS.forEach(function (field) {
-      const row = document.createElement("div");
-      row.className = "counter-row";
-
-      const labelEl = document.createElement("span");
-      labelEl.className = "counter-label";
-      labelEl.textContent = field.label;
-
-      const stepper = document.createElement("div");
-      stepper.className = "counter-stepper";
-
-      const minusBtn = document.createElement("button");
-      minusBtn.type = "button";
-      minusBtn.className = "counter-step-btn";
-      minusBtn.setAttribute("aria-label", field.label + "减1");
-      minusBtn.textContent = "−";
-
-      const numInput = document.createElement("input");
-      numInput.type = "number";
-      numInput.inputMode = "numeric";
-      numInput.min = "0";
-      numInput.step = "1";
-      numInput.className = "counter-value-input";
-      numInput.setAttribute("aria-label", field.label);
-      numInput.value = String(Math.max(0, Math.floor(Number(current[field.key]) || 0)));
-
-      const plusBtn = document.createElement("button");
-      plusBtn.type = "button";
-      plusBtn.className = "counter-step-btn is-plus";
-      plusBtn.setAttribute("aria-label", field.label + "加1");
-      plusBtn.textContent = "+";
-
-      function applyValue(nextVal) {
-        const safe = Math.max(0, Math.floor(Number(nextVal) || 0));
-        current[field.key] = safe;
-        numInput.value = String(safe);
-      }
-
-      minusBtn.addEventListener("click", function () {
-        applyValue((Number(current[field.key]) || 0) - 1);
+      const row = createCounterRow(field.label, current[field.key], function (val) {
+        current[field.key] = val;
       });
-
-      plusBtn.addEventListener("click", function () {
-        applyValue((Number(current[field.key]) || 0) + 1);
-      });
-
-      numInput.addEventListener("input", function () {
-        if (numInput.value === "") {
-          current[field.key] = 0;
-          return;
-        }
-        const parsed = Math.max(0, Math.floor(Number(numInput.value) || 0));
-        current[field.key] = parsed;
-      });
-      numInput.addEventListener("blur", function () {
-        applyValue(current[field.key]);
-      });
-
-      stepper.appendChild(minusBtn);
-      stepper.appendChild(numInput);
-      stepper.appendChild(plusBtn);
-      row.appendChild(labelEl);
-      row.appendChild(stepper);
       counterList.appendChild(row);
     });
     counterCard.appendChild(counterList);
 
-    // 4.2 车辆撞障碍物记录（同一班次支持 0 条或多条，自动汇总至交接班报告）
+    // 4.2 车辆撞障碍物记录（同一班次支持 0 条或多条）
     const obsSection = document.createElement("div");
     obsSection.style.marginBottom = "14px";
 
@@ -1207,7 +1205,7 @@
     });
     counterCard.appendChild(App.UI.createFormGroup("交接班备注", handoverInput));
 
-    // 一键复制交接班报告时可选择同时附带未销号问题清单，方便下一班一键粘贴导入
+    // 一键复制交接班报告时可附带未销号问题清单
     const attachRow = document.createElement("label");
     attachRow.className = "inline-check-row";
     attachRow.style.marginBottom = "12px";
@@ -1225,19 +1223,13 @@
     attachRow.appendChild(attachText);
     counterCard.appendChild(attachRow);
 
-    // 操作按钮：一键复制交接班报告 + 保存记录
     const actionRow = document.createElement("div");
     actionRow.className = "form-row-2";
 
     function validateBeforeAction() {
-      const mainRes = calcRangeDistance(current.mainStartKm, current.mainEndKm);
-      const mobileRes = calcMobileDistance(current);
-      if (mainRes.isNegative) {
-        App.UI.showToast("主巡查车交班公里数小于接班公里数，请先修正", "warning");
-        return false;
-      }
-      if (mobileRes.isNegative) {
-        App.UI.showToast("机动班交班公里数小于接班公里数，请先修正", "warning");
+      const summary = calculateMileageSummary(current);
+      if (summary.base.isNegative) {
+        App.UI.showToast("交班公里数不能小于接班公里数，请先修正", "warning");
         return false;
       }
       return true;
@@ -1271,29 +1263,24 @@
       if (!validateBeforeAction()) {
         return;
       }
-      const mainRes = calcRangeDistance(current.mainStartKm, current.mainEndKm);
-      const mobileRes = calcMobileDistance(current);
-      const totalKm = App.Utils.roundMoney(mainRes.distance + mobileRes.distance);
+      const fields = normalizeMileageFields(current);
+      const summary = calculateMileageSummary(fields);
       const now = Date.now();
 
       const record = {
         id: current.editingId || App.Utils.generateId("shift"),
         date: current.date || App.Utils.formatDateOnly(new Date()),
         shiftKey: current.shiftKey,
-        mainStartKm: String(current.mainStartKm || "").trim(),
-        mainEndKm: String(current.mainEndKm || "").trim(),
-        mainDistance: mainRes.distance,
+        baseStartKm: fields.baseStartKm,
+        baseEndKm: fields.baseEndKm,
+        mobileKmList: fields.mobileKmList.filter(function (x) {
+          return x.km !== "";
+        }),
+        totalDistance: summary.total,
         mobilePeople: Math.max(0, Math.floor(Number(current.mobilePeople) || 0)),
-        mobileKmMode: current.mobileKmMode,
-        mobileStartKm: String(current.mobileStartKm || "").trim(),
-        mobileEndKm: String(current.mobileEndKm || "").trim(),
-        mobileDirectKm: String(current.mobileDirectKm || "").trim(),
-        mobileDistance: mobileRes.distance,
-        mobileNote: String(current.mobileNote || "").trim(),
-        totalDistance: totalKm,
         constructionChecks: Math.max(0, Math.floor(Number(current.constructionChecks) || 0)),
         clearanceCount: Math.max(0, Math.floor(Number(current.clearanceCount) || 0)),
-        serviceAreaChecks: Math.max(0, Math.floor(Number(current.serviceAreaChecks) || 0)),
+        repairCount: Math.max(0, Math.floor(Number(current.repairCount) || 0)),
         obstacleHits: normalizeObstacleHits(current.obstacleHits),
         handoverNote: String(current.handoverNote || "").trim(),
         createdAt: now,
@@ -1316,7 +1303,7 @@
         data.shiftLogs.unshift(record);
       }
 
-      // 保存后重建下一班草稿，自动把刚保存的交班公里数作为下一次的接班公里数
+      // 重置为空白草稿（不预填上一班公里数）
       draft = createDraft(current.shiftKey);
       App.commitData();
       App.UI.showToast(current.editingId ? "上班统计已更新" : "本班统计已保存", "success");
@@ -1341,15 +1328,15 @@
       wrap.appendChild(
         App.UI.createEmptyState(
           "暂无上班统计历史记录",
-          "在上方填写当班公里数、巡查次数与交接班备注后点击保存，即可长期留存并自动衔接下一班接班里程。"
+          "在上方录入车辆公里数、机动班人数/公里数与巡查报修次数后点击保存，即可长期留存。"
         )
       );
     } else {
       sortedLogs.forEach(function (rec) {
         const shiftMeta = SHIFT_MAP[rec.shiftKey] || SHIFTS[0];
-        const mainRes = calcRangeDistance(rec.mainStartKm, rec.mainEndKm);
-        const mobileRes = calcMobileDistance(rec);
-        const totalKm = App.Utils.roundMoney(mainRes.distance + mobileRes.distance);
+        const fields = normalizeMileageFields(rec);
+        const summary = calculateMileageSummary(fields);
+        const recHits = normalizeObstacleHits(rec.obstacleHits);
 
         const card = document.createElement("article");
         card.className = "card";
@@ -1368,35 +1355,41 @@
         titleWrap.appendChild(subTime);
 
         head.appendChild(titleWrap);
-        head.appendChild(App.UI.createBadge("总计 " + formatKm(totalKm) + " km", "primary"));
+        head.appendChild(App.UI.createBadge("总计 " + formatKm(summary.total) + " km", "primary"));
         card.appendChild(head);
 
         const meta = document.createElement("div");
         meta.className = "card-meta";
-        const m1 = document.createElement("span");
-        m1.textContent =
-          "主班：" +
-          formatKm(mainRes.distance) +
+        const baseSpan = document.createElement("span");
+        baseSpan.textContent =
+          "车辆：" +
+          formatKm(summary.base.distance) +
           " km" +
-          (mainRes.hasRange ? "（" + rec.mainStartKm + "→" + rec.mainEndKm + "）" : "");
-        const m2 = document.createElement("span");
-        m2.textContent =
-          "机动班：" +
-          (Number(rec.mobilePeople) || 0) +
-          "人 / " +
-          formatKm(mobileRes.distance) +
-          " km";
-        meta.appendChild(m1);
-        meta.appendChild(m2);
+          (summary.base.hasRange ? "（" + fields.baseStartKm + "→" + fields.baseEndKm + "）" : "");
+        meta.appendChild(baseSpan);
+
+        const peopleSpan = document.createElement("span");
+        peopleSpan.textContent = "机动班：" + (Number(rec.mobilePeople) || 0) + "人";
+        if (summary.mobileTotal > 0) {
+          const detailStr = summary.mobileValues
+            .filter(function (v) {
+              return v > 0;
+            })
+            .map(function (v) {
+              return formatKm(v);
+            })
+            .join("+");
+          peopleSpan.textContent += " / " + formatKm(summary.mobileTotal) + " km（" + detailStr + "）";
+        }
+        meta.appendChild(peopleSpan);
         card.appendChild(meta);
 
-        const recHits = normalizeObstacleHits(rec.obstacleHits);
         const badgeRow = document.createElement("div");
         badgeRow.className = "badge-row";
         badgeRow.style.marginTop = "8px";
         badgeRow.appendChild(App.UI.createBadge("施工检查 " + (Number(rec.constructionChecks) || 0) + "次", "neutral"));
         badgeRow.appendChild(App.UI.createBadge("清障 " + (Number(rec.clearanceCount) || 0) + "次", "neutral"));
-        badgeRow.appendChild(App.UI.createBadge("服务区巡查 " + (Number(rec.serviceAreaChecks) || 0) + "次", "neutral"));
+        badgeRow.appendChild(App.UI.createBadge("报修 " + (Number(rec.repairCount) || 0) + "处", "neutral"));
         if (recHits.length > 0) {
           badgeRow.appendChild(App.UI.createBadge("撞障碍物 " + recHits.length + "起", "warning"));
         }
@@ -1407,13 +1400,6 @@
           obsSummary.className = "card-note";
           obsSummary.textContent = formatObstacleSummary(recHits);
           card.appendChild(obsSummary);
-        }
-
-        if (rec.mobileNote) {
-          const mn = document.createElement("p");
-          mn.className = "card-note";
-          mn.textContent = "机动班备注：" + rec.mobileNote;
-          card.appendChild(mn);
         }
 
         if (rec.handoverNote) {
@@ -1445,18 +1431,15 @@
             editingId: rec.id,
             date: rec.date || App.Utils.formatDateOnly(new Date()),
             shiftKey: rec.shiftKey || "morning",
-            mainStartKm: rec.mainStartKm !== undefined ? String(rec.mainStartKm) : "",
-            mainEndKm: rec.mainEndKm !== undefined ? String(rec.mainEndKm) : "",
-            autoFilledStartKm: false,
-            mobilePeople: String(Number(rec.mobilePeople) || 0),
-            mobileKmMode: rec.mobileKmMode === "direct" ? "direct" : "range",
-            mobileStartKm: rec.mobileStartKm !== undefined ? String(rec.mobileStartKm) : "",
-            mobileEndKm: rec.mobileEndKm !== undefined ? String(rec.mobileEndKm) : "",
-            mobileDirectKm: rec.mobileDirectKm !== undefined ? String(rec.mobileDirectKm) : "",
-            mobileNote: rec.mobileNote || "",
+            baseStartKm: fields.baseStartKm,
+            baseEndKm: fields.baseEndKm,
+            mobilePeople: Number(rec.mobilePeople) || 0,
+            mobileKmList: fields.mobileKmList.map(function (x) {
+              return { id: x.id, km: x.km };
+            }),
             constructionChecks: Number(rec.constructionChecks) || 0,
             clearanceCount: Number(rec.clearanceCount) || 0,
-            serviceAreaChecks: Number(rec.serviceAreaChecks) || 0,
+            repairCount: Number(rec.repairCount) || 0,
             obstacleHits: normalizeObstacleHits(rec.obstacleHits),
             handoverNote: rec.handoverNote || ""
           };
@@ -1503,6 +1486,7 @@
     render: render,
     buildHandoverReport: buildHandoverReport,
     formatObstacleSummary: formatObstacleSummary,
-    syncDraftFromLatest: syncDraftFromLatest
+    normalizeMileageFields: normalizeMileageFields,
+    calculateMileageSummary: calculateMileageSummary
   };
 })(window);

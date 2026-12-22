@@ -1,34 +1,38 @@
 :root {
   --primary: #1D4ED8;
   --primary-dark: #1E40AF;
-  --primary-soft: #EFF6FF;
-  --primary-border: #BFDBFE;
-  --bg-page: #F1F5F9;
-  --bg-card: #FFFFFF;
-  --bg-subtle: #F8FAFC;
+  --primary-soft: rgba(239, 246, 255, 0.82);
+  --primary-border: rgba(147, 197, 253, 0.72);
+  --bg-page: #EAF2FF;
+  --bg-card: rgba(255, 255, 255, 0.76);
+  --bg-card-strong: rgba(255, 255, 255, 0.90);
+  --bg-subtle: rgba(248, 250, 252, 0.66);
   --text-main: #0F172A;
-  --text-sub: #475569;
-  --text-muted: #64748B;
-  --border: #E2E8F0;
-  --border-strong: #CBD5E1;
+  --text-sub: #334155;
+  --text-muted: #52637A;
+  --border: rgba(255, 255, 255, 0.72);
+  --border-edge: rgba(148, 163, 184, 0.30);
+  --border-strong: rgba(148, 163, 184, 0.48);
 
   --danger: #DC2626;
-  --danger-bg: #FEF2F2;
-  --danger-border: #FECACA;
+  --danger-bg: rgba(254, 242, 242, 0.86);
+  --danger-border: rgba(252, 165, 165, 0.80);
 
   --warning: #EA580C;
-  --warning-bg: #FFF7ED;
-  --warning-border: #FED7AA;
+  --warning-bg: rgba(255, 247, 237, 0.88);
+  --warning-border: rgba(253, 186, 116, 0.82);
 
   --success: #15803D;
-  --success-bg: #F0FDF4;
-  --success-border: #BBF7D0;
+  --success-bg: rgba(240, 253, 244, 0.86);
+  --success-border: rgba(134, 239, 172, 0.80);
 
-  --radius-lg: 14px;
-  --radius-md: 10px;
-  --radius-sm: 8px;
-  --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.06);
-  --shadow-lg: 0 12px 32px rgba(15, 23, 42, 0.18);
+  --radius-lg: 18px;
+  --radius-md: 12px;
+  --radius-sm: 10px;
+  --glass-blur: blur(18px) saturate(165%);
+  --glass-blur-heavy: blur(24px) saturate(180%);
+  --shadow-sm: 0 8px 24px rgba(29, 78, 216, 0.08), 0 2px 8px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --shadow-lg: 0 16px 40px rgba(15, 23, 42, 0.20), inset 0 1px 0 rgba(255, 255, 255, 0.88);
 
   --top-bar-height: 60px;
   --bottom-nav-height: 66px;
@@ -41,6 +45,7 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+/* 禁止手机端连续快速点击按钮触发双击放大 */
 html,
 body,
 button,
@@ -53,12 +58,28 @@ html,
 body {
   margin: 0;
   padding: 0;
+  min-height: 100%;
   background-color: var(--bg-page);
   color: var(--text-main);
   font-family: "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", "Noto Sans SC", system-ui, -apple-system, sans-serif;
   font-size: 15px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+}
+
+/* 独立固定流光底图，规避 iOS Safari 下 background-attachment: fixed 滚动卡顿与背景拉伸问题 */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle at 12% 8%, rgba(59, 130, 246, 0.22) 0%, transparent 42%),
+    radial-gradient(circle at 88% 18%, rgba(14, 165, 233, 0.16) 0%, transparent 38%),
+    radial-gradient(circle at 78% 76%, rgba(37, 99, 235, 0.14) 0%, transparent 44%),
+    radial-gradient(circle at 18% 84%, rgba(191, 219, 254, 0.55) 0%, transparent 48%),
+    linear-gradient(160deg, #E8F1FF 0%, #F4F8FF 52%, #E3EEFF 100%);
 }
 
 button {
@@ -80,15 +101,18 @@ textarea {
   flex-direction: column;
 }
 
-/* 顶部栏：适配 iOS 全屏 PWA 刘海屏顶部安全区 */
+/* 顶部栏：蓝白高对比度液态玻璃 + 适配 iOS 刘海屏顶部安全区 */
 .top-bar {
   position: sticky;
   top: 0;
   z-index: 30;
   padding-top: env(safe-area-inset-top, 0px);
-  background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+  background: linear-gradient(135deg, rgba(29, 78, 216, 0.86) 0%, rgba(30, 64, 175, 0.90) 100%);
+  -webkit-backdrop-filter: var(--glass-blur-heavy);
+  backdrop-filter: var(--glass-blur-heavy);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.26);
   color: #FFFFFF;
-  box-shadow: 0 2px 10px rgba(29, 78, 216, 0.24);
+  box-shadow: 0 8px 24px rgba(29, 78, 216, 0.22), inset 0 -1px 0 rgba(255, 255, 255, 0.14);
 }
 
 .top-bar-inner {
@@ -111,13 +135,14 @@ textarea {
 
 .brand-badge {
   flex-shrink: 0;
-  padding: 4px 8px;
+  padding: 4px 9px;
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 800;
   letter-spacing: 0.06em;
   color: var(--primary);
-  background-color: #FFFFFF;
-  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.94);
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.14), inset 0 1px 0 #FFFFFF;
 }
 
 .brand-title {
@@ -130,7 +155,7 @@ textarea {
 .brand-subtitle {
   margin: 2px 0 0;
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.86);
+  color: rgba(255, 255, 255, 0.90);
 }
 
 .icon-pill-btn {
@@ -139,18 +164,19 @@ textarea {
   align-items: center;
   gap: 6px;
   min-height: 38px;
-  padding: 0 12px;
+  padding: 0 13px;
   color: #FFFFFF;
-  background-color: rgba(255, 255, 255, 0.16);
-  border: 1px solid rgba(255, 255, 255, 0.34);
+  background: rgba(255, 255, 255, 0.20);
+  border: 1px solid rgba(255, 255, 255, 0.42);
   border-radius: 999px;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 
 .icon-pill-btn:active {
-  background-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.34);
 }
 
 /* 全局异常提示条 */
@@ -164,11 +190,14 @@ textarea {
   justify-content: space-between;
   gap: 10px;
   background-color: var(--danger-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
   border: 1px solid var(--danger-border);
   color: var(--danger);
   border-radius: var(--radius-md);
   font-size: 14px;
-  font-weight: 500;
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
 }
 
 .global-alert[hidden] {
@@ -194,7 +223,7 @@ textarea {
   padding: 14px 12px calc(var(--bottom-nav-height) + 84px + env(safe-area-inset-bottom, 0px));
 }
 
-/* 底部固定 4 个高频主导航 Tab */
+/* 底部固定 4 个高频主导航 Tab：磨砂液态玻璃底栏 */
 .bottom-nav {
   position: fixed;
   left: 0;
@@ -203,10 +232,12 @@ textarea {
   z-index: 40;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  background-color: #FFFFFF;
-  border-top: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.78);
+  -webkit-backdrop-filter: var(--glass-blur-heavy);
+  backdrop-filter: var(--glass-blur-heavy);
+  border-top: 1px solid rgba(255, 255, 255, 0.85);
   padding-bottom: env(safe-area-inset-bottom, 0px);
-  box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.06);
+  box-shadow: 0 -8px 28px rgba(29, 78, 216, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.95);
 }
 
 .nav-tab {
@@ -233,11 +264,12 @@ textarea {
   content: "";
   position: absolute;
   top: 0;
-  left: 20%;
-  right: 20%;
+  left: 22%;
+  right: 22%;
   height: 3px;
-  background-color: var(--primary);
-  border-radius: 0 0 4px 4px;
+  background: linear-gradient(90deg, #2563EB 0%, #1D4ED8 100%);
+  border-radius: 0 0 6px 6px;
+  box-shadow: 0 2px 8px rgba(29, 78, 216, 0.40);
 }
 
 .nav-icon {
@@ -264,13 +296,14 @@ textarea {
   font-weight: 700;
   line-height: 18px;
   text-align: center;
+  box-shadow: 0 2px 6px rgba(220, 38, 38, 0.35);
 }
 
 .nav-badge[hidden] {
   display: none;
 }
 
-/* 全局悬浮 + 按钮 */
+/* 全局悬浮 + 按钮：镜面液态蓝宝石球体 */
 .fab-btn {
   position: fixed;
   right: 16px;
@@ -279,13 +312,13 @@ textarea {
   width: 58px;
   height: 58px;
   border-radius: 50%;
-  border: none;
-  background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  background: linear-gradient(145deg, #2563EB 0%, #1D4ED8 55%, #1E40AF 100%);
   color: #FFFFFF;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 8px 22px rgba(29, 78, 216, 0.38);
+  box-shadow: 0 10px 26px rgba(29, 78, 216, 0.42), inset 0 2px 2px rgba(255, 255, 255, 0.42);
   cursor: pointer;
   transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
@@ -294,7 +327,7 @@ textarea {
   transform: scale(0.94);
 }
 
-/* 通用板块与卡片 */
+/* 通用板块与液态玻璃卡片 */
 .section-stack {
   display: flex;
   flex-direction: column;
@@ -302,8 +335,11 @@ textarea {
 }
 
 .card {
-  background-color: var(--bg-card);
+  background: var(--bg-card);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
   border: 1px solid var(--border);
+  outline: 1px solid var(--border-edge);
   border-radius: var(--radius-lg);
   padding: 14px;
   box-shadow: var(--shadow-sm);
@@ -336,8 +372,9 @@ textarea {
 
 .card-note {
   margin: 8px 0 0;
-  padding: 8px 10px;
-  background-color: var(--bg-subtle);
+  padding: 9px 11px;
+  background: var(--bg-subtle);
+  border: 1px solid rgba(255, 255, 255, 0.72);
   border-radius: var(--radius-sm);
   font-size: 13px;
   color: var(--text-sub);
@@ -351,22 +388,26 @@ textarea {
   gap: 8px;
   margin-top: 12px;
   padding-top: 10px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
 }
 
-/* 醒目提醒横幅 */
+/* 醒目提醒横幅（红橙磨砂高对比度） */
 .alert-banner {
   padding: 12px 14px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--danger-border);
-  background-color: var(--danger-bg);
+  background: var(--danger-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
   color: #991B1B;
+  box-shadow: 0 8px 22px rgba(220, 38, 38, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.75);
 }
 
 .alert-banner.is-warning {
   border-color: var(--warning-border);
-  background-color: var(--warning-bg);
+  background: var(--warning-bg);
   color: #9A3412;
+  box-shadow: 0 8px 22px rgba(234, 88, 12, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.75);
 }
 
 .alert-banner-title {
@@ -397,11 +438,11 @@ textarea {
 
 .alert-banner-item-btn {
   width: 100%;
-  padding: 6px 8px;
+  padding: 7px 10px;
   text-align: left;
-  border: none;
+  border: 1px solid rgba(255, 255, 255, 0.65);
   border-radius: var(--radius-sm);
-  background-color: rgba(255, 255, 255, 0.65);
+  background-color: rgba(255, 255, 255, 0.72);
   color: inherit;
   font-size: 13px;
   font-weight: 600;
@@ -409,14 +450,14 @@ textarea {
 }
 
 .alert-banner-item-btn:active {
-  background-color: rgba(255, 255, 255, 0.92);
+  background-color: rgba(255, 255, 255, 0.95);
 }
 
 /* 问题跟进进展时间线与高亮定位反馈 */
 .progress-timeline {
   margin-top: 10px;
   padding: 10px 12px;
-  background-color: var(--primary-soft);
+  background: var(--primary-soft);
   border: 1px solid var(--primary-border);
   border-radius: var(--radius-sm);
 }
@@ -440,7 +481,7 @@ textarea {
 .progress-timeline-item + .progress-timeline-item {
   margin-top: 5px;
   padding-top: 5px;
-  border-top: 1px dashed var(--primary-border);
+  border-top: 1px dashed rgba(37, 99, 235, 0.25);
 }
 
 .progress-timeline-time {
@@ -485,32 +526,35 @@ textarea {
 
 .badge-primary {
   color: var(--primary);
-  background-color: var(--primary-soft);
+  background: var(--primary-soft);
   border: 1px solid var(--primary-border);
 }
 
 .badge-danger {
   color: #FFFFFF;
-  background-color: var(--danger);
+  background: linear-gradient(135deg, #EF4444 0%, #DC2626 100%);
+  box-shadow: 0 2px 6px rgba(220, 38, 38, 0.24);
 }
 
 .badge-warning {
   color: #FFFFFF;
-  background-color: var(--warning);
+  background: linear-gradient(135deg, #F97316 0%, #EA580C 100%);
+  box-shadow: 0 2px 6px rgba(234, 88, 12, 0.24);
 }
 
 .badge-success {
   color: var(--success);
-  background-color: var(--success-bg);
+  background: var(--success-bg);
   border: 1px solid var(--success-border);
 }
 
 .badge-neutral {
   color: var(--text-sub);
-  background-color: #E2E8F0;
+  background: rgba(226, 232, 240, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.6);
 }
 
-/* 按钮体系：面向户外单手点击，最小高度 42px */
+/* 按钮体系：面向户外单手点击，最小高度 44px，液态玻璃高光质感 */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -524,7 +568,11 @@ textarea {
   font-weight: 600;
   cursor: pointer;
   text-decoration: none;
-  transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .btn:disabled {
@@ -544,51 +592,60 @@ textarea {
 }
 
 .btn-primary {
-  background-color: var(--primary);
+  background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%);
+  border-color: rgba(255, 255, 255, 0.28);
   color: #FFFFFF;
+  box-shadow: 0 6px 16px rgba(29, 78, 216, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.36);
 }
 
 .btn-primary:active:not(:disabled) {
-  background-color: var(--primary-dark);
+  background: linear-gradient(135deg, #1D4ED8 0%, #1E40AF 100%);
 }
 
 .btn-secondary {
-  background-color: var(--primary-soft);
-  color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-dark);
   border-color: var(--primary-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
 .btn-outline {
-  background-color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.72);
   color: var(--text-main);
   border-color: var(--border-strong);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
 
 .btn-danger-outline {
-  background-color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.78);
   color: var(--danger);
   border-color: var(--danger-border);
 }
 
 .btn-danger {
-  background-color: var(--danger);
+  background: linear-gradient(135deg, #EF4444 0%, #DC2626 100%);
   color: #FFFFFF;
+  box-shadow: 0 6px 14px rgba(220, 38, 38, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.32);
 }
 
 .btn-call {
-  background-color: var(--success-bg);
+  background: var(--success-bg);
   color: var(--success);
   border-color: var(--success-border);
 }
 
-/* 筛选条与子 Tab */
+/* 筛选条与子 Tab：磨砂分段控件 */
 .sub-tabs {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 6px;
   padding: 5px;
-  background-color: #E2E8F0;
+  background: rgba(219, 234, 254, 0.62);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid rgba(255, 255, 255, 0.78);
   border-radius: var(--radius-md);
+  box-shadow: inset 0 1px 2px rgba(29, 78, 216, 0.08);
 }
 
 .sub-tabs-2 {
@@ -616,7 +673,9 @@ textarea {
   justify-content: space-between;
   gap: 10px;
   padding: 10px 14px;
-  background-color: var(--primary-soft);
+  background: var(--primary-soft);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
   border: 1px solid var(--primary-border);
   border-radius: var(--radius-md);
   color: var(--primary-dark);
@@ -627,8 +686,8 @@ textarea {
 .std-rules-details {
   margin-top: 10px;
   padding: 10px 12px;
-  background-color: var(--bg-subtle);
-  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  border: 1px solid rgba(255, 255, 255, 0.72);
   border-radius: var(--radius-sm);
   font-size: 13px;
   color: var(--text-sub);
@@ -652,7 +711,7 @@ textarea {
 .sub-tab-btn {
   min-height: 40px;
   padding: 6px 8px;
-  border: none;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-sub);
@@ -662,9 +721,10 @@ textarea {
 }
 
 .sub-tab-btn.is-active {
-  background-color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(255, 255, 255, 0.95);
   color: var(--primary);
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.1);
+  box-shadow: 0 3px 10px rgba(29, 78, 216, 0.14);
 }
 
 .chip-scroll {
@@ -697,45 +757,47 @@ textarea {
   min-height: 36px;
   padding: 0 13px;
   border-radius: 999px;
-  border: 1px solid var(--border-strong);
-  background-color: #FFFFFF;
+  border: 1px solid rgba(148, 163, 184, 0.42);
+  background: rgba(255, 255, 255, 0.72);
   color: var(--text-sub);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
 .chip-btn.is-active {
-  background-color: var(--primary);
-  border-color: var(--primary);
+  background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%);
+  border-color: rgba(255, 255, 255, 0.32);
   color: #FFFFFF;
+  box-shadow: 0 4px 12px rgba(29, 78, 216, 0.28);
 }
 
 .chip-btn-danger {
   border-color: var(--danger-border);
-  background-color: var(--danger-bg);
+  background: var(--danger-bg);
   color: var(--danger);
 }
 
 .chip-btn-danger.is-active {
-  background-color: var(--danger);
-  border-color: var(--danger);
+  background: linear-gradient(135deg, #EF4444 0%, #DC2626 100%);
+  border-color: transparent;
   color: #FFFFFF;
 }
 
 .chip-btn-warning {
   border-color: var(--warning-border);
-  background-color: var(--warning-bg);
+  background: var(--warning-bg);
   color: var(--warning);
 }
 
 .chip-btn-warning.is-active {
-  background-color: var(--warning);
-  border-color: var(--warning);
+  background: linear-gradient(135deg, #F97316 0%, #EA580C 100%);
+  border-color: transparent;
   color: #FFFFFF;
 }
 
-/* 问题跟踪顶部 4 格紧凑数据概览栏 */
+/* 问题跟踪顶部 4 格紧凑液态玻璃概览栏 */
 .issue-stats-bar {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -748,10 +810,13 @@ textarea {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  min-height: 62px;
+  min-height: 64px;
   padding: 8px 4px;
-  background-color: #FFFFFF;
+  background: var(--bg-card);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
   border: 1.5px solid var(--border);
+  outline: 1px solid var(--border-edge);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-sm);
   cursor: pointer;
@@ -781,7 +846,7 @@ textarea {
 
 .issue-stat-card.is-pending.is-active {
   border-color: var(--primary);
-  background-color: var(--primary-soft);
+  background: var(--primary-soft);
 }
 
 .issue-stat-card.is-overdue .issue-stat-num {
@@ -790,7 +855,7 @@ textarea {
 
 .issue-stat-card.is-overdue.is-active {
   border-color: var(--danger);
-  background-color: var(--danger-bg);
+  background: var(--danger-bg);
 }
 
 .issue-stat-card.is-today .issue-stat-num {
@@ -799,7 +864,7 @@ textarea {
 
 .issue-stat-card.is-today.is-active {
   border-color: var(--warning);
-  background-color: var(--warning-bg);
+  background: var(--warning-bg);
 }
 
 .issue-stat-card.is-closed .issue-stat-num {
@@ -808,10 +873,10 @@ textarea {
 
 .issue-stat-card.is-closed.is-active {
   border-color: var(--success);
-  background-color: var(--success-bg);
+  background: var(--success-bg);
 }
 
-/* 表单元素 */
+/* 表单元素：清晰高对比白玻璃输入框 */
 .form-group {
   display: flex;
   flex-direction: column;
@@ -843,14 +908,16 @@ textarea {
   padding: 10px 12px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
-  background-color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.84);
   color: var(--text-main);
   outline: none;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 .form-control:focus {
+  background: #FFFFFF;
   border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.15);
+  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.16);
 }
 
 textarea.form-control {
@@ -887,15 +954,15 @@ textarea.form-control {
   padding: 0 11px;
   border-radius: 999px;
   border: 1px solid var(--primary-border);
-  background-color: var(--primary-soft);
-  color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-dark);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
 
 .quick-tag-btn:active {
-  background-color: var(--primary);
+  background: var(--primary);
   color: #FFFFFF;
 }
 
@@ -906,17 +973,18 @@ textarea.form-control {
   margin-bottom: 8px;
 }
 
-/* 赔补偿专用样式 */
+/* 汇总高亮条与动态项目行 */
 .total-bar {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
   padding: 14px 16px;
-  background: linear-gradient(135deg, #EFF6FF 0%, #DBEAFE 100%);
+  background: linear-gradient(135deg, rgba(239, 246, 255, 0.88) 0%, rgba(219, 234, 254, 0.86) 100%);
   border: 1px solid var(--primary-border);
   border-radius: var(--radius-md);
   margin: 12px 0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
 
 .total-bar-label {
@@ -934,8 +1002,9 @@ textarea.form-control {
 
 .line-item-card {
   padding: 12px;
-  background-color: var(--bg-subtle);
-  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  outline: 1px solid rgba(148, 163, 184, 0.24);
   border-radius: var(--radius-md);
   margin-bottom: 10px;
 }
@@ -969,7 +1038,7 @@ textarea.form-control {
 
 .progress-track {
   height: 10px;
-  background-color: #E2E8F0;
+  background: rgba(203, 213, 225, 0.65);
   border-radius: 999px;
   overflow: hidden;
 }
@@ -986,13 +1055,17 @@ textarea.form-control {
   align-items: flex-start;
   gap: 12px;
   padding: 12px 14px;
-  background-color: #FFFFFF;
+  background: var(--bg-card);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
   border: 1px solid var(--border);
+  outline: 1px solid var(--border-edge);
   border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
 }
 
 .routine-item.is-done {
-  background-color: var(--bg-subtle);
+  background: var(--bg-subtle);
 }
 
 .routine-checkbox {
@@ -1025,9 +1098,12 @@ textarea.form-control {
 .empty-state {
   padding: 36px 18px;
   text-align: center;
-  background-color: #FFFFFF;
-  border: 1px dashed var(--border-strong);
+  background: var(--bg-card);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px dashed rgba(37, 99, 235, 0.32);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
 }
 
 .empty-state-title {
@@ -1043,7 +1119,7 @@ textarea.form-control {
   color: var(--text-muted);
 }
 
-/* 弹窗栈（手机端底部抽屉/居中卡片自适应） */
+/* 弹窗栈（磨砂液态玻璃抽屉/弹窗） */
 .modal-root {
   position: fixed;
   inset: 0;
@@ -1054,7 +1130,9 @@ textarea.form-control {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background-color: rgba(15, 23, 42, 0.56);
+  background: rgba(15, 23, 42, 0.42);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -1068,8 +1146,11 @@ textarea.form-control {
   max-height: 90vh;
   display: flex;
   flex-direction: column;
-  background-color: #FFFFFF;
-  border-radius: 18px;
+  background: var(--bg-card-strong);
+  -webkit-backdrop-filter: var(--glass-blur-heavy);
+  backdrop-filter: var(--glass-blur-heavy);
+  border: 1px solid rgba(255, 255, 255, 0.90);
+  border-radius: 22px;
   box-shadow: var(--shadow-lg);
   overflow: hidden;
 }
@@ -1080,7 +1161,7 @@ textarea.form-control {
   justify-content: space-between;
   gap: 10px;
   padding: 14px 16px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.22);
 }
 
 .modal-title {
@@ -1093,9 +1174,9 @@ textarea.form-control {
 .modal-close-btn {
   width: 36px;
   height: 36px;
-  border: none;
+  border: 1px solid rgba(148, 163, 184, 0.26);
   border-radius: 50%;
-  background-color: var(--bg-page);
+  background: rgba(255, 255, 255, 0.78);
   color: var(--text-sub);
   font-size: 22px;
   line-height: 1;
@@ -1112,8 +1193,8 @@ textarea.form-control {
   display: flex;
   gap: 10px;
   padding: 12px 16px;
-  border-top: 1px solid var(--border);
-  background-color: var(--bg-subtle);
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(248, 250, 252, 0.72);
 }
 
 .modal-footer .btn {
@@ -1123,7 +1204,7 @@ textarea.form-control {
 /* Toast 轻提示 */
 .toast-root {
   position: fixed;
-  top: 72px;
+  top: calc(72px + env(safe-area-inset-top, 0px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 200;
@@ -1138,7 +1219,10 @@ textarea.form-control {
 .toast-item {
   padding: 11px 16px;
   border-radius: var(--radius-md);
-  background-color: #0F172A;
+  background: rgba(15, 23, 42, 0.88);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   color: #FFFFFF;
   font-size: 14px;
   font-weight: 600;
@@ -1147,20 +1231,20 @@ textarea.form-control {
 }
 
 .toast-item.is-success {
-  background-color: var(--success);
+  background: rgba(21, 128, 61, 0.92);
 }
 
 .toast-item.is-warning {
-  background-color: var(--warning);
+  background: rgba(234, 88, 12, 0.92);
 }
 
 .toast-item.is-error {
-  background-color: var(--danger);
+  background: rgba(220, 38, 38, 0.92);
 }
 
 .divider {
   height: 1px;
-  background-color: var(--border);
+  background: rgba(148, 163, 184, 0.25);
   margin: 14px 0;
 }
 
@@ -1169,7 +1253,7 @@ textarea.form-control {
   font-size: 13px;
 }
 
-/* 上班统计：三班次按钮、里程高亮与大按钮步进器 */
+/* 上班统计：三班次按钮、里程高亮、撞障碍物与大按钮步进器 */
 .shift-btn-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1185,18 +1269,19 @@ textarea.form-control {
   min-height: 60px;
   padding: 8px 4px;
   border-radius: var(--radius-md);
-  border: 1.5px solid var(--border-strong);
-  background-color: var(--bg-subtle);
+  border: 1.5px solid rgba(148, 163, 184, 0.38);
+  background: rgba(255, 255, 255, 0.72);
   color: var(--text-main);
   cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .shift-choice-btn.is-active {
-  background-color: var(--primary);
-  border-color: var(--primary);
+  background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%);
+  border-color: rgba(255, 255, 255, 0.35);
   color: #FFFFFF;
-  box-shadow: 0 4px 12px rgba(29, 78, 216, 0.25);
+  box-shadow: 0 6px 16px rgba(29, 78, 216, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.36);
 }
 
 .shift-choice-name {
@@ -1207,7 +1292,7 @@ textarea.form-control {
 
 .shift-choice-time {
   font-size: 11px;
-  opacity: 0.88;
+  opacity: 0.90;
   white-space: nowrap;
 }
 
@@ -1229,7 +1314,7 @@ textarea.form-control {
 .km-highlight-box {
   padding: 10px 12px;
   border-radius: var(--radius-md);
-  background-color: var(--primary-soft);
+  background: var(--primary-soft);
   border: 1px solid var(--primary-border);
   color: var(--primary-dark);
   font-size: 14px;
@@ -1237,7 +1322,7 @@ textarea.form-control {
 }
 
 .km-highlight-box.is-error {
-  background-color: var(--danger-bg);
+  background: var(--danger-bg);
   border-color: var(--danger-border);
   color: var(--danger);
 }
@@ -1248,8 +1333,9 @@ textarea.form-control {
   justify-content: space-between;
   gap: 10px;
   padding: 10px 12px;
-  background-color: var(--bg-subtle);
-  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.64);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  outline: 1px solid rgba(148, 163, 184, 0.24);
   border-radius: var(--radius-md);
 }
 
@@ -1271,7 +1357,7 @@ textarea.form-control {
   height: 44px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);
-  background-color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.88);
   color: var(--text-main);
   font-size: 22px;
   font-weight: 700;
@@ -1280,12 +1366,14 @@ textarea.form-control {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  box-shadow: inset 0 1px 0 #FFFFFF;
 }
 
 .counter-step-btn.is-plus {
-  background-color: var(--primary);
-  border-color: var(--primary);
+  background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%);
+  border-color: rgba(255, 255, 255, 0.28);
   color: #FFFFFF;
+  box-shadow: 0 4px 10px rgba(29, 78, 216, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 
 .counter-step-btn:active {
@@ -1299,13 +1387,14 @@ textarea.form-control {
   text-align: center;
   font-weight: 800;
   color: var(--primary-dark);
-  background-color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.90);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   outline: none;
 }
 
 .counter-value-input:focus {
+  background: #FFFFFF;
   border-color: var(--primary);
   box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.15);
 }
@@ -1313,10 +1402,56 @@ textarea.form-control {
 /* 车辆撞障碍物记录条目样式 */
 .obstacle-item {
   padding: 10px 12px;
-  background-color: var(--bg-subtle);
-  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.85);
   border-left: 3px solid var(--warning);
   border-radius: var(--radius-md);
+}
+
+/* 机动班直接填公里数单行布局 */
+.mobile-km-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: rgba(255, 255, 255, 0.64);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  outline: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: var(--radius-md);
+}
+
+.mobile-km-label {
+  flex-shrink: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--primary-dark);
+  min-width: 60px;
+}
+
+.mobile-km-input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 赔补偿查价快捷回顶汇总条 */
+.comp-sticky-bar {
+  position: sticky;
+  top: calc(var(--top-bar-height) + env(safe-area-inset-top, 0px) + 6px);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  background: rgba(239, 246, 255, 0.88);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--primary-border);
+  border-radius: var(--radius-md);
+  color: var(--primary-dark);
+  font-size: 14px;
+  font-weight: 700;
+  box-shadow: var(--shadow-sm);
 }
 
 .obstacle-item-head {

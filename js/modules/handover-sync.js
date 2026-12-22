@@ -211,20 +211,14 @@
     const shiftDraft = {
       date: "",
       shiftKey: "",
-      mainStartKm: "",
-      mainEndKm: "",
-      mainDistance: 0,
-      mobilePeople: 0,
-      mobileKmMode: "direct",
-      mobileStartKm: "",
-      mobileEndKm: "",
-      mobileDirectKm: "",
-      mobileDistance: 0,
-      mobileNote: "",
+      baseStartKm: "",
+      baseEndKm: "",
+      mobileKmList: [],
       totalDistance: 0,
+      mobilePeople: 0,
       constructionChecks: 0,
       clearanceCount: 0,
-      serviceAreaChecks: 0,
+      repairCount: 0,
       obstacleHits: [],
       handoverNote: ""
     };
@@ -253,41 +247,50 @@
       } else if ((m = line.match(/^班次[:：]\s*(早班|中班|晚班)/))) {
         shiftDraft.shiftKey = SHIFT_NAME_TO_KEY[m[1]] || "morning";
         hasShiftMarker = true;
-      } else if ((m = line.match(/^主巡查车里程[:：]\s*([0-9.]+)/))) {
-        shiftDraft.mainDistance = Number(m[1]) || 0;
+      } else if (/^(?:车辆公里数\d*|主巡查车里程)[:：]/.test(line)) {
         const rangeMatch = line.match(/接班\s*([0-9.]+)\s*[→\-~至]+\s*交班\s*([0-9.]+)/);
-        if (rangeMatch) {
-          shiftDraft.mainStartKm = rangeMatch[1];
-          shiftDraft.mainEndKm = rangeMatch[2];
+        if (rangeMatch && !shiftDraft.baseStartKm && !shiftDraft.baseEndKm) {
+          shiftDraft.baseStartKm = rangeMatch[1];
+          shiftDraft.baseEndKm = rangeMatch[2];
+        }
+        hasShiftMarker = true;
+      } else if (/^(?:机动班公里数\d*|机动班里程)[:：]/.test(line)) {
+        // 解析“机动班公里数：50 公里（机动班1：30 公里；机动班2：20 公里）”或单值
+        const detailMatch = line.match(/（(.+)）/);
+        let parsedAny = false;
+        if (detailMatch) {
+          const itemMatches = detailMatch[1].match(/机动班\d*[:：]\s*([0-9.]+)/g);
+          if (itemMatches && itemMatches.length > 0) {
+            itemMatches.forEach(function (seg) {
+              const numM = seg.match(/([0-9.]+)$/);
+              if (numM) {
+                shiftDraft.mobileKmList.push({ id: App.Utils.generateId("mkm"), km: numM[1] });
+                parsedAny = true;
+              }
+            });
+          }
+        }
+        if (!parsedAny) {
+          const singleM = line.match(/^[^:：]+[:：]\s*([0-9.]+)/);
+          if (singleM && Number(singleM[1]) > 0) {
+            shiftDraft.mobileKmList.push({ id: App.Utils.generateId("mkm"), km: singleM[1] });
+          }
         }
         hasShiftMarker = true;
       } else if ((m = line.match(/^机动班人数[:：]\s*(\d+)/))) {
         shiftDraft.mobilePeople = Number(m[1]) || 0;
         hasShiftMarker = true;
-      } else if ((m = line.match(/^机动班里程[:：]\s*([0-9.]+)/))) {
-        shiftDraft.mobileDistance = Number(m[1]) || 0;
-        const mRange = line.match(/接班\s*([0-9.]+)\s*[→\-~至]+\s*交班\s*([0-9.]+)/);
-        if (mRange) {
-          shiftDraft.mobileKmMode = "range";
-          shiftDraft.mobileStartKm = mRange[1];
-          shiftDraft.mobileEndKm = mRange[2];
-        } else {
-          shiftDraft.mobileKmMode = "direct";
-          shiftDraft.mobileDirectKm = m[1];
-        }
-        hasShiftMarker = true;
-      } else if ((m = line.match(/^机动班备注[:：]\s*(.+)$/))) {
-        shiftDraft.mobileNote = m[1].trim() === "无" ? "" : m[1].trim();
-      } else if ((m = line.match(/^本班总行驶里程[:：]\s*([0-9.]+)/))) {
+      } else if ((m = line.match(/^(?:本班)?总行驶里程[:：]\s*([0-9.]+)/))) {
         shiftDraft.totalDistance = Number(m[1]) || 0;
+        hasShiftMarker = true;
       } else if ((m = line.match(/^施工检查[:：]\s*(\d+)/))) {
         shiftDraft.constructionChecks = Number(m[1]) || 0;
         hasShiftMarker = true;
       } else if ((m = line.match(/^清障次数[:：]\s*(\d+)/))) {
         shiftDraft.clearanceCount = Number(m[1]) || 0;
         hasShiftMarker = true;
-      } else if ((m = line.match(/^服务区巡查[:：]\s*(\d+)/))) {
-        shiftDraft.serviceAreaChecks = Number(m[1]) || 0;
+      } else if ((m = line.match(/^报修处数[:：]\s*(\d+)/))) {
+        shiftDraft.repairCount = Number(m[1]) || 0;
         hasShiftMarker = true;
       } else if ((m = line.match(/^撞障碍物[:：]\s*(\d+)起(?:（(.+)）)?/))) {
         shiftDraft.obstacleHits = m[2] ? parseObstacleEntries(m[2]) : [];
@@ -305,8 +308,8 @@
       if (!shiftDraft.shiftKey) {
         shiftDraft.shiftKey = "morning";
       }
-      if (!shiftDraft.totalDistance) {
-        shiftDraft.totalDistance = App.Utils.roundMoney(shiftDraft.mainDistance + shiftDraft.mobileDistance);
+      if (!shiftDraft.totalDistance && App.Modules && App.Modules["shift-stats"] && App.Modules["shift-stats"].calculateMileageSummary) {
+        shiftDraft.totalDistance = App.Modules["shift-stats"].calculateMileageSummary(shiftDraft).total;
       }
       shiftLog = shiftDraft;
     }
@@ -636,9 +639,11 @@
         sub.textContent =
           "总里程 " +
           sp.incoming.totalDistance +
-          " km" +
-          (sp.incoming.mainEndKm ? "（导入后自动预填下班接班公里数 " + sp.incoming.mainEndKm + "）" : "") +
-          " · 撞障碍物 " +
+          " km · 机动班 " +
+          (sp.incoming.mobilePeople || 0) +
+          " 人 · 报修 " +
+          (sp.incoming.repairCount || 0) +
+          " 处 · 撞障碍物 " +
           (sp.incoming.obstacleHits || []).length +
           " 起";
         info.appendChild(sub);
@@ -752,10 +757,6 @@
         return;
       }
       const res = applyImportPlan(currentPlan, App.getData());
-      // 若导入了上班统计，同步把最新交班公里数预填到本班草稿的接班公里数
-      if (res.shiftImported && App.Modules && App.Modules["shift-stats"] && App.Modules["shift-stats"].syncDraftFromLatest) {
-        App.Modules["shift-stats"].syncDraftFromLatest();
-      }
       App.commitData();
       close();
 
