@@ -1,0 +1,112 @@
+<title></title><style>
+@font-face{
+font-family:"Times New Roman";
+}
+@font-face{
+font-family:"宋体";
+}
+@font-face{
+font-family:"Calibri";
+}
+p.MsoNormal{
+mso-style-name:正文;
+mso-style-noshow:yes;
+mso-style-parent:"";
+mso-para-margin-top:0.0000gd;
+mso-para-margin-bottom:0.0000gd;
+mso-pagination:none;
+text-align:justify;
+text-justify:inter-ideograph;
+font-family:Calibri;
+mso-fareast-font-family:宋体;
+mso-bidi-font-family:'Times New Roman';
+font-size:10.5000pt;
+mso-font-kerning:1.0000pt;
+}
+span.msoIns{
+mso-style-type:export-only;
+mso-style-name:"";
+text-decoration:underline;
+text-underline:single;
+color:blue;
+}
+span.msoDel{
+mso-style-type:export-only;
+mso-style-name:"";
+text-decoration:line-through;
+color:red;
+}
+@page{mso-page-border-surround-header:no;
+ mso-page-border-surround-footer:no;}@page Section0{
+margin-top:72.0000pt;
+margin-bottom:72.0000pt;
+margin-left:90.0000pt;
+margin-right:90.0000pt;
+size:595.3000pt 841.9000pt;
+layout-grid:15.6000pt;
+mso-header-margin:42.5500pt;
+mso-footer-margin:49.6000pt;
+}
+div.Section0{page:Section0;}</style>
+
+# AGENTS.md — 项目协作与代码规范
+
+## 1. 语言与沟通规范
+
+- **默认回复语言**：所有对话、分析、执行计划（Plan）、报错排查与修改总结均使用**简体中文**。
+
+- **专有名词**：框架名、API 名称、函数名、变量名、文件路径、命令行参数及报错原文保留英文，不要强行翻译。
+
+- **表达风格**：直接给结论、方案和关键改动点，省略寒暄和多余铺垫。
+
+## 2. 执行流程与修改范围控制
+
+- **先规划后动手**：涉及多文件改动、数据结构变更或新增核心模块时，先输出简短的执行计划（列出拟修改的文件、改动原因和影响范围），待确认后再修改代码。
+
+- **最小改动原则**：仅修改与当前任务直接相关的代码行。未经明确要求，不得顺手重构无关逻辑、重命名已有变量/文件、调整无关代码的缩进或格式化风格。
+
+- **保护数据结构与配置**：修改前注意保留现有的存储结构、接口字段兼容性和环境配置（如 `.env`、构建配置、锁定依赖文件）。如需破坏性变更或新增第三方依赖，必须先说明理由并征得同意。
+
+- **禁止私自提交与删除**：不得未经授权执行 `git push`、强制回退（`git reset --hard`）或删除非临时文件。
+
+## 3. 代码注释与文档规范
+
+- **注释语言**：所有新增或修改的代码注释统一使用**简体中文**。
+
+- **注释原则**：
+
+  - 注释解释“为什么这样做”（业务意图、边界条件、踩坑原因），而不是复述代码“做了什么”。
+
+  - 复杂函数、核心算法或公共工具函数顶部应附带简短说明（用途、参数含义、返回值）。
+
+  - 修改旧逻辑时，同步更新或删除过时的注释。
+
+- **日志与提示文案**：面向用户的界面文案、错误提示默认使用简体中文；开发调试日志保持简明清晰。
+
+## 4. 代码质量与验证
+
+- **边界与异常**：处理空值、网络失败、数据解析异常等常见边界情况，避免静默吞掉错误。
+
+- **改完必验证**：修改完成后，优先运行项目对应的检查或构建命令（按实际情况填写）：
+
+  - 类型检查 / 代码规范检查：`<例如 npm run lint>`
+
+  - 构建验证：`<例如 npm run build>`
+
+  - 测试运行：`<例如 npm test>`
+
+- **结果汇报**：修改结束后，用中文简述改动文件清单、核心变更点、已运行的验证结果及未覆盖的风险项。
+
+## 5. Git 提交信息（如需生成）
+
+- 使用 Conventional Commits 格式前缀（英文）+ 中文简述，例如：
+
+  - `feat: 新增月度清单导出 JSON 功能`
+
+  - `fix: 修复本地存储数据读取为空时的崩溃问题`
+
+  - `refactor: 拆分计算逻辑到独立工具模块`
+
+## Git 同步规范
+
+- 每次修改并经我确认后，先同步将 `sw.js` 里的缓存版本号加 1，再执行 `git add .`、`git commit -m "简短中文说明"`、`git push origin main` 推送到 GitHub。
