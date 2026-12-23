@@ -3,199 +3,846 @@
 
   const App = (global.LuzhengApp = global.LuzhengApp || {});
 
-  let selectedMonth = App.Utils.getCurrentMonthKey();
-  let activeSubTab = "monthly";
+  // 三个外业工作周期定义：每日、每周（周一重置）、每月25日前（自然月重置）
+  const CYCLES = [
+    { key: "daily", label: "每日", shortHint: "每日零点自动重置" },
+    { key: "weekly", label: "每周", shortHint: "每周一自动重置" },
+    { key: "monthly", label: "每月25日前", shortHint: "跨自然月自动重置，20~25日未完成红牌提醒" }
+  ];
+
+  // 新增/编辑固定工作时的常用备注快捷词
+  const QUICK_NOTES = ["排班表为准", "按分配", "通知为准", "分配为准"];
+
+  // 26 条标准外业工作清单模板（仅在用户主动点击“一键导入外业工作清单”时写入，不强制写死）
+  const DEFAULT_FIELD_WORK_TEMPLATE = [
+    // 每日（11项）
+    { order: 1, cycle: "daily", title: "出车前检查", note: "" },
+    { order: 2, cycle: "daily", title: "巡查记录（含附表）", note: "" },
+    { order: 3, cycle: "daily", title: "过站签到表", note: "" },
+    { order: 4, cycle: "daily", title: "班长安全日志", note: "" },
+    { order: 5, cycle: "daily", title: "施工现场检查表", note: "" },
+    { order: 6, cycle: "daily", title: "车辆救援服务回访表", note: "" },
+    { order: 7, cycle: "daily", title: "服务区适老化检查", note: "" },
+    { order: 8, cycle: "daily", title: "服务区签到、路警签到", note: "" },
+    { order: 9, cycle: "daily", title: "报修（跟进修复）", note: "" },
+    { order: 10, cycle: "daily", title: "案件材料（违法案件、赔补偿、逃逸）", note: "" },
+    { order: 11, cycle: "daily", title: "阳光路政系统各板块录入", note: "" },
+    // 每周（4项）
+    { order: 12, cycle: "weekly", title: "班组安全生产检查表（录系统）", note: "排班表为准" },
+    { order: 13, cycle: "weekly", title: "班组安全会议、学习记录", note: "" },
+    { order: 14, cycle: "weekly", title: "隧道交通锥检查", note: "按分配" },
+    { order: 15, cycle: "weekly", title: "收费站现场入口拒超监督检查表", note: "排班表为准" },
+    // 每月25日前（11项）
+    { order: 16, cycle: "monthly", title: "构造物检查记录表", note: "" },
+    { order: 17, cycle: "monthly", title: "建筑控制区检查登记表", note: "" },
+    { order: 18, cycle: "monthly", title: "交通标志牌检查登记表", note: "" },
+    { order: 19, cycle: "monthly", title: "桥下空间检查表", note: "" },
+    { order: 20, cycle: "monthly", title: "燃气管道检查表", note: "" },
+    { order: 21, cycle: "monthly", title: "路政养护联合巡查情况记录表", note: "排班表为准" },
+    { order: 22, cycle: "monthly", title: "路政协助巡查告知表", note: "排班表为准" },
+    { order: 23, cycle: "monthly", title: "服务区月度考核表", note: "排班表为准" },
+    { order: 24, cycle: "monthly", title: "车辆救援服务单位考核表", note: "排班表为准" },
+    { order: 25, cycle: "monthly", title: "联合治超专项行动货车检查汇总表", note: "通知为准" },
+    { order: 26, cycle: "monthly", title: "车辆安全检查", note: "分配为准" }
+  ];
+
+  // 子 Tab 状态：checklist（外业工作清单）/ projects（建控区施工）/ focusAreas（重点关注区域）
+  let activeSubTab = "checklist";
+  // 当前选中的周期标签：daily / weekly / monthly
+  let activeCycle = "daily";
 
   /**
-   * 计算相对偏移后的月份键“YYYY-MM”。
-   * @param {string} monthKey - 当前月份键
-   * @param {number} delta - 偏移月数（如 -1 或 +1）
-   * @returns {string} 目标月份键
+   * 兜底并获取 routine 数据节点，确保 items 与 resetKeys 字段结构完整。
+   * @returns {{items: Array<object>, resetKeys: {daily: string, weekly: string, monthly: string}}} routine 节点
    */
-  function shiftMonth(monthKey, delta) {
-    const parts = String(monthKey || "").split("-");
-    const year = Number(parts[0]) || new Date().getFullYear();
-    const month = (Number(parts[1]) || 1) - 1;
-    const target = new Date(year, month + delta, 1);
-    return App.Utils.getCurrentMonthKey(target);
-  }
-
-  /**
-   * 打开“每月固定工作模板”管理弹窗（支持自由增删，不预制数据）。
-   * @returns {void}
-   */
-  function openTemplateManager() {
-    const body = document.createElement("div");
-    body.className = "section-stack";
-
-    const titleInput = document.createElement("input");
-    titleInput.type = "text";
-    titleInput.className = "form-control";
-    titleInput.placeholder = "输入固定工作项名称（如：月度巡查台账报送）";
-
-    const noteInput = document.createElement("input");
-    noteInput.type = "text";
-    noteInput.className = "form-control";
-    noteInput.placeholder = "选填说明（如：每月25日前完成）";
-
-    const addBtn = document.createElement("button");
-    addBtn.type = "button";
-    addBtn.className = "btn btn-primary btn-block";
-    addBtn.textContent = "+ 添加到月度模板";
-
-    const addBox = document.createElement("div");
-    addBox.className = "card";
-    addBox.appendChild(App.UI.createFormGroup("固定任务名称", titleInput, { required: true }));
-    addBox.appendChild(App.UI.createFormGroup("补充说明（选填）", noteInput));
-    addBox.appendChild(addBtn);
-    body.appendChild(addBox);
-
-    const listBox = document.createElement("div");
-    listBox.className = "section-stack";
-    body.appendChild(listBox);
-
-    function renderTemplates() {
-      listBox.textContent = "";
-      const data = App.getData();
-      const templates = data.routine.templates || [];
-      if (templates.length === 0) {
-        listBox.appendChild(
-          App.UI.createEmptyState("暂无固定工作模板", "添加每月必做事项后，可在主页面一键生成当月清单。")
-        );
-        return;
-      }
-
-      templates.forEach(function (tpl) {
-        const row = document.createElement("div");
-        row.className = "routine-item";
-        row.style.alignItems = "center";
-
-        const info = document.createElement("div");
-        info.className = "routine-body";
-        const t = document.createElement("div");
-        t.className = "routine-title";
-        t.textContent = tpl.title;
-        info.appendChild(t);
-        if (tpl.note) {
-          const n = document.createElement("div");
-          n.className = "text-muted";
-          n.textContent = tpl.note;
-          info.appendChild(n);
-        }
-
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "btn btn-sm btn-danger-outline";
-        delBtn.textContent = "删除";
-        delBtn.addEventListener("click", function () {
-          data.routine.templates = data.routine.templates.filter(function (x) {
-            return x.id !== tpl.id;
-          });
-          App.commitData();
-          renderTemplates();
-          App.UI.showToast("已删除该模板项", "info");
-        });
-
-        row.appendChild(info);
-        row.appendChild(delBtn);
-        listBox.appendChild(row);
-      });
-    }
-
-    function handleAddTemplate() {
-      const title = titleInput.value.trim();
-      if (!title) {
-        App.UI.showToast("请输入固定任务名称", "warning");
-        titleInput.focus();
-        return;
-      }
-      const data = App.getData();
-      data.routine.templates.push({
-        id: App.Utils.generateId("tpl"),
-        title: title,
-        note: noteInput.value.trim(),
-        createdAt: Date.now()
-      });
-      titleInput.value = "";
-      noteInput.value = "";
-      App.commitData();
-      renderTemplates();
-      App.UI.showToast("已新增月度固定模板", "success");
-    }
-
-    addBtn.addEventListener("click", handleAddTemplate);
-    titleInput.addEventListener("keydown", function (event) {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        handleAddTemplate();
-      }
-    });
-
-    renderTemplates();
-
-    const footer = document.createElement("button");
-    footer.type = "button";
-    footer.className = "btn btn-primary";
-    footer.textContent = "完成";
-
-    const close = App.UI.openModal({
-      title: "管理每月固定工作模板",
-      bodyEl: body,
-      footerEl: footer
-    });
-    footer.addEventListener("click", close);
-  }
-
-  /**
-   * 从模板一键生成指定月份的待办清单；自动跳过当月已存在的同模板项防止重复。
-   * @param {string} monthKey - 目标月份键“YYYY-MM”
-   * @returns {void}
-   */
-  function generateMonthItems(monthKey) {
+  function ensureRoutineStore() {
     const data = App.getData();
-    const templates = data.routine.templates || [];
-    if (templates.length === 0) {
-      App.UI.showToast("请先在“管理模板”中添加每月固定工作项", "warning");
-      openTemplateManager();
+    if (!data.routine || typeof data.routine !== "object") {
+      data.routine = {
+        templates: [],
+        months: {},
+        items: [],
+        resetKeys: { daily: "", weekly: "", monthly: "" }
+      };
+    }
+    if (!Array.isArray(data.routine.items)) {
+      data.routine.items = [];
+    }
+    if (!data.routine.resetKeys || typeof data.routine.resetKeys !== "object") {
+      data.routine.resetKeys = { daily: "", weekly: "", monthly: "" };
+    }
+    return data.routine;
+  }
+
+  /**
+   * 计算当前系统时间对应的三个周期重置标识。
+   * @param {Date} [now=new Date()] - 基准时间
+   * @returns {{daily: string, weekly: string, monthly: string}} 当前各周期标识
+   */
+  function getCurrentCycleKeys(now) {
+    const d = now instanceof Date ? now : new Date();
+    return {
+      daily: App.Utils.formatDateOnly(d),
+      weekly: App.Utils.getCurrentWeekKey(d),
+      monthly: App.Utils.getCurrentMonthKey(d)
+    };
+  }
+
+  /**
+   * 检查并执行周期自动重置：
+   * - 每日：日期变化时自动重置勾选状态
+   * - 每周：跨自然周（周一）自动重置
+   * - 每月25日前：跨自然月自动重置
+   * @param {{silent?: boolean, now?: Date}} [options] - 可选配置（silent 为 true 时不弹 Toast）
+   * @returns {string[]} 本次触发自动重置的周期键列表
+   */
+  function checkAndResetCycles(options) {
+    const opts = options || {};
+    const routine = ensureRoutineStore();
+    const currentKeys = getCurrentCycleKeys(opts.now);
+    const resetLabels = [];
+    const resetCycleKeys = [];
+    let dirty = false;
+
+    CYCLES.forEach(function (cfg) {
+      const key = cfg.key;
+      const lastKey = typeof routine.resetKeys[key] === "string" ? routine.resetKeys[key] : "";
+      const nextKey = currentKeys[key];
+
+      if (!lastKey) {
+        // 首次记录当前周期标识，避免误清空同周期内刚勾选或刚恢复的条目
+        routine.resetKeys[key] = nextKey;
+        dirty = true;
+        return;
+      }
+
+      if (lastKey !== nextKey) {
+        let hadCompleted = false;
+        routine.items.forEach(function (item) {
+          if (item && item.cycle === key) {
+            if (item.completed || item.completedAt) {
+              hadCompleted = true;
+            }
+            item.completed = false;
+            item.completedAt = "";
+          }
+        });
+        routine.resetKeys[key] = nextKey;
+        dirty = true;
+        if (hadCompleted) {
+          resetCycleKeys.push(key);
+          resetLabels.push(cfg.label);
+        }
+      }
+    });
+
+    if (dirty) {
+      App.Storage.saveData(App.getData());
+    }
+
+    if (resetLabels.length > 0 && !opts.silent && App.UI && App.UI.showToast) {
+      App.UI.showToast("已按新周期自动重置：" + resetLabels.join("、"), "info");
+    }
+
+    return resetCycleKeys;
+  }
+
+  /**
+   * 按序号升序获取指定周期下的固定工作条目。
+   * @param {string} cycleKey - 周期键（daily / weekly / monthly）
+   * @returns {Array<object>} 排序后的条目列表
+   */
+  function getCycleItems(cycleKey) {
+    const routine = ensureRoutineStore();
+    return routine.items
+      .filter(function (item) {
+        return item && item.cycle === cycleKey;
+      })
+      .sort(function (a, b) {
+        const oa = Number(a.order) || 0;
+        const ob = Number(b.order) || 0;
+        if (oa !== ob) {
+          return oa - ob;
+        }
+        return String(a.id || "").localeCompare(String(b.id || ""));
+      });
+  }
+
+  /**
+   * 统计指定周期的完成进度。
+   * @param {string} cycleKey - 周期键
+   * @returns {{total: number, done: number, pending: number, percent: number}} 进度数据
+   */
+  function getCycleStats(cycleKey) {
+    const list = getCycleItems(cycleKey);
+    const total = list.length;
+    const done = list.filter(function (item) {
+      return Boolean(item.completed);
+    }).length;
+    const pending = total - done;
+    const percent = total > 0 ? Math.round((done / total) * 100) : 0;
+    return {
+      total: total,
+      done: done,
+      pending: pending,
+      percent: percent
+    };
+  }
+
+  /**
+   * 判断每月25日前预警状态：当系统日期处于 20日~25日 且每月清单存在未完成项时触发。
+   * @param {Date} [now=new Date()] - 当前日期
+   * @returns {{active: boolean, dayOfMonth: number, daysLeft: number, pendingCount: number, totalCount: number}} 预警信息
+   */
+  function getMonthlyDeadlineWarning(now) {
+    const d = now instanceof Date ? now : new Date();
+    const dayOfMonth = d.getDate();
+    const stats = getCycleStats("monthly");
+    const active = dayOfMonth >= 20 && dayOfMonth <= 25 && stats.pending > 0;
+    return {
+      active: active,
+      dayOfMonth: dayOfMonth,
+      daysLeft: Math.max(0, 25 - dayOfMonth),
+      pendingCount: stats.pending,
+      totalCount: stats.total
+    };
+  }
+
+  /**
+   * 计算新增条目时的默认序号（在现有最大序号上 + 1）。
+   * @returns {number} 推荐序号
+   */
+  function getNextOrderNumber() {
+    const routine = ensureRoutineStore();
+    let maxOrder = 0;
+    routine.items.forEach(function (item) {
+      const num = Number(item && item.order);
+      if (Number.isFinite(num) && num > maxOrder) {
+        maxOrder = num;
+      }
+    });
+    return maxOrder + 1;
+  }
+
+  /**
+   * 一键导入 26 条标准外业工作清单；已有条目自动按模板键与周期+名称去重，保护用户自定义改动。
+   * @returns {void}
+   */
+  function importDefaultFieldWorkList() {
+    const routine = ensureRoutineStore();
+    const currentKeys = getCurrentCycleKeys();
+    const existingPresetKeys = new Set();
+    const existingTitleKeys = new Set();
+
+    routine.items.forEach(function (item) {
+      if (item.presetKey) {
+        existingPresetKeys.add(item.presetKey);
+      }
+      existingTitleKeys.add(item.cycle + "::" + String(item.title || "").trim());
+    });
+
+    let addedCount = 0;
+    DEFAULT_FIELD_WORK_TEMPLATE.forEach(function (tpl) {
+      const presetKey = tpl.cycle + "_" + tpl.order;
+      const titleKey = tpl.cycle + "::" + tpl.title;
+      if (existingPresetKeys.has(presetKey) || existingTitleKeys.has(titleKey)) {
+        return;
+      }
+      routine.items.push({
+        id: App.Utils.generateId("rt"),
+        order: tpl.order,
+        title: tpl.title,
+        cycle: tpl.cycle,
+        note: tpl.note,
+        completed: false,
+        completedAt: "",
+        presetKey: presetKey
+      });
+      addedCount += 1;
+    });
+
+    // 确保周期标识已初始化，后续跨日/跨周/跨月可准确自动重置
+    CYCLES.forEach(function (cfg) {
+      if (!routine.resetKeys[cfg.key]) {
+        routine.resetKeys[cfg.key] = currentKeys[cfg.key];
+      }
+    });
+
+    if (addedCount === 0) {
+      App.UI.showToast("默认 26 项外业工作清单已全部存在，无需重复导入", "info");
       return;
     }
 
-    const existing = Array.isArray(data.routine.months[monthKey]) ? data.routine.months[monthKey] : [];
-    const existingTplIds = new Set(
-      existing
-        .map(function (item) {
-          return item.templateId;
-        })
-        .filter(Boolean)
-    );
+    App.commitData();
+    App.UI.showToast("已导入 " + addedCount + " 项外业工作清单", "success");
+  }
 
-    let addedCount = 0;
-    templates.forEach(function (tpl) {
-      if (!existingTplIds.has(tpl.id)) {
-        existing.push({
+  /**
+   * 切换单条清单项的勾选完成状态并记录完成时间。
+   * @param {object} item - 清单条目对象
+   * @returns {void}
+   */
+  function toggleItemCompleted(item) {
+    if (!item) {
+      return;
+    }
+    const routine = ensureRoutineStore();
+    const currentKeys = getCurrentCycleKeys();
+    if (!routine.resetKeys[item.cycle]) {
+      routine.resetKeys[item.cycle] = currentKeys[item.cycle];
+    }
+
+    item.completed = !item.completed;
+    item.completedAt = item.completed ? App.Utils.formatDateTime(new Date()) : "";
+    App.commitData();
+  }
+
+  /**
+   * 手动重置当前选中周期的勾选状态（带二次确认，便于特殊班次重走流程）。
+   * @param {string} cycleKey - 当前周期键
+   * @returns {void}
+   */
+  function confirmResetCurrentCycle(cycleKey) {
+    const cfg = CYCLES.find(function (c) {
+      return c.key === cycleKey;
+    });
+    const stats = getCycleStats(cycleKey);
+    if (stats.done === 0) {
+      App.UI.showToast("当前“" + (cfg ? cfg.label : "") + "”清单暂无已勾选项", "info");
+      return;
+    }
+
+    App.UI.confirmDialog(
+      "重置当前周期勾选",
+      "将清除“" + (cfg ? cfg.label : "") + "”下已勾选的 " + stats.done + " 项完成状态与完成时间，是否继续？",
+      { confirmText: "确认重置", danger: true }
+    ).then(function (confirmed) {
+      if (!confirmed) {
+        return;
+      }
+      const routine = ensureRoutineStore();
+      routine.items.forEach(function (item) {
+        if (item && item.cycle === cycleKey) {
+          item.completed = false;
+          item.completedAt = "";
+        }
+      });
+      routine.resetKeys[cycleKey] = getCurrentCycleKeys()[cycleKey];
+      App.commitData();
+      App.UI.showToast("已重置“" + (cfg ? cfg.label : "") + "”勾选状态", "success");
+    });
+  }
+
+  /**
+   * 打开新增或编辑固定工作条目的模态弹窗（右下角 + 按钮与卡片编辑按钮共用）。
+   * @param {object | null} editingItem - 传入已有条目进入编辑模式，传 null 进入新增模式
+   * @returns {void}
+   */
+  function openRoutineItemModal(editingItem) {
+    const isEdit = Boolean(editingItem);
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    // 1. 所属周期选择
+    const cycleSelect = document.createElement("select");
+    cycleSelect.className = "form-control";
+    CYCLES.forEach(function (cfg) {
+      const opt = document.createElement("option");
+      opt.value = cfg.key;
+      opt.textContent = cfg.label;
+      cycleSelect.appendChild(opt);
+    });
+    cycleSelect.value = isEdit ? editingItem.cycle : activeCycle;
+
+    // 2. 工作名称输入
+    const titleInput = document.createElement("input");
+    titleInput.type = "text";
+    titleInput.className = "form-control";
+    titleInput.placeholder = "例如：桥下空间检查表";
+    titleInput.value = isEdit ? editingItem.title || "" : "";
+
+    // 3. 备注输入与常用标签快捷点选
+    const noteInput = document.createElement("input");
+    noteInput.type = "text";
+    noteInput.className = "form-control";
+    noteInput.placeholder = "选填（如：排班表为准、按分配、通知为准）";
+    noteInput.value = isEdit ? editingItem.note || "" : "";
+
+    const quickNoteBox = document.createElement("div");
+    quickNoteBox.className = "quick-tags-box";
+    QUICK_NOTES.forEach(function (tagText) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "quick-tag-btn";
+      chip.textContent = tagText;
+      chip.addEventListener("click", function () {
+        noteInput.value = tagText;
+      });
+      quickNoteBox.appendChild(chip);
+    });
+
+    // 4. 排序序号输入
+    const orderInput = document.createElement("input");
+    orderInput.type = "number";
+    orderInput.inputMode = "numeric";
+    orderInput.min = "1";
+    orderInput.step = "1";
+    orderInput.className = "form-control";
+    orderInput.value = String(isEdit ? editingItem.order || 1 : getNextOrderNumber());
+
+    body.appendChild(App.UI.createFormGroup("所属周期", cycleSelect, { required: true }));
+    body.appendChild(App.UI.createFormGroup("工作项名称", titleInput, { required: true }));
+
+    const noteGroup = App.UI.createFormGroup("备注标签（选填）", noteInput);
+    noteGroup.appendChild(quickNoteBox);
+    body.appendChild(noteGroup);
+
+    body.appendChild(App.UI.createFormGroup("序号（用于排序展示）", orderInput));
+
+    const footer = document.createDocumentFragment();
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-outline";
+    cancelBtn.textContent = "取消";
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn btn-primary";
+    saveBtn.textContent = isEdit ? "保存修改" : "保存新增";
+
+    footer.appendChild(cancelBtn);
+    footer.appendChild(saveBtn);
+
+    const close = App.UI.openModal({
+      title: isEdit ? "编辑固定工作项" : "新增固定工作",
+      bodyEl: body,
+      footerEl: footer
+    });
+
+    function handleSave() {
+      const title = titleInput.value.trim();
+      if (!title) {
+        App.UI.showToast("请输入工作项名称", "warning");
+        titleInput.focus();
+        return;
+      }
+
+      const cycle = cycleSelect.value || "daily";
+      const note = noteInput.value.trim();
+      const parsedOrder = parseInt(orderInput.value, 10);
+      const order = Number.isFinite(parsedOrder) && parsedOrder > 0 ? parsedOrder : getNextOrderNumber();
+      const routine = ensureRoutineStore();
+      const currentKeys = getCurrentCycleKeys();
+
+      if (isEdit) {
+        editingItem.title = title;
+        editingItem.cycle = cycle;
+        editingItem.note = note;
+        editingItem.order = order;
+      } else {
+        routine.items.push({
           id: App.Utils.generateId("rt"),
-          templateId: tpl.id,
-          title: tpl.title,
-          note: tpl.note || "",
+          order: order,
+          title: title,
+          cycle: cycle,
+          note: note,
           completed: false,
-          completedAt: ""
+          completedAt: "",
+          presetKey: ""
         });
-        addedCount += 1;
+      }
+
+      if (!routine.resetKeys[cycle]) {
+        routine.resetKeys[cycle] = currentKeys[cycle];
+      }
+
+      // 新增或改到新周期后自动切到对应周期标签，方便立刻看到结果
+      activeCycle = cycle;
+      App.commitData();
+      close();
+      App.UI.showToast(isEdit ? "已更新固定工作项" : "已新增固定工作项", "success");
+    }
+
+    cancelBtn.addEventListener("click", close);
+    saveBtn.addEventListener("click", handleSave);
+    titleInput.addEventListener("keydown", function (event) {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        handleSave();
       }
     });
 
-    data.routine.months[monthKey] = existing;
-    App.commitData();
-
-    if (addedCount === 0) {
-      App.UI.showToast(App.Utils.formatMonthLabel(monthKey) + "已包含全部模板任务，无需重复生成", "info");
-    } else {
-      App.UI.showToast("已为" + App.Utils.formatMonthLabel(monthKey) + "生成 " + addedCount + " 项待办", "success");
+    if (!isEdit) {
+      titleInput.focus();
     }
   }
 
   /**
-   * 渲染固定工作主视图（含“月度固定工作 / 建控区施工 / 重点关注区域”3 个子 Tab）。
+   * 删除单条固定工作项（带二次确认）。
+   * @param {object} item - 待删除的清单项
+   * @returns {void}
+   */
+  function confirmDeleteItem(item) {
+    if (!item) {
+      return;
+    }
+    App.UI.confirmDialog(
+      "删除固定工作项",
+      "确认删除“" + item.title + "”吗？删除后可随时手动新增或重新一键导入缺失项。",
+      { confirmText: "确认删除", danger: true }
+    ).then(function (confirmed) {
+      if (!confirmed) {
+        return;
+      }
+      const routine = ensureRoutineStore();
+      routine.items = routine.items.filter(function (x) {
+        return x && x.id !== item.id;
+      });
+      App.commitData();
+      App.UI.showToast("已删除该固定工作项", "info");
+    });
+  }
+
+  /**
+   * 根据当前周期生成顶部周期时间说明文案。
+   * @param {string} cycleKey - 周期键
+   * @returns {string} 中文日期与重置说明
+   */
+  function getCycleDateCaption(cycleKey) {
+    const now = new Date();
+    if (cycleKey === "daily") {
+      return App.Utils.formatDateOnly(now) + " · 每日自动重置";
+    }
+    if (cycleKey === "weekly") {
+      return "本周（" + App.Utils.getCurrentWeekKey(now) + " 起）· 周一自动重置";
+    }
+    return App.Utils.formatMonthLabel(App.Utils.getCurrentMonthKey(now)) + " · 25日前完成，跨月自动重置";
+  }
+
+  /**
+   * 构建大号易点击的固定工作勾选卡片。
+   * @param {object} item - 清单条目对象
+   * @returns {HTMLDivElement} 卡片 DOM 节点
+   */
+  function buildRoutineCard(item) {
+    const card = document.createElement("div");
+    card.className = "routine-item routine-check-card" + (item.completed ? " is-done" : "");
+    card.setAttribute("role", "checkbox");
+    card.setAttribute("aria-checked", item.completed ? "true" : "false");
+    card.tabIndex = 0;
+
+    // 勾选指示框（大号高对比）
+    const checkVisual = document.createElement("span");
+    checkVisual.className = "routine-check-box" + (item.completed ? " is-checked" : "");
+    checkVisual.setAttribute("aria-hidden", "true");
+    checkVisual.textContent = item.completed ? "✓" : "";
+
+    const body = document.createElement("div");
+    body.className = "routine-body";
+
+    const headRow = document.createElement("div");
+    headRow.className = "routine-title-row";
+
+    const orderTag = document.createElement("span");
+    orderTag.className = "routine-order-num";
+    orderTag.textContent = "#" + item.order;
+
+    const titleEl = document.createElement("span");
+    titleEl.className = "routine-title";
+    titleEl.textContent = item.title;
+
+    headRow.appendChild(orderTag);
+    headRow.appendChild(titleEl);
+    body.appendChild(headRow);
+
+    // 备注小标签与完成时间徽章
+    if (item.note || (item.completed && item.completedAt)) {
+      const metaRow = document.createElement("div");
+      metaRow.className = "routine-tag-row";
+
+      if (item.note) {
+        const noteTag = document.createElement("span");
+        noteTag.className = "routine-note-tag";
+        noteTag.textContent = item.note;
+        metaRow.appendChild(noteTag);
+      }
+
+      if (item.completed && item.completedAt) {
+        metaRow.appendChild(App.UI.createBadge("完成：" + item.completedAt, "success"));
+      }
+
+      body.appendChild(metaRow);
+    }
+
+    // 右侧紧凑编辑/删除操作按钮（阻止冒泡以免误触勾选）
+    const actions = document.createElement("div");
+    actions.className = "routine-item-actions";
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "btn btn-sm btn-outline routine-action-btn";
+    editBtn.textContent = "编辑";
+    editBtn.addEventListener("click", function (event) {
+      event.stopPropagation();
+      openRoutineItemModal(item);
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn btn-sm btn-danger-outline routine-action-btn";
+    delBtn.textContent = "删除";
+    delBtn.addEventListener("click", function (event) {
+      event.stopPropagation();
+      confirmDeleteItem(item);
+    });
+
+    actions.appendChild(editBtn);
+    actions.appendChild(delBtn);
+
+    card.appendChild(checkVisual);
+    card.appendChild(body);
+    card.appendChild(actions);
+
+    card.addEventListener("click", function () {
+      toggleItemCompleted(item);
+    });
+    card.addEventListener("keydown", function (event) {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        toggleItemCompleted(item);
+      }
+    });
+
+    return card;
+  }
+
+  /**
+   * 渲染「外业工作清单」核心区域（含 20~25日红牌提醒、三周期切换与进度、工具栏与勾选卡片列表）。
+   * @param {HTMLElement} wrap - 页面容器
+   * @returns {void}
+   */
+  function renderFieldChecklist(wrap) {
+    // 每次进入视图自动检查周期变化并重置过期勾选
+    checkAndResetCycles({ silent: false });
+
+    const routine = ensureRoutineStore();
+    const totalAll = routine.items.length;
+    const warning = getMonthlyDeadlineWarning();
+
+    // 1. 每月 20日~25日 未完成红色高亮提醒条
+    if (warning.active) {
+      const alertBox = document.createElement("section");
+      alertBox.className = "alert-banner routine-deadline-alert";
+      alertBox.setAttribute("role", "alert");
+
+      const alertHead = document.createElement("div");
+      alertHead.className = "alert-banner-title";
+
+      const titleSpan = document.createElement("span");
+      titleSpan.textContent =
+        warning.daysLeft === 0
+          ? "紧急提醒：今日为本月25日截止日！"
+          : "月度截止提醒：本月 " + warning.dayOfMonth + " 日（距25日仅剩 " + warning.daysLeft + " 天）";
+
+      const countBadge = App.UI.createBadge("未完成 " + warning.pendingCount + " 项", "danger");
+      alertHead.appendChild(titleSpan);
+      alertHead.appendChild(countBadge);
+      alertBox.appendChild(alertHead);
+
+      const alertDesc = document.createElement("div");
+      alertDesc.className = "routine-deadline-desc";
+      alertDesc.textContent =
+        "「每月25日前」外业清单尚有 " +
+        warning.pendingCount +
+        " / " +
+        warning.totalCount +
+        " 项未完成，请及时安排检查与系统录入。";
+      alertBox.appendChild(alertDesc);
+
+      if (activeCycle !== "monthly") {
+        const jumpBtn = document.createElement("button");
+        jumpBtn.type = "button";
+        jumpBtn.className = "btn btn-sm btn-danger";
+        jumpBtn.style.marginTop = "8px";
+        jumpBtn.textContent = "立即查看「每月25日前」清单";
+        jumpBtn.addEventListener("click", function () {
+          activeCycle = "monthly";
+          App.renderCurrentTab();
+        });
+        alertBox.appendChild(jumpBtn);
+      }
+
+      wrap.appendChild(alertBox);
+    }
+
+    // 2. 顶部三个周期切换标签（每日 / 每周 / 每月25日前），实时展示完成进度
+    const cycleTabs = document.createElement("div");
+    cycleTabs.className = "routine-cycle-grid";
+    cycleTabs.setAttribute("role", "tablist");
+
+    CYCLES.forEach(function (cfg) {
+      const stats = getCycleStats(cfg.key);
+      const isSelected = activeCycle === cfg.key;
+      const isMonthlyAlert = cfg.key === "monthly" && warning.active;
+      const isAllDone = stats.total > 0 && stats.done === stats.total;
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.setAttribute("role", "tab");
+      btn.setAttribute("aria-selected", isSelected ? "true" : "false");
+      btn.className =
+        "routine-cycle-tab" +
+        (isSelected ? " is-active" : "") +
+        (isMonthlyAlert ? " is-alert" : "") +
+        (isAllDone ? " is-complete" : "");
+
+      const nameEl = document.createElement("span");
+      nameEl.className = "routine-cycle-name";
+      nameEl.textContent = cfg.label;
+
+      const progressEl = document.createElement("span");
+      progressEl.className = "routine-cycle-progress";
+      progressEl.textContent = "已完成 " + stats.done + "/" + stats.total;
+
+      btn.appendChild(nameEl);
+      btn.appendChild(progressEl);
+
+      btn.addEventListener("click", function () {
+        if (activeCycle !== cfg.key) {
+          activeCycle = cfg.key;
+          App.renderCurrentTab();
+        }
+      });
+
+      cycleTabs.appendChild(btn);
+    });
+    wrap.appendChild(cycleTabs);
+
+    // 3. 当前周期进度与顶部工具栏卡片
+    const activeCfg = CYCLES.find(function (c) {
+      return c.key === activeCycle;
+    }) || CYCLES[0];
+    const currentItems = getCycleItems(activeCycle);
+    const currentStats = getCycleStats(activeCycle);
+
+    const headerCard = document.createElement("section");
+    headerCard.className = "card";
+
+    const cardHead = document.createElement("div");
+    cardHead.className = "card-header";
+    cardHead.style.marginBottom = "8px";
+
+    const titleWrap = document.createElement("div");
+    const h2 = document.createElement("h2");
+    h2.className = "card-title";
+    h2.textContent = activeCfg.label + "外业清单";
+
+    const subCaption = document.createElement("div");
+    subCaption.className = "text-muted";
+    subCaption.style.marginTop = "2px";
+    subCaption.textContent = getCycleDateCaption(activeCycle);
+
+    titleWrap.appendChild(h2);
+    titleWrap.appendChild(subCaption);
+
+    const resetBtn = document.createElement("button");
+    resetBtn.type = "button";
+    resetBtn.className = "btn btn-sm btn-outline";
+    resetBtn.textContent = "重置勾选";
+    resetBtn.disabled = currentStats.done === 0;
+    resetBtn.addEventListener("click", function () {
+      confirmResetCurrentCycle(activeCycle);
+    });
+
+    cardHead.appendChild(titleWrap);
+    cardHead.appendChild(resetBtn);
+    headerCard.appendChild(cardHead);
+
+    const progressHead = document.createElement("div");
+    progressHead.className = "progress-header";
+
+    const progressText = document.createElement("strong");
+    progressText.style.color = currentStats.total > 0 && currentStats.done === currentStats.total ? "var(--success)" : "var(--primary)";
+    progressText.textContent = "已完成 " + currentStats.done + " / " + currentStats.total;
+
+    const percentText = document.createElement("span");
+    percentText.className = "text-muted";
+    percentText.textContent = currentStats.percent + "%";
+
+    progressHead.appendChild(progressText);
+    progressHead.appendChild(percentText);
+    headerCard.appendChild(progressHead);
+
+    const track = document.createElement("div");
+    track.className = "progress-track";
+    const fill = document.createElement("div");
+    fill.className = "progress-fill" + (currentStats.total > 0 && currentStats.done === currentStats.total ? " is-complete" : "");
+    fill.style.width = currentStats.percent + "%";
+    track.appendChild(fill);
+    headerCard.appendChild(track);
+
+    // 工具栏按钮行：一键导入外业工作清单 + 手动新增
+    const toolbarRow = document.createElement("div");
+    toolbarRow.className = "form-row-2";
+    toolbarRow.style.marginTop = "12px";
+
+    const importBtn = document.createElement("button");
+    importBtn.type = "button";
+    importBtn.className = totalAll === 0 ? "btn btn-primary btn-block" : "btn btn-secondary btn-block";
+    importBtn.textContent = "一键导入外业工作清单";
+    importBtn.addEventListener("click", importDefaultFieldWorkList);
+
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "btn btn-outline btn-block";
+    addBtn.textContent = "+ 新增固定工作";
+    addBtn.addEventListener("click", function () {
+      openRoutineItemModal(null);
+    });
+
+    toolbarRow.appendChild(importBtn);
+    toolbarRow.appendChild(addBtn);
+    headerCard.appendChild(toolbarRow);
+
+    wrap.appendChild(headerCard);
+
+    // 4. 空状态或勾选卡片列表
+    if (totalAll === 0) {
+      wrap.appendChild(
+        App.UI.createEmptyState(
+          "当前固定工作清单为空",
+          "支持一键导入 26 条标准外业工作清单（每日11项 / 每周4项 / 每月25日前11项），导入后可自由增删改任意条目及备注。",
+          "一键导入外业工作清单",
+          importDefaultFieldWorkList
+        )
+      );
+      return;
+    }
+
+    if (currentItems.length === 0) {
+      wrap.appendChild(
+        App.UI.createEmptyState(
+          "“" + activeCfg.label + "”分组暂无任务",
+          "点击下方按钮新增自定义条目，或点击上方“一键导入外业工作清单”补充默认项。",
+          "+ 新增固定工作",
+          function () {
+            openRoutineItemModal(null);
+          }
+        )
+      );
+      return;
+    }
+
+    const listStack = document.createElement("div");
+    listStack.className = "section-stack";
+    currentItems.forEach(function (item) {
+      listStack.appendChild(buildRoutineCard(item));
+    });
+    wrap.appendChild(listStack);
+  }
+
+  /**
+   * 渲染固定工作主视图（含“外业工作清单 / 建控区施工 / 重点关注区域”3 个子 Tab）。
    * @param {HTMLElement} container - 主内容挂载容器
    * @returns {void}
    */
@@ -206,7 +853,7 @@
     const subTabs = document.createElement("div");
     subTabs.className = "sub-tabs";
     [
-      { key: "monthly", label: "月度固定工作" },
+      { key: "checklist", label: "外业工作清单" },
       { key: "projects", label: "建控区施工" },
       { key: "focusAreas", label: "重点关注区域" }
     ].forEach(function (tab) {
@@ -240,172 +887,12 @@
       return;
     }
 
-    const data = App.getData();
-    const monthItems = Array.isArray(data.routine.months[selectedMonth]) ? data.routine.months[selectedMonth] : [];
-    const total = monthItems.length;
-    const doneCount = monthItems.filter(function (x) {
-      return x.completed;
-    }).length;
-    const percent = total > 0 ? Math.round((doneCount / total) * 100) : 0;
-
-    // 1. 顶部月份切换与完成进度卡片
-    const headerCard = document.createElement("section");
-    headerCard.className = "card";
-
-    const monthNav = document.createElement("div");
-    monthNav.className = "card-header";
-
-    const prevBtn = document.createElement("button");
-    prevBtn.type = "button";
-    prevBtn.className = "btn btn-sm btn-outline";
-    prevBtn.textContent = "上月";
-    prevBtn.addEventListener("click", function () {
-      selectedMonth = shiftMonth(selectedMonth, -1);
-      App.renderCurrentTab();
-    });
-
-    const monthTitle = document.createElement("h2");
-    monthTitle.className = "card-title";
-    monthTitle.style.textAlign = "center";
-    monthTitle.textContent = App.Utils.formatMonthLabel(selectedMonth) + " 固定工作";
-
-    const nextBtn = document.createElement("button");
-    nextBtn.type = "button";
-    nextBtn.className = "btn btn-sm btn-outline";
-    nextBtn.textContent = "下月";
-    nextBtn.addEventListener("click", function () {
-      selectedMonth = shiftMonth(selectedMonth, 1);
-      App.renderCurrentTab();
-    });
-
-    monthNav.appendChild(prevBtn);
-    monthNav.appendChild(monthTitle);
-    monthNav.appendChild(nextBtn);
-    headerCard.appendChild(monthNav);
-
-    const progressHead = document.createElement("div");
-    progressHead.className = "progress-header";
-    const progressText = document.createElement("strong");
-    progressText.style.color = "var(--primary)";
-    progressText.textContent = "已完成 " + doneCount + " / " + total;
-    const percentText = document.createElement("span");
-    percentText.className = "text-muted";
-    percentText.textContent = percent + "%";
-    progressHead.appendChild(progressText);
-    progressHead.appendChild(percentText);
-    headerCard.appendChild(progressHead);
-
-    const track = document.createElement("div");
-    track.className = "progress-track";
-    const fill = document.createElement("div");
-    fill.className = "progress-fill";
-    fill.style.width = percent + "%";
-    track.appendChild(fill);
-    headerCard.appendChild(track);
-
-    const btnRow = document.createElement("div");
-    btnRow.className = "form-row-2";
-    btnRow.style.marginTop = "14px";
-
-    const tplBtn = document.createElement("button");
-    tplBtn.type = "button";
-    tplBtn.className = "btn btn-outline btn-block";
-    tplBtn.textContent = "管理模板（" + (data.routine.templates || []).length + "）";
-    tplBtn.addEventListener("click", openTemplateManager);
-
-    const genBtn = document.createElement("button");
-    genBtn.type = "button";
-    genBtn.className = "btn btn-primary btn-block";
-    genBtn.textContent = "从模板生成本月清单";
-    genBtn.addEventListener("click", function () {
-      generateMonthItems(selectedMonth);
-    });
-
-    btnRow.appendChild(tplBtn);
-    btnRow.appendChild(genBtn);
-    headerCard.appendChild(btnRow);
-    wrap.appendChild(headerCard);
-
-    // 2. 当月固定任务清单
-    if (monthItems.length === 0) {
-      wrap.appendChild(
-        App.UI.createEmptyState(
-          App.Utils.formatMonthLabel(selectedMonth) + "暂无固定工作清单",
-          (data.routine.templates || []).length === 0
-            ? "先点击“管理模板”自定义您的每月固定任务，再一键生成当月清单。"
-            : "点击上方“从模板生成本月清单”，将模板任务快速同步至本月。",
-          (data.routine.templates || []).length === 0 ? "去设置月度模板" : "一键生成本月清单",
-          function () {
-            if ((data.routine.templates || []).length === 0) {
-              openTemplateManager();
-            } else {
-              generateMonthItems(selectedMonth);
-            }
-          }
-        )
-      );
-    } else {
-      monthItems.forEach(function (item) {
-        const row = document.createElement("div");
-        row.className = "routine-item" + (item.completed ? " is-done" : "");
-
-        const cb = document.createElement("input");
-        cb.type = "checkbox";
-        cb.className = "routine-checkbox";
-        cb.checked = Boolean(item.completed);
-        cb.setAttribute("aria-label", item.title);
-        cb.addEventListener("change", function () {
-          item.completed = cb.checked;
-          item.completedAt = cb.checked ? App.Utils.formatDateOnly(new Date()) : "";
-          App.commitData();
-        });
-
-        const body = document.createElement("div");
-        body.className = "routine-body";
-
-        const titleEl = document.createElement("div");
-        titleEl.className = "routine-title";
-        titleEl.textContent = item.title;
-        body.appendChild(titleEl);
-
-        if (item.note) {
-          const noteEl = document.createElement("div");
-          noteEl.className = "text-muted";
-          noteEl.textContent = item.note;
-          body.appendChild(noteEl);
-        }
-
-        if (item.completed && item.completedAt) {
-          const doneMeta = document.createElement("div");
-          doneMeta.style.marginTop = "4px";
-          doneMeta.appendChild(App.UI.createBadge("完成日期：" + item.completedAt, "success"));
-          body.appendChild(doneMeta);
-        }
-
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "btn btn-sm btn-danger-outline";
-        delBtn.textContent = "移除";
-        delBtn.addEventListener("click", function () {
-          data.routine.months[selectedMonth] = monthItems.filter(function (x) {
-            return x.id !== item.id;
-          });
-          App.commitData();
-          App.UI.showToast("已移除该月度任务", "info");
-        });
-
-        row.appendChild(cb);
-        row.appendChild(body);
-        row.appendChild(delBtn);
-        wrap.appendChild(row);
-      });
-    }
-
+    renderFieldChecklist(wrap);
     container.appendChild(wrap);
   }
 
   /**
-   * 根据当前子 Tab（月度固定工作 / 建控区施工 / 重点关注区域）返回动态悬浮 + 按钮配置。
+   * 根据当前子 Tab（外业工作清单 / 建控区施工 / 重点关注区域）返回动态悬浮 + 按钮配置。
    * @returns {{label: string, action: Function}} FAB 配置
    */
   function getFabConfig() {
@@ -432,13 +919,20 @@
     }
     return {
       label: "新增固定工作",
-      action: openTemplateManager
+      action: function () {
+        openRoutineItemModal(null);
+      }
     };
   }
 
   App.Modules = App.Modules || {};
   App.Modules.routine = {
     render: render,
-    getFabConfig: getFabConfig
+    getFabConfig: getFabConfig,
+    checkAndResetCycles: checkAndResetCycles,
+    getMonthlyDeadlineWarning: getMonthlyDeadlineWarning,
+    openRoutineItemModal: openRoutineItemModal,
+    importDefaultFieldWorkList: importDefaultFieldWorkList,
+    DEFAULT_FIELD_WORK_TEMPLATE: DEFAULT_FIELD_WORK_TEMPLATE
   };
 })(window);

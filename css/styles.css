@@ -942,6 +942,12 @@ textarea.form-control {
   gap: 10px;
 }
 
+.form-row-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
 .search-row {
   display: flex;
   gap: 8px;
@@ -1061,6 +1067,94 @@ textarea.form-control {
   transition: width 0.25s ease;
 }
 
+.progress-fill.is-complete {
+  background: linear-gradient(90deg, #16A34A 0%, #15803D 100%);
+}
+
+/* 外业固定工作：三周期进度切换标签 */
+.routine-cycle-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.routine-cycle-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 64px;
+  padding: 8px 6px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-edge);
+  background: var(--bg-card);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  color: var(--text-main);
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+
+.routine-cycle-tab:active {
+  transform: scale(0.97);
+}
+
+.routine-cycle-name {
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.routine-cycle-progress {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--primary);
+  white-space: nowrap;
+}
+
+.routine-cycle-tab.is-complete .routine-cycle-progress {
+  color: var(--success);
+}
+
+.routine-cycle-tab.is-alert {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+}
+
+.routine-cycle-tab.is-alert .routine-cycle-progress {
+  color: var(--danger);
+}
+
+.routine-cycle-tab.is-active {
+  background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%);
+  border-color: rgba(255, 255, 255, 0.35);
+  color: #FFFFFF;
+  box-shadow: 0 6px 16px rgba(29, 78, 216, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.36);
+}
+
+.routine-cycle-tab.is-active .routine-cycle-progress {
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.routine-cycle-tab.is-active.is-alert {
+  background: linear-gradient(135deg, #EF4444 0%, #DC2626 100%);
+  box-shadow: 0 6px 16px rgba(220, 38, 38, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.34);
+}
+
+/* 每月20~25日未完成红色高亮提醒条 */
+.routine-deadline-alert {
+  border-left: 4px solid var(--danger);
+}
+
+.routine-deadline-desc {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
 .routine-item {
   display: flex;
   align-items: flex-start;
@@ -1075,8 +1169,45 @@ textarea.form-control {
   box-shadow: var(--shadow-sm);
 }
 
+.routine-check-card {
+  align-items: center;
+  min-height: 64px;
+  padding: 13px 14px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.routine-check-card:active {
+  transform: scale(0.99);
+}
+
 .routine-item.is-done {
-  background: var(--bg-subtle);
+  background: rgba(240, 253, 244, 0.72);
+  outline-color: rgba(134, 239, 172, 0.75);
+}
+
+.routine-check-box {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 9px;
+  border: 2px solid var(--primary);
+  background: rgba(255, 255, 255, 0.92);
+  color: #FFFFFF;
+  font-size: 18px;
+  font-weight: 900;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.routine-check-box.is-checked {
+  border-color: var(--success);
+  background: linear-gradient(135deg, #22C55E 0%, #15803D 100%);
+  box-shadow: 0 3px 10px rgba(21, 128, 61, 0.28);
 }
 
 .routine-checkbox {
@@ -1093,9 +1224,34 @@ textarea.form-control {
   min-width: 0;
 }
 
+.routine-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.routine-order-num {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  color: var(--primary-dark);
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.35;
+}
+
+.routine-item.is-done .routine-order-num {
+  background: var(--success-bg);
+  border-color: var(--success-border);
+  color: var(--success);
+}
+
 .routine-title {
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--text-main);
   word-break: break-word;
 }
@@ -1103,6 +1259,42 @@ textarea.form-control {
 .routine-item.is-done .routine-title {
   text-decoration: line-through;
   color: var(--text-muted);
+}
+
+.routine-tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+/* 醒目备注小标签：高对比琥珀橙风格，外业强光下清晰可辨 */
+.routine-note-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
+  color: #C2410C;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.routine-item-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.routine-action-btn {
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
 }
 
 /* 空状态 */
@@ -1758,7 +1950,376 @@ textarea.form-control {
   color: var(--primary-dark);
 }
 
+/* ==================== 事件跟踪：折叠来源筛选与可编辑进展时间线 ==================== */
+.issue-collapse-filter {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+}
+
+.issue-collapse-filter summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.progress-timeline-editable {
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.progress-timeline-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.progress-timeline-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.progress-op-btn {
+  min-height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--primary-border);
+  background: rgba(255, 255, 255, 0.85);
+  color: var(--primary-dark);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.progress-op-btn.is-danger {
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+/* ==================== 当班情况：星期徽标、固定日提醒、中班审核与广东路政本日汇总网格 ==================== */
+.shift-fixed-day-alert {
+  border-left: 4px solid var(--warning);
+}
+
+.shift-fixed-day-content {
+  font-size: 15px;
+  font-weight: 800;
+  color: #9A3412;
+}
+
+.shift-date-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.shift-date-row .form-control {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.shift-weekday-pill {
+  font-size: 13px;
+  padding: 6px 12px;
+}
+
+.shift-audit-box {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  border-left: 4px solid var(--primary);
+}
+
+.shift-audit-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--primary-dark);
+  margin-bottom: 4px;
+}
+
+.shift-audit-desc {
+  font-size: 13px;
+  color: var(--text-main);
+  line-height: 1.5;
+}
+
+.gd-summary-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.gd-stat-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.90);
+  outline: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: var(--radius-md);
+}
+
+.gd-stat-cell.is-pair {
+  background: rgba(239, 246, 255, 0.52);
+  outline-color: rgba(147, 197, 253, 0.45);
+}
+
+.gd-stat-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gd-stat-label {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-main);
+  line-height: 1.35;
+}
+
+.gd-stat-unit {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  color: var(--primary-dark);
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.gd-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-end;
+}
+
+.gd-stepper.is-compact {
+  align-self: stretch;
+  justify-content: center;
+}
+
+.gd-step-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--text-main);
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gd-step-btn.is-plus {
+  background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%);
+  border-color: rgba(255, 255, 255, 0.30);
+  color: #FFFFFF;
+}
+
+.gd-num-input {
+  width: 58px;
+  height: 36px;
+  padding: 0 6px;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--primary-dark);
+  background: #FFFFFF;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  outline: none;
+}
+
+.gd-num-input.is-money {
+  width: 100%;
+  min-width: 84px;
+}
+
+.gd-num-input:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.14);
+}
+
+.gd-pair-inputs {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: end;
+  gap: 8px;
+}
+
+.gd-pair-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.gd-pair-sub {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-sub);
+  text-align: center;
+}
+
+.gd-pair-slash {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--text-muted);
+  padding-bottom: 6px;
+}
+
+/* ==================== 赔补偿计算：计价类型切换与面积公式 ==================== */
+.comp-mode-switch {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 4px;
+  border-radius: var(--radius-sm);
+  background: rgba(219, 234, 254, 0.65);
+  border: 1px solid var(--primary-border);
+}
+
+.comp-mode-switch-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.comp-mode-btn {
+  min-height: 34px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-sub);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* 自定义车辆卡片、常用车辆条与只读联动路产赔偿卡片 */
+.vehicle-memory-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(239, 246, 255, 0.72);
+  border: 1px dashed rgba(29, 78, 216, 0.25);
+}
+
+.vehicle-km-card {
+  padding: 12px;
+  background: rgba(255, 255, 255, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  outline: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: var(--radius-md);
+}
+
+.vehicle-km-card.is-mobile {
+  background: rgba(239, 246, 255, 0.56);
+  border-left: 3px solid var(--primary);
+}
+
+.vehicle-select-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vehicle-select-row .form-control {
+  flex: 1;
+  min-width: 0;
+}
+
+.vehicle-select-row .btn {
+  flex-shrink: 0;
+}
+
+.shift-comp-readonly {
+  background: linear-gradient(135deg, rgba(239, 246, 255, 0.85) 0%, rgba(255, 255, 255, 0.82) 100%);
+  border: 1px solid var(--primary-border);
+  outline: none;
+}
+
+.shift-comp-values {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.shift-comp-metric {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 4px;
+  padding: 10px 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.90);
+  border: 1px solid rgba(147, 197, 253, 0.55);
+}
+
+.shift-comp-num {
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--primary);
+  line-height: 1.1;
+}
+
+.shift-comp-unit {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-sub);
+}
+
+.comp-mode-btn.is-active {
+  background: #FFFFFF;
+  color: var(--primary);
+  border-color: rgba(255, 255, 255, 0.95);
+  box-shadow: 0 2px 8px rgba(29, 78, 216, 0.14);
+}
+
+.comp-area-formula {
+  margin-top: 2px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  color: var(--primary-dark);
+  font-size: 13px;
+  font-weight: 700;
+}
+
 @media (min-width: 640px) {
+  .gd-summary-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .gd-stat-cell.is-pair {
+    grid-column: span 2;
+  }
+
   .modal-backdrop {
     align-items: center;
   }

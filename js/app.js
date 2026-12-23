@@ -6,9 +6,9 @@
   const TAB_ORDER = ["issues", "shift-stats", "routine", "contacts"];
 
   const TAB_SUBTITLES = {
-    issues: "问题跟踪 · 进展闭环与交接导入",
-    "shift-stats": "上班统计 · 班次交接与赔补偿计算",
-    routine: "固定工作 · 月度任务与建控区台账",
+    issues: "事件跟踪 · 进展闭环与交接导入",
+    "shift-stats": "当班情况 · 班次交接与赔补偿计算",
+    routine: "固定工作 · 外业清单与建控区台账",
     contacts: "联系人 · 协作单位与村委负责人"
   };
 
@@ -17,6 +17,7 @@
     data: null,
     quickTags: [],
     shiftReminders: null,
+    vehicles: [],
     deferredInstallPrompt: null
   };
 
@@ -68,6 +69,24 @@
   };
 
   /**
+   * 获取常用车辆列表（独立 localStorage 键 luzheng_vehicles）。
+   * @returns {Array<{id: string, name: string}>} 常用车辆列表
+   */
+  App.getVehicles = function () {
+    return Array.isArray(state.vehicles) ? state.vehicles : [];
+  };
+
+  /**
+   * 更新并持久化常用车辆列表。
+   * @param {Array<{id: string, name: string}>} nextVehicles - 新的车辆列表
+   * @returns {void}
+   */
+  App.setVehicles = function (nextVehicles) {
+    state.vehicles = Array.isArray(nextVehicles) ? nextVehicles : [];
+    App.Storage.saveVehicles(state.vehicles);
+  };
+
+  /**
    * 切换主视图到指定模块并回到页面顶部。
    * @param {string} tabName - 模块键名（含底部 5 Tab 及 shift-stats）
    * @returns {void}
@@ -94,7 +113,7 @@
   };
 
   /**
-   * 刷新底部“问题跟踪”Tab 上的预警角标数量（逾期 + 24小时内到期）。
+   * 刷新底部“事件跟踪”Tab 上的预警角标数量（逾期 + 24小时内到期）。
    * @returns {void}
    */
   function updateUrgentBadge() {
@@ -122,7 +141,7 @@
       return mod.getFabConfig();
     }
     return {
-      label: "新增问题",
+      label: "新增事件",
       action: function () {
         if (App.Modules && App.Modules.issues) {
           App.Modules.issues.openIssueModal(null);
@@ -196,8 +215,18 @@
     const d = state.data;
     const rem = App.getShiftReminders();
     const totalReminders = rem.morning.length + rem.middle.length + rem.night.length;
+    const routineItems = Array.isArray(d.routine.items) ? d.routine.items : [];
+    const dailyCount = routineItems.filter(function (x) {
+      return x && x.cycle === "daily";
+    }).length;
+    const weeklyCount = routineItems.filter(function (x) {
+      return x && x.cycle === "weekly";
+    }).length;
+    const monthlyCount = routineItems.filter(function (x) {
+      return x && x.cycle === "monthly";
+    }).length;
     const summaryLines = [
-      "问题跟踪：" + d.issues.length + " 条（快捷标签 " + state.quickTags.length + " 个）",
+      "事件跟踪：" + d.issues.length + " 条（快捷标签 " + state.quickTags.length + " 个）",
       "赔补偿记录：" + d.compensations.length + " 条（已记单价 " + d.priceMemory.length + " 项）",
       "建控区台账：施工 " +
         d.controlZone.projects.length +
@@ -205,9 +234,17 @@
         d.controlZone.villages.length +
         " / 重点区域 " +
         d.controlZone.focusAreas.length,
-      "固定工作模板：" + d.routine.templates.length + " 项",
+      "固定工作清单：" +
+        routineItems.length +
+        " 项（每日 " +
+        dailyCount +
+        " / 每周 " +
+        weeklyCount +
+        " / 每月 " +
+        monthlyCount +
+        "）",
       "协作联系人：" + d.contacts.length + " 位",
-      "上班统计：" + (d.shiftLogs || []).length + " 条（班次提醒 " + totalReminders + " 条）",
+      "当班情况：" + (d.shiftLogs || []).length + " 条（班次提醒 " + totalReminders + " 条 · 常用车辆 " + App.getVehicles().length + " 台）",
       "通讯稿灵感：" + (d.newsIdeas || []).length + " 条"
     ];
     const p = document.createElement("p");
@@ -222,7 +259,12 @@
     exportBtn.className = "btn btn-primary btn-block";
     exportBtn.textContent = "导出全部数据为 JSON";
     exportBtn.addEventListener("click", function () {
-      const payload = App.Storage.buildBackupPayload(state.data, state.quickTags, App.getShiftReminders());
+      const payload = App.Storage.buildBackupPayload(
+        state.data,
+        state.quickTags,
+        App.getShiftReminders(),
+        App.getVehicles()
+      );
       const filename = "路政工作台备份-" + App.Utils.formatDateOnly(new Date()) + ".json";
       App.Utils.triggerBlobDownload(JSON.stringify(payload, null, 2), filename, "application/json;charset=utf-8");
       App.UI.showToast("已导出全部数据备份文件", "success");
@@ -242,7 +284,44 @@
     body.appendChild(importBtn);
     body.appendChild(tip);
 
-    // 本地图片存储空间估算与已销号清理区
+    // 常用车辆管理快捷入口卡片（与「当班情况」车辆设置共享数据）
+    const vehCard = document.createElement("div");
+    vehCard.className = "card";
+    const vehTitle = document.createElement("h3");
+    vehTitle.className = "card-title";
+    vehTitle.style.marginBottom = "6px";
+    vehTitle.textContent = "常用车辆管理（" + App.getVehicles().length + " 台）";
+    vehCard.appendChild(vehTitle);
+
+    const vehDesc = document.createElement("p");
+    vehDesc.className = "text-muted";
+    vehDesc.style.margin = "0 0 10px";
+    vehDesc.textContent =
+      App.getVehicles().length > 0
+        ? "已维护：" + App.getVehicles().map(function (v) { return v.name; }).join("、")
+        : "暂未添加常用车辆，添加后可在「当班情况」下拉选择并自动带入上一班交班公里数。";
+    vehCard.appendChild(vehDesc);
+
+    const openVehBtn = document.createElement("button");
+    openVehBtn.type = "button";
+    openVehBtn.className = "btn btn-secondary btn-block";
+    openVehBtn.textContent = "管理常用车辆（新增 / 编辑 / 删除）";
+    openVehBtn.addEventListener("click", function () {
+      if (App.Modules && App.Modules["shift-stats"] && App.Modules["shift-stats"].openVehicleManagerModal) {
+        App.Modules["shift-stats"].openVehicleManagerModal(function () {
+          const list = App.getVehicles();
+          vehTitle.textContent = "常用车辆管理（" + list.length + " 台）";
+          vehDesc.textContent =
+            list.length > 0
+              ? "已维护：" + list.map(function (v) { return v.name; }).join("、")
+              : "暂未添加常用车辆，添加后可在「当班情况」下拉选择并自动带入上一班交班公里数。";
+        });
+      }
+    });
+    vehCard.appendChild(openVehBtn);
+    body.appendChild(vehCard);
+
+    // 本地图片存储空间估算与已闭环清理区
     const imgCard = document.createElement("div");
     imgCard.className = "card";
     const imgTitle = document.createElement("h3");
@@ -267,7 +346,7 @@
     const cleanClosedBtn = document.createElement("button");
     cleanClosedBtn.type = "button";
     cleanClosedBtn.className = "btn btn-outline btn-block";
-    cleanClosedBtn.textContent = "清空已销号记录的图片";
+    cleanClosedBtn.textContent = "清空已闭环记录的图片";
     imgCard.appendChild(cleanClosedBtn);
 
     function refreshImageStorageStats() {
@@ -295,10 +374,15 @@
 
     cleanClosedBtn.addEventListener("click", function () {
       const closedIssues = (state.data.issues || []).filter(function (item) {
-        return item && item.status === "已销号" && Array.isArray(item.imageIds) && item.imageIds.length > 0;
+        return (
+          item &&
+          (item.status === "已闭环" || item.status === "已销号") &&
+          Array.isArray(item.imageIds) &&
+          item.imageIds.length > 0
+        );
       });
       if (closedIssues.length === 0) {
-        App.UI.showToast("当前没有需要清理的已销号记录图片", "info");
+        App.UI.showToast("当前没有需要清理的已闭环记录图片", "info");
         return;
       }
       const idsToDelete = [];
@@ -311,10 +395,10 @@
       });
 
       App.UI.confirmDialog(
-        "清空已销号记录的图片",
+        "清空已闭环记录的图片",
         "将从本机删除 " +
           closedIssues.length +
-          " 条已销号问题关联的 " +
+          " 条已闭环事件关联的 " +
           idsToDelete.length +
           " 张现场照片（文字记录不受影响），是否继续？",
         { confirmText: "确认清理", danger: true }
@@ -329,7 +413,7 @@
           });
           App.commitData();
           refreshImageStorageStats();
-          App.UI.showToast("已清理 " + idsToDelete.length + " 张已销号记录照片", "success");
+          App.UI.showToast("已清理 " + idsToDelete.length + " 张已闭环记录照片", "success");
         });
       });
     });
@@ -420,9 +504,11 @@
               state.data = parsed.data;
               state.quickTags = parsed.quickTags;
               state.shiftReminders = parsed.shiftReminders;
+              state.vehicles = parsed.vehicles || [];
               App.Storage.saveData(state.data);
               App.Storage.saveQuickTags(state.quickTags);
               App.Storage.saveShiftReminders(state.shiftReminders);
+              App.Storage.saveVehicles(state.vehicles);
               updateUrgentBadge();
               App.renderCurrentTab();
               close();
@@ -540,25 +626,48 @@
       if (
         event.key === App.Storage.DATA_KEY ||
         event.key === App.Storage.QUICK_TAGS_KEY ||
-        event.key === App.Storage.SHIFT_REMINDERS_KEY
+        event.key === App.Storage.SHIFT_REMINDERS_KEY ||
+        event.key === App.Storage.VEHICLES_KEY
       ) {
         state.data = App.Storage.loadData();
         state.quickTags = App.Storage.loadQuickTags();
         state.shiftReminders = App.Storage.loadShiftReminders();
+        state.vehicles = App.Storage.loadVehicles();
         updateUrgentBadge();
         App.renderCurrentTab();
       }
     });
 
-    // 每分钟刷新一次逾期时长与角标，弹窗打开时不打断用户输入
+    // 每分钟刷新一次逾期时长、角标及固定工作跨周期自动重置，弹窗打开时不打断用户输入
     global.setInterval(function () {
       updateUrgentBadge();
       const modalRoot = document.getElementById("modal-root");
       const hasOpenModal = modalRoot && modalRoot.children.length > 0;
-      if (state.activeTab === "issues" && !hasOpenModal) {
+      const routineMod = App.Modules && App.Modules.routine;
+      let routineReset = [];
+      if (routineMod && typeof routineMod.checkAndResetCycles === "function") {
+        routineReset = routineMod.checkAndResetCycles({ silent: state.activeTab !== "routine" });
+      }
+      if (!hasOpenModal && (state.activeTab === "issues" || (state.activeTab === "routine" && routineReset.length > 0))) {
         App.renderCurrentTab();
       }
     }, 60 * 1000);
+
+    // 手机从后台切回前台时检查固定工作是否跨日/跨周/跨月
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState !== "visible") {
+        return;
+      }
+      const routineMod = App.Modules && App.Modules.routine;
+      if (routineMod && typeof routineMod.checkAndResetCycles === "function") {
+        const resetCycles = routineMod.checkAndResetCycles({ silent: state.activeTab !== "routine" });
+        const modalRoot = document.getElementById("modal-root");
+        const hasOpenModal = modalRoot && modalRoot.children.length > 0;
+        if (resetCycles.length > 0 && state.activeTab === "routine" && !hasOpenModal) {
+          App.renderCurrentTab();
+        }
+      }
+    });
   }
 
   /**
@@ -664,10 +773,20 @@
     state.data = App.Storage.loadData();
     state.quickTags = App.Storage.loadQuickTags();
     state.shiftReminders = App.Storage.loadShiftReminders();
+    state.vehicles = App.Storage.loadVehicles();
+
+    // 启动时静默检查固定工作周期变化（跨日/跨自然周/跨自然月自动重置）
+    if (App.Modules && App.Modules.routine && typeof App.Modules.routine.checkAndResetCycles === "function") {
+      App.Modules.routine.checkAndResetCycles({ silent: true });
+    }
 
     bindGlobalEvents();
     updateUrgentBadge();
     App.renderCurrentTab();
+    // 主视图首次渲染完成后立即平滑隐藏内联启动等待页
+    if (typeof global.hideAppSplash === "function") {
+      global.hideAppSplash();
+    }
     if (App.ImageStore && typeof App.ImageStore.requestPersistence === "function") {
       App.ImageStore.requestPersistence();
     }

@@ -3,10 +3,12 @@
 
   const App = (global.LuzhengApp = global.LuzhengApp || {});
 
-  // 主业务数据、问题快捷标签与班次侧重点提醒按独立键名存储，均保持初始为空表
+  // 主业务数据、快捷标签、班次侧重点提醒、当班草稿与常用车辆按独立键名存储，均保持初始为空表
   const DATA_KEY = "luzheng_workbench_data_v1";
   const QUICK_TAGS_KEY = "luzheng_issue_quick_tags_v1";
   const SHIFT_REMINDERS_KEY = "luzheng_shift_reminders_v1";
+  const SHIFT_DRAFT_KEY = "luzheng_shift_draft";
+  const VEHICLES_KEY = "luzheng_vehicles";
   const SCHEMA_VERSION = 1;
 
   /** @type {Function | null} */
@@ -30,12 +32,19 @@
       },
       routine: {
         templates: [],
-        months: {}
+        months: {},
+        items: [],
+        resetKeys: {
+          daily: "",
+          weekly: "",
+          monthly: ""
+        }
       },
       contacts: [],
       contactCategories: [],
       riskTypes: [],
       shiftLogs: [],
+      vehicleMemory: [],
       newsIdeas: []
     };
   }
@@ -121,6 +130,65 @@
   }
 
   /**
+   * 规范化外业周期固定工作清单数组，过滤非法条目并补全必要字段。
+   * @param {unknown} rawItems - 原始清单数组
+   * @returns {Array<object>} 清洗后的固定工作条目列表
+   */
+  function normalizeRoutineItems(rawItems) {
+    const validCycles = { daily: true, weekly: true, monthly: true };
+    return normalizeObjectArray(rawItems)
+      .map(function (item, idx) {
+        const title = typeof item.title === "string" ? item.title.trim() : "";
+        if (!title) {
+          return null;
+        }
+        const cycle = validCycles[item.cycle] ? item.cycle : "daily";
+        const orderNum = Number(item.order);
+        return {
+          id: typeof item.id === "string" && item.id.trim() ? item.id.trim() : "rt_" + (idx + 1),
+          order: Number.isFinite(orderNum) && orderNum > 0 ? Math.floor(orderNum) : idx + 1,
+          title: title,
+          cycle: cycle,
+          note: typeof item.note === "string" ? item.note.trim() : "",
+          completed: Boolean(item.completed),
+          completedAt: typeof item.completedAt === "string" ? item.completedAt.trim() : "",
+          presetKey: typeof item.presetKey === "string" ? item.presetKey.trim() : ""
+        };
+      })
+      .filter(Boolean);
+  }
+
+  /**
+   * 规范化固定工作各周期上次自动重置标识。
+   * @param {unknown} rawResetKeys - 原始重置标识对象
+   * @returns {{daily: string, weekly: string, monthly: string}} 清洗后的周期重置标识
+   */
+  function normalizeRoutineResetKeys(rawResetKeys) {
+    if (!rawResetKeys || typeof rawResetKeys !== "object" || Array.isArray(rawResetKeys)) {
+      return { daily: "", weekly: "", monthly: "" };
+    }
+    return {
+      daily: typeof rawResetKeys.daily === "string" ? rawResetKeys.daily.trim() : "",
+      weekly: typeof rawResetKeys.weekly === "string" ? rawResetKeys.weekly.trim() : "",
+      monthly: typeof rawResetKeys.monthly === "string" ? rawResetKeys.monthly.trim() : ""
+    };
+  }
+
+  /**
+   * 规范化事件跟踪数组，并将历史“已销号”状态平滑兼容迁移为“已闭环”。
+   * @param {unknown} rawIssues - 原始事件数组
+   * @returns {Array<object>} 清洗后的事件列表
+   */
+  function normalizeIssues(rawIssues) {
+    return normalizeObjectArray(rawIssues).map(function (item) {
+      if (item.status === "已销号") {
+        return Object.assign({}, item, { status: "已闭环" });
+      }
+      return item;
+    });
+  }
+
+  /**
    * 规范化并兜底主业务数据结构，兼容旧备份或部分字段缺失情况。
    * @param {unknown} raw - 反序列化后的对象
    * @returns {object} 结构完整的业务数据对象
@@ -135,7 +203,7 @@
 
     return {
       version: SCHEMA_VERSION,
-      issues: normalizeObjectArray(raw.issues),
+      issues: normalizeIssues(raw.issues),
       compensations: normalizeObjectArray(raw.compensations),
       priceMemory: normalizeObjectArray(raw.priceMemory),
       lastCompensationPlate: typeof raw.lastCompensationPlate === "string" ? raw.lastCompensationPlate.trim().toUpperCase() : "",
@@ -146,12 +214,15 @@
       },
       routine: {
         templates: normalizeObjectArray(routine.templates),
-        months: normalizeRoutineMonths(routine.months)
+        months: normalizeRoutineMonths(routine.months),
+        items: normalizeRoutineItems(routine.items),
+        resetKeys: normalizeRoutineResetKeys(routine.resetKeys)
       },
       contacts: normalizeObjectArray(raw.contacts),
       contactCategories: normalizeStringArray(raw.contactCategories),
       riskTypes: normalizeStringArray(raw.riskTypes),
       shiftLogs: normalizeObjectArray(raw.shiftLogs),
+      vehicleMemory: normalizeStringArray(raw.vehicleMemory),
       newsIdeas: normalizeObjectArray(raw.newsIdeas)
     };
   }
@@ -306,27 +377,101 @@
   }
 
   /**
-   * 组装包含主业务数据、快捷标签与班次提醒的完整备份对象，用于导出 JSON。
+   * 规范化常用车辆列表（支持 {id, name} 对象及旧版字符串数组），去重并过滤空白。
+   * @param {unknown} rawList - 原始车辆列表
+   * @returns {Array<{id: string, name: string}>} 清洗后的车辆列表
+   */
+  function normalizeVehiclesList(rawList) {
+    if (!Array.isArray(rawList)) {
+      return [];
+    }
+    const seen = new Set();
+    const result = [];
+    rawList.forEach(function (item, idx) {
+      let name = "";
+      let id = "";
+      if (typeof item === "string") {
+        name = item.trim();
+      } else if (item && typeof item === "object") {
+        name = typeof item.name === "string" ? item.name.trim() : "";
+        id = typeof item.id === "string" ? item.id.trim() : "";
+      }
+      if (!name || seen.has(name)) {
+        return;
+      }
+      seen.add(name);
+      result.push({
+        id: id || "veh_" + (idx + 1) + "_" + name.length,
+        name: name
+      });
+    });
+    return result;
+  }
+
+  /**
+   * 读取常用车辆列表（独立 key: luzheng_vehicles，初始为空表）。
+   * @returns {Array<{id: string, name: string}>} 车辆对象列表
+   */
+  function loadVehicles() {
+    let rawText = null;
+    try {
+      rawText = global.localStorage.getItem(VEHICLES_KEY);
+    } catch (error) {
+      reportError("无法读取本地常用车辆列表，请检查浏览器存储权限。", error);
+      return [];
+    }
+
+    if (!rawText) {
+      return [];
+    }
+
+    try {
+      return normalizeVehiclesList(JSON.parse(rawText));
+    } catch (error) {
+      reportError("本地常用车辆数据损坏，已暂按空列表展示。", error);
+      return [];
+    }
+  }
+
+  /**
+   * 保存常用车辆列表到 localStorage（独立 key: luzheng_vehicles）。
+   * @param {Array<{id?: string, name: string}>} list - 车辆列表
+   * @returns {boolean} 是否保存成功
+   */
+  function saveVehicles(list) {
+    try {
+      global.localStorage.setItem(VEHICLES_KEY, JSON.stringify(normalizeVehiclesList(list)));
+      return true;
+    } catch (error) {
+      reportError("保存常用车辆列表失败，请检查本地存储空间或权限。", error);
+      return false;
+    }
+  }
+
+  /**
+   * 组装包含主业务数据、快捷标签、班次提醒与常用车辆的完整备份对象，用于导出 JSON。
    * @param {object} currentData - 当前内存中的主业务数据
    * @param {string[]} currentQuickTags - 当前内存中的快捷标签
    * @param {{morning: string[], middle: string[], night: string[]}} [currentShiftReminders] - 当前三班次提醒
+   * @param {Array<{id: string, name: string}>} [currentVehicles] - 当前常用车辆列表
    * @returns {object} 可序列化导出的备份包
    */
-  function buildBackupPayload(currentData, currentQuickTags, currentShiftReminders) {
+  function buildBackupPayload(currentData, currentQuickTags, currentShiftReminders, currentVehicles) {
     return {
       app: "luzheng-workbench",
       version: SCHEMA_VERSION,
       exportedAt: new Date().toISOString(),
       data: normalizeData(currentData),
       quickTags: normalizeStringArray(currentQuickTags),
-      shiftReminders: normalizeShiftReminders(currentShiftReminders || loadShiftReminders())
+      shiftReminders: normalizeShiftReminders(currentShiftReminders || loadShiftReminders()),
+      vehicles: normalizeVehiclesList(currentVehicles || loadVehicles())
     };
   }
 
   /**
-   * 解析并校验导入的 JSON 备份文本（向后兼容旧版不含 shiftReminders 的备份）。
+   * 解析并校验导入的 JSON 备份文本（向后兼容旧版不含 shiftReminders / vehicles 的备份）。
    * @param {string} jsonText - 用户选择的备份文件文本
-   * @returns {{data: object, quickTags: string[], shiftReminders: {morning: string[], middle: string[], night: string[]}}} 校验通过后的全量数据
+   * @returns {{data: object, quickTags: string[], shiftReminders: object, vehicles: Array<{id: string, name: string}>}} 校验通过后的全量数据
    */
   function parseBackupPayload(jsonText) {
     if (!jsonText || !jsonText.trim()) {
@@ -347,18 +492,75 @@
       parsed.shiftReminders && typeof parsed.shiftReminders === "object"
         ? normalizeShiftReminders(parsed.shiftReminders)
         : loadShiftReminders();
+    const normalizedVehicles = Array.isArray(parsed.vehicles)
+      ? normalizeVehiclesList(parsed.vehicles)
+      : loadVehicles();
 
     return {
       data: normalizedData,
       quickTags: normalizedTags,
-      shiftReminders: normalizedReminders
+      shiftReminders: normalizedReminders,
+      vehicles: normalizedVehicles
     };
+  }
+
+  /**
+   * 读取当班情况自动暂存草稿（独立 key 存储，防止误刷新丢失未保存数据）。
+   * @returns {object | null} 草稿对象，无草稿或解析异常返回 null
+   */
+  function loadShiftDraft() {
+    try {
+      const rawText = global.localStorage.getItem(SHIFT_DRAFT_KEY);
+      if (!rawText) {
+        return null;
+      }
+      const parsed = JSON.parse(rawText);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return null;
+      }
+      return parsed;
+    } catch (error) {
+      console.error("[luzheng-storage] 读取当班草稿失败:", error);
+      return null;
+    }
+  }
+
+  /**
+   * 实时保存当班情况草稿至 localStorage。
+   * @param {object} draftObj - 当前编辑草稿
+   * @returns {boolean} 是否保存成功
+   */
+  function saveShiftDraft(draftObj) {
+    try {
+      if (!draftObj || typeof draftObj !== "object") {
+        return false;
+      }
+      global.localStorage.setItem(SHIFT_DRAFT_KEY, JSON.stringify(draftObj));
+      return true;
+    } catch (error) {
+      console.error("[luzheng-storage] 暂存当班草稿失败:", error);
+      return false;
+    }
+  }
+
+  /**
+   * 清空已暂存的当班情况草稿（在正式保存本班记录或主动清空后调用）。
+   * @returns {void}
+   */
+  function clearShiftDraft() {
+    try {
+      global.localStorage.removeItem(SHIFT_DRAFT_KEY);
+    } catch (error) {
+      console.error("[luzheng-storage] 清空当班草稿失败:", error);
+    }
   }
 
   App.Storage = {
     DATA_KEY: DATA_KEY,
     QUICK_TAGS_KEY: QUICK_TAGS_KEY,
     SHIFT_REMINDERS_KEY: SHIFT_REMINDERS_KEY,
+    SHIFT_DRAFT_KEY: SHIFT_DRAFT_KEY,
+    VEHICLES_KEY: VEHICLES_KEY,
     createEmptyData: createEmptyData,
     createEmptyShiftReminders: createEmptyShiftReminders,
     setErrorListener: setErrorListener,
@@ -368,6 +570,11 @@
     saveQuickTags: saveQuickTags,
     loadShiftReminders: loadShiftReminders,
     saveShiftReminders: saveShiftReminders,
+    loadVehicles: loadVehicles,
+    saveVehicles: saveVehicles,
+    loadShiftDraft: loadShiftDraft,
+    saveShiftDraft: saveShiftDraft,
+    clearShiftDraft: clearShiftDraft,
     buildBackupPayload: buildBackupPayload,
     parseBackupPayload: parseBackupPayload
   };

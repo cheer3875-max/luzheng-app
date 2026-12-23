@@ -297,7 +297,7 @@
   /**
    * 渲染通讯稿灵感子视图（带返回按钮、状态/题材筛选、关键词搜索与灵感卡片列表）。
    * @param {HTMLElement} container - 挂载容器
-   * @param {{onBack?: Function}} [options] - 返回上班统计回调
+   * @param {{onBack?: Function}} [options] - 返回当班情况回调
    * @returns {void}
    */
   function render(container, options) {
@@ -321,7 +321,7 @@
       const backBtn = document.createElement("button");
       backBtn.type = "button";
       backBtn.className = "btn btn-sm btn-outline";
-      backBtn.textContent = "‹ 返回上班统计";
+      backBtn.textContent = "‹ 返回当班情况";
       backBtn.addEventListener("click", opts.onBack);
       leftGroup.appendChild(backBtn);
     }

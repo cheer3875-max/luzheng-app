@@ -31,6 +31,86 @@
   <script defer src="js/app.js"></script>
 </head>
 <body>
+  <!-- 极轻量内联启动等待页：不依赖外部 CSS/JS，缓解长时间未打开时的白屏等待 -->
+  <style id="app-splash-style">
+    #app-splash {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background: linear-gradient(155deg, #1D4ED8 0%, #1E40AF 52%, #1E3A8A 100%);
+      color: #FFFFFF;
+      font-family: "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+      transition: opacity 0.24s ease;
+    }
+    #app-splash.is-hiding {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .splash-badge {
+      padding: 6px 14px;
+      border-radius: 12px;
+      background: #FFFFFF;
+      color: #1D4ED8;
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
+    }
+    .splash-title {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+    }
+    .splash-spinner {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      border: 3px solid rgba(255, 255, 255, 0.28);
+      border-top-color: #FFFFFF;
+      animation: splashSpin 0.8s linear infinite;
+    }
+    .splash-text {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+      color: rgba(255, 255, 255, 0.92);
+    }
+    @keyframes splashSpin {
+      to { transform: rotate(360deg); }
+    }
+  </style>
+  <div id="app-splash" role="status" aria-live="polite">
+    <span class="splash-badge">路政</span>
+    <p class="splash-title">路政工作台</p>
+    <div class="splash-spinner" aria-hidden="true"></div>
+    <p class="splash-text">正在载入工作台数据…</p>
+  </div>
+  <script>
+    (function () {
+      var hidden = false;
+      function hideAppSplash() {
+        if (hidden) return;
+        hidden = true;
+        var el = document.getElementById("app-splash");
+        if (!el) return;
+        el.classList.add("is-hiding");
+        window.setTimeout(function () {
+          if (el.parentNode) el.parentNode.removeChild(el);
+          var st = document.getElementById("app-splash-style");
+          if (st && st.parentNode) st.parentNode.removeChild(st);
+        }, 260);
+      }
+      window.hideAppSplash = hideAppSplash;
+      // 最长 2 秒兜底自动隐藏，防止极端异常导致遮罩常驻
+      window.setTimeout(hideAppSplash, 2000);
+    })();
+  </script>
   <div class="app-shell">
     <!-- 顶部栏：标题、当前模块与数据备份恢复入口 -->
     <header class="top-bar">
@@ -62,8 +142,8 @@
     <!-- 主内容区域：按底部 4 个高频 Tab 动态渲染对应模块 -->
     <main id="main-content" class="main-content" aria-live="polite"></main>
 
-    <!-- 全局右下角悬浮 + 按钮：任意页面点击均可快速录入问题 -->
-    <button id="global-fab" class="fab-btn" type="button" aria-label="快速录入问题" title="快速录入问题">
+    <!-- 全局右下角悬浮 + 按钮：任意页面点击均可快速录入 -->
+    <button id="global-fab" class="fab-btn" type="button" aria-label="快速录入事件" title="快速录入事件">
       <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true">
         <line x1="12" y1="5" x2="12" y2="19"/>
         <line x1="5" y1="12" x2="19" y2="12"/>
@@ -77,7 +157,7 @@
           <path d="M9 11l3 3L22 4"/>
           <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
         </svg>
-        <span class="nav-label">问题跟踪</span>
+        <span class="nav-label">事件跟踪</span>
         <span id="nav-issues-badge" class="nav-badge" hidden>0</span>
       </button>
 
@@ -88,7 +168,7 @@
           <line x1="6" y1="20" x2="6" y2="14"/>
           <line x1="3" y1="20" x2="21" y2="20"/>
         </svg>
-        <span class="nav-label">上班统计</span>
+        <span class="nav-label">当班情况</span>
       </button>
 
       <button class="nav-tab" type="button" data-tab="routine">

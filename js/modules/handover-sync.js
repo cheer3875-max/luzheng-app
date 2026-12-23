@@ -9,7 +9,7 @@
     晚班: "night"
   };
 
-  const VALID_STATUSES = ["待处理", "跟进中", "已销号"];
+  const VALID_STATUSES = ["待处理", "跟进中", "已闭环", "已销号"];
   const VALID_SOURCES = ["现场巡查", "会议要求", "监控转办"];
 
   /**
@@ -141,10 +141,10 @@
     }
 
     let status = "待处理";
-    let source = "现场巡查";
+    let source = "";
     tagMatches.forEach(function (tag) {
       if (VALID_STATUSES.indexOf(tag) !== -1) {
-        status = tag;
+        status = tag === "已销号" ? "已闭环" : tag;
       } else if (VALID_SOURCES.indexOf(tag) !== -1) {
         source = tag;
       }
@@ -190,7 +190,7 @@
   }
 
   /**
-   * 统一解析微信群粘贴的交接班文本，同时提取“上班统计记录”与“问题跟踪清单”。
+   * 统一解析微信群粘贴的交接班文本，同时提取“当班情况记录”与“事件跟踪清单”。
    * @param {string} rawText - 用户粘贴的纯文本
    * @returns {{shiftLog: object | null, issues: Array<object>}} 解析结果
    */
@@ -211,14 +211,23 @@
     const shiftDraft = {
       date: "",
       shiftKey: "",
+      vehicles: [],
+      mobileVehicles: [],
       baseStartKm: "",
       baseEndKm: "",
       mobileKmList: [],
       totalDistance: 0,
       mobilePeople: 0,
       constructionChecks: 0,
-      clearanceCount: 0,
       repairCount: 0,
+      dailySummary: {
+        facilityDefects: 0,
+        constructionChecked: 0,
+        constructionCorrected: 0,
+        roadObstacles: 0,
+        compensationAmount: 0,
+        compensationCases: 0
+      },
       obstacleHits: [],
       handoverNote: ""
     };
@@ -228,12 +237,12 @@
         return;
       }
 
-      if (line.indexOf("路政上班统计与交接班报告") !== -1) {
+      if (line.indexOf("路政上班统计与交接班报告") !== -1 || line.indexOf("路政当班情况与交接班报告") !== -1) {
         hasShiftMarker = true;
         return;
       }
 
-      // 优先尝试解析问题行
+      // 优先尝试解析事件行
       const parsedIssue = parseIssueLine(line);
       if (parsedIssue) {
         issues.push(parsedIssue);
@@ -246,6 +255,31 @@
         hasShiftMarker = true;
       } else if ((m = line.match(/^班次[:：]\s*(早班|中班|晚班)/))) {
         shiftDraft.shiftKey = SHIFT_NAME_TO_KEY[m[1]] || "morning";
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^(当班车辆|机动班车辆|车辆)\[([^\]]+)\][:：]\s*(.+)$/))) {
+        const vehGroup = m[1];
+        const vehName = m[2].trim();
+        const vehRest = m[3];
+        const targetArr = vehGroup === "机动班车辆" ? shiftDraft.mobileVehicles : shiftDraft.vehicles;
+        const rangeMatch = vehRest.match(/接班\s*([0-9.]+)\s*[→\-~至]+\s*交班\s*([0-9.]+)/);
+        if (rangeMatch) {
+          targetArr.push({
+            id: App.Utils.generateId(vehGroup === "机动班车辆" ? "mveh" : "veh"),
+            name: vehName,
+            startKm: rangeMatch[1],
+            endKm: rangeMatch[2],
+            directKm: ""
+          });
+        } else {
+          const distMatch = vehRest.match(/([0-9.]+)\s*公里/);
+          targetArr.push({
+            id: App.Utils.generateId(vehGroup === "机动班车辆" ? "mveh" : "veh"),
+            name: vehName,
+            startKm: "",
+            endKm: "",
+            directKm: distMatch ? distMatch[1] : ""
+          });
+        }
         hasShiftMarker = true;
       } else if (/^(?:车辆公里数\d*|主巡查车里程)[:：]/.test(line)) {
         const rangeMatch = line.match(/接班\s*([0-9.]+)\s*[→\-~至]+\s*交班\s*([0-9.]+)/);
@@ -283,14 +317,34 @@
       } else if ((m = line.match(/^(?:本班)?总行驶里程[:：]\s*([0-9.]+)/))) {
         shiftDraft.totalDistance = Number(m[1]) || 0;
         hasShiftMarker = true;
+      } else if ((m = line.match(/^处理路产损害赔偿[:：]\s*([0-9.]+)\s*元\s*\/\s*(\d+)\s*宗/))) {
+        shiftDraft.dailySummary.compensationAmount = Number(m[1]) || 0;
+        shiftDraft.dailySummary.compensationCases = Number(m[2]) || 0;
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^发现报送道路、交安设施缺陷[:：]\s*(\d+)/))) {
+        shiftDraft.dailySummary.facilityDefects = Number(m[1]) || 0;
+        shiftDraft.repairCount = shiftDraft.dailySummary.facilityDefects;
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^处理路面障碍物[:：]\s*(\d+)/))) {
+        shiftDraft.dailySummary.roadObstacles = Number(m[1]) || 0;
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^检查施工点[:：]\s*(\d+)\s*个(?:（纠正违规\s*(\d+)\s*次）)?/))) {
+        shiftDraft.dailySummary.constructionChecked = Number(m[1]) || 0;
+        shiftDraft.dailySummary.constructionCorrected = Number(m[2]) || 0;
+        shiftDraft.constructionChecks = shiftDraft.dailySummary.constructionChecked;
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^检查施工点\/纠正(?:违反公路施工安全作业规程|违规)行为[:：]\s*(\d+)\s*个\s*\/\s*(\d+)\s*次/))) {
+        shiftDraft.dailySummary.constructionChecked = Number(m[1]) || 0;
+        shiftDraft.dailySummary.constructionCorrected = Number(m[2]) || 0;
+        shiftDraft.constructionChecks = shiftDraft.dailySummary.constructionChecked;
+        hasShiftMarker = true;
       } else if ((m = line.match(/^施工检查[:：]\s*(\d+)/))) {
         shiftDraft.constructionChecks = Number(m[1]) || 0;
-        hasShiftMarker = true;
-      } else if ((m = line.match(/^清障次数[:：]\s*(\d+)/))) {
-        shiftDraft.clearanceCount = Number(m[1]) || 0;
+        shiftDraft.dailySummary.constructionChecked = shiftDraft.constructionChecks;
         hasShiftMarker = true;
       } else if ((m = line.match(/^报修处数[:：]\s*(\d+)/))) {
         shiftDraft.repairCount = Number(m[1]) || 0;
+        shiftDraft.dailySummary.facilityDefects = shiftDraft.repairCount;
         hasShiftMarker = true;
       } else if ((m = line.match(/^撞障碍物[:：]\s*(\d+)起(?:（(.+)）)?/))) {
         shiftDraft.obstacleHits = m[2] ? parseObstacleEntries(m[2]) : [];
@@ -307,6 +361,15 @@
       }
       if (!shiftDraft.shiftKey) {
         shiftDraft.shiftKey = "morning";
+      }
+      if (shiftDraft.vehicles.length === 0 && (shiftDraft.baseStartKm || shiftDraft.baseEndKm)) {
+        shiftDraft.vehicles.push({
+          id: App.Utils.generateId("veh"),
+          name: "主巡查车",
+          startKm: shiftDraft.baseStartKm,
+          endKm: shiftDraft.baseEndKm,
+          directKm: ""
+        });
       }
       if (!shiftDraft.totalDistance && App.Modules && App.Modules["shift-stats"] && App.Modules["shift-stats"].calculateMileageSummary) {
         shiftDraft.totalDistance = App.Modules["shift-stats"].calculateMileageSummary(shiftDraft).total;
@@ -462,16 +525,17 @@
 
       if (itemPlan.mode === "new") {
         const inc = itemPlan.incoming;
+        const normalizedStatus = inc.status === "已销号" ? "已闭环" : inc.status || "待处理";
         targetData.issues.unshift({
           id: App.Utils.generateId("issue"),
           description: inc.description,
           stake: inc.stake || "",
-          source: inc.source || "现场巡查",
-          status: inc.status || "待处理",
+          source: inc.source || "",
+          status: normalizedStatus,
           note: inc.note || "",
           remindAt: "",
           progressLogs: (inc.progressLogs || []).slice(),
-          closedAt: inc.status === "已销号" ? now : "",
+          closedAt: normalizedStatus === "已闭环" ? now : "",
           createdAt: now,
           updatedAt: now
         });
@@ -483,8 +547,9 @@
         const ex = itemPlan.existing;
         const inc = itemPlan.incoming;
         if (itemPlan.statusChanged) {
-          ex.status = inc.status;
-          ex.closedAt = inc.status === "已销号" ? ex.closedAt || now : "";
+          const normalizedStatus = inc.status === "已销号" ? "已闭环" : inc.status;
+          ex.status = normalizedStatus;
+          ex.closedAt = normalizedStatus === "已闭环" ? ex.closedAt || now : "";
         }
         if (itemPlan.noteChanged) {
           ex.note = inc.note;
@@ -521,7 +586,7 @@
     tip.className = "text-muted";
     tip.style.margin = "0";
     tip.textContent =
-      "直接复制队友在微信群发的「交接班报告」或「未销号问题清单」，粘贴到下方即可自动识别并去重合并（不会重复录入相同问题）。";
+      "直接复制队友在微信群发的「交接班报告」或「未闭环事件清单」，粘贴到下方即可自动识别并去重合并（不会重复录入相同事件）。";
     body.appendChild(tip);
 
     const textarea = document.createElement("textarea");
@@ -600,8 +665,8 @@
         confirmBtn.disabled = true;
         previewBox.appendChild(
           App.UI.createEmptyState(
-            "未识别到标准交接班或问题条目",
-            "请确认粘贴的是本工作台生成的交接班报告或带 [状态][来源] 标记的问题清单。"
+            "未识别到标准交接班或事件条目",
+            "请确认粘贴的是本工作台生成的交接班报告或带 [状态] 标记的事件清单。"
           )
         );
         return;
@@ -609,7 +674,7 @@
 
       currentPlan = buildImportPlan(parsed, App.getData());
 
-      // 渲染上班统计识别预览
+      // 渲染当班情况识别预览
       if (currentPlan.shiftPlan) {
         const sp = currentPlan.shiftPlan;
         const shiftLabelMap = { morning: "早班", middle: "中班", night: "晚班" };
@@ -668,7 +733,7 @@
         const sumLine = document.createElement("div");
         sumLine.className = "text-muted";
         sumLine.textContent =
-          "识别到问题 " +
+          "识别到事件 " +
           currentPlan.issuePlans.length +
           " 条：新增 " +
           addedN +
@@ -762,10 +827,10 @@
 
       const parts = [];
       if (res.shiftImported) {
-        parts.push("上班记录 1 条");
+        parts.push("当班记录 1 条");
       }
       if (res.issuesAdded > 0) {
-        parts.push("新增问题 " + res.issuesAdded + " 条");
+        parts.push("新增事件 " + res.issuesAdded + " 条");
       }
       if (res.issuesUpdated > 0) {
         parts.push("合并更新 " + res.issuesUpdated + " 条");

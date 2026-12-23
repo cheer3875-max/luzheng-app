@@ -135,6 +135,46 @@
   }
 
   /**
+   * 根据日期字符串“YYYY-MM-DD”或 Date 对象解析本地星期信息，避免 UTC 偏移导致星期错位。
+   * @param {string|Date} [value=new Date()] - 日期字符串或 Date 对象
+   * @returns {{day: number, label: string}} day（0=周日..6=周六）与中文星期文案
+   */
+  function getWeekdayInfo(value) {
+    const names = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
+    let d = null;
+    if (value instanceof Date) {
+      d = value;
+    } else if (typeof value === "string") {
+      const m = value.trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+      if (m) {
+        d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+      }
+    }
+    if (!d || Number.isNaN(d.getTime())) {
+      d = new Date();
+    }
+    const day = d.getDay();
+    return {
+      day: day,
+      label: names[day] || ""
+    };
+  }
+
+  /**
+   * 获取当前日期所在自然周（以周一为每周起点）的周一日期键“YYYY-MM-DD”。
+   * 用于每周固定工作跨自然周自动重置，避免跨年周数编号歧义。
+   * @param {Date} [date=new Date()] - 日期对象
+   * @returns {string} 所在周周一的“YYYY-MM-DD”
+   */
+  function getCurrentWeekKey(date) {
+    const base = date ? new Date(date.getTime()) : new Date();
+    const day = base.getDay();
+    const diffToMonday = day === 0 ? -6 : 1 - day;
+    base.setDate(base.getDate() + diffToMonday);
+    return formatDateOnly(base);
+  }
+
+  /**
    * 获取当前月份键“YYYY-MM”。
    * @param {Date} [date=new Date()] - 日期对象
    * @returns {string} 年-月键
@@ -178,14 +218,14 @@
   }
 
   /**
-   * 计算问题事项的提醒状态与倒计时/逾期文案。
-   * 已销号或未设提醒的事项不触发逾期预警。
+   * 计算事件事项的提醒状态与倒计时/逾期文案。
+   * 已闭环（含历史“已销号”）或未设提醒的事项不触发逾期预警。
    * @param {string} remindAt - ISO 或 datetime-local 时间字符串
-   * @param {string} status - 问题状态
+   * @param {string} status - 事件状态
    * @returns {{state: "none"|"overdue"|"soon"|"normal", label: string}} 提醒元信息
    */
   function getReminderMeta(remindAt, status) {
-    if (!remindAt || status === "已销号") {
+    if (!remindAt || status === "已闭环" || status === "已销号") {
       return { state: "none", label: "" };
     }
     const target = new Date(remindAt).getTime();
@@ -389,6 +429,8 @@
     toDateTimeLocalValue: toDateTimeLocalValue,
     toSafeIsoString: toSafeIsoString,
     formatDateOnly: formatDateOnly,
+    getWeekdayInfo: getWeekdayInfo,
+    getCurrentWeekKey: getCurrentWeekKey,
     getCurrentMonthKey: getCurrentMonthKey,
     formatMonthLabel: formatMonthLabel,
     getReminderMeta: getReminderMeta,

@@ -3,13 +3,52 @@
 
   const App = (global.LuzhengApp = global.LuzhengApp || {});
 
+  const PRICING_MODES = [
+    { key: "unit", label: "按数量/长度/处" },
+    { key: "area", label: "按平方米（㎡）" },
+    { key: "volume", label: "按立方米（m³）" }
+  ];
+
   /**
-   * 创建极简赔补偿计算草稿（去除车牌、桩号与时间头部，专注查项目算金额）。
+   * 根据项目名称与单位智能推断默认计价方式：
+   * - 单位或名称命中立方米/土方/混凝土/砂石/砌体/沟槽 -> volume（m³）
+   * - 单位或名称命中平方米/路面/标线/绿化/草皮/墙面 -> area（㎡）
+   * - 名称命中护栏/栏杆/隔离栅/标志牌 -> unit（常规）
+   * @param {string} name - 项目名称
+   * @param {string} [unit=""] - 单位文本
+   * @returns {"unit"|"area"|"volume"|null} 推断的计价方式，未命中返回 null
+   */
+  function detectPricingType(name, unit) {
+    const u = String(unit || "").trim();
+    const n = String(name || "").trim();
+
+    if (/m³|m3|立方/i.test(u)) {
+      return "volume";
+    }
+    if (/㎡|m²|m2|平方/i.test(u)) {
+      return "area";
+    }
+    if (/土方|混凝土|砂石|砌体|沟槽|浆砌|碎石|回填|砼/.test(n)) {
+      return "volume";
+    }
+    if (/路面|标线|绿化|草皮|墙面|清洗|油污|沥青|护坡/.test(n)) {
+      return "area";
+    }
+    if (/护栏|栏杆|隔离栅|标志牌|立柱|防眩板|防撞垫|轮廓标/.test(n)) {
+      return "unit";
+    }
+    return null;
+  }
+
+  /**
+   * 创建极简赔补偿计算草稿（专注查项目算金额）。
    * @returns {object} 草稿对象
    */
   function createDraft() {
     return {
       editingId: null,
+      editingShiftDate: "",
+      editingShiftKey: "",
       items: []
     };
   }
@@ -20,20 +59,84 @@
   let stdKeyword = "";
 
   /**
-   * 计算全部明细行的精确小计与总赔偿金额。
-   * @param {Array<{name: string, unitPrice: string|number, quantity: string|number, unit?: string}>} items - 明细行数组
+   * 格式化长/宽/高数字（消除浮点尾数）。
+   * @param {number} num - 数值
+   * @returns {string} 易读数值串
+   */
+  function formatDimension(num) {
+    return String(App.Utils.roundMoney(Math.max(0, Number(num) || 0)));
+  }
+
+  /**
+   * 格式化面积计算公式（例如：2.5m × 1.2m = 3.00㎡）。
+   * @param {number} length - 长（米）
+   * @param {number} width - 宽（米）
+   * @param {number} area - 面积（平方米）
+   * @returns {string} 公式文案
+   */
+  function formatAreaFormula(length, width, area) {
+    return formatDimension(length) + "m × " + formatDimension(width) + "m = " + App.Utils.formatMoney(area) + "㎡";
+  }
+
+  /**
+   * 格式化体积计算公式（例如：2.0m × 1.0m × 0.5m = 1.00m³）。
+   * @param {number} length - 长（米）
+   * @param {number} width - 宽（米）
+   * @param {number} height - 高/厚（米）
+   * @param {number} volume - 体积（立方米）
+   * @returns {string} 公式文案
+   */
+  function formatVolumeFormula(length, width, height, volume) {
+    return (
+      formatDimension(length) +
+      "m × " +
+      formatDimension(width) +
+      "m × " +
+      formatDimension(height) +
+      "m = " +
+      App.Utils.formatMoney(volume) +
+      "m³"
+    );
+  }
+
+  /**
+   * 计算全部明细行的精确小计与总赔偿金额（支持常规数量、平方米长×宽、立方米长×宽×高）。
+   * @param {Array<object>} items - 明细行数组
    * @returns {{normalizedItems: Array<object>, total: number}} 规范化明细与总计
    */
   function calculateTotals(items) {
     let total = 0;
     const normalizedItems = (items || []).map(function (row) {
       const price = Math.max(0, Number(row.unitPrice) || 0);
-      const qty = Math.max(0, Number(row.quantity) || 0);
+      const pricingType =
+        row.pricingType === "area" ? "area" : row.pricingType === "volume" ? "volume" : "unit";
+      let length = 0;
+      let width = 0;
+      let height = 0;
+      let qty = 0;
+
+      if (pricingType === "area") {
+        length = Math.max(0, Number(row.length) || 0);
+        width = Math.max(0, Number(row.width) || 0);
+        qty = App.Utils.roundMoney(length * width);
+      } else if (pricingType === "volume") {
+        length = Math.max(0, Number(row.length) || 0);
+        width = Math.max(0, Number(row.width) || 0);
+        height = Math.max(0, Number(row.height) || 0);
+        qty = App.Utils.roundMoney(length * width * height);
+      } else {
+        qty = Math.max(0, Number(row.quantity) || 0);
+      }
+
       const subtotal = App.Utils.roundMoney(price * qty);
       total = App.Utils.roundMoney(total + subtotal);
       return {
         name: String(row.name || "").trim(),
-        unit: String(row.unit || "").trim(),
+        unit: pricingType === "area" ? "㎡" : pricingType === "volume" ? "m³" : String(row.unit || "").trim(),
+        pricingType: pricingType,
+        length: pricingType === "unit" ? 0 : App.Utils.roundMoney(length),
+        width: pricingType === "unit" ? 0 : App.Utils.roundMoney(width),
+        height: pricingType === "volume" ? App.Utils.roundMoney(height) : 0,
         unitPrice: App.Utils.roundMoney(price),
         quantity: qty,
         subtotal: subtotal
@@ -43,17 +146,61 @@
   }
 
   /**
-   * 从官方标准条目添加一行到计算清单，项目名称严格使用原表收费项目名称。
+   * 从官方标准条目添加一行到计算清单，自动按单位和项目名称匹配默认计价方式。
    * @param {object} stdItem - 标准库条目
    * @returns {void}
    */
   function addStandardItem(stdItem) {
+    const detected = detectPricingType(stdItem.name, stdItem.unit) || "unit";
     draft.items.push({
       name: stdItem.name,
       unit: stdItem.unit || "",
+      pricingType: detected,
+      modeLocked: false,
       unitPrice: stdItem.price !== null && stdItem.price !== undefined ? String(stdItem.price) : "",
-      quantity: "1"
+      quantity: "1",
+      length: "1",
+      width: "1",
+      height: "1"
     });
+  }
+
+  /**
+   * 生成单条明细的公式化描述文案（供复制明细与历史记录复用）。
+   * @param {object} item - 规范化明细行
+   * @returns {string} 明细表达式
+   */
+  function formatLineDetail(item) {
+    if (item.pricingType === "area") {
+      return (
+        "¥" +
+        App.Utils.formatMoney(item.unitPrice) +
+        " × (" +
+        formatAreaFormula(item.length, item.width, item.quantity) +
+        ") = ¥" +
+        App.Utils.formatMoney(item.subtotal)
+      );
+    }
+    if (item.pricingType === "volume") {
+      return (
+        "¥" +
+        App.Utils.formatMoney(item.unitPrice) +
+        " × (" +
+        formatVolumeFormula(item.length, item.width, item.height, item.quantity) +
+        ") = ¥" +
+        App.Utils.formatMoney(item.subtotal)
+      );
+    }
+    const unitSuffix = item.unit ? " " + item.unit : "";
+    return (
+      "¥" +
+      App.Utils.formatMoney(item.unitPrice) +
+      " × " +
+      item.quantity +
+      unitSuffix +
+      " = ¥" +
+      App.Utils.formatMoney(item.subtotal)
+    );
   }
 
   /**
@@ -64,20 +211,7 @@
   function buildReportText(record) {
     const lines = ["【路产赔补偿金额明细】"];
     (record.items || []).forEach(function (item, index) {
-      const unitSuffix = item.unit ? " " + item.unit : "";
-      lines.push(
-        index +
-          1 +
-          ". " +
-          (item.name || "未命名项目") +
-          "：¥" +
-          App.Utils.formatMoney(item.unitPrice) +
-          " × " +
-          item.quantity +
-          unitSuffix +
-          " = ¥" +
-          App.Utils.formatMoney(item.subtotal)
-      );
+      lines.push(index + 1 + ". " + (item.name || "未命名项目") + "：" + formatLineDetail(item));
     });
     lines.push("总赔偿金额：¥ " + App.Utils.formatMoney(record.totalAmount) + " 元");
     return lines.join("\n");
@@ -131,8 +265,24 @@
   }
 
   /**
-   * 渲染极简赔补偿计算视图（内置于“上班统计”子 Tab 中）：
-   * 上半部实时计算清单与总金额，下半部按原表收费项目名称速查并一键添加，底部保留历史算价记录。
+   * 获取当前归属班次上下文（用于将赔补偿自动计入当班路产赔偿统计）。
+   * @returns {{date: string, shiftKey: string}} 归属日期与班次键
+   */
+  function getTargetShiftContext() {
+    const shiftMod = App.Modules && App.Modules["shift-stats"];
+    if (shiftMod && typeof shiftMod.getCurrentShiftContext === "function") {
+      return shiftMod.getCurrentShiftContext();
+    }
+    const hour = new Date().getHours();
+    return {
+      date: App.Utils.formatDateOnly(new Date()),
+      shiftKey: hour >= 8 && hour < 16 ? "morning" : hour >= 16 ? "middle" : "night"
+    };
+  }
+
+  /**
+   * 渲染极简赔补偿计算视图（内置于“当班情况”子 Tab 中）：
+   * 支持常规、平方米（㎡）、立方米（m³）三种计价方式与关键词自动切换，保存/删除自动联动当班路产赔偿。
    * @param {HTMLElement} container - 挂载容器
    * @returns {void}
    */
@@ -142,7 +292,6 @@
     const wrap = document.createElement("div");
     wrap.className = "section-stack";
 
-    // 历史手动单价联想 datalist
     const datalistId = "price-memory-datalist";
     const datalist = document.createElement("datalist");
     datalist.id = datalistId;
@@ -173,7 +322,17 @@
     manualAddBtn.className = "btn btn-sm btn-secondary";
     manualAddBtn.textContent = "+ 手动添加行";
     manualAddBtn.addEventListener("click", function () {
-      draft.items.push({ name: "", unit: "", unitPrice: "", quantity: "1" });
+      draft.items.push({
+        name: "",
+        unit: "",
+        pricingType: "unit",
+        modeLocked: false,
+        unitPrice: "",
+        quantity: "1",
+        length: "1",
+        width: "1",
+        height: "1"
+      });
       App.renderCurrentTab();
     });
     headBtns.appendChild(manualAddBtn);
@@ -208,13 +367,15 @@
       calcCard.appendChild(emptyTip);
     } else {
       draft.items.forEach(function (row, idx) {
+        if (!row.pricingType) {
+          row.pricingType = "unit";
+        }
         const lineCard = document.createElement("div");
         lineCard.className = "line-item-card";
 
         const lineHead = document.createElement("div");
         lineHead.className = "line-item-head";
         const lineTitle = document.createElement("span");
-        lineTitle.textContent = "项目 #" + (idx + 1) + (row.unit ? "（单位：" + row.unit + "）" : "");
         const removeBtn = document.createElement("button");
         removeBtn.type = "button";
         removeBtn.className = "btn btn-sm btn-danger-outline";
@@ -227,73 +388,263 @@
         lineHead.appendChild(removeBtn);
         lineCard.appendChild(lineHead);
 
+        // 三段计价方式切换（常规 / 平方米 / 立方米）
+        const modeSwitch = document.createElement("div");
+        modeSwitch.className = "comp-mode-switch comp-mode-switch-3";
+        const modeButtons = {};
+
+        // 动态字段挂载区（切换计价方式时仅局部重绘该区域，不打断项目名称输入焦点）
+        const dynamicFieldsBox = document.createElement("div");
+        const subtotalEl = document.createElement("div");
+        subtotalEl.className = "line-subtotal";
+
+        function updateHeaderLabel() {
+          if (row.pricingType === "area") {
+            lineTitle.textContent = "项目 #" + (idx + 1) + "（按平方米 ㎡）";
+          } else if (row.pricingType === "volume") {
+            lineTitle.textContent = "项目 #" + (idx + 1) + "（按立方米 m³）";
+          } else {
+            lineTitle.textContent = "项目 #" + (idx + 1) + (row.unit ? "（单位：" + row.unit + "）" : "");
+          }
+        }
+
+        function refreshModeButtons() {
+          PRICING_MODES.forEach(function (m) {
+            if (modeButtons[m.key]) {
+              modeButtons[m.key].classList.toggle("is-active", row.pricingType === m.key);
+            }
+          });
+        }
+
+        function renderDynamicInputs() {
+          dynamicFieldsBox.textContent = "";
+          updateHeaderLabel();
+          refreshModeButtons();
+
+          const mode = row.pricingType;
+          const priceInput = document.createElement("input");
+          priceInput.type = "number";
+          priceInput.inputMode = "decimal";
+          priceInput.min = "0";
+          priceInput.step = "0.01";
+          priceInput.className = "form-control";
+          priceInput.placeholder =
+            mode === "area" ? "单价（元/㎡）" : mode === "volume" ? "单价（元/m³）" : "单价（元）";
+          priceInput.value = row.unitPrice;
+
+          let formulaEl = null;
+
+          function refreshLineSubtotal() {
+            const p = Math.max(0, Number(row.unitPrice) || 0);
+            if (mode === "area") {
+              const len = Math.max(0, Number(row.length) || 0);
+              const wid = Math.max(0, Number(row.width) || 0);
+              const area = App.Utils.roundMoney(len * wid);
+              const sub = App.Utils.roundMoney(p * area);
+              if (formulaEl) {
+                formulaEl.textContent = "面积公式：" + formatAreaFormula(len, wid, area);
+              }
+              subtotalEl.textContent = "小计：¥ " + App.Utils.formatMoney(sub);
+            } else if (mode === "volume") {
+              const len = Math.max(0, Number(row.length) || 0);
+              const wid = Math.max(0, Number(row.width) || 0);
+              const hei = Math.max(0, Number(row.height) || 0);
+              const vol = App.Utils.roundMoney(len * wid * hei);
+              const sub = App.Utils.roundMoney(p * vol);
+              if (formulaEl) {
+                formulaEl.textContent = "体积公式：" + formatVolumeFormula(len, wid, hei, vol);
+              }
+              subtotalEl.textContent = "小计：¥ " + App.Utils.formatMoney(sub);
+            } else {
+              const q = Math.max(0, Number(row.quantity) || 0);
+              const sub = App.Utils.roundMoney(p * q);
+              subtotalEl.textContent = "小计：¥ " + App.Utils.formatMoney(sub);
+            }
+            updateTotalDisplay();
+          }
+
+          priceInput.addEventListener("input", function () {
+            row.unitPrice = priceInput.value;
+            refreshLineSubtotal();
+          });
+
+          if (mode === "area") {
+            dynamicFieldsBox.appendChild(App.UI.createFormGroup("单价（元/㎡）", priceInput));
+            const dimRow = document.createElement("div");
+            dimRow.className = "form-row-2";
+
+            const lenInput = document.createElement("input");
+            lenInput.type = "number";
+            lenInput.inputMode = "decimal";
+            lenInput.min = "0";
+            lenInput.step = "any";
+            lenInput.className = "form-control";
+            lenInput.placeholder = "如 2.5";
+            lenInput.value = row.length !== undefined ? row.length : "1";
+            lenInput.addEventListener("input", function () {
+              row.length = lenInput.value;
+              refreshLineSubtotal();
+            });
+
+            const widInput = document.createElement("input");
+            widInput.type = "number";
+            widInput.inputMode = "decimal";
+            widInput.min = "0";
+            widInput.step = "any";
+            widInput.className = "form-control";
+            widInput.placeholder = "如 1.2";
+            widInput.value = row.width !== undefined ? row.width : "1";
+            widInput.addEventListener("input", function () {
+              row.width = widInput.value;
+              refreshLineSubtotal();
+            });
+
+            dimRow.appendChild(App.UI.createFormGroup("长（m）", lenInput));
+            dimRow.appendChild(App.UI.createFormGroup("宽（m）", widInput));
+            dynamicFieldsBox.appendChild(dimRow);
+
+            formulaEl = document.createElement("div");
+            formulaEl.className = "comp-area-formula";
+            dynamicFieldsBox.appendChild(formulaEl);
+          } else if (mode === "volume") {
+            dynamicFieldsBox.appendChild(App.UI.createFormGroup("单价（元/m³）", priceInput));
+            const dimRow = document.createElement("div");
+            dimRow.className = "form-row-3";
+
+            const lenInput = document.createElement("input");
+            lenInput.type = "number";
+            lenInput.inputMode = "decimal";
+            lenInput.min = "0";
+            lenInput.step = "any";
+            lenInput.className = "form-control";
+            lenInput.placeholder = "如 2.0";
+            lenInput.value = row.length !== undefined ? row.length : "1";
+            lenInput.addEventListener("input", function () {
+              row.length = lenInput.value;
+              refreshLineSubtotal();
+            });
+
+            const widInput = document.createElement("input");
+            widInput.type = "number";
+            widInput.inputMode = "decimal";
+            widInput.min = "0";
+            widInput.step = "any";
+            widInput.className = "form-control";
+            widInput.placeholder = "如 1.0";
+            widInput.value = row.width !== undefined ? row.width : "1";
+            widInput.addEventListener("input", function () {
+              row.width = widInput.value;
+              refreshLineSubtotal();
+            });
+
+            const heiInput = document.createElement("input");
+            heiInput.type = "number";
+            heiInput.inputMode = "decimal";
+            heiInput.min = "0";
+            heiInput.step = "any";
+            heiInput.className = "form-control";
+            heiInput.placeholder = "如 0.5";
+            heiInput.value = row.height !== undefined ? row.height : "1";
+            heiInput.addEventListener("input", function () {
+              row.height = heiInput.value;
+              refreshLineSubtotal();
+            });
+
+            dimRow.appendChild(App.UI.createFormGroup("长（m）", lenInput));
+            dimRow.appendChild(App.UI.createFormGroup("宽（m）", widInput));
+            dimRow.appendChild(App.UI.createFormGroup("高/厚（m）", heiInput));
+            dynamicFieldsBox.appendChild(dimRow);
+
+            formulaEl = document.createElement("div");
+            formulaEl.className = "comp-area-formula";
+            dynamicFieldsBox.appendChild(formulaEl);
+          } else {
+            const numsRow = document.createElement("div");
+            numsRow.className = "form-row-2";
+
+            const qtyInput = document.createElement("input");
+            qtyInput.type = "number";
+            qtyInput.inputMode = "decimal";
+            qtyInput.min = "0";
+            qtyInput.step = "any";
+            qtyInput.className = "form-control";
+            qtyInput.placeholder = "数量";
+            qtyInput.value = row.quantity;
+            qtyInput.addEventListener("input", function () {
+              row.quantity = qtyInput.value;
+              refreshLineSubtotal();
+            });
+
+            numsRow.appendChild(App.UI.createFormGroup("单价（元）", priceInput));
+            numsRow.appendChild(App.UI.createFormGroup("数量", qtyInput));
+            dynamicFieldsBox.appendChild(numsRow);
+          }
+
+          refreshLineSubtotal();
+          return priceInput;
+        }
+
+        PRICING_MODES.forEach(function (opt) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "comp-mode-btn" + (row.pricingType === opt.key ? " is-active" : "");
+          btn.textContent = opt.label;
+          btn.addEventListener("click", function () {
+            row.modeLocked = true;
+            if (row.pricingType !== opt.key) {
+              row.pricingType = opt.key;
+              if (opt.key === "area" || opt.key === "volume") {
+                if (row.length === undefined || row.length === "") {
+                  row.length = "1";
+                }
+                if (row.width === undefined || row.width === "") {
+                  row.width = "1";
+                }
+              }
+              if (opt.key === "volume" && (row.height === undefined || row.height === "")) {
+                row.height = "1";
+              }
+              renderDynamicInputs();
+            }
+          });
+          modeButtons[opt.key] = btn;
+          modeSwitch.appendChild(btn);
+        });
+        lineCard.appendChild(modeSwitch);
+
         const nameInput = document.createElement("input");
         nameInput.type = "text";
         nameInput.className = "form-control";
         nameInput.setAttribute("list", datalistId);
-        nameInput.placeholder = "收费项目名称";
+        nameInput.placeholder = "收费项目名称（如：波形护栏 / 路面清洗 / 混凝土土方）";
         nameInput.value = row.name;
         nameInput.style.marginBottom = "8px";
 
-        const numsRow = document.createElement("div");
-        numsRow.className = "form-row-2";
-
-        const priceInput = document.createElement("input");
-        priceInput.type = "number";
-        priceInput.inputMode = "decimal";
-        priceInput.min = "0";
-        priceInput.step = "0.01";
-        priceInput.className = "form-control";
-        priceInput.placeholder = "单价（元）";
-        priceInput.value = row.unitPrice;
-
-        const qtyInput = document.createElement("input");
-        qtyInput.type = "number";
-        qtyInput.inputMode = "decimal";
-        qtyInput.min = "0";
-        qtyInput.step = "any";
-        qtyInput.className = "form-control";
-        qtyInput.placeholder = "数量";
-        qtyInput.value = row.quantity;
-
-        const subtotalEl = document.createElement("div");
-        subtotalEl.className = "line-subtotal";
-
-        function refreshLineSubtotal() {
-          const sub = App.Utils.roundMoney(
-            Math.max(0, Number(row.unitPrice) || 0) * Math.max(0, Number(row.quantity) || 0)
-          );
-          subtotalEl.textContent = "小计：¥ " + App.Utils.formatMoney(sub);
-          updateTotalDisplay();
-        }
-
+        let currentPriceInput = null;
         nameInput.addEventListener("input", function () {
           row.name = nameInput.value;
+          // 未手动锁定计价方式时，按项目名称关键词自动切换默认计价方式
+          if (!row.modeLocked) {
+            const guessed = detectPricingType(row.name, row.unit);
+            if (guessed && guessed !== row.pricingType) {
+              row.pricingType = guessed;
+              currentPriceInput = renderDynamicInputs();
+            }
+          }
           const remembered = findRememberedPrice(row.name);
           if (remembered !== null && (row.unitPrice === "" || Number(row.unitPrice) === 0)) {
             row.unitPrice = String(remembered);
-            priceInput.value = String(remembered);
-            refreshLineSubtotal();
+            if (currentPriceInput) {
+              currentPriceInput.value = String(remembered);
+              currentPriceInput.dispatchEvent(new Event("input"));
+            }
           }
         });
 
-        priceInput.addEventListener("input", function () {
-          row.unitPrice = priceInput.value;
-          refreshLineSubtotal();
-        });
-
-        qtyInput.addEventListener("input", function () {
-          row.quantity = qtyInput.value;
-          refreshLineSubtotal();
-        });
-
-        numsRow.appendChild(App.UI.createFormGroup("单价（元）", priceInput));
-        numsRow.appendChild(App.UI.createFormGroup("数量", qtyInput));
-
         lineCard.appendChild(nameInput);
-        lineCard.appendChild(numsRow);
+        lineCard.appendChild(dynamicFieldsBox);
         lineCard.appendChild(subtotalEl);
-        refreshLineSubtotal();
+        currentPriceInput = renderDynamicInputs();
         calcCard.appendChild(lineCard);
       });
     }
@@ -333,7 +684,7 @@
     const saveBtn = document.createElement("button");
     saveBtn.type = "button";
     saveBtn.className = "btn btn-primary btn-block";
-    saveBtn.textContent = draft.editingId ? "保存修改" : "保存算价记录";
+    saveBtn.textContent = draft.editingId ? "保存修改" : "保存本单赔补偿";
     saveBtn.addEventListener("click", function () {
       const calc = calculateTotals(draft.items);
       const validItems = calc.normalizedItems.filter(function (x) {
@@ -344,14 +695,21 @@
         return;
       }
       const now = Date.now();
+      const ctx = getTargetShiftContext();
+      const shiftDate = draft.editingId && draft.editingShiftDate ? draft.editingShiftDate : ctx.date;
+      const shiftKey = draft.editingId && draft.editingShiftKey ? draft.editingShiftKey : ctx.shiftKey;
+      const wasEditing = Boolean(draft.editingId);
+
       const record = {
         id: draft.editingId || App.Utils.generateId("comp"),
+        shiftDate: shiftDate,
+        shiftKey: shiftKey,
         items: validItems,
         totalAmount: calc.total,
         createdAt: now,
         updatedAt: now
       };
-      if (draft.editingId) {
+      if (wasEditing) {
         data.compensations = data.compensations.map(function (c) {
           if (c.id === draft.editingId) {
             record.createdAt = c.createdAt || now;
@@ -362,10 +720,20 @@
       } else {
         data.compensations.unshift(record);
       }
+
+      // 实时强联动更新对应当班情况的「处理路产损害赔偿（元 / 宗）」
+      const shiftMod = App.Modules && App.Modules["shift-stats"];
+      if (shiftMod && typeof shiftMod.syncCompensationToShiftLogs === "function") {
+        shiftMod.syncCompensationToShiftLogs(shiftDate, shiftKey);
+      }
+
       rememberPrices(validItems);
       draft = createDraft();
       App.commitData();
-      App.UI.showToast("算价记录已保存", "success");
+      App.UI.showToast(
+        wasEditing ? "已保存修改，当班路产赔偿金额已同步" : "已保存，已自动计入当班路产赔偿 +1 宗",
+        "success"
+      );
     });
 
     actionRow.appendChild(copyBtn);
@@ -375,7 +743,6 @@
 
     // ==================== 2. 收费项目速查并一键添加 ====================
     if (stdLib && Array.isArray(stdLib.items)) {
-      // 清单有项目时提供吸顶汇总条，方便下方连续查价后一键回到顶部算价区
       if (draft.items.length > 0) {
         const calcNow = calculateTotals(draft.items);
         const stickyBar = document.createElement("div");
@@ -533,7 +900,6 @@
           titleWrap.style.minWidth = "0";
           const h3 = document.createElement("h3");
           h3.className = "card-title";
-          // 严格按 PDF 原表“收费项目名称 / 赔偿项目”列呈现
           h3.textContent = item.name;
           titleWrap.appendChild(h3);
 
@@ -612,6 +978,7 @@
     }
 
     // ==================== 3. 历史算价记录 ====================
+    const shiftNameMap = { morning: "早班", middle: "中班", night: "晚班" };
     if ((data.compensations || []).length > 0) {
       const histHeadCard = document.createElement("section");
       histHeadCard.className = "card";
@@ -627,10 +994,19 @@
 
         const head = document.createElement("div");
         head.className = "card-header";
+        const titleWrap = document.createElement("div");
         const title = document.createElement("h3");
         title.className = "card-title";
         title.textContent = App.Utils.formatDateTime(rec.createdAt) || "算价记录";
-        head.appendChild(title);
+        titleWrap.appendChild(title);
+        if (rec.shiftDate) {
+          const linkTag = document.createElement("div");
+          linkTag.className = "text-muted";
+          linkTag.textContent =
+            "已计入当班：" + rec.shiftDate + (rec.shiftKey ? " " + (shiftNameMap[rec.shiftKey] || "") : "");
+          titleWrap.appendChild(linkTag);
+        }
+        head.appendChild(titleWrap);
         head.appendChild(App.UI.createBadge("¥ " + App.Utils.formatMoney(rec.totalAmount), "primary"));
         card.appendChild(head);
 
@@ -639,19 +1015,7 @@
         detailBox.style.marginTop = "0";
         detailBox.textContent = (rec.items || [])
           .map(function (it, i) {
-            return (
-              i +
-              1 +
-              ". " +
-              it.name +
-              "（¥" +
-              App.Utils.formatMoney(it.unitPrice) +
-              " × " +
-              it.quantity +
-              " = ¥" +
-              App.Utils.formatMoney(it.subtotal) +
-              "）"
-            );
+            return i + 1 + ". " + it.name + "（" + formatLineDetail(it) + "）";
           })
           .join("\n");
         card.appendChild(detailBox);
@@ -676,12 +1040,21 @@
         editRecBtn.addEventListener("click", function () {
           draft = {
             editingId: rec.id,
+            editingShiftDate: rec.shiftDate || "",
+            editingShiftKey: rec.shiftKey || "",
             items: (rec.items || []).map(function (it) {
+              const mode =
+                it.pricingType === "area" ? "area" : it.pricingType === "volume" ? "volume" : "unit";
               return {
                 name: it.name || "",
                 unit: it.unit || "",
+                pricingType: mode,
+                modeLocked: true,
                 unitPrice: String(it.unitPrice),
-                quantity: String(it.quantity)
+                quantity: String(it.quantity),
+                length: mode === "unit" ? "1" : String(it.length || 0),
+                width: mode === "unit" ? "1" : String(it.width || 0),
+                height: mode === "volume" ? String(it.height || 0) : "1"
               };
             })
           };
@@ -694,18 +1067,34 @@
         delRecBtn.className = "btn btn-sm btn-danger-outline";
         delRecBtn.textContent = "删除";
         delRecBtn.addEventListener("click", function () {
-          App.UI.confirmDialog("确认删除", "确定要删除这条算价记录吗？", {
-            confirmText: "删除",
-            danger: true
-          }).then(function (confirmed) {
+          App.UI.confirmDialog(
+            "确认删除",
+            "确定要删除这条算价记录吗？若已计入当班路产赔偿，将同步扣减对应的宗数和金额。",
+            {
+              confirmText: "删除",
+              danger: true
+            }
+          ).then(function (confirmed) {
             if (!confirmed) {
               return;
             }
+            const removedDate = rec.shiftDate || "";
+            const removedShiftKey = rec.shiftKey || "";
             data.compensations = data.compensations.filter(function (c) {
               return c.id !== rec.id;
             });
+
+            // 删除赔补偿记录后同步扣减当班路产赔偿宗数与金额
+            const shiftMod = App.Modules && App.Modules["shift-stats"];
+            if (removedDate && removedShiftKey && shiftMod && typeof shiftMod.syncCompensationToShiftLogs === "function") {
+              shiftMod.syncCompensationToShiftLogs(removedDate, removedShiftKey);
+            }
+
             App.commitData();
-            App.UI.showToast("已删除算价记录", "info");
+            App.UI.showToast(
+              removedDate ? "已删除算价记录，已同步扣减当班路产赔偿" : "已删除算价记录",
+              "info"
+            );
           });
         });
 
@@ -725,7 +1114,17 @@
    * @returns {void}
    */
   function addEmptyItem() {
-    draft.items.push({ name: "", unit: "", unitPrice: "", quantity: "1" });
+    draft.items.push({
+      name: "",
+      unit: "",
+      pricingType: "unit",
+      modeLocked: false,
+      unitPrice: "",
+      quantity: "1",
+      length: "1",
+      width: "1",
+      height: "1"
+    });
     App.renderCurrentTab();
     global.scrollTo(0, 0);
     App.UI.showToast("已新增项目行", "info");
@@ -735,6 +1134,10 @@
   App.Modules.compensation = {
     render: render,
     calculateTotals: calculateTotals,
+    detectPricingType: detectPricingType,
+    buildReportText: buildReportText,
+    formatAreaFormula: formatAreaFormula,
+    formatVolumeFormula: formatVolumeFormula,
     addEmptyItem: addEmptyItem
   };
 })(window);
