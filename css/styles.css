@@ -3435,6 +3435,89 @@ body,
   color: #86EFAC;
 }
 
+/* ==================== 施工检查、服务区问题整改与沿线桩号顺路视图 ==================== */
+.patrol-rectify-card {
+  border-left: 4px solid var(--danger);
+}
+
+.patrol-rectify-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.patrol-rectify-box {
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--text-main);
+  font-size: 13px;
+}
+
+.patrol-rectify-box.is-resolved {
+  background: var(--bg-subtle);
+  border-color: var(--border);
+  color: var(--text-sub);
+}
+
+.patrol-rectify-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.patrol-rectify-box:not(.is-resolved) .patrol-rectify-head strong {
+  color: var(--danger);
+}
+
+.sa-quick-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+
+.sa-quick-info {
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.sa-quick-name {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.route-wp-card {
+  border-left: 4px solid var(--primary);
+}
+
+.route-stake-pill {
+  font-size: 13px;
+  font-weight: 800;
+  padding: 3px 10px;
+}
+
+[data-theme="dark"] .sa-quick-row,
+[data-theme="dark"] .patrol-rectify-box.is-resolved {
+  background: #162032;
+  border-color: #334155;
+}
+
+[data-theme="dark"] .patrol-rectify-box:not(.is-resolved) {
+  background: rgba(248, 113, 113, 0.12);
+  border-color: rgba(248, 113, 113, 0.38);
+}
+
 .shift-comp-readonly {
   background: linear-gradient(135deg, rgba(239, 246, 255, 0.85) 0%, rgba(255, 255, 255, 0.82) 100%);
   border: 1px solid var(--primary-border);

@@ -9,7 +9,7 @@
 
   const TAB_SUBTITLES = {
     issues: "事件跟踪 · 进展闭环与交接导入",
-    "shift-stats": "当班情况 · 班次交接与赔补偿计算",
+    "shift-stats": "当班情况 · 班次交接、施工/服务区与赔补偿",
     routine: "固定工作 · 外业清单、建控区与文件学习",
     contacts: "联系人 · 协作单位与村委负责人"
   };
@@ -23,6 +23,7 @@
     quickTags: [],
     shiftReminders: null,
     vehicles: [],
+    serviceAreas: [],
     weekdayReminders: null,
     themeMode: "auto",
     deferredInstallPrompt: null
@@ -213,6 +214,26 @@
   };
 
   /**
+   * 获取常用服务区/停车区列表（独立 localStorage 键 luzheng_service_areas）。
+   * @returns {Array<{id: string, name: string, stake: string, direction: string}>} 服务区列表
+   */
+  App.getServiceAreas = function () {
+    return Array.isArray(state.serviceAreas) ? state.serviceAreas : [];
+  };
+
+  /**
+   * 更新并持久化常用服务区列表。
+   * @param {Array<object>} nextAreas - 新的服务区列表
+   * @returns {void}
+   */
+  App.setServiceAreas = function (nextAreas) {
+    state.serviceAreas = Array.isArray(nextAreas) ? nextAreas : [];
+    if (App.Storage && App.Storage.saveServiceAreas) {
+      App.Storage.saveServiceAreas(state.serviceAreas);
+    }
+  };
+
+  /**
    * 获取星期一至星期日固定日工作提醒（独立 localStorage 键 luzheng_weekday_reminders）。
    * @returns {Record<string, string[]>} 固定日提醒对象
    */
@@ -276,7 +297,9 @@
       (Array.isArray(d.contacts) && d.contacts.length > 0) ||
       (d.controlZone && Array.isArray(d.controlZone.records) && d.controlZone.records.length > 0) ||
       (d.routine && Array.isArray(d.routine.items) && d.routine.items.length > 0) ||
-      (Array.isArray(d.studyDocs) && d.studyDocs.length > 0)
+      (Array.isArray(d.studyDocs) && d.studyDocs.length > 0) ||
+      (Array.isArray(d.constructionSites) && d.constructionSites.length > 0) ||
+      (Array.isArray(d.serviceAreaLogs) && d.serviceAreaLogs.length > 0)
     );
   }
 
@@ -468,6 +491,13 @@
         "）",
       "协作联系人：" + d.contacts.length + " 位",
       "当班情况：" + (d.shiftLogs || []).length + " 条（班次提醒 " + totalReminders + " 条 · 常用车辆 " + App.getVehicles().length + " 台）",
+      "施工与服务区：施工点 " +
+        (d.constructionSites || []).length +
+        " 处 / 服务区记录 " +
+        (d.serviceAreaLogs || []).length +
+        " 条（常用站区 " +
+        App.getServiceAreas().length +
+        " 个）",
       "路政文件学习：" + (d.studyDocs || []).length + " 份",
       "通讯稿灵感：" + (d.newsIdeas || []).length + " 条"
     ];
@@ -495,7 +525,8 @@
         state.quickTags,
         App.getShiftReminders(),
         App.getVehicles(),
-        App.getWeekdayReminders()
+        App.getWeekdayReminders(),
+        App.getServiceAreas()
       );
       const filename = "路政工作台备份-" + App.Utils.formatDateOnly(new Date()) + ".json";
       App.Utils.triggerBlobDownload(JSON.stringify(payload, null, 2), filename, "application/json;charset=utf-8");
@@ -754,13 +785,18 @@
               state.quickTags = parsed.quickTags;
               state.shiftReminders = parsed.shiftReminders;
               state.vehicles = parsed.vehicles || [];
+              state.serviceAreas = parsed.serviceAreas || [];
               state.weekdayReminders = parsed.weekdayReminders || App.Storage.createEmptyWeekdayReminders();
               App.Storage.saveData(state.data);
               App.Storage.saveQuickTags(state.quickTags);
               App.Storage.saveShiftReminders(state.shiftReminders);
               App.Storage.saveVehicles(state.vehicles);
+              if (App.Storage.saveServiceAreas) {
+                App.Storage.saveServiceAreas(state.serviceAreas);
+              }
               App.Storage.saveWeekdayReminders(state.weekdayReminders);
               updateUrgentBadge();
+              updateBackupReminderDot();
               App.renderCurrentTab();
               close();
               App.UI.showToast("已成功从 JSON 恢复全部数据", "success");
@@ -888,16 +924,19 @@
         event.key === App.Storage.QUICK_TAGS_KEY ||
         event.key === App.Storage.SHIFT_REMINDERS_KEY ||
         event.key === App.Storage.VEHICLES_KEY ||
+        event.key === App.Storage.SERVICE_AREAS_KEY ||
         event.key === App.Storage.WEEKDAY_REMINDERS_KEY
       ) {
         state.themeMode = loadThemeMode();
-    applyTheme();
-    state.data = App.Storage.loadData();
+        applyTheme();
+        state.data = App.Storage.loadData();
         state.quickTags = App.Storage.loadQuickTags();
         state.shiftReminders = App.Storage.loadShiftReminders();
         state.vehicles = App.Storage.loadVehicles();
+        state.serviceAreas = App.Storage.loadServiceAreas ? App.Storage.loadServiceAreas() : [];
         state.weekdayReminders = App.Storage.loadWeekdayReminders();
         updateUrgentBadge();
+        updateBackupReminderDot();
         App.renderCurrentTab();
       }
     });
@@ -1042,6 +1081,7 @@
     state.quickTags = App.Storage.loadQuickTags();
     state.shiftReminders = App.Storage.loadShiftReminders();
     state.vehicles = App.Storage.loadVehicles();
+    state.serviceAreas = App.Storage.loadServiceAreas ? App.Storage.loadServiceAreas() : [];
     state.weekdayReminders = App.Storage.loadWeekdayReminders();
 
     // 启动时静默检查固定工作周期变化（跨日/跨自然周/跨自然月自动重置）

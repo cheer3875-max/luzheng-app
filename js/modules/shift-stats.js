@@ -53,6 +53,7 @@
   let activeSubTab = "shift";
   let showNewsIdeas = false;
   let includeOpenIssuesOnCopy = false;
+  let includeActiveConstructionOnCopy = false;
   let moreStatsExpanded = false;
 
   /**
@@ -270,6 +271,43 @@
     if (cur.date === dateStr && cur.shiftKey === shiftKey) {
       cur.dailySummary = normalizeDailySummary(cur);
       cur.dailySummary.facilityDefects = Math.max(0, cur.dailySummary.facilityDefects + step);
+      persistDraft({ silent: true });
+    }
+    return true;
+  }
+
+  /**
+   * 供「施工检查」模块在现场标记“正常已查”或“问题整改”时，增量同步对应班次的「检查施工点（个）」与「纠正违规（次）」。
+   * @param {string} dateStr - 归属日期“YYYY-MM-DD”
+   * @param {string} shiftKey - 归属班次键
+   * @param {number} checkedDelta - 检查施工点增量
+   * @param {number} correctedDelta - 纠正违规增量
+   * @returns {boolean} 是否触发同步
+   */
+  function adjustConstructionStats(dateStr, shiftKey, checkedDelta, correctedDelta) {
+    const chkStep = Number(checkedDelta) || 0;
+    const corStep = Number(correctedDelta) || 0;
+    if (!dateStr || !shiftKey || (chkStep === 0 && corStep === 0)) {
+      return false;
+    }
+    const data = App.getData ? App.getData() : null;
+    if (data && Array.isArray(data.shiftLogs)) {
+      data.shiftLogs.forEach(function (log) {
+        if (log && log.date === dateStr && log.shiftKey === shiftKey) {
+          log.dailySummary = normalizeDailySummary(log);
+          log.dailySummary.constructionChecked = Math.max(0, log.dailySummary.constructionChecked + chkStep);
+          log.dailySummary.constructionCorrected = Math.max(0, log.dailySummary.constructionCorrected + corStep);
+          log.constructionChecks = log.dailySummary.constructionChecked;
+          log.updatedAt = Date.now();
+        }
+      });
+    }
+
+    const cur = ensureDraft();
+    if (cur.date === dateStr && cur.shiftKey === shiftKey) {
+      cur.dailySummary = normalizeDailySummary(cur);
+      cur.dailySummary.constructionChecked = Math.max(0, cur.dailySummary.constructionChecked + chkStep);
+      cur.dailySummary.constructionCorrected = Math.max(0, cur.dailySummary.constructionCorrected + corStep);
       persistDraft({ silent: true });
     }
     return true;
@@ -1468,6 +1506,11 @@
         }
       };
     }
+    if (activeSubTab === "patrolChecks") {
+      if (App.Modules && App.Modules["patrol-checks"] && App.Modules["patrol-checks"].getFabConfig) {
+        return App.Modules["patrol-checks"].getFabConfig();
+      }
+    }
     if (activeSubTab === "compensation") {
       return {
         label: "新增赔补偿项目行",
@@ -1798,6 +1841,21 @@
       lines.push("—— 当班数据统计 ——");
       statLines.forEach(function (l) {
         lines.push(l);
+      });
+    }
+
+    // 仅在有本班施工问题整改或服务区巡查记录时输出
+    if (
+      App.Modules &&
+      App.Modules["patrol-checks"] &&
+      typeof App.Modules["patrol-checks"].buildShiftPatrolReportLines === "function"
+    ) {
+      const patrolLines = App.Modules["patrol-checks"].buildShiftPatrolReportLines(
+        dateStr,
+        rec.shiftKey || shiftMeta.key
+      );
+      patrolLines.forEach(function (pl) {
+        lines.push(pl);
       });
     }
 
@@ -2297,9 +2355,10 @@
     }
 
     const subTabs = document.createElement("div");
-    subTabs.className = "sub-tabs sub-tabs-2";
+    subTabs.className = "sub-tabs sub-tabs-3";
     [
       { key: "shift", label: "班次与交接" },
+      { key: "patrolChecks", label: "施工与服务区" },
       { key: "compensation", label: "赔补偿计算" }
     ].forEach(function (tab) {
       const btn = document.createElement("button");
@@ -2316,28 +2375,13 @@
     });
     outerWrap.appendChild(subTabs);
 
-    const dataForCount = App.getData();
-    const ideaCount = Array.isArray(dataForCount.newsIdeas) ? dataForCount.newsIdeas.length : 0;
-    const ideaEntryBtn = document.createElement("button");
-    ideaEntryBtn.type = "button";
-    ideaEntryBtn.className = "idea-entry-bar";
-    const ideaLeft = document.createElement("div");
-    ideaLeft.className = "idea-entry-left";
-    const ideaTitle = document.createElement("span");
-    ideaTitle.className = "idea-entry-title";
-    ideaTitle.textContent = "通讯稿灵感（" + ideaCount + "）";
-    const ideaSub = document.createElement("span");
-    ideaSub.className = "idea-entry-sub";
-    ideaSub.textContent = "随手记五要素 · 一键复制成稿素材";
-    ideaLeft.appendChild(ideaTitle);
-    ideaLeft.appendChild(ideaSub);
-    const ideaGo = document.createElement("span");
-    ideaGo.className = "idea-entry-go";
-    ideaGo.textContent = "进入 ›";
-    ideaEntryBtn.appendChild(ideaLeft);
-    ideaEntryBtn.appendChild(ideaGo);
-    ideaEntryBtn.addEventListener("click", openNewsIdeasView);
-    outerWrap.appendChild(ideaEntryBtn);
+    if (activeSubTab === "patrolChecks") {
+      if (App.Modules && App.Modules["patrol-checks"]) {
+        App.Modules["patrol-checks"].render(outerWrap);
+      }
+      container.appendChild(outerWrap);
+      return;
+    }
 
     if (activeSubTab === "compensation") {
       if (App.Modules && App.Modules.compensation) {
@@ -2346,6 +2390,9 @@
       container.appendChild(outerWrap);
       return;
     }
+
+    const dataForCount = App.getData();
+    const ideaCount = Array.isArray(dataForCount.newsIdeas) ? dataForCount.newsIdeas.length : 0;
 
     const data = App.getData();
     const current = ensureDraft();
@@ -2486,6 +2533,13 @@
       });
       headOps.appendChild(fixedDayBtn);
 
+      const ideaQuickBtn = document.createElement("button");
+      ideaQuickBtn.type = "button";
+      ideaQuickBtn.className = "btn btn-sm btn-outline";
+      ideaQuickBtn.textContent = "灵感" + (ideaCount > 0 ? "(" + ideaCount + ")" : "");
+      ideaQuickBtn.addEventListener("click", openNewsIdeasView);
+      headOps.appendChild(ideaQuickBtn);
+
       const pasteShiftBtn = document.createElement("button");
       pasteShiftBtn.type = "button";
       pasteShiftBtn.className = "btn btn-sm btn-secondary";
@@ -2557,6 +2611,35 @@
       auditDesc.textContent = MIDDLE_SHIFT_AUDIT_REMINDER.detail;
       auditBox.appendChild(auditTitle);
       auditBox.appendChild(auditDesc);
+
+      // 中班审核施工计划快捷入口：审完随手录进在施清单，交班传给次日早班沿线核查
+      const auditActions = document.createElement("div");
+      auditActions.className = "badge-row";
+      auditActions.style.marginTop = "8px";
+
+      const addSiteBtn = document.createElement("button");
+      addSiteBtn.type = "button";
+      addSiteBtn.className = "btn btn-sm btn-primary";
+      addSiteBtn.textContent = "+ 登记在施/明日计划";
+      addSiteBtn.addEventListener("click", function () {
+        if (App.Modules && App.Modules["patrol-checks"] && App.Modules["patrol-checks"].openConstructionModal) {
+          App.Modules["patrol-checks"].openConstructionModal(null, null);
+        }
+      });
+
+      const pasteSiteBtn = document.createElement("button");
+      pasteSiteBtn.type = "button";
+      pasteSiteBtn.className = "btn btn-sm btn-secondary";
+      pasteSiteBtn.textContent = "粘贴施工报备识别";
+      pasteSiteBtn.addEventListener("click", function () {
+        if (App.Modules && App.Modules["patrol-checks"] && App.Modules["patrol-checks"].openPasteConstructionModal) {
+          App.Modules["patrol-checks"].openPasteConstructionModal();
+        }
+      });
+
+      auditActions.appendChild(addSiteBtn);
+      auditActions.appendChild(pasteSiteBtn);
+      auditBox.appendChild(auditActions);
       reminderCard.appendChild(auditBox);
     }
 
@@ -3447,7 +3530,7 @@
 
     const attachRow = document.createElement("label");
     attachRow.className = "inline-check-row";
-    attachRow.style.marginBottom = "12px";
+    attachRow.style.marginBottom = "8px";
     const attachCb = document.createElement("input");
     attachCb.type = "checkbox";
     attachCb.className = "routine-checkbox";
@@ -3461,6 +3544,23 @@
     attachRow.appendChild(attachCb);
     attachRow.appendChild(attachText);
     counterCard.appendChild(attachRow);
+
+    const attachSitesRow = document.createElement("label");
+    attachSitesRow.className = "inline-check-row";
+    attachSitesRow.style.marginBottom = "12px";
+    const attachSitesCb = document.createElement("input");
+    attachSitesCb.type = "checkbox";
+    attachSitesCb.className = "routine-checkbox";
+    attachSitesCb.style.marginTop = "0";
+    attachSitesCb.checked = includeActiveConstructionOnCopy;
+    attachSitesCb.addEventListener("change", function () {
+      includeActiveConstructionOnCopy = attachSitesCb.checked;
+    });
+    const attachSitesText = document.createElement("span");
+    attachSitesText.textContent = "复制交接班报告时附带「在施/待查施工点」（中班交接次日施工计划时可勾选）";
+    attachSitesRow.appendChild(attachSitesCb);
+    attachSitesRow.appendChild(attachSitesText);
+    counterCard.appendChild(attachSitesRow);
 
     const actionRow = document.createElement("div");
     actionRow.className = "form-row-2";
@@ -3518,6 +3618,17 @@
           return;
         }
         let reportText = buildHandoverReport(current);
+        if (
+          includeActiveConstructionOnCopy &&
+          App.Modules &&
+          App.Modules["patrol-checks"] &&
+          App.Modules["patrol-checks"].buildActiveConstructionHandoverBlock
+        ) {
+          const sitesBlock = App.Modules["patrol-checks"].buildActiveConstructionHandoverBlock();
+          if (sitesBlock) {
+            reportText += "\n\n" + sitesBlock;
+          }
+        }
         if (includeOpenIssuesOnCopy && App.Modules && App.Modules.issues && App.Modules.issues.buildOpenIssuesReport) {
           const openIssuesText = App.Modules.issues.buildOpenIssuesReport(data.issues);
           if (openIssuesText) {
@@ -4592,6 +4703,7 @@
     getLinkedCompensationTotals: getLinkedCompensationTotals,
     syncCompensationToShiftLogs: syncCompensationToShiftLogs,
     adjustFacilityDefects: adjustFacilityDefects,
+    adjustConstructionStats: adjustConstructionStats,
     getWeekdayFixedReminder: getWeekdayFixedReminder,
     openWeekdayReminderModal: openWeekdayReminderModal,
     getFabConfig: getFabConfig,

@@ -1,0 +1,2030 @@
+(function (global) {
+  "use strict";
+
+  const App = (global.LuzhengApp = global.LuzhengApp || {});
+
+  const DIRECTIONS = ["上行", "下行", "双向"];
+
+  // 内部三视图：construction（施工检查） / serviceArea（服务区检查） / routeLine（沿线顺路串联）
+  let activeView = "construction";
+  let siteFilter = "active"; // "active"（在施+待整改） | "rectify"（待整改） | "ended"（已结束）
+  let siteSort = "stake_asc"; // "stake_asc" | "stake_desc" | "updated"
+  let saFilter = "all"; // "all" | "pending"（待整改） | "shift"（本班记录）
+  let routeOrder = "asc"; // "asc" | "desc"
+  let routeDirFilter = "全部"; // "全部" | "上行" | "下行"
+  let routeIncludeNormalCz = false;
+
+  /**
+   * 兜底获取动态施工点数组。
+   * @returns {Array<object>} 施工点列表
+   */
+  function getConstructionSites() {
+    const data = App.getData ? App.getData() : null;
+    if (!data) {
+      return [];
+    }
+    if (!Array.isArray(data.constructionSites)) {
+      data.constructionSites = [];
+    }
+    return data.constructionSites;
+  }
+
+  /**
+   * 兜底获取服务区检查记录数组。
+   * @returns {Array<object>} 服务区检查记录列表
+   */
+  function getServiceAreaLogs() {
+    const data = App.getData ? App.getData() : null;
+    if (!data) {
+      return [];
+    }
+    if (!Array.isArray(data.serviceAreaLogs)) {
+      data.serviceAreaLogs = [];
+    }
+    return data.serviceAreaLogs;
+  }
+
+  /**
+   * 获取当前当班日期与班次上下文。
+   * @returns {{date: string, shiftKey: string, token: string}} 当班上下文与唯一班次标识
+   */
+  function getShiftCtx() {
+    const sm = App.Modules && App.Modules["shift-stats"];
+    const ctx =
+      sm && typeof sm.getCurrentShiftContext === "function"
+        ? sm.getCurrentShiftContext()
+        : { date: App.Utils.formatDateOnly(new Date()), shiftKey: "morning" };
+    return {
+      date: ctx.date,
+      shiftKey: ctx.shiftKey,
+      token: ctx.date + "_" + ctx.shiftKey
+    };
+  }
+
+  /**
+   * 生成简短“MM-DD HH:mm”时间字符串。
+   * @param {Date} [d=new Date()] - 时间对象
+   * @returns {string} 格式化时间
+   */
+  function shortNow(d) {
+    return App.Utils.formatMonthDayTime ? App.Utils.formatMonthDayTime(d || new Date()) : App.Utils.formatDateTime(d || new Date());
+  }
+
+  /**
+   * 解析文本或对象中的主桩号数值（复用 issues.parseStakeValue 保证全站排序一致）。
+   * @param {string | object} raw - 文本或对象
+   * @returns {number | null} 公里数值或 null
+   */
+  function parseStakeNum(raw) {
+    if (App.Modules && App.Modules.issues && typeof App.Modules.issues.parseStakeValue === "function") {
+      if (typeof raw === "string") {
+        return App.Modules.issues.parseStakeValue(raw);
+      }
+      if (raw && typeof raw === "object") {
+        return App.Modules.issues.parseStakeValue({
+          stake: raw.stake,
+          description: raw.title || raw.description || raw.areaName || "",
+          note: raw.schedule || raw.note || ""
+        });
+      }
+    }
+    const text = typeof raw === "string" ? raw : (raw && raw.stake) || "";
+    const m = String(text).match(/[kK]\s*(\d+(?:\.\d+)?)\s*(?:\+\s*(\d{1,4}))?/);
+    if (m) {
+      return Number(m[1]) + (m[2] ? Number(m[2]) / 1000 : 0);
+    }
+    return null;
+  }
+
+  /**
+   * 从一段微信施工报备文字中智能提取一条或多条施工计划（桩号、方向、时段、内容）。
+   * @param {string} rawText - 粘贴的原始文本
+   * @returns {Array<{stake: string, direction: string, title: string, schedule: string, contractor: string}>} 解析出的施工计划数组
+   */
+  function parseConstructionPlanText(rawText) {
+    const lines = String(rawText || "")
+      .replace(/\r\n/g, "\n")
+      .split("\n")
+      .map(function (l) {
+        return l.trim();
+      })
+      .filter(Boolean);
+
+    if (lines.length === 0) {
+      return [];
+    }
+
+    const stakeRe = /[kK]\s*\d+(?:\+\d{1,4})?(?:\s*[-~至到]\s*[kK]?\s*\d+(?:\+\d{1,4})?)?/;
+    const timeRe = /(?:\d{1,2}月\d{1,2}日|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2})?\s*\d{1,2}[:：]\d{2}\s*[-~至到]\s*\d{1,2}[:：]\d{2}/;
+
+    function detectDir(txt) {
+      if (/双向|双幅|两侧/.test(txt)) {
+        return "双向";
+      }
+      if (/下行|往广西|广西方向|怀集方向|贺州方向/.test(txt)) {
+        return "下行";
+      }
+      if (/上行|往广州|广州方向|肇庆方向|三水方向/.test(txt)) {
+        return "上行";
+      }
+      return "上行";
+    }
+
+    // 若多行各自包含桩号则按行拆分为多处施工点；否则整段合并解析为 1 处施工点
+    const stakeLines = lines.filter(function (l) {
+      return stakeRe.test(l);
+    });
+    const chunks = stakeLines.length >= 2 ? stakeLines : [lines.join(" ")];
+
+    return chunks
+      .map(function (chunk) {
+        const clean = chunk.replace(/^\d+[\.、）)]\s*/, "").trim();
+        const sMatch = clean.match(stakeRe);
+        const tMatch = clean.match(timeRe);
+        const stake = sMatch ? sMatch[0].replace(/\s+/g, "").toUpperCase() : "";
+        const schedule = tMatch ? tMatch[0].replace(/：/g, ":").trim() : "";
+        const direction = detectDir(clean);
+
+        let rest = clean;
+        if (sMatch) {
+          rest = rest.replace(sMatch[0], " ");
+        }
+        if (tMatch) {
+          rest = rest.replace(tMatch[0], " ");
+        }
+        rest = rest
+          .replace(/上行|下行|双向|往广西方向|往广州方向|广西方向|广州方向|往广西|往广州/g, " ")
+          .replace(/^[\s,，;；:：｜|\-]+|[\s,，;；:：｜|\-]+$/g, "")
+          .replace(/\s{2,}/g, " ")
+          .trim();
+
+        return {
+          stake: stake,
+          direction: direction,
+          title: rest || "涉路施工作业",
+          schedule: schedule,
+          contractor: ""
+        };
+      })
+      .filter(function (item) {
+        return Boolean(item.stake || item.title);
+      });
+  }
+
+  /**
+   * 联动当班统计中的「检查施工点（个）」与「纠正违规（次）」（不触碰 26 项外业清单）。
+   * 同一施工点在同一班次内仅首次检查时 +1 个施工点，防止重复点击多记点位数；每次问题整改均累加纠正违规次数。
+   * @param {object} site - 施工点对象
+   * @param {number} correctedDelta - 本次纠正违规增量（0 或 1）
+   * @returns {{checkedAdded: number, correctedAdded: number}} 实际联动增量
+   */
+  function syncConstructionCheckToShift(site, correctedDelta) {
+    const ctx = getShiftCtx();
+    if (!Array.isArray(site.countedShiftTokens)) {
+      site.countedShiftTokens = [];
+    }
+    let checkedAdd = 0;
+    if (site.countedShiftTokens.indexOf(ctx.token) === -1) {
+      site.countedShiftTokens.push(ctx.token);
+      checkedAdd = 1;
+    }
+    const corrAdd = Number(correctedDelta) > 0 ? Math.floor(Number(correctedDelta)) : 0;
+
+    const sm = App.Modules && App.Modules["shift-stats"];
+    if ((checkedAdd > 0 || corrAdd > 0) && sm && typeof sm.adjustConstructionStats === "function") {
+      sm.adjustConstructionStats(ctx.date, ctx.shiftKey, checkedAdd, corrAdd);
+    }
+    return { checkedAdded: checkedAdd, correctedAdded: corrAdd };
+  }
+
+  /**
+   * 打开「新增 / 编辑施工点」弹窗。
+   * @param {object | null} [existing=null] - 编辑时传入原对象
+   * @param {object | null} [prefill=null] - 粘贴识别后的预填对象
+   * @returns {void}
+   */
+  function openConstructionModal(existing, prefill) {
+    const isEdit = Boolean(existing);
+    const pre = !isEdit && prefill && typeof prefill === "object" ? prefill : null;
+    const form = document.createElement("div");
+
+    const stakeInput = document.createElement("input");
+    stakeInput.type = "text";
+    stakeInput.className = "form-control";
+    stakeInput.placeholder = "如：K2615+300 或 K2610-K2612";
+    stakeInput.value = isEdit ? existing.stake || "" : (pre && pre.stake) || "";
+    form.appendChild(App.UI.createFormGroup("施工桩号 / 区间", stakeInput, { required: true }));
+
+    let selectedDir = isEdit ? existing.direction || "上行" : (pre && pre.direction) || "上行";
+    const dirRow = document.createElement("div");
+    dirRow.className = "cz-dir-grid";
+    function renderDirs() {
+      dirRow.textContent = "";
+      DIRECTIONS.forEach(function (d) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "cz-dir-btn" + (selectedDir === d ? " is-active" : "");
+        btn.textContent = d;
+        btn.addEventListener("click", function () {
+          selectedDir = d;
+          renderDirs();
+        });
+        dirRow.appendChild(btn);
+      });
+    }
+    renderDirs();
+    form.appendChild(App.UI.createFormGroup("方向 / 幅别", dirRow));
+
+    const titleInput = document.createElement("input");
+    titleInput.type = "text";
+    titleInput.className = "form-control";
+    titleInput.placeholder = "如：路面坑槽修补、交安护栏更换、绿化修剪";
+    titleInput.value = isEdit ? existing.title || "" : (pre && pre.title) || "";
+    form.appendChild(App.UI.createFormGroup("施工内容 / 类型", titleInput, { required: true }));
+
+    const row2 = document.createElement("div");
+    row2.className = "form-row-2";
+
+    const scheduleInput = document.createElement("input");
+    scheduleInput.type = "text";
+    scheduleInput.className = "form-control";
+    scheduleInput.placeholder = "选填，如：08:00-17:30";
+    scheduleInput.value = isEdit ? existing.schedule || "" : (pre && pre.schedule) || "";
+
+    const contractorInput = document.createElement("input");
+    contractorInput.type = "text";
+    contractorInput.className = "form-control";
+    contractorInput.placeholder = "选填，单位或现场负责人电话";
+    contractorInput.value = isEdit ? existing.contractor || "" : (pre && pre.contractor) || "";
+
+    row2.appendChild(App.UI.createFormGroup("计划作业时段（选填）", scheduleInput));
+    row2.appendChild(App.UI.createFormGroup("施工单位/负责人（选填）", contractorInput));
+    form.appendChild(row2);
+
+    const footer = document.createDocumentFragment();
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-outline";
+    cancelBtn.textContent = "取消";
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn btn-primary";
+    saveBtn.textContent = isEdit ? "保存修改" : "保存施工点";
+
+    footer.appendChild(cancelBtn);
+    footer.appendChild(saveBtn);
+
+    const close = App.UI.openModal({
+      title: isEdit ? "编辑施工点信息" : "登记在施 / 计划施工点",
+      bodyEl: form,
+      footerEl: footer
+    });
+
+    cancelBtn.addEventListener("click", close);
+    saveBtn.addEventListener("click", function () {
+      const stake = stakeInput.value.trim();
+      const title = titleInput.value.trim();
+      if (!stake) {
+        App.UI.showToast("请填写施工桩号或区间", "warning");
+        stakeInput.focus();
+        return;
+      }
+      if (!title) {
+        App.UI.showToast("请填写施工内容", "warning");
+        titleInput.focus();
+        return;
+      }
+
+      const sites = getConstructionSites();
+      const now = Date.now();
+      if (isEdit) {
+        existing.stake = stake;
+        existing.direction = selectedDir;
+        existing.title = title;
+        existing.schedule = scheduleInput.value.trim();
+        existing.contractor = contractorInput.value.trim();
+        existing.updatedAt = now;
+      } else {
+        sites.unshift({
+          id: App.Utils.generateId("csite"),
+          stake: stake,
+          direction: selectedDir,
+          title: title,
+          schedule: scheduleInput.value.trim(),
+          contractor: contractorInput.value.trim(),
+          status: "在施",
+          lastCheckedAt: "",
+          lastCheckShiftDate: "",
+          lastCheckShiftKey: "",
+          lastCheckResult: "",
+          countedShiftTokens: [],
+          rectifyLogs: [],
+          createdAt: now,
+          updatedAt: now
+        });
+      }
+
+      App.commitData();
+      close();
+      App.UI.showToast(isEdit ? "施工点已更新" : "已登记施工点，可沿线按桩号核查", "success");
+    });
+
+    global.requestAnimationFrame(function () {
+      if (!stakeInput.value) {
+        stakeInput.focus();
+      }
+    });
+  }
+
+  /**
+   * 打开「粘贴施工计划」弹窗：支持中班审计划或早班出车前将微信群施工报备文字一键批量转为待查施工点。
+   * @returns {void}
+   */
+  function openPasteConstructionModal() {
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    const tip = document.createElement("p");
+    tip.className = "text-muted";
+    tip.style.margin = "0";
+    tip.textContent = "粘贴微信群里的施工报备消息（支持单条或多行多处施工点），系统自动识别桩号、方向、时段与施工内容。";
+    body.appendChild(tip);
+
+    const textarea = document.createElement("textarea");
+    textarea.className = "form-control";
+    textarea.rows = 5;
+    textarea.placeholder = "例如：\n1. K2615+200-K2616+000 往广西方向 08:30-17:30 路面坑槽修补\n2. K2642+500 上行 09:00-17:00 波形护栏修复";
+    body.appendChild(App.UI.createFormGroup("施工报备原文", textarea, { required: true }));
+
+    const footer = document.createDocumentFragment();
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-outline";
+    cancelBtn.textContent = "取消";
+
+    const parseBtn = document.createElement("button");
+    parseBtn.type = "button";
+    parseBtn.className = "btn btn-primary";
+    parseBtn.textContent = "识别并导入施工点";
+
+    footer.appendChild(cancelBtn);
+    footer.appendChild(parseBtn);
+
+    const close = App.UI.openModal({
+      title: "粘贴识别施工计划",
+      bodyEl: body,
+      footerEl: footer
+    });
+
+    cancelBtn.addEventListener("click", close);
+    parseBtn.addEventListener("click", function () {
+      const raw = textarea.value.trim();
+      if (!raw) {
+        App.UI.showToast("请先粘贴施工计划文字", "warning");
+        textarea.focus();
+        return;
+      }
+      const parsed = parseConstructionPlanText(raw);
+      if (parsed.length === 0) {
+        App.UI.showToast("未能识别出有效内容，请检查文本", "warning");
+        return;
+      }
+      if (parsed.length === 1) {
+        close();
+        openConstructionModal(null, parsed[0]);
+        return;
+      }
+      const sites = getConstructionSites();
+      const now = Date.now();
+      parsed.forEach(function (p) {
+        sites.unshift({
+          id: App.Utils.generateId("csite"),
+          stake: p.stake,
+          direction: p.direction,
+          title: p.title,
+          schedule: p.schedule,
+          contractor: p.contractor,
+          status: "在施",
+          lastCheckedAt: "",
+          lastCheckShiftDate: "",
+          lastCheckShiftKey: "",
+          lastCheckResult: "",
+          countedShiftTokens: [],
+          rectifyLogs: [],
+          createdAt: now,
+          updatedAt: now
+        });
+      });
+      App.commitData();
+      close();
+      App.UI.showToast("已批量导入 " + parsed.length + " 处施工点", "success");
+    });
+
+    global.requestAnimationFrame(function () {
+      textarea.focus();
+    });
+  }
+
+  /**
+   * 施工点一键标记「正常已查」：更新时间并联动当班统计「检查施工点 +1 个」（不自动勾选 26 项外业清单）。
+   * @param {object} site - 施工点对象
+   * @returns {void}
+   */
+  function markConstructionNormal(site) {
+    const ctx = getShiftCtx();
+    site.lastCheckedAt = shortNow();
+    site.lastCheckShiftDate = ctx.date;
+    site.lastCheckShiftKey = ctx.shiftKey;
+    site.lastCheckResult = "正常";
+    const hasUnresolved = (site.rectifyLogs || []).some(function (r) {
+      return r && !r.resolved;
+    });
+    if (!hasUnresolved && site.status !== "已结束") {
+      site.status = "在施";
+    }
+    site.updatedAt = Date.now();
+
+    const syncRes = syncConstructionCheckToShift(site, 0);
+    App.commitData();
+    App.UI.showToast(
+      syncRes.checkedAdded > 0
+        ? "已记录检查正常，当班「检查施工点」自动 +1 个"
+        : "已更新本班检查时间（本班已计入过该施工点）",
+      "success"
+    );
+  }
+
+  /**
+   * 打开施工点「发现问题整改」精简弹窗（无胶囊点检，直接记录问题与整改要求，联动检查+1、纠违+1）。
+   * @param {object} site - 施工点对象
+   * @returns {void}
+   */
+  function openConstructionRectifyModal(site) {
+    const form = document.createElement("div");
+
+    const siteBanner = document.createElement("div");
+    siteBanner.className = "card-note";
+    siteBanner.style.marginTop = "0";
+    siteBanner.style.marginBottom = "10px";
+    siteBanner.textContent = "施工点：" + (site.stake ? site.stake + " " : "") + site.direction + " · " + site.title;
+    form.appendChild(siteBanner);
+
+    const problemInput = document.createElement("textarea");
+    problemInput.className = "form-control";
+    problemInput.rows = 3;
+    problemInput.placeholder = "填写发现的违规或安全隐患（如：过渡区锥桶间距过大、夜间警示灯不亮、现场无安全员盯守）...";
+    form.appendChild(App.UI.createFormGroup("存在问题", problemInput, { required: true }));
+
+    const actionInput = document.createElement("input");
+    actionInput.type = "text";
+    actionInput.className = "form-control";
+    actionInput.placeholder = "选填，如：已责令现场立即加密锥桶 / 下发整改通知";
+    form.appendChild(App.UI.createFormGroup("整改要求 / 现场处置（选填）", actionInput));
+
+    const fixedNowRow = document.createElement("label");
+    fixedNowRow.className = "inline-check-row";
+    fixedNowRow.style.marginBottom = "8px";
+    const fixedNowCb = document.createElement("input");
+    fixedNowCb.type = "checkbox";
+    fixedNowCb.className = "routine-checkbox";
+    fixedNowCb.style.marginTop = "0";
+    fixedNowCb.checked = false;
+    const fixedNowTxt = document.createElement("span");
+    fixedNowTxt.textContent = "现场已立即整改完毕（不勾则保留“待整改”高亮提示）";
+    fixedNowRow.appendChild(fixedNowCb);
+    fixedNowRow.appendChild(fixedNowTxt);
+    form.appendChild(fixedNowRow);
+
+    const toIssueRow = document.createElement("label");
+    toIssueRow.className = "inline-check-row";
+    toIssueRow.style.marginBottom = "12px";
+    const toIssueCb = document.createElement("input");
+    toIssueCb.type = "checkbox";
+    toIssueCb.className = "routine-checkbox";
+    toIssueCb.style.marginTop = "0";
+    toIssueCb.checked = false;
+    const toIssueTxt = document.createElement("span");
+    toIssueTxt.textContent = "同步生成「事件跟踪」记录（需跨班持续复查时勾选）";
+    toIssueRow.appendChild(toIssueCb);
+    toIssueRow.appendChild(toIssueTxt);
+    form.appendChild(toIssueRow);
+
+    const imagePicker = App.UI.createImagePicker({
+      initialIds: [],
+      label: "现场照片（选填，最多 6 张）"
+    });
+    form.appendChild(imagePicker.element);
+
+    const footer = document.createDocumentFragment();
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-outline";
+    cancelBtn.textContent = "取消";
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn btn-danger";
+    saveBtn.textContent = "保存整改记录";
+
+    footer.appendChild(cancelBtn);
+    footer.appendChild(saveBtn);
+
+    let saved = false;
+    const close = App.UI.openModal({
+      title: "施工现场问题整改",
+      bodyEl: form,
+      footerEl: footer,
+      onClose: function () {
+        if (!saved) {
+          imagePicker.discardNewUploads();
+        }
+      }
+    });
+
+    cancelBtn.addEventListener("click", close);
+    saveBtn.addEventListener("click", function () {
+      if (imagePicker.isUploading()) {
+        App.UI.showToast("照片正在压缩保存，请稍候", "warning");
+        return;
+      }
+      const problem = problemInput.value.trim();
+      if (!problem) {
+        App.UI.showToast("请填写发现的问题", "warning");
+        problemInput.focus();
+        return;
+      }
+
+      const action = actionInput.value.trim();
+      const resolvedNow = Boolean(fixedNowCb.checked);
+      const ctx = getShiftCtx();
+      const nowTimeStr = shortNow();
+      const now = Date.now();
+      const imgIds = imagePicker.getImageIds();
+
+      if (!Array.isArray(site.rectifyLogs)) {
+        site.rectifyLogs = [];
+      }
+      site.rectifyLogs.unshift({
+        id: App.Utils.generateId("crect"),
+        time: nowTimeStr,
+        shiftDate: ctx.date,
+        shiftKey: ctx.shiftKey,
+        problem: problem,
+        action: action,
+        resolved: resolvedNow,
+        resolvedAt: resolvedNow ? nowTimeStr : "",
+        imageIds: imgIds
+      });
+
+      site.lastCheckedAt = nowTimeStr;
+      site.lastCheckShiftDate = ctx.date;
+      site.lastCheckShiftKey = ctx.shiftKey;
+      site.lastCheckResult = "发现问题";
+      const stillPending = site.rectifyLogs.some(function (r) {
+        return r && !r.resolved;
+      });
+      site.status = stillPending ? "待整改" : "在施";
+      site.updatedAt = now;
+
+      const syncRes = syncConstructionCheckToShift(site, 1);
+
+      if (toIssueCb.checked) {
+        const data = App.getData();
+        data.issues.unshift({
+          id: App.Utils.generateId("issue"),
+          description: "[施工整改] " + (site.stake ? site.stake + " " : "") + site.direction + " " + site.title + "：" + problem,
+          stake: site.stake || "",
+          source: "现场巡查",
+          status: resolvedNow ? "已闭环" : "跟进中",
+          note: [action ? "处置要求：" + action : "", site.contractor ? "施工方：" + site.contractor : ""].filter(Boolean).join("；"),
+          autoTags: ["涉路施工"],
+          eventTypes: ["涉路施工"],
+          remindAt: "",
+          imageIds: [],
+          progressLogs: action
+            ? [{ id: App.Utils.generateId("prg"), time: nowTimeStr, text: action }]
+            : [],
+          closedAt: resolvedNow ? now : "",
+          createdAt: now,
+          updatedAt: now
+        });
+      }
+
+      saved = true;
+      imagePicker.commitDeletions();
+      App.commitData();
+      close();
+      App.UI.showToast(
+        "已记录施工问题整改（当班检查 +" + syncRes.checkedAdded + " 个，纠正违规 +1 次）",
+        "warning"
+      );
+    });
+
+    global.requestAnimationFrame(function () {
+      problemInput.focus();
+    });
+  }
+
+  // ==================== 服务区检查（常用服务区管理 + 正常打卡 / 问题整改） ====================
+
+  /**
+   * 打开「常用服务区/停车区设置」弹窗（独立存入 luzheng_service_areas，适配各中队）。
+   * @returns {void}
+   */
+  function openServiceAreaManagerModal() {
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    const addCard = document.createElement("div");
+    addCard.className = "card";
+
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.className = "form-control";
+    nameInput.placeholder = "如：广宁服务区、怀集服务区、古水停车区";
+
+    const row2 = document.createElement("div");
+    row2.className = "form-row-2";
+    const stakeInput = document.createElement("input");
+    stakeInput.type = "text";
+    stakeInput.className = "form-control";
+    stakeInput.placeholder = "选填，如：K2645";
+
+    const dirSelect = document.createElement("select");
+    dirSelect.className = "form-control";
+    ["双向", "上行", "下行"].forEach(function (d) {
+      const opt = document.createElement("option");
+      opt.value = d;
+      opt.textContent = d;
+      dirSelect.appendChild(opt);
+    });
+
+    row2.appendChild(App.UI.createFormGroup("对应桩号（选填）", stakeInput));
+    row2.appendChild(App.UI.createFormGroup("方向", dirSelect));
+
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "btn btn-primary btn-block";
+    addBtn.textContent = "+ 添加常用服务区";
+
+    addCard.appendChild(App.UI.createFormGroup("服务区 / 停车区名称", nameInput));
+    addCard.appendChild(row2);
+    addCard.appendChild(addBtn);
+    body.appendChild(addCard);
+
+    const listBox = document.createElement("div");
+    listBox.className = "section-stack";
+    body.appendChild(listBox);
+
+    function renderList() {
+      listBox.textContent = "";
+      const list = App.getServiceAreas ? App.getServiceAreas().slice() : [];
+      if (list.length === 0) {
+        listBox.appendChild(
+          App.UI.createEmptyState("暂未配置常用服务区", "添加本中队辖区服务区后，进场检查只需点一下按钮即可完成记录。")
+        );
+        return;
+      }
+
+      list.forEach(function (sa, idx) {
+        const card = document.createElement("div");
+        card.className = "card";
+        card.style.padding = "10px 12px";
+
+        const head = document.createElement("div");
+        head.className = "card-header";
+        head.style.marginBottom = "0";
+
+        const info = document.createElement("div");
+        const title = document.createElement("strong");
+        title.textContent = sa.name;
+        const meta = document.createElement("div");
+        meta.className = "text-muted";
+        meta.textContent = [sa.stake || "", sa.direction || "双向"].filter(Boolean).join(" · ");
+        info.appendChild(title);
+        info.appendChild(meta);
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-sm btn-danger-outline";
+        delBtn.textContent = "删除";
+        delBtn.addEventListener("click", function () {
+          const next = App.getServiceAreas().filter(function (_, i) {
+            return i !== idx;
+          });
+          App.setServiceAreas(next);
+          renderList();
+          App.renderCurrentTab();
+          App.UI.showToast("已移除该服务区", "info");
+        });
+
+        head.appendChild(info);
+        head.appendChild(delBtn);
+        card.appendChild(head);
+        listBox.appendChild(card);
+      });
+    }
+
+    addBtn.addEventListener("click", function () {
+      const name = nameInput.value.trim();
+      if (!name) {
+        App.UI.showToast("请输入服务区或停车区名称", "warning");
+        nameInput.focus();
+        return;
+      }
+      const list = App.getServiceAreas ? App.getServiceAreas().slice() : [];
+      if (list.some(function (x) { return x.name === name; })) {
+        App.UI.showToast("该服务区已在列表中", "warning");
+        return;
+      }
+      list.push({
+        id: App.Utils.generateId("sa"),
+        name: name,
+        stake: stakeInput.value.trim(),
+        direction: dirSelect.value
+      });
+      App.setServiceAreas(list);
+      nameInput.value = "";
+      stakeInput.value = "";
+      renderList();
+      App.renderCurrentTab();
+      App.UI.showToast("已添加常用服务区：" + name, "success");
+    });
+
+    renderList();
+
+    const footer = document.createElement("button");
+    footer.type = "button";
+    footer.className = "btn btn-primary";
+    footer.textContent = "完成";
+    const close = App.UI.openModal({
+      title: "常用服务区 / 停车区设置",
+      bodyEl: body,
+      footerEl: footer
+    });
+    footer.addEventListener("click", close);
+  }
+
+  /**
+   * 服务区一键记录「巡查正常」（不自动勾选 26 项外业清单）。
+   * 若本班已有该服务区的“正常”记录则更新时间，避免同班重复堆叠空记录。
+   * @param {{name: string, stake?: string, direction?: string}} area - 服务区配置
+   * @returns {void}
+   */
+  function markServiceAreaNormal(area) {
+    const ctx = getShiftCtx();
+    const logs = getServiceAreaLogs();
+    const now = Date.now();
+    const timeStr = shortNow();
+
+    const existingSameShift = logs.find(function (l) {
+      return l && l.areaName === area.name && l.shiftDate === ctx.date && l.shiftKey === ctx.shiftKey && !l.hasIssue;
+    });
+
+    if (existingSameShift) {
+      existingSameShift.checkedAt = timeStr;
+      existingSameShift.updatedAt = now;
+    } else {
+      logs.unshift({
+        id: App.Utils.generateId("salog"),
+        areaName: area.name,
+        stake: area.stake || "",
+        direction: area.direction || "双向",
+        shiftDate: ctx.date,
+        shiftKey: ctx.shiftKey,
+        checkedAt: timeStr,
+        hasIssue: false,
+        problem: "",
+        rectifyDemand: "",
+        rectifyStatus: "正常",
+        linkedIssueId: "",
+        imageIds: [],
+        createdAt: now,
+        updatedAt: now
+      });
+    }
+
+    App.commitData();
+    App.UI.showToast("已记录「" + area.name + "」本班巡查正常", "success");
+  }
+
+  /**
+   * 打开服务区「发现问题整改」精简弹窗（去掉胶囊点检，只保留问题与整改功能，支持同步转事件跟踪）。
+   * @param {{name?: string, stake?: string, direction?: string} | null} presetArea - 预选服务区
+   * @param {object | null} [existingLog=null] - 编辑已有记录
+   * @returns {void}
+   */
+  function openServiceAreaRectifyModal(presetArea, existingLog) {
+    const isEdit = Boolean(existingLog);
+    const form = document.createElement("div");
+    const managedAreas = App.getServiceAreas ? App.getServiceAreas() : [];
+
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.className = "form-control";
+    nameInput.placeholder = "输入或点选下方常用服务区名称";
+    nameInput.value = isEdit ? existingLog.areaName || "" : (presetArea && presetArea.name) || "";
+    const nameGroup = App.UI.createFormGroup("服务区 / 停车区", nameInput, { required: true });
+
+    if (!isEdit && managedAreas.length > 0) {
+      const quickBar = document.createElement("div");
+      quickBar.className = "quick-tags-box";
+      managedAreas.forEach(function (sa) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "quick-tag-btn";
+        chip.textContent = sa.name;
+        chip.addEventListener("click", function () {
+          nameInput.value = sa.name;
+        });
+        quickBar.appendChild(chip);
+      });
+      nameGroup.appendChild(quickBar);
+    }
+    form.appendChild(nameGroup);
+
+    const problemInput = document.createElement("textarea");
+    problemInput.className = "form-control";
+    problemInput.rows = 3;
+    problemInput.placeholder = "填写发现的问题（如：无障碍卫生间扶手松动、后场区隔离栅破损、危化品车违停、消防通道被占）...";
+    problemInput.value = isEdit ? existingLog.problem || "" : "";
+    form.appendChild(App.UI.createFormGroup("存在问题", problemInput, { required: true }));
+
+    const demandInput = document.createElement("input");
+    demandInput.type = "text";
+    demandInput.className = "form-control";
+    demandInput.placeholder = "选填，如：已通知服务区经理限期整改 / 现场已劝离";
+    demandInput.value = isEdit ? existingLog.rectifyDemand || "" : "";
+    form.appendChild(App.UI.createFormGroup("整改要求 / 现场处置（选填）", demandInput));
+
+    const statusSelect = document.createElement("select");
+    statusSelect.className = "form-control";
+    [
+      { value: "待整改", label: "待整改（需后续复查闭环）" },
+      { value: "已整改", label: "已整改（现场已立整立改）" }
+    ].forEach(function (optCfg) {
+      const opt = document.createElement("option");
+      opt.value = optCfg.value;
+      opt.textContent = optCfg.label;
+      statusSelect.appendChild(opt);
+    });
+    statusSelect.value = isEdit && existingLog.rectifyStatus === "已整改" ? "已整改" : "待整改";
+    form.appendChild(App.UI.createFormGroup("当前整改状态", statusSelect));
+
+    let toIssueCb = null;
+    if (!isEdit) {
+      const toIssueRow = document.createElement("label");
+      toIssueRow.className = "inline-check-row";
+      toIssueRow.style.marginBottom = "12px";
+      toIssueCb = document.createElement("input");
+      toIssueCb.type = "checkbox";
+      toIssueCb.className = "routine-checkbox";
+      toIssueCb.style.marginTop = "0";
+      toIssueCb.checked = true;
+      const toIssueTxt = document.createElement("span");
+      toIssueTxt.textContent = "同步转入「事件跟踪」持续盯办（推荐待整改问题勾选）";
+      toIssueRow.appendChild(toIssueCb);
+      toIssueRow.appendChild(toIssueTxt);
+      form.appendChild(toIssueRow);
+
+      statusSelect.addEventListener("change", function () {
+        if (statusSelect.value === "已整改") {
+          toIssueCb.checked = false;
+        }
+      });
+    }
+
+    const imagePicker = App.UI.createImagePicker({
+      initialIds: isEdit ? existingLog.imageIds : [],
+      label: "现场问题照片（选填，最多 6 张）"
+    });
+    form.appendChild(imagePicker.element);
+
+    const footer = document.createDocumentFragment();
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-outline";
+    cancelBtn.textContent = "取消";
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn btn-danger";
+    saveBtn.textContent = isEdit ? "保存修改" : "保存整改记录";
+
+    footer.appendChild(cancelBtn);
+    footer.appendChild(saveBtn);
+
+    let saved = false;
+    const close = App.UI.openModal({
+      title: isEdit ? "编辑服务区问题整改" : "服务区问题整改登记",
+      bodyEl: form,
+      footerEl: footer,
+      onClose: function () {
+        if (!saved) {
+          imagePicker.discardNewUploads();
+        }
+      }
+    });
+
+    cancelBtn.addEventListener("click", close);
+    saveBtn.addEventListener("click", function () {
+      if (imagePicker.isUploading()) {
+        App.UI.showToast("照片正在压缩保存，请稍候", "warning");
+        return;
+      }
+      const areaName = nameInput.value.trim();
+      if (!areaName) {
+        App.UI.showToast("请填写服务区名称", "warning");
+        nameInput.focus();
+        return;
+      }
+      const problem = problemInput.value.trim();
+      if (!problem) {
+        App.UI.showToast("请填写存在问题", "warning");
+        problemInput.focus();
+        return;
+      }
+
+      const demand = demandInput.value.trim();
+      const rectStatus = statusSelect.value === "已整改" ? "已整改" : "待整改";
+      const ctx = getShiftCtx();
+      const now = Date.now();
+      const timeStr = shortNow();
+      const matchedArea = managedAreas.find(function (x) { return x.name === areaName; });
+      const stake = isEdit ? existingLog.stake || "" : (presetArea && presetArea.stake) || (matchedArea && matchedArea.stake) || "";
+      const direction = isEdit
+        ? existingLog.direction || ""
+        : (presetArea && presetArea.direction) || (matchedArea && matchedArea.direction) || "双向";
+
+      if (isEdit) {
+        existingLog.areaName = areaName;
+        existingLog.problem = problem;
+        existingLog.rectifyDemand = demand;
+        existingLog.hasIssue = true;
+        existingLog.rectifyStatus = rectStatus;
+        existingLog.imageIds = imagePicker.getImageIds();
+        existingLog.updatedAt = now;
+      } else {
+        let linkedIssueId = "";
+        if (toIssueCb && toIssueCb.checked) {
+          const data = App.getData();
+          linkedIssueId = App.Utils.generateId("issue");
+          data.issues.unshift({
+            id: linkedIssueId,
+            description: "[" + areaName + "] " + problem,
+            stake: stake,
+            source: "现场巡查",
+            status: rectStatus === "已整改" ? "已闭环" : "跟进中",
+            note: demand ? "整改要求：" + demand : "",
+            autoTags: ["服务区"],
+            eventTypes: [],
+            remindAt: "",
+            imageIds: [],
+            progressLogs: demand ? [{ id: App.Utils.generateId("prg"), time: timeStr, text: demand }] : [],
+            closedAt: rectStatus === "已整改" ? now : "",
+            createdAt: now,
+            updatedAt: now
+          });
+        }
+
+        getServiceAreaLogs().unshift({
+          id: App.Utils.generateId("salog"),
+          areaName: areaName,
+          stake: stake,
+          direction: direction,
+          shiftDate: ctx.date,
+          shiftKey: ctx.shiftKey,
+          checkedAt: timeStr,
+          hasIssue: true,
+          problem: problem,
+          rectifyDemand: demand,
+          rectifyStatus: rectStatus,
+          linkedIssueId: linkedIssueId,
+          imageIds: imagePicker.getImageIds(),
+          createdAt: now,
+          updatedAt: now
+        });
+      }
+
+      saved = true;
+      imagePicker.commitDeletions();
+      App.commitData();
+      close();
+      App.UI.showToast(isEdit ? "已更新服务区整改记录" : "已保存服务区问题整改记录", "success");
+    });
+
+    global.requestAnimationFrame(function () {
+      if (!nameInput.value) {
+        nameInput.focus();
+      } else {
+        problemInput.focus();
+      }
+    });
+  }
+
+  // ==================== 交接班文本汇总与跨班施工点输出 ====================
+
+  /**
+   * 生成指定班次的施工问题整改与服务区巡查简明汇报行（无记录返回空数组，严格遵循 0 值不导出）。
+   * @param {string} dateStr - 当班日期
+   * @param {string} shiftKey - 班次键
+   * @returns {string[]} 文本行数组
+   */
+  function buildShiftPatrolReportLines(dateStr, shiftKey) {
+    const lines = [];
+
+    // 1. 本班施工问题整改明细
+    const rectifyParts = [];
+    getConstructionSites().forEach(function (site) {
+      (site.rectifyLogs || []).forEach(function (r) {
+        if (r && r.shiftDate === dateStr && r.shiftKey === shiftKey && r.problem) {
+          const loc = [site.stake, site.direction, site.title].filter(Boolean).join(" ");
+          rectifyParts.push(
+            loc + "：" + r.problem + (r.action ? "（" + r.action + "）" : "") + (r.resolved ? "[已立改]" : "[待整改]")
+          );
+        }
+      });
+    });
+    if (rectifyParts.length > 0) {
+      lines.push("施工问题整改：" + rectifyParts.join("；"));
+    }
+
+    // 2. 本班服务区检查记录
+    const saLogs = getServiceAreaLogs().filter(function (l) {
+      return l && l.shiftDate === dateStr && l.shiftKey === shiftKey;
+    });
+    if (saLogs.length > 0) {
+      const saParts = saLogs.map(function (l) {
+        if (!l.hasIssue) {
+          return l.areaName + "（正常）";
+        }
+        return (
+          l.areaName +
+          "（问题：" +
+          l.problem +
+          (l.rectifyDemand ? "，" + l.rectifyDemand : "") +
+          (l.rectifyStatus === "已整改" ? " [已整改]" : " [待整改]") +
+          "）"
+        );
+      });
+      lines.push("服务区巡查：" + saParts.join("；"));
+    }
+
+    return lines;
+  }
+
+  /**
+   * 生成当前所有未结束（在施 / 待整改）施工点的标准交班文本块，供下一班一键粘贴导入。
+   * @returns {string} 标准文本块；无在施点位返回空字符串
+   */
+  function buildActiveConstructionHandoverBlock() {
+    const active = getConstructionSites().filter(function (s) {
+      return s && s.status !== "已结束";
+    });
+    if (active.length === 0) {
+      return "";
+    }
+    const lines = ["【在施/待查施工点（共 " + active.length + " 处）】"];
+    active.forEach(function (s, idx) {
+      const tag = "[" + (s.status === "待整改" ? "施工待整改" : "在施") + "]";
+      const extras = [];
+      if (s.schedule) {
+        extras.push("时段：" + s.schedule);
+      }
+      const pendingRect = (s.rectifyLogs || []).find(function (r) {
+        return r && !r.resolved && r.problem;
+      });
+      if (pendingRect) {
+        extras.push("待整改：" + pendingRect.problem);
+      }
+      lines.push(
+        idx +
+          1 +
+          ". " +
+          tag +
+          " 桩号：" +
+          (s.stake || "未填") +
+          " ｜ " +
+          (s.direction || "上行") +
+          " ｜ " +
+          (s.title || "涉路施工") +
+          (extras.length > 0 ? "（" + extras.join(" ｜ ") + "）" : "")
+      );
+    });
+    return lines.join("\n");
+  }
+
+  // ==================== 三大子视图渲染 ====================
+
+  /**
+   * 渲染「施工检查」子视图。
+   * @param {HTMLElement} wrap - 挂载容器
+   * @returns {void}
+   */
+  function renderConstructionView(wrap) {
+    const allSites = getConstructionSites();
+    const ctx = getShiftCtx();
+
+    const activeCount = allSites.filter(function (s) { return s.status !== "已结束"; }).length;
+    const rectifyCount = allSites.filter(function (s) { return s.status === "待整改"; }).length;
+    const endedCount = allSites.filter(function (s) { return s.status === "已结束"; }).length;
+
+    // 顶部操作与筛选卡片
+    const ctrlCard = document.createElement("section");
+    ctrlCard.className = "card issue-filter-card";
+
+    const topBtnRow = document.createElement("div");
+    topBtnRow.className = "form-row-2";
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "btn btn-sm btn-primary btn-block";
+    addBtn.textContent = "+ 登记施工点";
+    addBtn.addEventListener("click", function () {
+      openConstructionModal(null, null);
+    });
+
+    const pasteBtn = document.createElement("button");
+    pasteBtn.type = "button";
+    pasteBtn.className = "btn btn-sm btn-secondary btn-block";
+    pasteBtn.textContent = "粘贴施工报备计划";
+    pasteBtn.addEventListener("click", openPasteConstructionModal);
+
+    topBtnRow.appendChild(addBtn);
+    topBtnRow.appendChild(pasteBtn);
+    ctrlCard.appendChild(topBtnRow);
+
+    const filterRow = document.createElement("div");
+    filterRow.className = "chip-scroll-x issue-filter-row";
+    [
+      { key: "active", label: "在施/待查 (" + activeCount + ")", cls: "" },
+      { key: "rectify", label: "待整改 (" + rectifyCount + ")", cls: rectifyCount > 0 ? " chip-btn-danger" : "" },
+      { key: "ended", label: "已撤场 (" + endedCount + ")", cls: "" }
+    ].forEach(function (f) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chip-btn" + f.cls + (siteFilter === f.key ? " is-active" : "");
+      btn.textContent = f.label;
+      btn.addEventListener("click", function () {
+        siteFilter = f.key;
+        App.renderCurrentTab();
+      });
+      filterRow.appendChild(btn);
+    });
+
+    [
+      { key: "stake_asc", label: "按桩号↑" },
+      { key: "stake_desc", label: "按桩号↓" },
+      { key: "updated", label: "按最新" }
+    ].forEach(function (s) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chip-btn" + (siteSort === s.key ? " is-active" : "");
+      btn.textContent = s.label;
+      btn.addEventListener("click", function () {
+        siteSort = s.key;
+        App.renderCurrentTab();
+      });
+      filterRow.appendChild(btn);
+    });
+    ctrlCard.appendChild(filterRow);
+    wrap.appendChild(ctrlCard);
+
+    const filtered = allSites
+      .filter(function (s) {
+        if (siteFilter === "rectify") {
+          return s.status === "待整改";
+        }
+        if (siteFilter === "ended") {
+          return s.status === "已结束";
+        }
+        return s.status !== "已结束";
+      })
+      .sort(function (a, b) {
+        if (siteSort === "stake_asc" || siteSort === "stake_desc") {
+          const sa = parseStakeNum(a);
+          const sb = parseStakeNum(b);
+          if (sa !== null && sb === null) return -1;
+          if (sa === null && sb !== null) return 1;
+          if (sa !== null && sb !== null && sa !== sb) {
+            return siteSort === "stake_asc" ? sa - sb : sb - sa;
+          }
+        }
+        return (b.updatedAt || 0) - (a.updatedAt || 0);
+      });
+
+    if (filtered.length === 0) {
+      wrap.appendChild(
+        App.UI.createEmptyState(
+          siteFilter === "ended" ? "暂无已撤场的施工记录" : "当前暂无在施施工点",
+          "中班审核计划或巡查出车前，可点击上方「粘贴施工报备计划」或「+ 登记施工点」，巡查途中沿线核查。"
+        )
+      );
+      return;
+    }
+
+    filtered.forEach(function (site) {
+      const isPendingRect = site.status === "待整改";
+      const isEnded = site.status === "已结束";
+      const checkedThisShift = site.lastCheckShiftDate === ctx.date && site.lastCheckShiftKey === ctx.shiftKey;
+
+      const card = document.createElement("article");
+      card.className = "card" + (isPendingRect ? " patrol-rectify-card" : "");
+
+      const head = document.createElement("div");
+      head.className = "card-header";
+
+      const badgeRow = document.createElement("div");
+      badgeRow.className = "badge-row";
+      badgeRow.appendChild(
+        App.UI.createBadge(site.status, isPendingRect ? "danger" : isEnded ? "neutral" : "primary")
+      );
+      badgeRow.appendChild(App.UI.createBadge(site.direction || "上行", "neutral"));
+      if (checkedThisShift) {
+        badgeRow.appendChild(
+          App.UI.createBadge(
+            "本班已查 · " + (site.lastCheckResult || "正常"),
+            site.lastCheckResult === "发现问题" ? "warning" : "success"
+          )
+        );
+      }
+
+      head.appendChild(badgeRow);
+      if (site.lastCheckedAt) {
+        const timeEl = document.createElement("span");
+        timeEl.className = "text-muted";
+        timeEl.textContent = "最近检查 " + site.lastCheckedAt;
+        head.appendChild(timeEl);
+      }
+      card.appendChild(head);
+
+      const titleEl = document.createElement("h3");
+      titleEl.className = "card-title";
+      titleEl.textContent = (site.stake ? site.stake + " " : "") + site.title;
+      card.appendChild(titleEl);
+
+      const metaParts = [
+        site.schedule ? "时段：" + site.schedule : "",
+        site.contractor ? "施工方：" + site.contractor : ""
+      ].filter(Boolean);
+      if (metaParts.length > 0) {
+        const meta = document.createElement("div");
+        meta.className = "card-meta";
+        meta.style.marginTop = "4px";
+        metaParts.forEach(function (t) {
+          const sp = document.createElement("span");
+          sp.textContent = t;
+          meta.appendChild(sp);
+        });
+        card.appendChild(meta);
+      }
+
+      // 展示问题整改记录
+      const rectLogs = Array.isArray(site.rectifyLogs) ? site.rectifyLogs : [];
+      if (rectLogs.length > 0) {
+        const rectWrap = document.createElement("div");
+        rectWrap.className = "patrol-rectify-list";
+        rectLogs.forEach(function (r) {
+          const box = document.createElement("div");
+          box.className = "patrol-rectify-box" + (r.resolved ? " is-resolved" : "");
+
+          const rTop = document.createElement("div");
+          rTop.className = "patrol-rectify-head";
+          const rTitle = document.createElement("strong");
+          rTitle.textContent = (r.resolved ? "[已整改] " : "[待整改] ") + r.problem;
+          rTop.appendChild(rTitle);
+
+          if (!r.resolved) {
+            const resolveBtn = document.createElement("button");
+            resolveBtn.type = "button";
+            resolveBtn.className = "btn btn-sm btn-primary";
+            resolveBtn.textContent = "已整改完成";
+            resolveBtn.addEventListener("click", function () {
+              r.resolved = true;
+              r.resolvedAt = shortNow();
+              const anyLeft = site.rectifyLogs.some(function (x) {
+                return x && !x.resolved;
+              });
+              if (!anyLeft && site.status === "待整改") {
+                site.status = "在施";
+              }
+              site.updatedAt = Date.now();
+              App.commitData();
+              App.UI.showToast("已标记该施工问题整改完成", "success");
+            });
+            rTop.appendChild(resolveBtn);
+          }
+          box.appendChild(rTop);
+
+          const subMeta = [
+            r.time ? "记录时间：" + r.time : "",
+            r.action ? "要求/处置：" + r.action : "",
+            r.resolved && r.resolvedAt ? "销项：" + r.resolvedAt : ""
+          ].filter(Boolean);
+          if (subMeta.length > 0) {
+            const mDiv = document.createElement("div");
+            mDiv.className = "text-muted";
+            mDiv.style.marginTop = "4px";
+            mDiv.textContent = subMeta.join(" ｜ ");
+            box.appendChild(mDiv);
+          }
+
+          const strip = App.UI.createImageStrip({ imageIds: r.imageIds });
+          if (strip) {
+            box.appendChild(strip);
+          }
+          rectWrap.appendChild(box);
+        });
+        card.appendChild(rectWrap);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "card-actions";
+
+      if (!isEnded) {
+        const okBtn = document.createElement("button");
+        okBtn.type = "button";
+        okBtn.className = "btn btn-sm btn-primary";
+        okBtn.textContent = checkedThisShift && site.lastCheckResult === "正常" ? "本班已查 ✓" : "正常已查";
+        okBtn.addEventListener("click", function () {
+          markConstructionNormal(site);
+        });
+
+        const rectBtn = document.createElement("button");
+        rectBtn.type = "button";
+        rectBtn.className = "btn btn-sm btn-danger-outline";
+        rectBtn.textContent = "问题整改";
+        rectBtn.addEventListener("click", function () {
+          openConstructionRectifyModal(site);
+        });
+
+        const finishBtn = document.createElement("button");
+        finishBtn.type = "button";
+        finishBtn.className = "btn btn-sm btn-secondary";
+        finishBtn.textContent = "已撤场";
+        finishBtn.addEventListener("click", function () {
+          site.status = "已结束";
+          site.updatedAt = Date.now();
+          App.commitData();
+          App.UI.showToast("已归档为撤场结束", "info");
+        });
+
+        actions.appendChild(okBtn);
+        actions.appendChild(rectBtn);
+        actions.appendChild(finishBtn);
+      } else {
+        const reopenBtn = document.createElement("button");
+        reopenBtn.type = "button";
+        reopenBtn.className = "btn btn-sm btn-secondary";
+        reopenBtn.textContent = "恢复在施";
+        reopenBtn.addEventListener("click", function () {
+          site.status = "在施";
+          site.updatedAt = Date.now();
+          App.commitData();
+          App.UI.showToast("已恢复为在施状态", "info");
+        });
+        actions.appendChild(reopenBtn);
+      }
+
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "btn btn-sm btn-outline";
+      editBtn.textContent = "编辑";
+      editBtn.addEventListener("click", function () {
+        openConstructionModal(site, null);
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn btn-sm btn-danger-outline";
+      delBtn.textContent = "删除";
+      delBtn.addEventListener("click", function () {
+        App.UI.confirmDialog("删除施工点", "确认删除「" + site.stake + " " + site.title + "」记录吗？", {
+          confirmText: "删除",
+          danger: true
+        }).then(function (ok) {
+          if (!ok) return;
+          const imgToDel = [];
+          (site.rectifyLogs || []).forEach(function (r) {
+            (r.imageIds || []).forEach(function (id) {
+              imgToDel.push(id);
+            });
+          });
+          if (App.ImageStore && imgToDel.length > 0) {
+            App.ImageStore.deleteImages(imgToDel);
+          }
+          App.getData().constructionSites = getConstructionSites().filter(function (x) {
+            return x.id !== site.id;
+          });
+          App.commitData();
+          App.UI.showToast("已删除施工点", "info");
+        });
+      });
+
+      actions.appendChild(editBtn);
+      actions.appendChild(delBtn);
+      card.appendChild(actions);
+      wrap.appendChild(card);
+    });
+  }
+
+  /**
+   * 渲染「服务区检查」子视图（极简：常用服务区一键正常/问题整改 + 整改闭环台账）。
+   * @param {HTMLElement} wrap - 挂载容器
+   * @returns {void}
+   */
+  function renderServiceAreaView(wrap) {
+    const areas = App.getServiceAreas ? App.getServiceAreas() : [];
+    const logs = getServiceAreaLogs();
+    const ctx = getShiftCtx();
+
+    // 1. 常用服务区快捷点检卡片
+    const presetCard = document.createElement("section");
+    presetCard.className = "card";
+
+    const head = document.createElement("div");
+    head.className = "card-header";
+    const title = document.createElement("h2");
+    title.className = "card-title";
+    title.textContent = "辖区服务区快捷记录";
+
+    const headOps = document.createElement("div");
+    headOps.className = "badge-row";
+
+    const addRectBtn = document.createElement("button");
+    addRectBtn.type = "button";
+    addRectBtn.className = "btn btn-sm btn-danger-outline";
+    addRectBtn.textContent = "+ 问题整改";
+    addRectBtn.addEventListener("click", function () {
+      openServiceAreaRectifyModal(null, null);
+    });
+
+    const cfgBtn = document.createElement("button");
+    cfgBtn.type = "button";
+    cfgBtn.className = "btn btn-sm btn-outline";
+    cfgBtn.textContent = "服务区设置（" + areas.length + "）";
+    cfgBtn.addEventListener("click", openServiceAreaManagerModal);
+
+    headOps.appendChild(addRectBtn);
+    headOps.appendChild(cfgBtn);
+    head.appendChild(title);
+    head.appendChild(headOps);
+    presetCard.appendChild(head);
+
+    if (areas.length === 0) {
+      const emptyTip = document.createElement("p");
+      emptyTip.className = "text-muted";
+      emptyTip.style.margin = "0 0 10px";
+      emptyTip.textContent = "先在「服务区设置」添加本中队辖区的服务区/停车区，进场巡查时即可一键记录正常或登记问题整改。";
+      presetCard.appendChild(emptyTip);
+
+      const quickCfgBtn = document.createElement("button");
+      quickCfgBtn.type = "button";
+      quickCfgBtn.className = "btn btn-sm btn-primary";
+      quickCfgBtn.textContent = "+ 添加本中队常用服务区";
+      quickCfgBtn.addEventListener("click", openServiceAreaManagerModal);
+      presetCard.appendChild(quickCfgBtn);
+    } else {
+      const areaGrid = document.createElement("div");
+      areaGrid.className = "section-stack";
+      areas.forEach(function (area) {
+        const shiftLogsForArea = logs.filter(function (l) {
+          return l && l.areaName === area.name && l.shiftDate === ctx.date && l.shiftKey === ctx.shiftKey;
+        });
+        const pendingCount = logs.filter(function (l) {
+          return l && l.areaName === area.name && l.hasIssue && l.rectifyStatus === "待整改";
+        }).length;
+
+        const row = document.createElement("div");
+        row.className = "sa-quick-row";
+
+        const left = document.createElement("div");
+        left.className = "sa-quick-info";
+        const nameEl = document.createElement("strong");
+        nameEl.className = "sa-quick-name";
+        nameEl.textContent = area.name;
+        left.appendChild(nameEl);
+
+        const subRow = document.createElement("div");
+        subRow.className = "badge-row";
+        subRow.style.marginTop = "4px";
+        if (area.stake || area.direction) {
+          const locSpan = document.createElement("span");
+          locSpan.className = "text-muted";
+          locSpan.textContent = [area.stake, area.direction].filter(Boolean).join(" · ");
+          subRow.appendChild(locSpan);
+        }
+        if (shiftLogsForArea.length > 0) {
+          subRow.appendChild(App.UI.createBadge("本班已查 · " + shiftLogsForArea[0].checkedAt, "success"));
+        }
+        if (pendingCount > 0) {
+          subRow.appendChild(App.UI.createBadge("待整改 " + pendingCount, "danger"));
+        }
+        left.appendChild(subRow);
+
+        const right = document.createElement("div");
+        right.className = "badge-row";
+
+        const okBtn = document.createElement("button");
+        okBtn.type = "button";
+        okBtn.className = "btn btn-sm btn-primary";
+        okBtn.textContent = "巡查正常";
+        okBtn.addEventListener("click", function () {
+          markServiceAreaNormal(area);
+        });
+
+        const issueBtn = document.createElement("button");
+        issueBtn.type = "button";
+        issueBtn.className = "btn btn-sm btn-danger-outline";
+        issueBtn.textContent = "问题整改";
+        issueBtn.addEventListener("click", function () {
+          openServiceAreaRectifyModal(area, null);
+        });
+
+        right.appendChild(okBtn);
+        right.appendChild(issueBtn);
+        row.appendChild(left);
+        row.appendChild(right);
+        areaGrid.appendChild(row);
+      });
+      presetCard.appendChild(areaGrid);
+    }
+    wrap.appendChild(presetCard);
+
+    // 2. 服务区问题整改与巡查记录筛选及列表
+    const pendingTotal = logs.filter(function (l) { return l.hasIssue && l.rectifyStatus === "待整改"; }).length;
+    const shiftTotal = logs.filter(function (l) { return l.shiftDate === ctx.date && l.shiftKey === ctx.shiftKey; }).length;
+
+    const filterBar = document.createElement("div");
+    filterBar.className = "chip-scroll-x";
+    [
+      { key: "all", label: "全部记录 (" + logs.length + ")", cls: "" },
+      { key: "pending", label: "待整改 (" + pendingTotal + ")", cls: pendingTotal > 0 ? " chip-btn-danger" : "" },
+      { key: "shift", label: "本班记录 (" + shiftTotal + ")", cls: "" }
+    ].forEach(function (f) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chip-btn" + f.cls + (saFilter === f.key ? " is-active" : "");
+      btn.textContent = f.label;
+      btn.addEventListener("click", function () {
+        saFilter = f.key;
+        App.renderCurrentTab();
+      });
+      filterBar.appendChild(btn);
+    });
+    wrap.appendChild(filterBar);
+
+    const filteredLogs = logs.filter(function (l) {
+      if (saFilter === "pending") {
+        return l.hasIssue && l.rectifyStatus === "待整改";
+      }
+      if (saFilter === "shift") {
+        return l.shiftDate === ctx.date && l.shiftKey === ctx.shiftKey;
+      }
+      return true;
+    });
+
+    if (filteredLogs.length === 0) {
+      wrap.appendChild(
+        App.UI.createEmptyState("暂无匹配的服务区记录", "进场巡查无异常点「巡查正常」，发现问题点「问题整改」登记跟进。")
+      );
+      return;
+    }
+
+    filteredLogs.forEach(function (log) {
+      const isPending = log.hasIssue && log.rectifyStatus === "待整改";
+      const card = document.createElement("article");
+      card.className = "card" + (isPending ? " patrol-rectify-card" : "");
+
+      const cHead = document.createElement("div");
+      cHead.className = "card-header";
+      const bRow = document.createElement("div");
+      bRow.className = "badge-row";
+      bRow.appendChild(
+        App.UI.createBadge(
+          !log.hasIssue ? "巡查正常" : log.rectifyStatus === "已整改" ? "已整改" : "待整改",
+          !log.hasIssue || log.rectifyStatus === "已整改" ? "success" : "danger"
+        )
+      );
+      const areaTitle = document.createElement("strong");
+      areaTitle.textContent = log.areaName;
+      bRow.appendChild(areaTitle);
+      cHead.appendChild(bRow);
+
+      const timeTxt = document.createElement("span");
+      timeTxt.className = "text-muted";
+      timeTxt.textContent = log.checkedAt || log.shiftDate || "";
+      cHead.appendChild(timeTxt);
+      card.appendChild(cHead);
+
+      if (log.hasIssue) {
+        const probP = document.createElement("p");
+        probP.className = "card-note";
+        probP.style.marginTop = "4px";
+        probP.textContent = "存在问题：" + log.problem + (log.rectifyDemand ? "（要求/处置：" + log.rectifyDemand + "）" : "");
+        card.appendChild(probP);
+      }
+
+      const strip = App.UI.createImageStrip({ imageIds: log.imageIds });
+      if (strip) {
+        card.appendChild(strip);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "card-actions";
+
+      if (isPending) {
+        const doneBtn = document.createElement("button");
+        doneBtn.type = "button";
+        doneBtn.className = "btn btn-sm btn-primary";
+        doneBtn.textContent = "已整改完成";
+        doneBtn.addEventListener("click", function () {
+          log.rectifyStatus = "已整改";
+          log.updatedAt = Date.now();
+          App.commitData();
+          App.UI.showToast("已标记该服务区问题整改完成", "success");
+        });
+        actions.appendChild(doneBtn);
+      }
+
+      if (log.hasIssue) {
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "btn btn-sm btn-outline";
+        editBtn.textContent = "编辑";
+        editBtn.addEventListener("click", function () {
+          openServiceAreaRectifyModal(null, log);
+        });
+        actions.appendChild(editBtn);
+      }
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn btn-sm btn-danger-outline";
+      delBtn.textContent = "删除";
+      delBtn.addEventListener("click", function () {
+        if (App.ImageStore && Array.isArray(log.imageIds) && log.imageIds.length > 0) {
+          App.ImageStore.deleteImages(log.imageIds);
+        }
+        App.getData().serviceAreaLogs = getServiceAreaLogs().filter(function (x) {
+          return x.id !== log.id;
+        });
+        App.commitData();
+        App.UI.showToast("已删除该条服务区记录", "info");
+      });
+      actions.appendChild(delBtn);
+
+      card.appendChild(actions);
+      wrap.appendChild(card);
+    });
+  }
+
+  /**
+   * 汇总全线沿线待查点位（未闭环事件 + 在施施工点 + 建控区待查/整改点）并按桩号排序。
+   * @param {{order?: "asc"|"desc", direction?: string, includeNormalCz?: boolean}} [opts] - 排序与筛选参数
+   * @returns {Array<object>} 串联后的沿线点位列表
+   */
+  function collectRouteWaypoints(opts) {
+    const cfg = opts || {};
+    const order = cfg.order || "asc";
+    const dirFilter = cfg.direction || "全部";
+    const incNormalCz = Boolean(cfg.includeNormalCz);
+    const data = App.getData ? App.getData() : null;
+    if (!data) {
+      return [];
+    }
+
+    const items = [];
+
+    // 1. 未闭环事件
+    (data.issues || []).forEach(function (iss) {
+      if (!iss || iss.status === "已闭环" || iss.status === "已销号") {
+        return;
+      }
+      const combined = [iss.stake, iss.description, iss.note].filter(Boolean).join(" ");
+      let dir = "双向";
+      if (/下行|往广西|广西方向|怀集方向/.test(combined)) dir = "下行";
+      else if (/上行|往广州|广州方向|肇庆方向/.test(combined)) dir = "上行";
+      const stakeNum = parseStakeNum(iss);
+      const stakeMatch = combined.match(/[kK]\s*\d+(?:\+\d{1,4})?/);
+      items.push({
+        kind: "issue",
+        kindLabel: "事件跟踪",
+        tone: iss.status === "待处理" ? "warning" : "primary",
+        stakeNum: stakeNum,
+        stakeLabel: iss.stake || (stakeMatch ? stakeMatch[0].toUpperCase() : "未标桩号"),
+        direction: dir,
+        title: iss.description || "",
+        sub: "状态：" + (iss.status || "待处理") + (iss.note ? " ｜ " + iss.note : ""),
+        raw: iss
+      });
+    });
+
+    // 2. 在施 / 待整改施工点
+    getConstructionSites().forEach(function (site) {
+      if (!site || site.status === "已结束") {
+        return;
+      }
+      items.push({
+        kind: "construction",
+        kindLabel: site.status === "待整改" ? "施工待整改" : "在施施工",
+        tone: site.status === "待整改" ? "danger" : "primary",
+        stakeNum: parseStakeNum(site),
+        stakeLabel: site.stake || "未标桩号",
+        direction: site.direction || "双向",
+        title: site.title || "涉路施工",
+        sub: [site.schedule ? "时段：" + site.schedule : "", site.lastCheckedAt ? "最近查：" + site.lastCheckedAt : "本班待查"]
+          .filter(Boolean)
+          .join(" ｜ "),
+        raw: site
+      });
+    });
+
+    // 3. 建控区重点点位
+    const czList = (data.controlZone && data.controlZone.records) || [];
+    czList.forEach(function (cz) {
+      if (!cz || cz.status === "已闭环") {
+        return;
+      }
+      if (!incNormalCz && cz.status === "正常监控") {
+        return;
+      }
+      const d = cz.direction === "两侧" ? "双向" : cz.direction || "双向";
+      items.push({
+        kind: "controlZone",
+        kindLabel: "建控区·" + (cz.status || "待核查"),
+        tone: cz.status === "跟进整改" ? "danger" : "warning",
+        stakeNum: parseStakeNum(cz),
+        stakeLabel: cz.stake || "未标桩号",
+        direction: d,
+        title: (cz.title || cz.category || "建控区点位"),
+        sub: [cz.category, cz.lastReviewedAt ? "最近复查：" + cz.lastReviewedAt : "尚未复查"].filter(Boolean).join(" ｜ "),
+        raw: cz
+      });
+    });
+
+    return items
+      .filter(function (w) {
+        if (dirFilter === "全部") {
+          return true;
+        }
+        return w.direction === dirFilter || w.direction === "双向";
+      })
+      .sort(function (a, b) {
+        const aHas = a.stakeNum !== null;
+        const bHas = b.stakeNum !== null;
+        if (aHas && !bHas) return -1;
+        if (!aHas && bHas) return 1;
+        if (aHas && bHas && a.stakeNum !== b.stakeNum) {
+          return order === "asc" ? a.stakeNum - b.stakeNum : b.stakeNum - a.stakeNum;
+        }
+        return 0;
+      });
+  }
+
+  /**
+   * 渲染「沿线顺路视图」（按桩号将未闭环事件、在施施工点、建控区待查点串成一条巡查线）。
+   * @param {HTMLElement} wrap - 挂载容器
+   * @returns {void}
+   */
+  function renderRouteLineView(wrap) {
+    const filterCard = document.createElement("section");
+    filterCard.className = "card issue-filter-card";
+
+    const row1 = document.createElement("div");
+    row1.className = "chip-scroll-x";
+    [
+      { key: "asc", label: "桩号从小到大 ↑" },
+      { key: "desc", label: "桩号从大到小 ↓" }
+    ].forEach(function (o) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chip-btn" + (routeOrder === o.key ? " is-active" : "");
+      btn.textContent = o.label;
+      btn.addEventListener("click", function () {
+        routeOrder = o.key;
+        App.renderCurrentTab();
+      });
+      row1.appendChild(btn);
+    });
+
+    ["全部", "上行", "下行"].forEach(function (d) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chip-btn" + (routeDirFilter === d ? " is-active" : "");
+      btn.textContent = d === "全部" ? "全部方向" : d;
+      btn.addEventListener("click", function () {
+        routeDirFilter = d;
+        App.renderCurrentTab();
+      });
+      row1.appendChild(btn);
+    });
+    filterCard.appendChild(row1);
+
+    const czToggleRow = document.createElement("label");
+    czToggleRow.className = "inline-check-row";
+    czToggleRow.style.marginTop = "8px";
+    const czCb = document.createElement("input");
+    czCb.type = "checkbox";
+    czCb.className = "routine-checkbox";
+    czCb.style.marginTop = "0";
+    czCb.checked = routeIncludeNormalCz;
+    czCb.addEventListener("change", function () {
+      routeIncludeNormalCz = czCb.checked;
+      App.renderCurrentTab();
+    });
+    const czTxt = document.createElement("span");
+    czTxt.textContent = "同时显示「正常监控」的建控区日常点位";
+    czToggleRow.appendChild(czCb);
+    czToggleRow.appendChild(czTxt);
+    filterCard.appendChild(czToggleRow);
+    wrap.appendChild(filterCard);
+
+    const waypoints = collectRouteWaypoints({
+      order: routeOrder,
+      direction: routeDirFilter,
+      includeNormalCz: routeIncludeNormalCz
+    });
+
+    if (waypoints.length === 0) {
+      wrap.appendChild(
+        App.UI.createEmptyState("沿线暂无待核查事项", "当前无未闭环事件、无在施施工点、也无待核查的建控区隐患。")
+      );
+      return;
+    }
+
+    waypoints.forEach(function (wp) {
+      const card = document.createElement("article");
+      card.className = "card route-wp-card";
+
+      const head = document.createElement("div");
+      head.className = "card-header";
+
+      const leftBadges = document.createElement("div");
+      leftBadges.className = "badge-row";
+      const stakeBadge = App.UI.createBadge(wp.stakeLabel, "primary");
+      stakeBadge.classList.add("route-stake-pill");
+      leftBadges.appendChild(stakeBadge);
+      leftBadges.appendChild(App.UI.createBadge(wp.direction, "neutral"));
+      leftBadges.appendChild(App.UI.createBadge(wp.kindLabel, wp.tone));
+      head.appendChild(leftBadges);
+      card.appendChild(head);
+
+      const title = document.createElement("h3");
+      title.className = "card-title";
+      title.textContent = wp.title;
+      card.appendChild(title);
+
+      if (wp.sub) {
+        const sub = document.createElement("div");
+        sub.className = "text-muted";
+        sub.style.marginTop = "4px";
+        sub.textContent = wp.sub;
+        card.appendChild(sub);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "card-actions";
+
+      if (wp.kind === "construction") {
+        const okBtn = document.createElement("button");
+        okBtn.type = "button";
+        okBtn.className = "btn btn-sm btn-primary";
+        okBtn.textContent = "正常已查";
+        okBtn.addEventListener("click", function () {
+          markConstructionNormal(wp.raw);
+        });
+        const rectBtn = document.createElement("button");
+        rectBtn.type = "button";
+        rectBtn.className = "btn btn-sm btn-danger-outline";
+        rectBtn.textContent = "问题整改";
+        rectBtn.addEventListener("click", function () {
+          openConstructionRectifyModal(wp.raw);
+        });
+        actions.appendChild(okBtn);
+        actions.appendChild(rectBtn);
+      } else if (wp.kind === "issue") {
+        const closeIssueBtn = document.createElement("button");
+        closeIssueBtn.type = "button";
+        closeIssueBtn.className = "btn btn-sm btn-primary";
+        closeIssueBtn.textContent = "一键闭环";
+        closeIssueBtn.addEventListener("click", function () {
+          const now = Date.now();
+          wp.raw.status = "已闭环";
+          wp.raw.closedAt = now;
+          wp.raw.updatedAt = now;
+          App.commitData();
+          App.UI.showToast("事件已闭环", "success");
+        });
+        const editIssueBtn = document.createElement("button");
+        editIssueBtn.type = "button";
+        editIssueBtn.className = "btn btn-sm btn-outline";
+        editIssueBtn.textContent = "查看 / 编辑";
+        editIssueBtn.addEventListener("click", function () {
+          if (App.Modules && App.Modules.issues && App.Modules.issues.openIssueModal) {
+            App.Modules.issues.openIssueModal(wp.raw);
+          }
+        });
+        actions.appendChild(closeIssueBtn);
+        actions.appendChild(editIssueBtn);
+      } else if (wp.kind === "controlZone") {
+        const revBtn = document.createElement("button");
+        revBtn.type = "button";
+        revBtn.className = "btn btn-sm btn-primary";
+        revBtn.textContent = "今日已复查";
+        revBtn.addEventListener("click", function () {
+          wp.raw.lastReviewedAt = App.Utils.formatDateOnly(new Date());
+          wp.raw.updatedAt = Date.now();
+          App.commitData();
+          App.UI.showToast("已更新建控区点位最近复查日期", "success");
+        });
+        actions.appendChild(revBtn);
+      }
+
+      card.appendChild(actions);
+      wrap.appendChild(card);
+    });
+  }
+
+  /**
+   * 渲染「施工与服务区」主面板（挂载在「当班情况」第 2 个子 Tab）。
+   * @param {HTMLElement} container - 挂载容器
+   * @returns {void}
+   */
+  function render(container) {
+    const wrap = document.createElement("div");
+    wrap.className = "section-stack";
+
+    const activeSitesCount = getConstructionSites().filter(function (s) { return s.status !== "已结束"; }).length;
+    const saPendingCount = getServiceAreaLogs().filter(function (l) { return l.hasIssue && l.rectifyStatus === "待整改"; }).length;
+    const wpCount = collectRouteWaypoints({ order: routeOrder, direction: "全部", includeNormalCz: false }).length;
+
+    // 顶部三模式切换胶囊条
+    const modeSwitch = document.createElement("div");
+    modeSwitch.className = "comp-mode-switch comp-mode-switch-3";
+    [
+      { key: "construction", label: "施工检查 (" + activeSitesCount + ")" },
+      { key: "serviceArea", label: "服务区" + (saPendingCount > 0 ? " (待改" + saPendingCount + ")" : "") },
+      { key: "routeLine", label: "沿线顺路 (" + wpCount + ")" }
+    ].forEach(function (tab) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "comp-mode-btn" + (activeView === tab.key ? " is-active" : "");
+      btn.textContent = tab.label;
+      btn.addEventListener("click", function () {
+        if (activeView !== tab.key) {
+          activeView = tab.key;
+          App.renderCurrentTab();
+        }
+      });
+      modeSwitch.appendChild(btn);
+    });
+    wrap.appendChild(modeSwitch);
+
+    if (activeView === "serviceArea") {
+      renderServiceAreaView(wrap);
+    } else if (activeView === "routeLine") {
+      renderRouteLineView(wrap);
+    } else {
+      renderConstructionView(wrap);
+    }
+
+    container.appendChild(wrap);
+  }
+
+  /**
+   * 返回当前子视图下右下角悬浮 + 按钮行为。
+   * @returns {{label: string, action: Function}} FAB 配置
+   */
+  function getFabConfig() {
+    if (activeView === "serviceArea") {
+      return {
+        label: "登记服务区问题整改",
+        action: function () {
+          openServiceAreaRectifyModal(null, null);
+        }
+      };
+    }
+    return {
+      label: "登记施工点",
+      action: function () {
+        openConstructionModal(null, null);
+      }
+    };
+  }
+
+  App.Modules = App.Modules || {};
+  App.Modules["patrol-checks"] = {
+    render: render,
+    getFabConfig: getFabConfig,
+    openConstructionModal: openConstructionModal,
+    openPasteConstructionModal: openPasteConstructionModal,
+    openConstructionRectifyModal: openConstructionRectifyModal,
+    openServiceAreaManagerModal: openServiceAreaManagerModal,
+    openServiceAreaRectifyModal: openServiceAreaRectifyModal,
+    parseConstructionPlanText: parseConstructionPlanText,
+    collectRouteWaypoints: collectRouteWaypoints,
+    buildShiftPatrolReportLines: buildShiftPatrolReportLines,
+    buildActiveConstructionHandoverBlock: buildActiveConstructionHandoverBlock
+  };
+})(window);

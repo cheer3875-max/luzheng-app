@@ -9,6 +9,7 @@
   const SHIFT_REMINDERS_KEY = "luzheng_shift_reminders_v1";
   const SHIFT_DRAFT_KEY = "luzheng_shift_draft";
   const VEHICLES_KEY = "luzheng_vehicles";
+  const SERVICE_AREAS_KEY = "luzheng_service_areas";
   const WEEKDAY_REMINDERS_KEY = "luzheng_weekday_reminders";
   const LAST_BACKUP_KEY = "luzheng_last_backup_at";
   const SCHEMA_VERSION = 1;
@@ -49,7 +50,9 @@
       shiftLogs: [],
       vehicleMemory: [],
       newsIdeas: [],
-      studyDocs: []
+      studyDocs: [],
+      constructionSites: [],
+      serviceAreaLogs: []
     };
   }
 
@@ -350,6 +353,97 @@
   }
 
   /**
+   * 规范化路面动态施工点台账数组（支持在施、待整改、已结束状态及问题整改记录）。
+   * @param {unknown} rawSites - 原始施工点数组
+   * @returns {Array<object>} 清洗后的施工点列表
+   */
+  function normalizeConstructionSites(rawSites) {
+    const validDirs = { 上行: true, 下行: true, 双向: true, 两侧: true };
+    const validStatuses = { 在施: true, 待整改: true, 已结束: true };
+    return normalizeObjectArray(rawSites)
+      .map(function (item, idx) {
+        const stake = typeof item.stake === "string" ? item.stake.trim() : "";
+        const title = typeof item.title === "string" ? item.title.trim() : "";
+        if (!stake && !title) {
+          return null;
+        }
+        const rawLogs = normalizeObjectArray(item.rectifyLogs).map(function (log, lIdx) {
+          return {
+            id: typeof log.id === "string" && log.id.trim() ? log.id.trim() : "crect_" + (lIdx + 1),
+            time: typeof log.time === "string" ? log.time.trim() : "",
+            problem: typeof log.problem === "string" ? log.problem.trim() : "",
+            action: typeof log.action === "string" ? log.action.trim() : "",
+            resolved: Boolean(log.resolved),
+            resolvedAt: typeof log.resolvedAt === "string" ? log.resolvedAt.trim() : "",
+            imageIds: Array.isArray(log.imageIds)
+              ? log.imageIds.filter(function (x) {
+                  return typeof x === "string" && x.trim();
+                })
+              : []
+          };
+        });
+        return {
+          id: typeof item.id === "string" && item.id.trim() ? item.id.trim() : "csite_" + (idx + 1),
+          stake: stake,
+          direction: validDirs[item.direction] ? (item.direction === "两侧" ? "双向" : item.direction) : "上行",
+          title: title || "涉路施工作业",
+          schedule: typeof item.schedule === "string" ? item.schedule.trim() : "",
+          contractor: typeof item.contractor === "string" ? item.contractor.trim() : "",
+          status: validStatuses[item.status] ? item.status : "在施",
+          lastCheckedAt: typeof item.lastCheckedAt === "string" ? item.lastCheckedAt.trim() : "",
+          lastCheckShiftDate: typeof item.lastCheckShiftDate === "string" ? item.lastCheckShiftDate.trim() : "",
+          lastCheckShiftKey: typeof item.lastCheckShiftKey === "string" ? item.lastCheckShiftKey.trim() : "",
+          lastCheckResult: typeof item.lastCheckResult === "string" ? item.lastCheckResult.trim() : "",
+          countedShiftTokens: normalizeStringArray(item.countedShiftTokens),
+          rectifyLogs: rawLogs,
+          createdAt: Number(item.createdAt) || Number(item.updatedAt) || Date.now(),
+          updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now()
+        };
+      })
+      .filter(Boolean);
+  }
+
+  /**
+   * 规范化服务区巡查与问题整改记录数组。
+   * @param {unknown} rawLogs - 原始服务区检查记录
+   * @returns {Array<object>} 清洗后的记录数组
+   */
+  function normalizeServiceAreaLogs(rawLogs) {
+    const validRectStatus = { 正常: true, 待整改: true, 已整改: true };
+    return normalizeObjectArray(rawLogs)
+      .map(function (item, idx) {
+        const areaName = typeof item.areaName === "string" ? item.areaName.trim() : "";
+        if (!areaName) {
+          return null;
+        }
+        const hasIssue = Boolean(item.hasIssue);
+        const defaultRect = hasIssue ? "待整改" : "正常";
+        return {
+          id: typeof item.id === "string" && item.id.trim() ? item.id.trim() : "salog_" + (idx + 1),
+          areaName: areaName,
+          stake: typeof item.stake === "string" ? item.stake.trim() : "",
+          direction: typeof item.direction === "string" ? item.direction.trim() : "",
+          shiftDate: typeof item.shiftDate === "string" ? item.shiftDate.trim() : "",
+          shiftKey: typeof item.shiftKey === "string" ? item.shiftKey.trim() : "",
+          checkedAt: typeof item.checkedAt === "string" ? item.checkedAt.trim() : "",
+          hasIssue: hasIssue,
+          problem: typeof item.problem === "string" ? item.problem.trim() : "",
+          rectifyDemand: typeof item.rectifyDemand === "string" ? item.rectifyDemand.trim() : "",
+          rectifyStatus: validRectStatus[item.rectifyStatus] ? item.rectifyStatus : defaultRect,
+          linkedIssueId: typeof item.linkedIssueId === "string" ? item.linkedIssueId.trim() : "",
+          imageIds: Array.isArray(item.imageIds)
+            ? item.imageIds.filter(function (x) {
+                return typeof x === "string" && x.trim();
+              })
+            : [],
+          createdAt: Number(item.createdAt) || Number(item.updatedAt) || Date.now(),
+          updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now()
+        };
+      })
+      .filter(Boolean);
+  }
+
+  /**
    * 规范化并兜底主业务数据结构，兼容旧备份或部分字段缺失情况。
    * @param {unknown} raw - 反序列化后的对象
    * @returns {object} 结构完整的业务数据对象
@@ -386,7 +480,9 @@
       shiftLogs: normalizeObjectArray(raw.shiftLogs),
       vehicleMemory: normalizeStringArray(raw.vehicleMemory),
       newsIdeas: normalizeObjectArray(raw.newsIdeas),
-      studyDocs: normalizeStudyDocs(raw.studyDocs)
+      studyDocs: normalizeStudyDocs(raw.studyDocs),
+      constructionSites: normalizeConstructionSites(raw.constructionSites),
+      serviceAreaLogs: normalizeServiceAreaLogs(raw.serviceAreaLogs)
     };
   }
 
@@ -694,7 +790,83 @@
   }
 
   /**
-   * 组装包含主业务数据、快捷标签、班次提醒、常用车辆与固定日提醒的完整备份对象，用于导出 JSON。
+   * 规范化常用服务区/停车区配置列表（独立存入 luzheng_service_areas，适配各中队不同辖区）。
+   * @param {unknown} rawList - 原始列表
+   * @returns {Array<{id: string, name: string, stake: string, direction: string}>} 清洗后的服务区列表
+   */
+  function normalizeServiceAreasList(rawList) {
+    if (!Array.isArray(rawList)) {
+      return [];
+    }
+    const seen = new Set();
+    const result = [];
+    rawList.forEach(function (item, idx) {
+      let name = "";
+      let id = "";
+      let stake = "";
+      let direction = "双向";
+      if (typeof item === "string") {
+        name = item.trim();
+      } else if (item && typeof item === "object") {
+        name = typeof item.name === "string" ? item.name.trim() : "";
+        id = typeof item.id === "string" ? item.id.trim() : "";
+        stake = typeof item.stake === "string" ? item.stake.trim() : "";
+        direction = typeof item.direction === "string" && item.direction.trim() ? item.direction.trim() : "双向";
+      }
+      if (!name || seen.has(name)) {
+        return;
+      }
+      seen.add(name);
+      result.push({
+        id: id || "sa_" + (idx + 1) + "_" + name.length,
+        name: name,
+        stake: stake,
+        direction: direction
+      });
+    });
+    return result;
+  }
+
+  /**
+   * 读取常用服务区列表（初始为空表）。
+   * @returns {Array<{id: string, name: string, stake: string, direction: string}>} 服务区列表
+   */
+  function loadServiceAreas() {
+    let rawText = null;
+    try {
+      rawText = global.localStorage.getItem(SERVICE_AREAS_KEY);
+    } catch (error) {
+      reportError("无法读取本地常用服务区配置，请检查浏览器存储权限。", error);
+      return [];
+    }
+    if (!rawText) {
+      return [];
+    }
+    try {
+      return normalizeServiceAreasList(JSON.parse(rawText));
+    } catch (error) {
+      reportError("本地常用服务区配置损坏，已暂按空列表展示。", error);
+      return [];
+    }
+  }
+
+  /**
+   * 保存常用服务区列表到 localStorage。
+   * @param {Array<object>} list - 服务区列表
+   * @returns {boolean} 是否写入成功
+   */
+  function saveServiceAreas(list) {
+    try {
+      global.localStorage.setItem(SERVICE_AREAS_KEY, JSON.stringify(normalizeServiceAreasList(list)));
+      return true;
+    } catch (error) {
+      reportError("保存常用服务区列表失败，请检查本地存储空间。", error);
+      return false;
+    }
+  }
+
+  /**
+   * 组装包含主业务数据、快捷标签、班次提醒、常用车辆、固定日提醒与常用服务区的完整备份对象。
    * @param {object} currentData - 当前内存中的主业务数据
    * @param {string[]} currentQuickTags - 当前内存中的快捷标签
    * @param {{morning: string[], middle: string[], night: string[]}} [currentShiftReminders] - 当前三班次提醒
@@ -707,7 +879,8 @@
     currentQuickTags,
     currentShiftReminders,
     currentVehicles,
-    currentWeekdayReminders
+    currentWeekdayReminders,
+    currentServiceAreas
   ) {
     return {
       app: "luzheng-workbench",
@@ -717,7 +890,8 @@
       quickTags: normalizeStringArray(currentQuickTags),
       shiftReminders: normalizeShiftReminders(currentShiftReminders || loadShiftReminders()),
       vehicles: normalizeVehiclesList(currentVehicles || loadVehicles()),
-      weekdayReminders: normalizeWeekdayReminders(currentWeekdayReminders || loadWeekdayReminders())
+      weekdayReminders: normalizeWeekdayReminders(currentWeekdayReminders || loadWeekdayReminders()),
+      serviceAreas: normalizeServiceAreasList(currentServiceAreas || loadServiceAreas())
     };
   }
 
@@ -752,13 +926,17 @@
       parsed.weekdayReminders && typeof parsed.weekdayReminders === "object"
         ? normalizeWeekdayReminders(parsed.weekdayReminders)
         : loadWeekdayReminders();
+    const normalizedServiceAreas = Array.isArray(parsed.serviceAreas)
+      ? normalizeServiceAreasList(parsed.serviceAreas)
+      : loadServiceAreas();
 
     return {
       data: normalizedData,
       quickTags: normalizedTags,
       shiftReminders: normalizedReminders,
       vehicles: normalizedVehicles,
-      weekdayReminders: normalizedWeekdayReminders
+      weekdayReminders: normalizedWeekdayReminders,
+      serviceAreas: normalizedServiceAreas
     };
   }
 
@@ -848,6 +1026,7 @@
     SHIFT_REMINDERS_KEY: SHIFT_REMINDERS_KEY,
     SHIFT_DRAFT_KEY: SHIFT_DRAFT_KEY,
     VEHICLES_KEY: VEHICLES_KEY,
+    SERVICE_AREAS_KEY: SERVICE_AREAS_KEY,
     WEEKDAY_REMINDERS_KEY: WEEKDAY_REMINDERS_KEY,
     LAST_BACKUP_KEY: LAST_BACKUP_KEY,
     createEmptyData: createEmptyData,
@@ -862,6 +1041,8 @@
     saveShiftReminders: saveShiftReminders,
     loadVehicles: loadVehicles,
     saveVehicles: saveVehicles,
+    loadServiceAreas: loadServiceAreas,
+    saveServiceAreas: saveServiceAreas,
     loadWeekdayReminders: loadWeekdayReminders,
     saveWeekdayReminders: saveWeekdayReminders,
     loadShiftDraft: loadShiftDraft,

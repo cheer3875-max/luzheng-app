@@ -190,14 +190,78 @@
   }
 
   /**
-   * 统一解析微信群粘贴的交接班文本，同时提取“当班情况记录”与“事件跟踪清单”。
+   * 解析单行在施施工点交班文本。
+   * 例：`1. [在施] 桩号：K2615+300 ｜ 上行 ｜ 路面坑槽修补（时段：08:00-17:30 ｜ 待整改：锥桶间距过大）`
+   * @param {string} rawLine - 原始文本行
+   * @returns {object | null} 解析出的施工点对象或 null
+   */
+  function parseConstructionSiteLine(rawLine) {
+    let line = String(rawLine || "").trim();
+    if (!line) {
+      return null;
+    }
+    line = line.replace(/^\d+[\.、]\s*/, "");
+    const tagMatch = line.match(/^\[(在施|施工待整改)\]\s*/);
+    if (!tagMatch) {
+      return null;
+    }
+    const status = tagMatch[1] === "施工待整改" ? "待整改" : "在施";
+    line = line.slice(tagMatch[0].length).trim();
+
+    let schedule = "";
+    let pendingProblem = "";
+    const tailMatch = line.match(/（([^（）]*(?:时段[:：]|待整改[:：])[^（）]*)）\s*$/);
+    if (tailMatch) {
+      line = line.slice(0, tailMatch.index).trim();
+      tailMatch[1].split(/\s*[｜|]\s*/).forEach(function (seg) {
+        if (/^时段[:：]/.test(seg)) {
+          schedule = seg.replace(/^时段[:：]/, "").trim();
+        } else if (/^待整改[:：]/.test(seg)) {
+          pendingProblem = seg.replace(/^待整改[:：]/, "").trim();
+        }
+      });
+    }
+
+    const parts = line.split(/\s*[｜|]\s*/).map(function (p) {
+      return p.trim();
+    });
+    let stake = "";
+    let direction = "上行";
+    let title = "";
+
+    parts.forEach(function (part) {
+      if (/^桩号[:：]/.test(part)) {
+        stake = part.replace(/^桩号[:：]/, "").trim();
+      } else if (part === "上行" || part === "下行" || part === "双向") {
+        direction = part;
+      } else if (!title) {
+        title = part;
+      }
+    });
+
+    if (!stake && !title) {
+      return null;
+    }
+
+    return {
+      stake: stake === "未填" ? "" : stake,
+      direction: direction,
+      title: title || "涉路施工",
+      schedule: schedule,
+      status: status,
+      pendingProblem: pendingProblem
+    };
+  }
+
+  /**
+   * 统一解析微信群粘贴的交接班文本，同时提取“当班情况记录”、“在施施工点”与“事件跟踪清单”。
    * @param {string} rawText - 用户粘贴的纯文本
-   * @returns {{shiftLog: object | null, issues: Array<object>}} 解析结果
+   * @returns {{shiftLog: object | null, issues: Array<object>, constructionSites: Array<object>}} 解析结果
    */
   function parseHandoverText(rawText) {
     const text = String(rawText || "").replace(/\r\n/g, "\n").trim();
     if (!text) {
-      return { shiftLog: null, issues: [] };
+      return { shiftLog: null, issues: [], constructionSites: [] };
     }
 
     const lines = text.split("\n").map(function (l) {
@@ -206,6 +270,7 @@
 
     let shiftLog = null;
     const issues = [];
+    const constructionSites = [];
     let hasShiftMarker = false;
 
     const shiftDraft = {
@@ -254,7 +319,14 @@
         return;
       }
 
-      // 优先尝试解析事件行
+      // 优先尝试解析在施施工点行
+      const parsedSite = parseConstructionSiteLine(line);
+      if (parsedSite) {
+        constructionSites.push(parsedSite);
+        return;
+      }
+
+      // 尝试解析事件行
       const parsedIssue = parseIssueLine(line);
       if (parsedIssue) {
         issues.push(parsedIssue);
@@ -435,7 +507,7 @@
       shiftLog = shiftDraft;
     }
 
-    return { shiftLog: shiftLog, issues: issues };
+    return { shiftLog: shiftLog, issues: issues, constructionSites: constructionSites };
   }
 
   /**
@@ -534,7 +606,29 @@
       };
     });
 
-    return { shiftPlan: shiftPlan, issuePlans: issuePlans };
+    const existingSites = Array.isArray(data.constructionSites) ? data.constructionSites : [];
+    const sitePlans = (parsed.constructionSites || []).map(function (inc) {
+      const incKey = normalizeKey(inc.stake) + "||" + normalizeKey(inc.title);
+      const existing = existingSites.find(function (ex) {
+        return ex && ex.status !== "已结束" && normalizeKey(ex.stake) + "||" + normalizeKey(ex.title) === incKey;
+      });
+      if (!existing) {
+        return {
+          mode: "new",
+          incoming: inc,
+          existing: null,
+          checked: true
+        };
+      }
+      return {
+        mode: "same",
+        incoming: inc,
+        existing: existing,
+        checked: false
+      };
+    });
+
+    return { shiftPlan: shiftPlan, issuePlans: issuePlans, sitePlans: sitePlans };
   }
 
   /**
@@ -624,11 +718,54 @@
       }
     });
 
+    let sitesAdded = 0;
+    (plan.sitePlans || []).forEach(function (sp) {
+      if (sp.mode !== "new" || !sp.checked) {
+        return;
+      }
+      if (!Array.isArray(targetData.constructionSites)) {
+        targetData.constructionSites = [];
+      }
+      const inc = sp.incoming;
+      const rectLogs = inc.pendingProblem
+        ? [
+            {
+              id: App.Utils.generateId("crect"),
+              time: "",
+              problem: inc.pendingProblem,
+              action: "",
+              resolved: false,
+              resolvedAt: "",
+              imageIds: []
+            }
+          ]
+        : [];
+      targetData.constructionSites.unshift({
+        id: App.Utils.generateId("csite"),
+        stake: inc.stake || "",
+        direction: inc.direction || "上行",
+        title: inc.title || "涉路施工",
+        schedule: inc.schedule || "",
+        contractor: "",
+        status: inc.status || "在施",
+        lastCheckedAt: "",
+        lastCheckShiftDate: "",
+        lastCheckShiftKey: "",
+        lastCheckResult: "",
+        countedShiftTokens: [],
+        rectifyLogs: rectLogs,
+        createdAt: now,
+        updatedAt: now
+      });
+      sitesAdded += 1;
+    });
+
     return {
       shiftImported: shiftImported,
       issuesAdded: issuesAdded,
       issuesUpdated: issuesUpdated,
-      issuesSkipped: issuesSkipped
+      issuesSkipped: issuesSkipped,
+      sitesAdded: sitesAdded
     };
   }
 
@@ -718,13 +855,13 @@
       }
 
       const parsed = parseHandoverText(raw);
-      if (!parsed.shiftLog && parsed.issues.length === 0) {
+      if (!parsed.shiftLog && parsed.issues.length === 0 && (parsed.constructionSites || []).length === 0) {
         currentPlan = null;
         confirmBtn.disabled = true;
         previewBox.appendChild(
           App.UI.createEmptyState(
-            "未识别到标准交接班或事件条目",
-            "请确认粘贴的是本工作台生成的交接班报告或带 [状态] 标记的事件清单。"
+            "未识别到标准交接班、施工点或事件条目",
+            "请确认粘贴的是本工作台生成的交接班报告、施工点清单或带 [状态] 标记的事件清单。"
           )
         );
         return;
@@ -858,8 +995,54 @@
         });
       }
 
+      // 渲染在施施工点导入预览
+      if (currentPlan.sitePlans && currentPlan.sitePlans.length > 0) {
+        const siteLine = document.createElement("div");
+        siteLine.className = "text-muted";
+        siteLine.textContent = "识别到在施施工点 " + currentPlan.sitePlans.length + " 处：";
+        previewBox.appendChild(siteLine);
+
+        currentPlan.sitePlans.forEach(function (sp) {
+          const row = document.createElement("label");
+          row.className = "routine-item" + (sp.mode === "same" ? " is-done" : "");
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.className = "routine-checkbox";
+          cb.checked = sp.checked;
+          cb.disabled = sp.mode === "same";
+          cb.addEventListener("change", function () {
+            sp.checked = cb.checked;
+          });
+          const info = document.createElement("div");
+          info.className = "routine-body";
+          const topLine = document.createElement("div");
+          topLine.className = "badge-row";
+          topLine.appendChild(
+            App.UI.createBadge(sp.mode === "new" ? "新增施工点" : "已存在·跳过", sp.mode === "new" ? "primary" : "neutral")
+          );
+          topLine.appendChild(App.UI.createBadge(sp.incoming.direction, "neutral"));
+          info.appendChild(topLine);
+
+          const descEl = document.createElement("div");
+          descEl.style.fontWeight = "600";
+          descEl.style.marginTop = "4px";
+          descEl.textContent =
+            (sp.incoming.stake ? "[" + sp.incoming.stake + "] " : "") +
+            sp.incoming.title +
+            (sp.incoming.schedule ? "（" + sp.incoming.schedule + "）" : "");
+          info.appendChild(descEl);
+
+          row.appendChild(cb);
+          row.appendChild(info);
+          previewBox.appendChild(row);
+        });
+      }
+
       const hasActionable =
         Boolean(currentPlan.shiftPlan && currentPlan.shiftPlan.checked) ||
+        (currentPlan.sitePlans || []).some(function (x) {
+          return x.checked;
+        }) ||
         currentPlan.issuePlans.some(function (x) {
           return x.checked;
         });
@@ -886,6 +1069,9 @@
       const parts = [];
       if (res.shiftImported) {
         parts.push("当班记录 1 条");
+      }
+      if (res.sitesAdded > 0) {
+        parts.push("新增施工点 " + res.sitesAdded + " 处");
       }
       if (res.issuesAdded > 0) {
         parts.push("新增事件 " + res.issuesAdded + " 条");

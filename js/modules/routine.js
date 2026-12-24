@@ -298,6 +298,49 @@
   }
 
   /**
+   * 一键将当前周期下所有尚未勾选的条目全部标记为已完成（供交表/录完系统后批量销项）。
+   * @param {string} cycleKey - 周期键（daily / weekly / monthly）
+   * @returns {number} 本次新勾选完成的条数
+   */
+  function completeAllInCurrentCycle(cycleKey) {
+    const cfg = CYCLES.find(function (c) {
+      return c.key === cycleKey;
+    });
+    const routine = ensureRoutineStore();
+    const currentKeys = getCurrentCycleKeys();
+    if (!routine.resetKeys[cycleKey]) {
+      routine.resetKeys[cycleKey] = currentKeys[cycleKey];
+    }
+
+    const cycleItems = routine.items.filter(function (x) {
+      return x && x.cycle === cycleKey;
+    });
+    if (cycleItems.length === 0) {
+      App.UI.showToast("当前“" + (cfg ? cfg.label : "") + "”分组暂无条目，请先导入或新增", "warning");
+      return 0;
+    }
+
+    const nowStr = App.Utils.formatDateTime(new Date());
+    let newlyCompleted = 0;
+    cycleItems.forEach(function (item) {
+      if (!item.completed) {
+        item.completed = true;
+        item.completedAt = nowStr;
+        newlyCompleted += 1;
+      }
+    });
+
+    if (newlyCompleted === 0) {
+      App.UI.showToast("“" + (cfg ? cfg.label : "") + "”已全部完成，无需重复全选", "info");
+      return 0;
+    }
+
+    App.commitData();
+    App.UI.showToast("已全选完成“" + (cfg ? cfg.label : "") + "”共 " + newlyCompleted + " 项", "success");
+    return newlyCompleted;
+  }
+
+  /**
    * 手动重置当前选中周期的勾选状态（带二次确认，便于特殊班次重走流程）。
    * @param {string} cycleKey - 当前周期键
    * @returns {void}
@@ -764,35 +807,74 @@
     heroProgressWrap.appendChild(track);
     heroCard.appendChild(heroProgressWrap);
 
-    // 下半区快捷操作栏
+    // 下半区快捷操作栏：提供一键「全选完成」、重置勾选与导入默认清单
     const heroActions = document.createElement("div");
     heroActions.className = "issue-hero-actions";
 
-    const importBtn = document.createElement("button");
-    importBtn.type = "button";
-    importBtn.className = "issue-hero-action-btn";
-    importBtn.textContent = "一键导入外业清单";
-    importBtn.addEventListener("click", importDefaultFieldWorkList);
+    if (totalAll > 0) {
+      const allDone = currentStats.total > 0 && currentStats.done === currentStats.total;
+      const selectAllBtn = document.createElement("button");
+      selectAllBtn.type = "button";
+      selectAllBtn.className = "issue-hero-action-btn";
+      selectAllBtn.textContent = allDone ? "本周期已完成 ✓" : "✓ 全选完成";
+      selectAllBtn.addEventListener("click", function () {
+        completeAllInCurrentCycle(activeCycle);
+      });
 
-    const sep = document.createElement("span");
-    sep.className = "issue-hero-divider";
-    sep.setAttribute("aria-hidden", "true");
+      const sep1 = document.createElement("span");
+      sep1.className = "issue-hero-divider";
+      sep1.setAttribute("aria-hidden", "true");
 
-    const resetBtn = document.createElement("button");
-    resetBtn.type = "button";
-    resetBtn.className = "issue-hero-action-btn";
-    resetBtn.textContent = currentStats.done > 0 ? "重置本周期勾选" : "+ 新增固定工作";
-    resetBtn.addEventListener("click", function () {
-      if (currentStats.done > 0) {
-        confirmResetCurrentCycle(activeCycle);
-      } else {
+      const resetBtn = document.createElement("button");
+      resetBtn.type = "button";
+      resetBtn.className = "issue-hero-action-btn";
+      resetBtn.textContent = currentStats.done > 0 ? "重置勾选" : "+ 新增条目";
+      resetBtn.addEventListener("click", function () {
+        if (currentStats.done > 0) {
+          confirmResetCurrentCycle(activeCycle);
+        } else {
+          openRoutineItemModal(null);
+        }
+      });
+
+      const sep2 = document.createElement("span");
+      sep2.className = "issue-hero-divider";
+      sep2.setAttribute("aria-hidden", "true");
+
+      const importBtn = document.createElement("button");
+      importBtn.type = "button";
+      importBtn.className = "issue-hero-action-btn";
+      importBtn.textContent = "导入默认清单";
+      importBtn.addEventListener("click", importDefaultFieldWorkList);
+
+      heroActions.appendChild(selectAllBtn);
+      heroActions.appendChild(sep1);
+      heroActions.appendChild(resetBtn);
+      heroActions.appendChild(sep2);
+      heroActions.appendChild(importBtn);
+    } else {
+      const importBtn = document.createElement("button");
+      importBtn.type = "button";
+      importBtn.className = "issue-hero-action-btn";
+      importBtn.textContent = "一键导入外业清单";
+      importBtn.addEventListener("click", importDefaultFieldWorkList);
+
+      const sep = document.createElement("span");
+      sep.className = "issue-hero-divider";
+      sep.setAttribute("aria-hidden", "true");
+
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "issue-hero-action-btn";
+      addBtn.textContent = "+ 新增固定工作";
+      addBtn.addEventListener("click", function () {
         openRoutineItemModal(null);
-      }
-    });
+      });
 
-    heroActions.appendChild(importBtn);
-    heroActions.appendChild(sep);
-    heroActions.appendChild(resetBtn);
+      heroActions.appendChild(importBtn);
+      heroActions.appendChild(sep);
+      heroActions.appendChild(addBtn);
+    }
     heroCard.appendChild(heroActions);
 
     wrap.appendChild(heroCard);
@@ -927,6 +1009,7 @@
     getMonthlyDeadlineWarning: getMonthlyDeadlineWarning,
     openRoutineItemModal: openRoutineItemModal,
     importDefaultFieldWorkList: importDefaultFieldWorkList,
+    completeAllInCurrentCycle: completeAllInCurrentCycle,
     DEFAULT_FIELD_WORK_TEMPLATE: DEFAULT_FIELD_WORK_TEMPLATE
   };
 })(window);
