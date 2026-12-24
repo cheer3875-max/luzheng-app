@@ -842,7 +842,7 @@
   }
 
   /**
-   * 渲染固定工作主视图（含“外业工作清单 / 建控区施工 / 重点关注区域”3 个子 Tab）。
+   * 渲染固定工作主视图（含“外业工作清单 / 建控区台账”双子 Tab）。
    * @param {HTMLElement} container - 主内容挂载容器
    * @returns {void}
    */
@@ -851,11 +851,10 @@
     wrap.className = "section-stack";
 
     const subTabs = document.createElement("div");
-    subTabs.className = "sub-tabs";
+    subTabs.className = "sub-tabs sub-tabs-2";
     [
       { key: "checklist", label: "外业工作清单" },
-      { key: "projects", label: "建控区施工" },
-      { key: "focusAreas", label: "重点关注区域" }
+      { key: "controlZone", label: "建控区台账" }
     ].forEach(function (tab) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -872,16 +871,9 @@
     wrap.appendChild(subTabs);
 
     const czMod = App.Modules && App.Modules["control-zone"];
-    if (activeSubTab === "projects") {
-      if (czMod && typeof czMod.renderProjects === "function") {
-        czMod.renderProjects(wrap);
-      }
-      container.appendChild(wrap);
-      return;
-    }
-    if (activeSubTab === "focusAreas") {
-      if (czMod && typeof czMod.renderFocusAreas === "function") {
-        czMod.renderFocusAreas(wrap);
+    if (activeSubTab === "controlZone") {
+      if (czMod && typeof czMod.renderLedger === "function") {
+        czMod.renderLedger(wrap);
       }
       container.appendChild(wrap);
       return;
@@ -892,27 +884,17 @@
   }
 
   /**
-   * 根据当前子 Tab（外业工作清单 / 建控区施工 / 重点关注区域）返回动态悬浮 + 按钮配置。
+   * 根据当前子 Tab（外业工作清单 / 建控区台账）返回动态悬浮 + 按钮配置。
    * @returns {{label: string, action: Function}} FAB 配置
    */
   function getFabConfig() {
     const czMod = App.Modules && App.Modules["control-zone"];
-    if (activeSubTab === "projects") {
+    if (activeSubTab === "controlZone") {
       return {
-        label: "新增施工项目",
+        label: "新增建控区记录",
         action: function () {
-          if (czMod && czMod.openProjectModal) {
-            czMod.openProjectModal(null);
-          }
-        }
-      };
-    }
-    if (activeSubTab === "focusAreas") {
-      return {
-        label: "新增重点关注区域",
-        action: function () {
-          if (czMod && czMod.openFocusAreaModal) {
-            czMod.openFocusAreaModal(null);
+          if (czMod && czMod.openRecordModal) {
+            czMod.openRecordModal(null);
           }
         }
       };

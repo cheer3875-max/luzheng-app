@@ -250,12 +250,11 @@
     const summaryLines = [
       "事件跟踪：" + d.issues.length + " 条（快捷标签 " + state.quickTags.length + " 个）",
       "赔补偿记录：" + d.compensations.length + " 条（已记单价 " + d.priceMemory.length + " 项）",
-      "建控区台账：施工 " +
-        d.controlZone.projects.length +
-        " / 村委 " +
+      "建控区台账：巡查点位 " +
+        (d.controlZone.records || []).length +
+        " 条 / 村委负责人 " +
         d.controlZone.villages.length +
-        " / 重点区域 " +
-        d.controlZone.focusAreas.length,
+        " 位",
       "固定工作清单：" +
         routineItems.length +
         " 项（每日 " +

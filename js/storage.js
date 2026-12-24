@@ -27,6 +27,7 @@
       priceMemory: [],
       lastCompensationPlate: "",
       controlZone: {
+        records: [],
         projects: [],
         villages: [],
         focusAreas: []
@@ -176,6 +177,122 @@
   }
 
   /**
+   * 规范化建控区动态巡查台账记录，并向后兼容旧版 projects / focusAreas 历史数据（按 id 去重平滑迁移）。
+   * @param {object} cz - 原始 controlZone 对象
+   * @returns {Array<object>} 规范化后的全类型建控区台账数组
+   */
+  function normalizeControlZoneRecords(cz) {
+    const validCategories = {
+      "建构筑物/施工": true,
+      "广告/堆放/其他": true,
+      "管线/公用设施": true,
+      "重点区域/界桩": true
+    };
+    const validDirections = { 上行: true, 下行: true, 两侧: true };
+    const validStatuses = {
+      正常监控: true,
+      待核查: true,
+      跟进整改: true,
+      已闭环: true,
+      已移交执法: true
+    };
+
+    const records = [];
+    const seenIds = new Set();
+
+    normalizeObjectArray(cz.records).forEach(function (item, idx) {
+      const id = typeof item.id === "string" && item.id.trim() ? item.id.trim() : "cz_" + (idx + 1);
+      if (seenIds.has(id)) {
+        return;
+      }
+      seenIds.add(id);
+      records.push({
+        id: id,
+        category: validCategories[item.category] ? item.category : "建构筑物/施工",
+        stake: typeof item.stake === "string" ? item.stake.trim() : "",
+        direction: validDirections[item.direction] ? item.direction : "两侧",
+        title: typeof item.title === "string" ? item.title.trim() : "",
+        distanceMeters: item.distanceMeters !== undefined && item.distanceMeters !== null ? String(item.distanceMeters).trim() : "",
+        contactId: typeof item.contactId === "string" ? item.contactId.trim() : "",
+        contactName: typeof item.contactName === "string" ? item.contactName.trim() : "",
+        contactPhone: typeof item.contactPhone === "string" ? item.contactPhone.trim() : "",
+        status: validStatuses[item.status] ? item.status : "正常监控",
+        note: typeof item.note === "string" ? item.note.trim() : "",
+        imageIds: Array.isArray(item.imageIds) ? item.imageIds.filter(function (x) { return typeof x === "string" && x.trim(); }) : [],
+        lastReviewedAt: typeof item.lastReviewedAt === "string" ? item.lastReviewedAt.trim() : "",
+        createdAt: Number(item.createdAt) || Number(item.updatedAt) || Date.now(),
+        updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now()
+      });
+    });
+
+    // 若存在旧版未迁移的施工项目，自动兼容映射为“建构筑物/施工”
+    normalizeObjectArray(cz.projects).forEach(function (p, idx) {
+      const legacyId = "legacy_proj_" + (p.id || idx + 1);
+      if (seenIds.has(legacyId) || (p.id && seenIds.has(p.id))) {
+        return;
+      }
+      seenIds.add(legacyId);
+      const mappedStatus =
+        p.permitStatus === "无证违规" ? "跟进整改" : p.permitStatus === "已许可" ? "正常监控" : "待核查";
+      const noteParts = [
+        p.permitNo ? "许可文号：" + p.permitNo : "",
+        p.startDate || p.endDate ? "工期：" + (p.startDate || "未定") + "至" + (p.endDate || "未定") : "",
+        p.note || ""
+      ].filter(Boolean);
+      records.push({
+        id: legacyId,
+        category: "建构筑物/施工",
+        stake: String(p.stake || p.name || "").trim(),
+        direction: "两侧",
+        title: String(p.name || "").trim(),
+        distanceMeters: "",
+        contactId: "",
+        contactName: String(p.contactName || "").trim(),
+        contactPhone: String(p.phone || "").trim(),
+        status: mappedStatus,
+        note: noteParts.join(" ｜ "),
+        imageIds: [],
+        lastReviewedAt: "",
+        createdAt: Number(p.updatedAt) || Date.now(),
+        updatedAt: Number(p.updatedAt) || Date.now()
+      });
+    });
+
+    // 若存在旧版未迁移的重点关注区域，自动兼容映射为“重点区域/界桩”
+    normalizeObjectArray(cz.focusAreas).forEach(function (a, idx) {
+      const legacyId = "legacy_area_" + (a.id || idx + 1);
+      if (seenIds.has(legacyId) || (a.id && seenIds.has(a.id))) {
+        return;
+      }
+      seenIds.add(legacyId);
+      const mappedStatus =
+        a.controlStatus === "已整改" ? "已闭环" : a.controlStatus === "重点盯防" ? "跟进整改" : "正常监控";
+      const noteParts = [a.riskType ? "风险：" + a.riskType : "", a.checklist || ""].filter(Boolean);
+      const reviewedDate =
+        typeof a.lastCheckedAt === "string" && a.lastCheckedAt.length >= 10 ? a.lastCheckedAt.slice(0, 10) : "";
+      records.push({
+        id: legacyId,
+        category: "重点区域/界桩",
+        stake: String(a.name || "").trim(),
+        direction: "两侧",
+        title: String(a.name || "").trim(),
+        distanceMeters: "",
+        contactId: "",
+        contactName: "",
+        contactPhone: "",
+        status: mappedStatus,
+        note: noteParts.join(" ｜ "),
+        imageIds: [],
+        lastReviewedAt: reviewedDate,
+        createdAt: Number(a.updatedAt) || Date.now(),
+        updatedAt: Number(a.updatedAt) || Date.now()
+      });
+    });
+
+    return records;
+  }
+
+  /**
    * 规范化事件跟踪数组，并将历史“已销号”状态平滑兼容迁移为“已闭环”。
    * @param {unknown} rawIssues - 原始事件数组
    * @returns {Array<object>} 清洗后的事件列表
@@ -209,9 +326,10 @@
       priceMemory: normalizeObjectArray(raw.priceMemory),
       lastCompensationPlate: typeof raw.lastCompensationPlate === "string" ? raw.lastCompensationPlate.trim().toUpperCase() : "",
       controlZone: {
-        projects: normalizeObjectArray(cz.projects),
+        records: normalizeControlZoneRecords(cz),
+        projects: [],
         villages: normalizeObjectArray(cz.villages),
-        focusAreas: normalizeObjectArray(cz.focusAreas)
+        focusAreas: []
       },
       routine: {
         templates: normalizeObjectArray(routine.templates),

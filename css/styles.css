@@ -2439,6 +2439,82 @@ textarea.form-control {
   box-shadow: 0 3px 10px rgba(29, 78, 216, 0.24);
 }
 
+/* ==================== 建控区动态巡查台账：4类标签、方向单选与联系人选择器 ==================== */
+.cz-cat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.cz-cat-btn {
+  min-height: 40px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border-edge);
+  background: rgba(255, 255, 255, 0.82);
+  color: var(--text-sub);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: center;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.cz-cat-btn.is-all {
+  grid-column: span 2;
+}
+
+.cz-cat-btn.is-active {
+  background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%);
+  border-color: rgba(255, 255, 255, 0.35);
+  color: #FFFFFF;
+  box-shadow: 0 4px 12px rgba(29, 78, 216, 0.26);
+}
+
+.cz-dir-switch {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.cz-dir-btn {
+  min-height: 40px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border-strong);
+  background: rgba(255, 255, 255, 0.84);
+  color: var(--text-main);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cz-dir-btn.is-active {
+  background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%);
+  border-color: rgba(255, 255, 255, 0.32);
+  color: #FFFFFF;
+  box-shadow: 0 3px 10px rgba(29, 78, 216, 0.25);
+}
+
+.cz-contact-pick-item {
+  width: 100%;
+  padding: 10px 12px;
+  text-align: left;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--primary-border);
+  background: rgba(255, 255, 255, 0.88);
+  cursor: pointer;
+}
+
+.cz-contact-pick-item:active {
+  background: var(--primary-soft);
+}
+
+.cz-contact-pick-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
 .shift-comp-readonly {
   background: linear-gradient(135deg, rgba(239, 246, 255, 0.85) 0%, rgba(255, 255, 255, 0.82) 100%);
   border: 1px solid var(--primary-border);
