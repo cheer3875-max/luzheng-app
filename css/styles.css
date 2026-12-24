@@ -1,41 +1,74 @@
 :root {
-  --primary: #1D4ED8;
+  --primary: #2563EB;
   --primary-dark: #1E40AF;
-  --primary-soft: rgba(239, 246, 255, 0.82);
-  --primary-border: rgba(147, 197, 253, 0.72);
-  --bg-page: #EAF2FF;
-  --bg-card: rgba(255, 255, 255, 0.76);
-  --bg-card-strong: rgba(255, 255, 255, 0.90);
-  --bg-subtle: rgba(248, 250, 252, 0.66);
+  --primary-soft: #EFF6FF;
+  --primary-border: #BFDBFE;
+  --bg-page: #F4F6F9;
+  --bg-card: #FFFFFF;
+  --bg-card-strong: #FFFFFF;
+  --bg-subtle: #F8FAFC;
   --text-main: #0F172A;
   --text-sub: #334155;
-  --text-muted: #52637A;
-  --border: rgba(255, 255, 255, 0.72);
-  --border-edge: rgba(148, 163, 184, 0.30);
-  --border-strong: rgba(148, 163, 184, 0.48);
+  --text-muted: #64748B;
+  --border: #E2E8F0;
+  --border-edge: #E2E8F0;
+  --border-strong: #CBD5E1;
 
   --danger: #DC2626;
-  --danger-bg: rgba(254, 242, 242, 0.86);
-  --danger-border: rgba(252, 165, 165, 0.80);
+  --danger-bg: #FEF2F2;
+  --danger-border: #FECACA;
 
   --warning: #EA580C;
-  --warning-bg: rgba(255, 247, 237, 0.88);
-  --warning-border: rgba(253, 186, 116, 0.82);
+  --warning-bg: #FFF7ED;
+  --warning-border: #FED7AA;
 
   --success: #15803D;
-  --success-bg: rgba(240, 253, 244, 0.86);
-  --success-border: rgba(134, 239, 172, 0.80);
+  --success-bg: #F0FDF4;
+  --success-border: #BBF7D0;
 
-  --radius-lg: 18px;
+  --radius-lg: 16px;
   --radius-md: 12px;
   --radius-sm: 10px;
-  --glass-blur: blur(18px) saturate(165%);
-  --glass-blur-heavy: blur(24px) saturate(180%);
-  --shadow-sm: 0 8px 24px rgba(29, 78, 216, 0.08), 0 2px 8px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.92);
-  --shadow-lg: 0 16px 40px rgba(15, 23, 42, 0.20), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  --glass-blur: blur(14px) saturate(140%);
+  --glass-blur-heavy: blur(20px) saturate(160%);
+  --shadow-sm: 0 2px 10px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --shadow-lg: 0 16px 40px rgba(15, 23, 42, 0.18);
 
   --top-bar-height: 60px;
   --bottom-nav-height: 66px;
+}
+
+/* 夜班深岩蓝护眼深色模式变量体系 */
+[data-theme="dark"] {
+  --primary: #38BDF8;
+  --primary-dark: #7DD3FC;
+  --primary-soft: rgba(56, 189, 248, 0.14);
+  --primary-border: rgba(56, 189, 248, 0.34);
+  --bg-page: #0F172A;
+  --bg-card: #1E293B;
+  --bg-card-strong: #1E293B;
+  --bg-subtle: #0F172A;
+  --text-main: #F1F5F9;
+  --text-sub: #CBD5E1;
+  --text-muted: #94A3B8;
+  --border: #334155;
+  --border-edge: #334155;
+  --border-strong: #475569;
+
+  --danger: #F87171;
+  --danger-bg: rgba(248, 113, 113, 0.14);
+  --danger-border: rgba(248, 113, 113, 0.42);
+
+  --warning: #FB923C;
+  --warning-bg: rgba(251, 146, 60, 0.14);
+  --warning-border: rgba(251, 146, 60, 0.42);
+
+  --success: #4ADE80;
+  --success-bg: rgba(74, 222, 128, 0.14);
+  --success-border: rgba(74, 222, 128, 0.38);
+
+  --shadow-sm: 0 4px 14px rgba(2, 6, 23, 0.38);
+  --shadow-lg: 0 18px 44px rgba(2, 6, 23, 0.62);
 }
 
 *,
@@ -177,6 +210,34 @@ textarea {
 
 .icon-pill-btn:active {
   background: rgba(255, 255, 255, 0.34);
+}
+
+.top-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.theme-toggle-btn {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  background: rgba(255, 255, 255, 0.18);
+  color: #FFFFFF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  transition: background-color 0.15s ease, transform 0.12s ease;
+}
+
+.theme-toggle-btn:active {
+  background: rgba(255, 255, 255, 0.34);
+  transform: scale(0.94);
 }
 
 /* 全局异常提示条 */
@@ -1530,6 +1591,12 @@ textarea.form-control {
   color: var(--danger);
 }
 
+.km-highlight-box.is-warning {
+  background: var(--warning-bg);
+  border-color: var(--warning-border);
+  color: var(--warning);
+}
+
 .counter-row {
   display: flex;
   align-items: center;
@@ -2016,6 +2083,28 @@ textarea.form-control {
   color: #9A3412;
 }
 
+.shift-card-head {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.shift-date-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.shift-date-input-compact {
+  width: auto;
+  min-width: 146px;
+  min-height: 36px;
+  padding: 5px 10px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
 .shift-date-row {
   display: flex;
   align-items: center;
@@ -2031,6 +2120,7 @@ textarea.form-control {
 .shift-weekday-pill {
   font-size: 13px;
   padding: 6px 12px;
+  white-space: nowrap;
 }
 
 .shift-audit-box {
@@ -2513,6 +2603,564 @@ textarea.form-control {
   font-size: 14px;
   font-weight: 700;
   color: var(--text-main);
+}
+
+/* ==================== 方案 2：顶部融合仪表盘主卡片与精简筛选区 ==================== */
+.issue-hero-dashboard {
+  border-radius: 18px;
+  background: linear-gradient(135deg, #1E3A8A 0%, #1D4ED8 55%, #2563EB 100%);
+  color: #FFFFFF;
+  padding: 16px 16px 0;
+  box-shadow: 0 10px 28px rgba(29, 78, 216, 0.22);
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.issue-hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 14px;
+  padding-bottom: 14px;
+}
+
+/* 左侧无框大号核心指标：干净有呼吸感，不再套多余方框 */
+.issue-hero-main {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 2px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #FFFFFF;
+  cursor: pointer;
+  transition: opacity 0.15s ease, border-color 0.15s ease;
+}
+
+.issue-hero-main.is-active {
+  border-bottom-color: rgba(255, 255, 255, 0.78);
+}
+
+.issue-hero-main:active {
+  opacity: 0.82;
+}
+
+.issue-hero-main-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.86);
+  letter-spacing: 0.02em;
+}
+
+.issue-hero-main-num {
+  font-size: 32px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 右侧 3 个紧凑精致药丸角标，绝不拉伸成扁宽块 */
+.issue-hero-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.issue-hero-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.13);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: #FFFFFF;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+
+.issue-hero-pill:active {
+  transform: scale(0.96);
+}
+
+.issue-hero-pill.is-active {
+  background: #FFFFFF;
+  border-color: #FFFFFF;
+  color: #1E40AF;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.16);
+}
+
+.issue-hero-pill.is-active .issue-hero-pill-label {
+  color: #1E40AF;
+}
+
+.issue-hero-pill.is-overdue {
+  background: rgba(239, 68, 68, 0.34);
+  border-color: rgba(254, 202, 202, 0.72);
+}
+
+.issue-hero-pill.is-overdue.is-active {
+  background: #FEF2F2;
+  border-color: #FFFFFF;
+  color: #DC2626;
+}
+
+.issue-hero-pill.is-overdue.is-active .issue-hero-pill-label {
+  color: #DC2626;
+}
+
+.issue-hero-pill-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.88);
+  white-space: nowrap;
+}
+
+.issue-hero-pill-num {
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.issue-hero-actions {
+  display: flex;
+  align-items: center;
+  margin: 0 -16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(15, 23, 42, 0.12);
+}
+
+.issue-hero-action-btn {
+  flex: 1;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.95);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.issue-hero-action-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.issue-hero-action-btn:active {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.issue-hero-divider {
+  width: 1px;
+  height: 18px;
+  background: rgba(255, 255, 255, 0.22);
+  flex-shrink: 0;
+}
+
+/* 精简搜索与筛选卡片 */
+.issue-filter-card {
+  padding: 10px 12px;
+}
+
+.issue-search-input {
+  min-height: 40px;
+  padding: 8px 12px;
+}
+
+.issue-filter-row {
+  margin-top: 8px;
+}
+
+.issue-filter-card .issue-collapse-filter {
+  margin-top: 8px;
+  padding: 6px 10px;
+}
+
+/* ==================== 深色模式全组件精细适配（消除所有亮白块与对比度死角） ==================== */
+html,
+body,
+.card,
+.bottom-nav,
+.modal-panel,
+.form-control,
+.btn,
+.chip-btn {
+  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
+
+[data-theme="dark"] body::before {
+  background-image:
+    radial-gradient(circle at 14% 10%, rgba(56, 189, 248, 0.10) 0%, transparent 40%),
+    radial-gradient(circle at 86% 20%, rgba(37, 99, 235, 0.12) 0%, transparent 42%),
+    linear-gradient(160deg, #0F172A 0%, #0B1220 55%, #0F172A 100%);
+}
+
+[data-theme="dark"] .top-bar {
+  background: linear-gradient(135deg, #0F172A 0%, #1E293B 100%);
+  border-bottom: 1px solid #334155;
+  box-shadow: 0 6px 20px rgba(2, 6, 23, 0.45);
+}
+
+[data-theme="dark"] .brand-badge {
+  background: rgba(56, 189, 248, 0.18);
+  color: #38BDF8;
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  box-shadow: none;
+}
+
+[data-theme="dark"] .icon-pill-btn,
+[data-theme="dark"] .theme-toggle-btn {
+  background: rgba(30, 41, 59, 0.85);
+  border-color: #334155;
+  color: #F1F5F9;
+  box-shadow: none;
+}
+
+[data-theme="dark"] .issue-hero-dashboard {
+  background: linear-gradient(135deg, #1E293B 0%, #0F172A 100%);
+  border: 1px solid #334155;
+  box-shadow: 0 10px 26px rgba(2, 6, 23, 0.45);
+}
+
+[data-theme="dark"] .issue-hero-main {
+  background: transparent;
+  border-bottom-color: transparent;
+}
+
+[data-theme="dark"] .issue-hero-main.is-active {
+  background: transparent;
+  border-bottom-color: #38BDF8;
+}
+
+[data-theme="dark"] .issue-hero-pill {
+  background: rgba(15, 23, 42, 0.55);
+  border-color: #334155;
+}
+
+[data-theme="dark"] .issue-hero-pill.is-active {
+  background: #38BDF8;
+  border-color: #38BDF8;
+  color: #0F172A;
+}
+
+[data-theme="dark"] .issue-hero-pill.is-active .issue-hero-pill-label {
+  color: #0F172A;
+}
+
+[data-theme="dark"] .issue-hero-pill.is-overdue {
+  background: rgba(248, 113, 113, 0.20);
+  border-color: rgba(248, 113, 113, 0.52);
+}
+
+[data-theme="dark"] .issue-hero-actions {
+  border-top-color: #334155;
+  background: rgba(2, 6, 23, 0.26);
+}
+
+[data-theme="dark"] .issue-hero-action-btn {
+  color: #38BDF8;
+}
+
+[data-theme="dark"] .issue-hero-divider {
+  background: #334155;
+}
+
+[data-theme="dark"] .bottom-nav {
+  background: rgba(15, 23, 42, 0.94);
+  border-top: 1px solid #334155;
+  box-shadow: 0 -6px 24px rgba(2, 6, 23, 0.50);
+}
+
+[data-theme="dark"] .nav-tab.is-active::before {
+  background: linear-gradient(90deg, #38BDF8 0%, #0EA5E9 100%);
+  box-shadow: 0 2px 8px rgba(56, 189, 248, 0.45);
+}
+
+[data-theme="dark"] .card,
+[data-theme="dark"] .empty-state {
+  background: var(--bg-card);
+  border-color: var(--border);
+  outline: none;
+}
+
+[data-theme="dark"] .card-note,
+[data-theme="dark"] .std-rules-details,
+[data-theme="dark"] .issue-collapse-filter {
+  background: #0F172A;
+  border-color: #334155;
+  color: var(--text-sub);
+}
+
+[data-theme="dark"] .card-actions {
+  border-top-color: #334155;
+}
+
+[data-theme="dark"] .sub-tabs,
+[data-theme="dark"] .comp-mode-switch,
+[data-theme="dark"] .vehicle-team-switch {
+  background: #0F172A;
+  border-color: #334155;
+  box-shadow: none;
+}
+
+[data-theme="dark"] .sub-tab-btn.is-active,
+[data-theme="dark"] .comp-mode-btn.is-active {
+  background: #1E293B;
+  border-color: #475569;
+  color: var(--primary);
+  box-shadow: 0 2px 8px rgba(2, 6, 23, 0.40);
+}
+
+[data-theme="dark"] .chip-btn,
+[data-theme="dark"] .btn-outline,
+[data-theme="dark"] .btn-danger-outline,
+[data-theme="dark"] .shift-choice-btn,
+[data-theme="dark"] .weekday-tab-btn,
+[data-theme="dark"] .cz-cat-btn,
+[data-theme="dark"] .cz-dir-btn,
+[data-theme="dark"] .cz-contact-pick-item,
+[data-theme="dark"] .counter-step-btn,
+[data-theme="dark"] .gd-step-btn,
+[data-theme="dark"] .progress-op-btn,
+[data-theme="dark"] .vehicle-fixed-btn {
+  background: #0F172A;
+  border-color: #334155;
+  color: var(--text-main);
+  box-shadow: none;
+}
+
+[data-theme="dark"] .btn-danger-outline,
+[data-theme="dark"] .progress-op-btn.is-danger {
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+[data-theme="dark"] .btn-primary,
+[data-theme="dark"] .chip-btn.is-active,
+[data-theme="dark"] .shift-choice-btn.is-active,
+[data-theme="dark"] .weekday-tab-btn.is-active,
+[data-theme="dark"] .cz-cat-btn.is-active,
+[data-theme="dark"] .cz-dir-btn.is-active,
+[data-theme="dark"] .vehicle-team-btn.is-active,
+[data-theme="dark"] .counter-step-btn.is-plus,
+[data-theme="dark"] .gd-step-btn.is-plus,
+[data-theme="dark"] .fab-btn {
+  background: linear-gradient(135deg, #0284C7 0%, #2563EB 100%);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .form-control,
+[data-theme="dark"] .counter-value-input,
+[data-theme="dark"] .gd-num-input {
+  background: #0F172A;
+  border-color: #334155;
+  color: var(--text-main);
+}
+
+[data-theme="dark"] .form-control:focus,
+[data-theme="dark"] .counter-value-input:focus,
+[data-theme="dark"] .gd-num-input:focus {
+  background: #0B1220;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.20);
+}
+
+[data-theme="dark"] select.form-control option {
+  background: #1E293B;
+  color: #F1F5F9;
+}
+
+[data-theme="dark"] .modal-backdrop {
+  background: rgba(2, 6, 23, 0.72);
+}
+
+[data-theme="dark"] .modal-panel {
+  background: #1E293B;
+  border-color: #334155;
+}
+
+[data-theme="dark"] .modal-header,
+[data-theme="dark"] .modal-footer {
+  border-color: #334155;
+  background: #0F172A;
+}
+
+[data-theme="dark"] .modal-close-btn {
+  background: #1E293B;
+  border-color: #334155;
+  color: var(--text-sub);
+}
+
+[data-theme="dark"] .line-item-card,
+[data-theme="dark"] .counter-row,
+[data-theme="dark"] .obstacle-item,
+[data-theme="dark"] .mobile-km-row,
+[data-theme="dark"] .gd-stat-cell,
+[data-theme="dark"] .vehicle-km-card,
+[data-theme="dark"] .km-summary-item,
+[data-theme="dark"] .shift-comp-metric,
+[data-theme="dark"] .routine-item,
+[data-theme="dark"] .routine-cycle-tab {
+  background: #162032;
+  border-color: #334155;
+  outline: none;
+}
+
+[data-theme="dark"] .routine-item.is-done {
+  background: rgba(74, 222, 128, 0.08);
+  border-color: rgba(74, 222, 128, 0.30);
+}
+
+[data-theme="dark"] .routine-check-box {
+  background: #0F172A;
+  border-color: var(--primary);
+}
+
+[data-theme="dark"] .total-bar,
+[data-theme="dark"] .comp-sticky-bar,
+[data-theme="dark"] .idea-entry-bar,
+[data-theme="dark"] .shift-comp-readonly,
+[data-theme="dark"] .km-summary-item.is-total,
+[data-theme="dark"] .auto-tag-preview,
+[data-theme="dark"] .vehicle-memory-bar {
+  background: rgba(56, 189, 248, 0.10);
+  border-color: rgba(56, 189, 248, 0.32);
+  box-shadow: none;
+}
+
+[data-theme="dark"] .alert-banner {
+  color: #FCA5A5;
+}
+
+[data-theme="dark"] .alert-banner.is-warning,
+[data-theme="dark"] .shift-fixed-day-content {
+  color: #FDBA74;
+}
+
+[data-theme="dark"] .alert-banner-item-btn {
+  background: rgba(15, 23, 42, 0.72);
+  border-color: rgba(248, 113, 113, 0.35);
+  color: #F1F5F9;
+}
+
+[data-theme="dark"] .vehicle-fault-text {
+  color: #FCA5A5;
+}
+
+[data-theme="dark"] .badge-neutral {
+  background: #334155;
+  border-color: #475569;
+  color: #E2E8F0;
+}
+
+[data-theme="dark"] .routine-note-tag {
+  background: rgba(251, 146, 60, 0.16);
+  border-color: rgba(251, 146, 60, 0.42);
+  color: #FDBA74;
+}
+
+[data-theme="dark"] .progress-track {
+  background: #334155;
+}
+
+[data-theme="dark"] .toast-item {
+  background: rgba(30, 41, 59, 0.96);
+  border-color: #475569;
+  color: #F1F5F9;
+}
+
+[data-theme="dark"] .toast-item.is-success {
+  background: rgba(21, 128, 61, 0.94);
+  border-color: rgba(74, 222, 128, 0.45);
+}
+
+[data-theme="dark"] .toast-item.is-warning {
+  background: rgba(194, 65, 12, 0.94);
+  border-color: rgba(251, 146, 60, 0.45);
+}
+
+[data-theme="dark"] .toast-item.is-error {
+  background: rgba(185, 28, 28, 0.94);
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+/* 当班数据统计：更多统计项收缩栏 */
+.shift-more-stats {
+  margin-top: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+
+.shift-more-stats-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 12px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--primary-dark);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.shift-more-stats-summary::-webkit-details-marker {
+  display: none;
+}
+
+.shift-more-stats-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.shift-more-stats-title::before {
+  content: "▸";
+  display: inline-block;
+  font-size: 13px;
+  transition: transform 0.16s ease;
+}
+
+.shift-more-stats[open] .shift-more-stats-title::before {
+  transform: rotate(90deg);
+}
+
+.shift-more-stats-grid {
+  padding: 0 10px 10px;
+}
+
+.shift-more-obs-section {
+  padding: 10px 10px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.vehicle-role-badge {
+  font-size: 13px;
+  padding: 4px 10px;
+}
+
+[data-theme="dark"] .shift-more-stats {
+  background: #0F172A;
+  border-color: #334155;
+}
+
+[data-theme="dark"] .shift-more-stats-summary {
+  color: var(--primary);
 }
 
 .shift-comp-readonly {

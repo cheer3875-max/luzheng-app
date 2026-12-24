@@ -4,6 +4,8 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
 
   const TAB_ORDER = ["issues", "shift-stats", "routine", "contacts"];
+  const THEME_MODE_KEY = "luzheng_theme_mode";
+  const THEME_CYCLE = ["auto", "light", "dark"];
 
   const TAB_SUBTITLES = {
     issues: "事件跟踪 · 进展闭环与交接导入",
@@ -19,7 +21,127 @@
     shiftReminders: null,
     vehicles: [],
     weekdayReminders: null,
+    themeMode: "auto",
     deferredInstallPrompt: null
+  };
+
+  /**
+   * 读取用户保存的主题模式偏好（auto / light / dark），默认 auto。
+   * @returns {"auto"|"light"|"dark"} 主题模式
+   */
+  function loadThemeMode() {
+    try {
+      const saved = global.localStorage.getItem(THEME_MODE_KEY);
+      if (saved === "light" || saved === "dark" || saved === "auto") {
+        return saved;
+      }
+    } catch (_) {
+      // 忽略隐私模式读取异常
+    }
+    return "auto";
+  }
+
+  /**
+   * 根据主题模式与当前时间计算实际应用的主题（auto 模式下 07:00-18:59 浅色，19:00-次日06:59 深色）。
+   * @param {"auto"|"light"|"dark"} mode - 主题模式
+   * @param {Date} [nowDate=new Date()] - 参考时间
+   * @returns {"light"|"dark"} 实际主题
+   */
+  function resolveTheme(mode, nowDate) {
+    if (mode === "light" || mode === "dark") {
+      return mode;
+    }
+    const d = nowDate instanceof Date ? nowDate : new Date();
+    const hour = d.getHours();
+    return hour >= 7 && hour < 19 ? "light" : "dark";
+  }
+
+  /**
+   * 渲染顶部圆形主题切换按钮的图标与提示文案。
+   * @param {"auto"|"light"|"dark"} mode - 当前主题模式
+   * @param {"light"|"dark"} resolved - 实际生效主题
+   * @returns {void}
+   */
+  function updateThemeToggleButton(mode, resolved) {
+    const btn = document.getElementById("theme-toggle-btn");
+    if (!btn) {
+      return;
+    }
+    if (mode === "light") {
+      btn.innerHTML =
+        '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<circle cx="12" cy="12" r="4"/>' +
+        '<line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/>' +
+        '<line x1="4.93" y1="4.93" x2="7.05" y2="7.05"/><line x1="16.95" y1="16.95" x2="19.07" y2="19.07"/>' +
+        '<line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/>' +
+        '<line x1="4.93" y1="19.07" x2="7.05" y2="16.95"/><line x1="16.95" y1="7.05" x2="19.07" y2="4.93"/>' +
+        "</svg>";
+      btn.title = "主题：浅色模式（点击切换深色）";
+      btn.setAttribute("aria-label", "当前浅色模式，点击切换深色模式");
+    } else if (mode === "dark") {
+      btn.innerHTML =
+        '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>' +
+        "</svg>";
+      btn.title = "主题：深色模式（点击切换自动）";
+      btn.setAttribute("aria-label", "当前深色模式，点击切换自动模式");
+    } else {
+      btn.innerHTML =
+        '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<circle cx="12" cy="12" r="9"/>' +
+        '<path d="M9 16l3-8 3 8"/>' +
+        '<line x1="10.2" y1="13.2" x2="13.8" y2="13.2"/>' +
+        "</svg>";
+      btn.title = "主题：自动模式（当前" + (resolved === "dark" ? "深色" : "浅色") + "，07:00浅色/19:00深色）";
+      btn.setAttribute("aria-label", "当前自动主题模式，点击切换浅色模式");
+    }
+  }
+
+  /**
+   * 应用主题至 documentElement[data-theme] 并同步浏览器状态栏 theme-color。
+   * @param {Date} [nowDate=new Date()] - 可选参考时间
+   * @returns {"light"|"dark"} 生效主题
+   */
+  function applyTheme(nowDate) {
+    const resolved = resolveTheme(state.themeMode, nowDate);
+    document.documentElement.setAttribute("data-theme", resolved);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute("content", resolved === "dark" ? "#0F172A" : "#1D4ED8");
+    }
+    updateThemeToggleButton(state.themeMode, resolved);
+    return resolved;
+  }
+
+  /**
+   * 循环切换主题模式（auto -> light -> dark -> auto）并持久化至 localStorage。
+   * @returns {void}
+   */
+  function cycleThemeMode() {
+    const idx = THEME_CYCLE.indexOf(state.themeMode);
+    const nextMode = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
+    state.themeMode = nextMode;
+    try {
+      global.localStorage.setItem(THEME_MODE_KEY, nextMode);
+    } catch (_) {
+      // 忽略写入异常
+    }
+    const resolved = applyTheme();
+    const msgMap = {
+      auto: "主题：自动模式（当前" + (resolved === "dark" ? "深色" : "浅色") + "）",
+      light: "主题：强制浅色模式",
+      dark: "主题：强制深色模式"
+    };
+    if (App.UI && typeof App.UI.showToast === "function") {
+      App.UI.showToast(msgMap[nextMode], "info", { duration: 1600, key: "theme-mode-toast" });
+    }
+  }
+
+  App.Theme = {
+    THEME_MODE_KEY: THEME_MODE_KEY,
+    resolveTheme: resolveTheme,
+    applyTheme: applyTheme,
+    cycleThemeMode: cycleThemeMode
   };
 
   /**
@@ -317,17 +439,18 @@
 
     function formatVehiclesSummaryText(list) {
       if (!list || list.length === 0) {
-        return "暂未添加常用车辆，添加后可在「当班情况」下拉选择并自动带入上一班交班公里数。";
+        return "暂未添加常用车辆，添加后可在「当班情况」直接下拉选择。";
       }
-      const repairCount = list.filter(function (v) {
-        return v && v.status === "待维修";
+      const issueCount = list.filter(function (v) {
+        return v && (v.status === "存在问题" || v.status === "待维修");
       }).length;
       const names = list
         .map(function (v) {
-          return v.status === "待维修" ? "[待维修]" + v.name : v.name;
+          const hasIssue = v.status === "存在问题" || v.status === "待维修";
+          return hasIssue ? "[存在问题]" + v.name : v.name;
         })
         .join("、");
-      return "已维护：" + names + (repairCount > 0 ? "（其中待维修 " + repairCount + " 台）" : "");
+      return "已维护：" + names + (issueCount > 0 ? "（其中存在问题 " + issueCount + " 台）" : "");
     }
 
     const vehDesc = document.createElement("p");
@@ -339,7 +462,7 @@
     const openVehBtn = document.createElement("button");
     openVehBtn.type = "button";
     openVehBtn.className = "btn btn-secondary btn-block";
-    openVehBtn.textContent = "管理常用车辆（新增 / 编辑 / 待维修）";
+    openVehBtn.textContent = "管理常用车辆（新增 / 编辑 / 车况问题）";
     openVehBtn.addEventListener("click", function () {
       if (App.Modules && App.Modules["shift-stats"] && App.Modules["shift-stats"].openVehicleManagerModal) {
         App.Modules["shift-stats"].openVehicleManagerModal(function () {
@@ -644,6 +767,11 @@
       );
     }
 
+    const themeBtn = document.getElementById("theme-toggle-btn");
+    if (themeBtn) {
+      themeBtn.addEventListener("click", cycleThemeMode);
+    }
+
     const backupBtn = document.getElementById("data-backup-btn");
     if (backupBtn) {
       backupBtn.addEventListener("click", openDataBackupModal);
@@ -656,6 +784,10 @@
 
     // 多标签页打开时同步最新本地数据
     global.addEventListener("storage", function (event) {
+      if (event.key === THEME_MODE_KEY) {
+        state.themeMode = loadThemeMode();
+        applyTheme();
+      }
       if (
         event.key === App.Storage.DATA_KEY ||
         event.key === App.Storage.QUICK_TAGS_KEY ||
@@ -663,7 +795,9 @@
         event.key === App.Storage.VEHICLES_KEY ||
         event.key === App.Storage.WEEKDAY_REMINDERS_KEY
       ) {
-        state.data = App.Storage.loadData();
+        state.themeMode = loadThemeMode();
+    applyTheme();
+    state.data = App.Storage.loadData();
         state.quickTags = App.Storage.loadQuickTags();
         state.shiftReminders = App.Storage.loadShiftReminders();
         state.vehicles = App.Storage.loadVehicles();
@@ -673,8 +807,9 @@
       }
     });
 
-    // 每分钟刷新一次逾期时长、角标及固定工作跨周期自动重置，弹窗打开时不打断用户输入
+    // 每分钟刷新一次逾期时长、角标、自动深色主题及固定工作跨周期自动重置，弹窗打开时不打断用户输入
     global.setInterval(function () {
+      applyTheme();
       updateUrgentBadge();
       const modalRoot = document.getElementById("modal-root");
       const hasOpenModal = modalRoot && modalRoot.children.length > 0;
@@ -688,11 +823,12 @@
       }
     }, 60 * 1000);
 
-    // 手机从后台切回前台时检查固定工作是否跨日/跨周/跨月
+    // 手机从后台切回前台时检查自动深色主题与固定工作是否跨日/跨周/跨月
     document.addEventListener("visibilitychange", function () {
       if (document.visibilityState !== "visible") {
         return;
       }
+      applyTheme();
       const routineMod = App.Modules && App.Modules.routine;
       if (routineMod && typeof routineMod.checkAndResetCycles === "function") {
         const resetCycles = routineMod.checkAndResetCycles({ silent: state.activeTab !== "routine" });
@@ -805,6 +941,8 @@
       state.deferredInstallPrompt = event;
     });
 
+    state.themeMode = loadThemeMode();
+    applyTheme();
     state.data = App.Storage.loadData();
     state.quickTags = App.Storage.loadQuickTags();
     state.shiftReminders = App.Storage.loadShiftReminders();

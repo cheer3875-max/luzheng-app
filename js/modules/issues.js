@@ -8,6 +8,26 @@
   // 新增/编辑事件弹窗中的快捷事件类型标签（选中路面病害或路产设施默认设3天修复时限）
   const QUICK_EVENT_TYPES = ["路面病害", "路产设施", "撞障碍物", "涉路施工", "事故/清障", "逃逸"];
   const THREE_DAY_TYPES = { 路面病害: true, 路产设施: true };
+  const DEFECT_REPORT_TAGS = { 路面病害: true, 路产设施: true, 设施报修: true };
+  const DEFECT_REPORT_KEYWORD_RE = /报修|坑槽|护栏|标牌|隔离栅|路灯|照明|缺陷|受损|歪斜|破损|缺失|变形|松动/;
+
+  /**
+   * 判断当前事件标签或文本是否命中道路/交安设施缺陷报修，用于新建时智能预勾选当班统计联动。
+   * @param {string[]} tags - 合并后的事件标签
+   * @param {string} text - 描述与备注文本
+   * @returns {boolean} 是否建议预勾选
+   */
+  function shouldAutoCheckDefectReport(tags, text) {
+    if (
+      Array.isArray(tags) &&
+      tags.some(function (t) {
+        return Boolean(DEFECT_REPORT_TAGS[t]);
+      })
+    ) {
+      return true;
+    }
+    return DEFECT_REPORT_KEYWORD_RE.test(String(text || ""));
+  }
 
   // 默认聚焦“未闭环”，避免历史已闭环记录与当前在办事项混排
   let filterStatus = "未闭环";
@@ -955,6 +975,7 @@
 
     let remindManuallyEdited = Boolean(isEdit && existingIssue.remindAt);
     let remindAutoApplied = false;
+    let defectCheckManuallyToggled = isEdit;
 
     // 1. 事件描述 + 自定义快捷标签栏 + 实时自动分类标签预览
     const descInput = document.createElement("textarea");
@@ -1075,6 +1096,10 @@
         autoTagPreview.appendChild(App.UI.createBadge(t, getAutoTagTone(t)));
       });
       maybeApplyThreeDayDeadline(false);
+      if (!isEdit && !defectCheckManuallyToggled && typeof defectReportCb !== "undefined" && defectReportCb) {
+        const combinedText = descInput.value + " " + (noteInput ? noteInput.value : "");
+        defectReportCb.checked = shouldAutoCheckDefectReport(previewTags, combinedText);
+      }
     }
 
     function renderQuickTags() {
@@ -1141,6 +1166,24 @@
     row2.appendChild(App.UI.createFormGroup("来源（选填）", sourceSelect));
     row2.appendChild(App.UI.createFormGroup("处理状态", statusSelect));
     form.appendChild(row2);
+
+    // 3.5 是否计入当班「发现报送道路、交安设施缺陷」（报修 +1 处）联动开关
+    const defectCheckRow = document.createElement("label");
+    defectCheckRow.className = "inline-check-row";
+    defectCheckRow.style.marginBottom = "12px";
+    var defectReportCb = document.createElement("input");
+    defectReportCb.type = "checkbox";
+    defectReportCb.className = "routine-checkbox";
+    defectReportCb.style.marginTop = "0";
+    defectReportCb.checked = isEdit ? Boolean(existingIssue.countAsDefectReport) : false;
+    defectReportCb.addEventListener("change", function () {
+      defectCheckManuallyToggled = true;
+    });
+    const defectCheckText = document.createElement("span");
+    defectCheckText.textContent = "计入当班「发现报送道路、交安设施缺陷」（报修 +1 处）";
+    defectCheckRow.appendChild(defectReportCb);
+    defectCheckRow.appendChild(defectCheckText);
+    form.appendChild(defectCheckRow);
 
     // 4. 预计修复 / 跟进截止时间预设与自定义时间
     var remindInput = document.createElement("input");
@@ -1285,8 +1328,32 @@
       const noteText = noteInput.value.trim();
       const autoTags = getMergedTags();
       const eventTypes = Array.from(selectedTypes);
+      const wantDefectReport = Boolean(defectReportCb && defectReportCb.checked);
+      const shiftMod = App.Modules && App.Modules["shift-stats"];
+      let defectSyncToast = "";
 
       if (isEdit) {
+        const prevCounted = Boolean(existingIssue.countAsDefectReport);
+        let nextShiftDate = existingIssue.reportedShiftDate || "";
+        let nextShiftKey = existingIssue.reportedShiftKey || "";
+
+        if (!prevCounted && wantDefectReport) {
+          const ctx = shiftMod && shiftMod.getCurrentShiftContext ? shiftMod.getCurrentShiftContext() : null;
+          if (ctx && shiftMod.adjustFacilityDefects) {
+            nextShiftDate = ctx.date;
+            nextShiftKey = ctx.shiftKey;
+            shiftMod.adjustFacilityDefects(nextShiftDate, nextShiftKey, 1);
+            defectSyncToast = "，已自动计入当班设施缺陷 +1 处";
+          }
+        } else if (prevCounted && !wantDefectReport) {
+          if (nextShiftDate && nextShiftKey && shiftMod && shiftMod.adjustFacilityDefects) {
+            shiftMod.adjustFacilityDefects(nextShiftDate, nextShiftKey, -1);
+            defectSyncToast = "，已从当班设施缺陷扣减 1 处";
+          }
+          nextShiftDate = "";
+          nextShiftKey = "";
+        }
+
         data.issues = data.issues.map(function (item) {
           if (item.id === existingIssue.id) {
             const nextClosedAt = isClosedStatus(nextStatus) ? item.closedAt || now : "";
@@ -1302,6 +1369,9 @@
               remindAt: remindVal,
               imageIds: nextImageIds,
               progressLogs: normalizeProgressLogs(item.progressLogs),
+              countAsDefectReport: wantDefectReport,
+              reportedShiftDate: nextShiftDate,
+              reportedShiftKey: nextShiftKey,
               closedAt: nextClosedAt,
               createdAt: item.createdAt,
               updatedAt: now
@@ -1310,6 +1380,16 @@
           return item;
         });
       } else {
+        let reportedShiftDate = "";
+        let reportedShiftKey = "";
+        if (wantDefectReport && shiftMod && shiftMod.getCurrentShiftContext && shiftMod.adjustFacilityDefects) {
+          const ctx = shiftMod.getCurrentShiftContext();
+          reportedShiftDate = ctx.date;
+          reportedShiftKey = ctx.shiftKey;
+          shiftMod.adjustFacilityDefects(reportedShiftDate, reportedShiftKey, 1);
+          defectSyncToast = "，已自动计入当班设施缺陷 +1 处";
+        }
+
         data.issues.unshift({
           id: App.Utils.generateId("issue"),
           description: description,
@@ -1322,6 +1402,9 @@
           remindAt: remindVal,
           imageIds: nextImageIds,
           progressLogs: [],
+          countAsDefectReport: wantDefectReport,
+          reportedShiftDate: reportedShiftDate,
+          reportedShiftKey: reportedShiftKey,
           closedAt: isClosedStatus(nextStatus) ? now : "",
           createdAt: now,
           updatedAt: now
@@ -1332,7 +1415,7 @@
       imagePicker.commitDeletions();
       App.commitData();
       close();
-      App.UI.showToast(isEdit ? "事件已更新" : "事件已录入", "success");
+      App.UI.showToast((isEdit ? "事件已更新" : "事件已录入") + defectSyncToast, "success");
     });
   }
 
@@ -1413,50 +1496,68 @@
       wrap.appendChild(banner);
     }
 
-    // 2. 紧凑 4 格数据概览栏（未闭环 / 待处理 / 已逾期 / 今日到期，点击即筛选）
+    // 2. 顶部融合仪表盘主卡片（深蓝渐变：上半区统计角标 + 下半区交接班快捷按钮）
     const stats = computeStats(data.issues);
-    const statsBar = document.createElement("section");
-    statsBar.className = "issue-stats-bar";
-    statsBar.setAttribute("aria-label", "事件数据概览");
+    const heroCard = document.createElement("section");
+    heroCard.className = "issue-hero-dashboard";
+    heroCard.setAttribute("aria-label", "事件跟踪仪表盘");
 
+    const heroTop = document.createElement("div");
+    heroTop.className = "issue-hero-top";
+
+    const mainStatBtn = document.createElement("button");
+    mainStatBtn.type = "button";
+    mainStatBtn.className = "issue-hero-main" + (filterStatus === "未闭环" ? " is-active" : "");
+    const mainLabel = document.createElement("span");
+    mainLabel.className = "issue-hero-main-label";
+    mainLabel.textContent = "未闭环";
+    const mainNum = document.createElement("span");
+    mainNum.className = "issue-hero-main-num";
+    mainNum.textContent = String(stats.open);
+    mainStatBtn.appendChild(mainLabel);
+    mainStatBtn.appendChild(mainNum);
+    mainStatBtn.addEventListener("click", function () {
+      filterStatus = "未闭环";
+      App.renderCurrentTab();
+    });
+
+    const subPills = document.createElement("div");
+    subPills.className = "issue-hero-pills";
     [
-      { key: "未闭环", label: "未闭环", count: stats.open, cls: "is-pending" },
-      { key: "待处理", label: "待处理", count: stats.pending, cls: "is-today" },
-      { key: "已逾期", label: "已逾期", count: stats.overdue, cls: "is-overdue" },
-      { key: "今日到期", label: "今日到期", count: stats.dueToday, cls: "is-closed" }
-    ].forEach(function (stat) {
-      const cardBtn = document.createElement("button");
-      cardBtn.type = "button";
-      cardBtn.className =
-        "issue-stat-card " + stat.cls + (filterStatus === stat.key ? " is-active" : "");
-
-      const numEl = document.createElement("span");
-      numEl.className = "issue-stat-num";
-      numEl.textContent = String(stat.count);
-
-      const labelEl = document.createElement("span");
-      labelEl.className = "issue-stat-label";
-      labelEl.textContent = stat.label;
-
-      cardBtn.appendChild(numEl);
-      cardBtn.appendChild(labelEl);
-      cardBtn.addEventListener("click", function () {
-        // 再次点击当前已激活格恢复默认“未闭环”视图
-        filterStatus = filterStatus === stat.key ? "未闭环" : stat.key;
+      { key: "待处理", label: "待处理", count: stats.pending, cls: "" },
+      { key: "已逾期", label: "已逾期", count: stats.overdue, cls: stats.overdue > 0 ? " is-overdue" : "" },
+      { key: "今日到期", label: "今日到期", count: stats.dueToday, cls: "" }
+    ].forEach(function (item) {
+      const pillBtn = document.createElement("button");
+      pillBtn.type = "button";
+      pillBtn.className =
+        "issue-hero-pill" + item.cls + (filterStatus === item.key ? " is-active" : "");
+      const pLabel = document.createElement("span");
+      pLabel.className = "issue-hero-pill-label";
+      pLabel.textContent = item.label;
+      const pNum = document.createElement("strong");
+      pNum.className = "issue-hero-pill-num";
+      pNum.textContent = String(item.count);
+      pillBtn.appendChild(pLabel);
+      pillBtn.appendChild(pNum);
+      pillBtn.addEventListener("click", function () {
+        filterStatus = filterStatus === item.key ? "未闭环" : item.key;
         App.renderCurrentTab();
       });
-      statsBar.appendChild(cardBtn);
+      subPills.appendChild(pillBtn);
     });
-    wrap.appendChild(statsBar);
 
-    // 3. 中队交接快捷栏：复制未闭环汇总 + 粘贴导入交班
-    const syncBar = document.createElement("div");
-    syncBar.className = "form-row-2";
+    heroTop.appendChild(mainStatBtn);
+    heroTop.appendChild(subPills);
+    heroCard.appendChild(heroTop);
+
+    const heroActions = document.createElement("div");
+    heroActions.className = "issue-hero-actions";
 
     const copySummaryBtn = document.createElement("button");
     copySummaryBtn.type = "button";
-    copySummaryBtn.className = "btn btn-sm btn-secondary btn-block";
-    copySummaryBtn.textContent = "复制未闭环汇总（" + stats.open + "）";
+    copySummaryBtn.className = "issue-hero-action-btn";
+    copySummaryBtn.textContent = "复制未闭环汇总";
     copySummaryBtn.addEventListener("click", function () {
       const text = buildOpenIssuesReport(data.issues);
       if (!text) {
@@ -1468,9 +1569,13 @@
       });
     });
 
+    const heroSep = document.createElement("span");
+    heroSep.className = "issue-hero-divider";
+    heroSep.setAttribute("aria-hidden", "true");
+
     const pasteImportBtn = document.createElement("button");
     pasteImportBtn.type = "button";
-    pasteImportBtn.className = "btn btn-sm btn-primary btn-block";
+    pasteImportBtn.className = "issue-hero-action-btn";
     pasteImportBtn.textContent = "粘贴导入交班";
     pasteImportBtn.addEventListener("click", function () {
       if (App.HandoverSync && typeof App.HandoverSync.openImportModal === "function") {
@@ -1478,30 +1583,25 @@
       }
     });
 
-    syncBar.appendChild(copySummaryBtn);
-    syncBar.appendChild(pasteImportBtn);
-    wrap.appendChild(syncBar);
+    heroActions.appendChild(copySummaryBtn);
+    heroActions.appendChild(heroSep);
+    heroActions.appendChild(pasteImportBtn);
+    heroCard.appendChild(heroActions);
+    wrap.appendChild(heroCard);
 
-    // 4. 搜索、状态筛选、按桩号排序及折叠来源筛选卡片
+    // 3. 精简紧凑搜索与筛选卡片（去掉多余说明小字，释放纵向空间给事件列表）
     const filterCard = document.createElement("section");
-    filterCard.className = "card";
+    filterCard.className = "card issue-filter-card";
 
     const searchInput = document.createElement("input");
     searchInput.type = "search";
-    searchInput.className = "form-control";
-    searchInput.placeholder = "搜索事件描述、桩号/位置、备注或进展...";
+    searchInput.className = "form-control issue-search-input";
+    searchInput.placeholder = "搜索事件描述、桩号、备注或进展...";
     searchInput.value = searchKeyword;
-    searchInput.style.marginBottom = "10px";
     filterCard.appendChild(searchInput);
 
-    const statusLabel = document.createElement("div");
-    statusLabel.className = "text-muted";
-    statusLabel.style.marginBottom = "6px";
-    statusLabel.textContent = "按状态筛选（跟进中 " + stats.inProgress + " · 已闭环 " + stats.closed + "）";
-    filterCard.appendChild(statusLabel);
-
     const statusChips = document.createElement("div");
-    statusChips.className = "chip-scroll-x";
+    statusChips.className = "chip-scroll-x issue-filter-row";
     const statusOptions = ["未闭环", "已逾期", "待处理", "跟进中", "已闭环", "全部"];
     if (filterStatus === "今日到期") {
       statusOptions.splice(2, 0, "今日到期");
@@ -1525,19 +1625,13 @@
     });
     filterCard.appendChild(statusChips);
 
-    // 4.2 排序方式切换：按时间 / 按桩号升序 / 按桩号降序
-    const sortLabel = document.createElement("div");
-    sortLabel.className = "text-muted";
-    sortLabel.style.margin = "10px 0 6px";
-    sortLabel.textContent = "排序方式（按桩号排序自动解析 K2612+500 / 2612.5 等数字）";
-    filterCard.appendChild(sortLabel);
-
+    // 排序方式紧凑行：按时间 / 按桩号↑ / 按桩号↓
     const sortChips = document.createElement("div");
-    sortChips.className = "chip-scroll-x";
+    sortChips.className = "chip-scroll-x issue-filter-row";
     [
       { key: "time", label: "按时间" },
-      { key: "stake_asc", label: "按桩号升序 ↑" },
-      { key: "stake_desc", label: "按桩号降序 ↓" }
+      { key: "stake_asc", label: "按桩号↑" },
+      { key: "stake_desc", label: "按桩号↓" }
     ].forEach(function (opt) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -1553,7 +1647,7 @@
     });
     filterCard.appendChild(sortChips);
 
-    // 4.3 按分类标签筛选（动态汇总当前事件中出现的标签）
+    // 动态分类标签筛选（仅有标签时渲染紧凑单行）
     const tagSet = new Set();
     (data.issues || []).forEach(function (it) {
       getIssueAutoTags(it).forEach(function (t) {
@@ -1565,14 +1659,8 @@
       filterTag = "全部";
     }
     if (availableTags.length > 0) {
-      const tagLabel = document.createElement("div");
-      tagLabel.className = "text-muted";
-      tagLabel.style.margin = "10px 0 6px";
-      tagLabel.textContent = "按分类标签筛选";
-      filterCard.appendChild(tagLabel);
-
       const tagChips = document.createElement("div");
-      tagChips.className = "chip-scroll-x";
+      tagChips.className = "chip-scroll-x issue-filter-row";
       ["全部"].concat(availableTags).forEach(function (tg) {
         const btn = document.createElement("button");
         btn.type = "button";
@@ -1587,7 +1675,7 @@
       filterCard.appendChild(tagChips);
     }
 
-    // 4.4 来源筛选精简折叠（来源已为可选项，默认收起）
+    // 折叠来源筛选
     const sourceDetails = document.createElement("details");
     sourceDetails.className = "issue-collapse-filter";
     if (filterSource !== "全部") {
@@ -1595,12 +1683,12 @@
     }
     const sourceSummary = document.createElement("summary");
     sourceSummary.textContent =
-      filterSource === "全部" ? "按来源筛选（选填，点击展开）" : "按来源筛选：当前「" + filterSource + "」";
+      filterSource === "全部" ? "按来源筛选" : "来源：" + filterSource;
     sourceDetails.appendChild(sourceSummary);
 
     const sourceChips = document.createElement("div");
     sourceChips.className = "chip-scroll-x";
-    sourceChips.style.marginTop = "8px";
+    sourceChips.style.marginTop = "6px";
     ["全部"].concat(SOURCES).concat(["未填来源"]).forEach(function (src) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -1953,6 +2041,17 @@
         data.issues = data.issues.filter(function (x) {
           return x.id !== item.id;
         });
+        // 若该事件曾计入当班设施缺陷报修，删除时同步扣减对应班次 1 处
+        if (
+          item.countAsDefectReport &&
+          item.reportedShiftDate &&
+          item.reportedShiftKey &&
+          App.Modules &&
+          App.Modules["shift-stats"] &&
+          App.Modules["shift-stats"].adjustFacilityDefects
+        ) {
+          App.Modules["shift-stats"].adjustFacilityDefects(item.reportedShiftDate, item.reportedShiftKey, -1);
+        }
         if (App.ImageStore && Array.isArray(item.imageIds) && item.imageIds.length > 0) {
           App.ImageStore.deleteImages(item.imageIds);
         }
@@ -1982,6 +2081,7 @@
     normalizeProgressLogs: normalizeProgressLogs,
     formatIssueReportLine: formatIssueReportLine,
     buildSingleIssueText: buildSingleIssueText,
-    buildOpenIssuesReport: buildOpenIssuesReport
+    buildOpenIssuesReport: buildOpenIssuesReport,
+    shouldAutoCheckDefectReport: shouldAutoCheckDefectReport
   };
 })(window);

@@ -52,24 +52,37 @@
   let draftToastTimer = null;
   let activeSubTab = "shift";
   let showNewsIdeas = false;
-  let includeOpenIssuesOnCopy = true;
+  let includeOpenIssuesOnCopy = false;
+  let moreStatsExpanded = false;
 
   /**
-   * 创建精简后的 4 项当班数据统计初始结构（全 0）。
-   * 1. facilityDefects：发现报送道路、交安设施缺陷（处）
-   * 2. constructionChecked / constructionCorrected：检查施工点（个）及选填纠正违规（次）
-   * 3. roadObstacles：处理路面障碍物（处）
-   * 4. compensationAmount / compensationCases：处理路产损害赔偿（元 / 宗，由赔补偿模块自动联动）
+   * 创建当班数据统计初始结构（全 0）：
+   * - 4 项核心常用统计（直接展示）
+   * - 10 项扩展统计（收纳在可折叠收缩栏中，按广东路政管理系统本日汇总）
    * @returns {object} 初始化后的统计字段对象
    */
   function createEmptyDailySummary() {
     return {
+      // 核心 4 项
       facilityDefects: 0,
       constructionChecked: 0,
       constructionCorrected: 0,
       roadObstacles: 0,
       compensationAmount: 0,
-      compensationCases: 0
+      compensationCases: 0,
+      // 扩展 10 项（折叠收纳）
+      accidentTotal: 0,
+      accidentRoadDamage: 0,
+      insuranceAmount: 0,
+      insuranceCases: 0,
+      illegalFound: 0,
+      illegalCorrected: 0,
+      brokenVehicleHelped: 0,
+      enforcementNotified: 0,
+      legalDocsIssued: 0,
+      pedestriansRemoved: 0,
+      medianBarrierRestored: 0,
+      diversionCount: 0
     };
   }
 
@@ -88,7 +101,7 @@
   }
 
   /**
-   * 从新旧当班记录或草稿中规范化精简 4 项统计，确保历史数据向后兼容不报错。
+   * 从新旧当班记录或草稿中规范化全部统计字段，确保历史数据向后兼容不报错。
    * @param {object} rec - 当班记录或草稿
    * @returns {object} 规范化统计对象
    */
@@ -105,6 +118,18 @@
       base.roadObstacles = sanitizeCount(src.roadObstacles, false);
       base.compensationAmount = sanitizeCount(src.compensationAmount, true);
       base.compensationCases = sanitizeCount(src.compensationCases, false);
+      base.accidentTotal = sanitizeCount(src.accidentTotal, false);
+      base.accidentRoadDamage = sanitizeCount(src.accidentRoadDamage, false);
+      base.insuranceAmount = sanitizeCount(src.insuranceAmount, true);
+      base.insuranceCases = sanitizeCount(src.insuranceCases, false);
+      base.illegalFound = sanitizeCount(src.illegalFound, false);
+      base.illegalCorrected = sanitizeCount(src.illegalCorrected, false);
+      base.brokenVehicleHelped = sanitizeCount(src.brokenVehicleHelped, false);
+      base.enforcementNotified = sanitizeCount(src.enforcementNotified, false);
+      base.legalDocsIssued = sanitizeCount(src.legalDocsIssued, false);
+      base.pedestriansRemoved = sanitizeCount(src.pedestriansRemoved, false);
+      base.medianBarrierRestored = sanitizeCount(src.medianBarrierRestored, false);
+      base.diversionCount = sanitizeCount(src.diversionCount, false);
       return base;
     }
 
@@ -116,6 +141,29 @@
       base.facilityDefects = sanitizeCount(rec.repairCount, false);
     }
     return base;
+  }
+
+  /**
+   * 统计收缩栏内 10 项扩展数据中非零项的个数（用于在折叠标题上显示已填数量）。
+   * @param {object} ds - 规范化后的 dailySummary
+   * @returns {number} 非零扩展项个数
+   */
+  function countNonZeroExtraStats(ds) {
+    if (!ds || typeof ds !== "object") {
+      return 0;
+    }
+    let count = 0;
+    if (ds.accidentTotal > 0 || ds.accidentRoadDamage > 0) count += 1;
+    if (ds.insuranceAmount > 0 || ds.insuranceCases > 0) count += 1;
+    if (ds.illegalFound > 0) count += 1;
+    if (ds.illegalCorrected > 0) count += 1;
+    if (ds.brokenVehicleHelped > 0) count += 1;
+    if (ds.enforcementNotified > 0) count += 1;
+    if (ds.legalDocsIssued > 0) count += 1;
+    if (ds.pedestriansRemoved > 0) count += 1;
+    if (ds.medianBarrierRestored > 0) count += 1;
+    if (ds.diversionCount > 0) count += 1;
+    return count;
   }
 
   /**
@@ -194,7 +242,41 @@
   }
 
   /**
-   * 获取当前「当班情况」对应的日期与班次上下文，供赔补偿保存时自动绑定。
+   * 供「事件跟踪」模块在新增/编辑/删除报修类事件时，增量同步对应班次的「发现报送道路、交安设施缺陷（处）」。
+   * 采用增量 +1 / -1（下限为 0），既防重复计数，又保留当班页面手动 +/- 微调的自由度。
+   * @param {string} dateStr - 归属日期“YYYY-MM-DD”
+   * @param {string} shiftKey - 归属班次键
+   * @param {number} delta - 增减量（如 +1 或 -1）
+   * @returns {boolean} 是否触发了同步
+   */
+  function adjustFacilityDefects(dateStr, shiftKey, delta) {
+    const step = Number(delta);
+    if (!dateStr || !shiftKey || !Number.isFinite(step) || step === 0) {
+      return false;
+    }
+    const data = App.getData ? App.getData() : null;
+    if (data && Array.isArray(data.shiftLogs)) {
+      data.shiftLogs.forEach(function (log) {
+        if (log && log.date === dateStr && log.shiftKey === shiftKey) {
+          log.dailySummary = normalizeDailySummary(log);
+          log.dailySummary.facilityDefects = Math.max(0, log.dailySummary.facilityDefects + step);
+          log.repairCount = log.dailySummary.facilityDefects;
+          log.updatedAt = Date.now();
+        }
+      });
+    }
+
+    const cur = ensureDraft();
+    if (cur.date === dateStr && cur.shiftKey === shiftKey) {
+      cur.dailySummary = normalizeDailySummary(cur);
+      cur.dailySummary.facilityDefects = Math.max(0, cur.dailySummary.facilityDefects + step);
+      persistDraft({ silent: true });
+    }
+    return true;
+  }
+
+  /**
+   * 获取当前「当班情况」对应的日期与班次上下文，供赔补偿与事件报修保存时自动绑定。
    * @returns {{date: string, shiftKey: string}} 当班上下文
    */
   function getCurrentShiftContext() {
@@ -547,8 +629,58 @@
     return null;
   }
 
+  // 车辆异常状态常量（向后兼容旧版“待维修”）
+  const VEHICLE_ISSUE_STATUS = "存在问题";
+
+  // 巡查班各班次里程合理区间（结合三中队单趟 60+/90+/110+ km，早班 2 趟、中晚班 1~1.5 趟）
+  const PATROL_MILEAGE_BOUNDS = {
+    morning: { min: 100, max: 500, label: "早班" },
+    middle: { min: 50, max: 350, label: "中班" },
+    night: { min: 50, max: 350, label: "晚班" }
+  };
+
   /**
-   * 快捷解除指定车辆的“待维修”状态，恢复为“正常”并持久化。
+   * 判断车辆是否处于“存在问题”状态（兼容旧版“待维修”字段值）。
+   * @param {object | null} veh - 车辆对象
+   * @returns {boolean} 是否存在问题
+   */
+  function isVehicleFaulty(veh) {
+    return Boolean(veh) && (veh.status === VEHICLE_ISSUE_STATUS || veh.status === "待维修");
+  }
+
+  /**
+   * 核查巡查班行驶里程是否超出当前班次常规范围（仅在已填写接/交班公里数且非负数时触发）。
+   * @param {string} shiftKey - 班次键（morning / middle / night）
+   * @param {number} distance - 计算出的巡查行驶里程（公里）
+   * @param {boolean} hasRange - 是否已完整填写接班与交班公里数
+   * @returns {{isAbnormal: boolean, reason: string, min: number, max: number}} 核查结果
+   */
+  function checkPatrolMileageAnomaly(shiftKey, distance, hasRange) {
+    const bounds = PATROL_MILEAGE_BOUNDS[shiftKey] || PATROL_MILEAGE_BOUNDS.morning;
+    if (!hasRange || !Number.isFinite(distance)) {
+      return { isAbnormal: false, reason: "", min: bounds.min, max: bounds.max };
+    }
+    if (distance < bounds.min) {
+      return {
+        isAbnormal: true,
+        reason: bounds.label + "巡查里程偏低（一般不少于 " + bounds.min + " 公里，当前仅 " + formatKm(distance) + " 公里）",
+        min: bounds.min,
+        max: bounds.max
+      };
+    }
+    if (distance > bounds.max) {
+      return {
+        isAbnormal: true,
+        reason: bounds.label + "巡查里程偏高（一般不超过 " + bounds.max + " 公里，当前达 " + formatKm(distance) + " 公里）",
+        min: bounds.min,
+        max: bounds.max
+      };
+    }
+    return { isAbnormal: false, reason: "", min: bounds.min, max: bounds.max };
+  }
+
+  /**
+   * 快捷解除指定车辆的“存在问题”状态，恢复为“正常”并持久化。
    * @param {string} vehicleName - 车辆名称
    * @returns {boolean} 是否更新成功
    */
@@ -573,19 +705,19 @@
     if (updated) {
       App.setVehicles(nextList);
       App.renderCurrentTab();
-      App.UI.showToast("已解除「" + vehicleName + "」待维修状态", "success");
+      App.UI.showToast("已解除「" + vehicleName + "」车辆问题状态", "success");
     }
     return updated;
   }
 
   /**
-   * 格式化当前所有“待维修”车辆的交接班汇总行；无待维修车辆返回空字符串。
-   * @returns {string} 待维修车辆汇总行或空字符串
+   * 格式化当前所有“存在问题”车辆的交接班汇总行；无问题车辆返回空字符串。
+   * @returns {string} 存在问题车辆汇总行或空字符串
    */
   function formatRepairVehiclesReportLine() {
     const list = App.getVehicles ? App.getVehicles() : [];
     const faulty = list.filter(function (v) {
-      return v && v.status === "待维修";
+      return isVehicleFaulty(v);
     });
     if (faulty.length === 0) {
       return "";
@@ -598,13 +730,13 @@
       if (v.faultTime) {
         detail.push("发现时间 " + v.faultTime);
       }
-      return v.name + (detail.length > 0 ? "（" + detail.join("，") + "）" : "（待维修）");
+      return v.name + (detail.length > 0 ? "（" + detail.join("，") + "）" : "（存在问题）");
     });
-    return "待维修车辆：" + parts.join("；");
+    return "存在问题车辆：" + parts.join("；");
   }
 
   /**
-   * 打开「记录车辆待维修」快捷弹窗（无需切换页面，选车 + 填故障描述即可保存）。
+   * 打开「记录车辆问题」快捷弹窗（无需切换页面，选车 + 填问题描述即可保存）。
    * @param {string} [defaultVehicleName=""] - 可选默认选中车辆
    * @returns {void}
    */
@@ -624,7 +756,7 @@
     list.forEach(function (v) {
       const opt = document.createElement("option");
       opt.value = v.name;
-      opt.textContent = v.status === "待维修" ? "[待维修] " + v.name : v.name;
+      opt.textContent = isVehicleFaulty(v) ? "[存在问题] " + v.name : v.name;
       vehSelect.appendChild(opt);
     });
     if (defaultVehicleName && list.some(function (v) { return v.name === defaultVehicleName; })) {
@@ -633,7 +765,7 @@
 
     const faultInput = document.createElement("textarea");
     faultInput.className = "form-control";
-    faultInput.placeholder = "请描述车辆故障情况（如：左前轮异响、警灯不亮、刹车偏软）...";
+    faultInput.placeholder = "请描述车辆存在的问题（如：左前轮异响、警灯不亮、刹车偏软）...";
 
     const timeInput = document.createElement("input");
     timeInput.type = "text";
@@ -642,7 +774,7 @@
 
     function syncSelectedFault() {
       const target = list.find(function (v) { return v.name === vehSelect.value; });
-      if (target && target.status === "待维修") {
+      if (isVehicleFaulty(target)) {
         faultInput.value = target.faultDesc || "";
         timeInput.value = target.faultTime || App.Utils.formatDateTime(new Date());
       } else {
@@ -653,8 +785,8 @@
     vehSelect.addEventListener("change", syncSelectedFault);
     syncSelectedFault();
 
-    body.appendChild(App.UI.createFormGroup("选择故障车辆", vehSelect, { required: true }));
-    body.appendChild(App.UI.createFormGroup("故障描述", faultInput, { required: true }));
+    body.appendChild(App.UI.createFormGroup("选择车辆", vehSelect, { required: true }));
+    body.appendChild(App.UI.createFormGroup("问题描述", faultInput, { required: true }));
     body.appendChild(App.UI.createFormGroup("发现时间", timeInput));
 
     const footer = document.createDocumentFragment();
@@ -666,13 +798,13 @@
     const saveBtn = document.createElement("button");
     saveBtn.type = "button";
     saveBtn.className = "btn btn-danger";
-    saveBtn.textContent = "标记为待维修";
+    saveBtn.textContent = "标记为存在问题";
 
     footer.appendChild(cancelBtn);
     footer.appendChild(saveBtn);
 
     const close = App.UI.openModal({
-      title: "记录车辆待维修",
+      title: "记录车辆问题",
       bodyEl: body,
       footerEl: footer
     });
@@ -681,7 +813,7 @@
     saveBtn.addEventListener("click", function () {
       const desc = faultInput.value.trim();
       if (!desc) {
-        App.UI.showToast("请填写故障描述", "warning");
+        App.UI.showToast("请填写问题描述", "warning");
         faultInput.focus();
         return;
       }
@@ -692,7 +824,7 @@
           return {
             id: v.id,
             name: v.name,
-            status: "待维修",
+            status: VEHICLE_ISSUE_STATUS,
             faultDesc: desc,
             faultTime: foundTime
           };
@@ -702,7 +834,7 @@
       App.setVehicles(nextList);
       App.renderCurrentTab();
       close();
-      App.UI.showToast("已标记「" + targetName + "」为待维修", "warning");
+      App.UI.showToast("已标记「" + targetName + "」为存在问题", "warning");
     });
 
     global.requestAnimationFrame(function () {
@@ -784,14 +916,14 @@
         listBox.appendChild(
           App.UI.createEmptyState(
             "暂无常用车辆",
-            "添加车牌号或车辆简称后，在「当班情况」即可直接下拉选择并自动带入上一班交班公里数。"
+            "添加车牌号或车辆简称后，在「当班情况」即可直接下拉选择。"
           )
         );
         return;
       }
 
       list.forEach(function (veh, idx) {
-        const isFaulty = veh.status === "待维修";
+        const isFaulty = isVehicleFaulty(veh);
         const row = document.createElement("div");
         row.className = "card" + (isFaulty ? " vehicle-manage-faulty" : "");
         row.style.padding = "10px 12px";
@@ -799,7 +931,7 @@
         const topRow = document.createElement("div");
         topRow.className = "card-header";
         topRow.style.marginBottom = "8px";
-        const statusBadge = App.UI.createBadge(isFaulty ? "待维修" : "正常", isFaulty ? "danger" : "success");
+        const statusBadge = App.UI.createBadge(isFaulty ? VEHICLE_ISSUE_STATUS : "正常", isFaulty ? "danger" : "success");
         const timeSpan = document.createElement("span");
         timeSpan.className = "text-muted";
         timeSpan.textContent = isFaulty && veh.faultTime ? "发现：" + veh.faultTime : "车况正常";
@@ -818,26 +950,26 @@
         const statusSelect = document.createElement("select");
         statusSelect.className = "form-control";
         statusSelect.style.marginTop = "8px";
-        ["正常", "待维修"].forEach(function (st) {
+        ["正常", VEHICLE_ISSUE_STATUS].forEach(function (st) {
           const opt = document.createElement("option");
           opt.value = st;
           opt.textContent = "车况状态：" + st;
           statusSelect.appendChild(opt);
         });
-        statusSelect.value = isFaulty ? "待维修" : "正常";
+        statusSelect.value = isFaulty ? VEHICLE_ISSUE_STATUS : "正常";
         row.appendChild(statusSelect);
 
         const faultInput = document.createElement("input");
         faultInput.type = "text";
         faultInput.className = "form-control";
         faultInput.style.marginTop = "8px";
-        faultInput.placeholder = "故障描述（待维修时填写）";
+        faultInput.placeholder = "问题描述（存在问题时填写）";
         faultInput.value = veh.faultDesc || "";
         faultInput.hidden = !isFaulty;
         row.appendChild(faultInput);
 
         statusSelect.addEventListener("change", function () {
-          faultInput.hidden = statusSelect.value !== "待维修";
+          faultInput.hidden = statusSelect.value !== VEHICLE_ISSUE_STATUS;
         });
 
         const rowOps = document.createElement("div");
@@ -864,13 +996,13 @@
             App.UI.showToast("已存在同名车辆", "warning");
             return;
           }
-          const nextStatus = statusSelect.value === "待维修" ? "待维修" : "正常";
+          const nextStatus = statusSelect.value === VEHICLE_ISSUE_STATUS ? VEHICLE_ISSUE_STATUS : "正常";
           copy[idx] = {
             id: veh.id,
             name: nextName,
             status: nextStatus,
-            faultDesc: nextStatus === "待维修" ? faultInput.value.trim() : "",
-            faultTime: nextStatus === "待维修" ? veh.faultTime || App.Utils.formatDateTime(new Date()) : ""
+            faultDesc: nextStatus === VEHICLE_ISSUE_STATUS ? faultInput.value.trim() : "",
+            faultTime: nextStatus === VEHICLE_ISSUE_STATUS ? veh.faultTime || App.Utils.formatDateTime(new Date()) : ""
           };
           App.setVehicles(copy);
           renderVehicleList();
@@ -884,7 +1016,7 @@
           const fixedBtn = document.createElement("button");
           fixedBtn.type = "button";
           fixedBtn.className = "btn btn-sm btn-primary";
-          fixedBtn.textContent = "已修好";
+          fixedBtn.textContent = "已解决";
           fixedBtn.addEventListener("click", function () {
             markVehicleRepaired(veh.name);
             renderVehicleList();
@@ -1195,7 +1327,13 @@
     if (
       Array.isArray(d.vehicles) &&
       d.vehicles.some(function (v) {
-        return v && (String(v.name || "").trim() !== "" || String(v.startKm || "").trim() !== "" || String(v.endKm || "").trim() !== "");
+        return (
+          v &&
+          (String(v.name || "").trim() !== "" ||
+            String(v.startKm || "").trim() !== "" ||
+            String(v.endKm || "").trim() !== "" ||
+            String(v.directKm || "").trim() !== "")
+        );
       })
     ) {
       return true;
@@ -1203,7 +1341,13 @@
     if (
       Array.isArray(d.mobileVehicles) &&
       d.mobileVehicles.some(function (v) {
-        return v && (String(v.name || "").trim() !== "" || String(v.startKm || "").trim() !== "" || String(v.endKm || "").trim() !== "");
+        return (
+          v &&
+          (String(v.name || "").trim() !== "" ||
+            String(v.startKm || "").trim() !== "" ||
+            String(v.endKm || "").trim() !== "" ||
+            String(v.directKm || "").trim() !== "")
+        );
       })
     ) {
       return true;
@@ -1215,7 +1359,13 @@
       return true;
     }
     const ds = normalizeDailySummary(d);
-    return ds.facilityDefects > 0 || ds.constructionChecked > 0 || ds.constructionCorrected > 0 || ds.roadObstacles > 0;
+    return (
+      ds.facilityDefects > 0 ||
+      ds.constructionChecked > 0 ||
+      ds.constructionCorrected > 0 ||
+      ds.roadObstacles > 0 ||
+      countNonZeroExtraStats(ds) > 0
+    );
   }
 
   /**
@@ -1446,6 +1596,30 @@
   }
 
   /**
+   * 规范化草稿车辆数组顺序：确保第 1 台车（索引 0）固定为巡查班，后续新增均为机动班，同时不丢失历史旧数据。
+   * @param {Array<object>} list - 原始车辆数组
+   * @returns {Array<object>} 排序后的车辆数组
+   */
+  function enforcePatrolFirstVehicles(list) {
+    const arr = Array.isArray(list) ? list.slice() : [];
+    if (arr.length === 0) {
+      return [createVehicleEntry("", "patrol")];
+    }
+    const patrolIdx = arr.findIndex(function (v) {
+      return v && v.teamType !== "mobile";
+    });
+    if (patrolIdx === -1) {
+      // 全是机动班旧记录时，在首位补一条空巡查班位，保留原有全部机动班车辆
+      arr.unshift(createVehicleEntry("", "patrol"));
+    } else if (patrolIdx > 0) {
+      const firstPatrol = arr.splice(patrolIdx, 1)[0];
+      arr.unshift(firstPatrol);
+    }
+    arr[0].teamType = "patrol";
+    return arr;
+  }
+
+  /**
    * 规范化从 localStorage 恢复的草稿对象，兼容旧版拆分的 mobileVehicles。
    * @param {object} raw - 原始草稿
    * @returns {object} 规范化后的草稿
@@ -1455,12 +1629,12 @@
     if (!raw || typeof raw !== "object") {
       return base;
     }
-    const vehicles = normalizeVehicles(raw);
+    const vehicles = enforcePatrolFirstVehicles(normalizeVehicles(raw));
     return {
       editingId: typeof raw.editingId === "string" && raw.editingId ? raw.editingId : null,
       date: typeof raw.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.date) ? raw.date : base.date,
       shiftKey: SHIFT_MAP[raw.shiftKey] ? raw.shiftKey : base.shiftKey,
-      vehicles: vehicles.length > 0 ? vehicles : [createVehicleEntry("", "patrol")],
+      vehicles: vehicles,
       mobilePeople: sanitizeCount(raw.mobilePeople, false),
       dailySummary: normalizeDailySummary(raw),
       obstacleHits: normalizeObstacleHits(raw.obstacleHits),
@@ -1485,9 +1659,7 @@
         draft = createDraft();
       }
     }
-    if (!Array.isArray(draft.vehicles) || draft.vehicles.length === 0) {
-      draft.vehicles = [createVehicleEntry("", "patrol")];
-    }
+    draft.vehicles = enforcePatrolFirstVehicles(draft.vehicles);
     if (!draft.dailySummary || typeof draft.dailySummary !== "object") {
       draft.dailySummary = normalizeDailySummary(draft);
     }
@@ -1495,7 +1667,7 @@
   }
 
   /**
-   * 生成规整的交接班纯文本报告，包含当班各车辆明细、机动班人数及各机动班车辆里程、合计总里程与精简 4 项统计。
+   * 生成规整的交接班纯文本报告：自动剔除所有数值为 0 或空内容的项，仅导出有数据的记录。
    * @param {object} rec - 统计记录（草稿或已保存历史记录）
    * @returns {string} 规整纯文本
    */
@@ -1510,83 +1682,136 @@
 
     const lines = [
       "【路政当班情况与交接班报告】",
-      "日期：" + dateStr + (weekday ? "（" + weekday + "）" : ""),
-      "班次：" + shiftMeta.name + "（" + shiftMeta.timeRange + "）"
+      "日期：" + dateStr + (weekday ? "（" + weekday + "）" : "") + " " + shiftMeta.name + "（" + shiftMeta.timeRange + "）"
     ];
 
-    function formatVehicleReportLine(prefix, entry, idx) {
-      const v = entry.vehicle;
-      const label = v.name || prefix + (idx + 1);
-      if (entry.hasRange) {
-        return (
-          prefix +
-          "[" +
-          label +
-          "]：" +
-          formatKm(entry.distance) +
-          " 公里（接班 " +
-          v.startKm +
-          " → 交班 " +
-          v.endKm +
-          "）"
-        );
-      }
-      if (v.directKm) {
-        return prefix + "[" + label + "]：" + formatKm(entry.distance) + " 公里";
-      }
-      if (v.startKm || v.endKm || v.name) {
-        return prefix + "[" + label + "]：接班 " + (v.startKm || "未填") + " → 交班 " + (v.endKm || "未填");
-      }
-      return "";
-    }
+    let nonZeroVehicleCount = 0;
 
-    let hasDutyLine = false;
+    // 仅输出行驶里程 > 0 的巡查车辆
     mileage.entries.forEach(function (entry, idx) {
-      const line = formatVehicleReportLine("当班车辆", entry, idx);
-      if (line) {
-        lines.push(line);
-        hasDutyLine = true;
+      if (!(entry.distance > 0)) {
+        return;
       }
-    });
-    if (!hasDutyLine) {
-      lines.push("当班车辆：0 公里");
-    }
-
-    lines.push("机动班人数：" + people + " 人");
-    mileage.mobileEntries.forEach(function (entry, idx) {
+      nonZeroVehicleCount += 1;
       const v = entry.vehicle;
       const label = v.name || "车辆" + (idx + 1);
-      if (entry.distance > 0 || v.name || v.directKm || v.startKm || v.endKm) {
-        lines.push("机动班（" + label + "）：" + formatKm(entry.distance) + " km");
+      if (entry.hasRange) {
+        lines.push(
+          "巡查车辆[" +
+            label +
+            "]：" +
+            formatKm(entry.distance) +
+            " 公里（接班 " +
+            v.startKm +
+            " → 交班 " +
+            v.endKm +
+            "）"
+        );
+      } else {
+        lines.push("巡查车辆[" + label + "]：" + formatKm(entry.distance) + " 公里");
       }
     });
 
-    if (mileage.mobileEntries.length > 0 || mileage.mobileTotal > 0) {
-      lines.push(
-        "总行驶里程：" +
-          formatKm(mileage.total) +
-          " 公里（巡查班 " +
-          formatKm(mileage.dutyTotal) +
-          " + 机动班 " +
-          formatKm(mileage.mobileTotal) +
-          "）"
-      );
-    } else {
-      lines.push("总行驶里程：" + formatKm(mileage.total) + " 公里");
+    if (people > 0) {
+      lines.push("机动班人数：" + people + " 人");
     }
 
-    lines.push("—— 当班数据统计 ——");
-    lines.push("发现报送道路、交安设施缺陷：" + ds.facilityDefects + " 处");
-    lines.push(
-      "检查施工点：" +
-        ds.constructionChecked +
-        " 个" +
-        (ds.constructionCorrected > 0 ? "（纠正违规 " + ds.constructionCorrected + " 次）" : "")
-    );
-    lines.push("处理路面障碍物：" + ds.roadObstacles + " 处");
-    lines.push("处理路产损害赔偿：" + App.Utils.formatMoney(linkedComp.amount) + " 元 / " + linkedComp.cases + " 宗");
-    lines.push(formatObstacleSummary(rec.obstacleHits));
-    lines.push("交接班备注：" + (rec.handoverNote && String(rec.handoverNote).trim() ? String(rec.handoverNote).trim() : "无"));
+    // 仅输出行驶里程 > 0 的机动班车辆
+    mileage.mobileEntries.forEach(function (entry, idx) {
+      if (!(entry.distance > 0)) {
+        return;
+      }
+      nonZeroVehicleCount += 1;
+      const v = entry.vehicle;
+      const label = v.name || "车辆" + (idx + 1);
+      lines.push("机动班（" + label + "）：" + formatKm(entry.distance) + " km");
+    });
+
+    // 仅当同时存在巡查班与机动班里程，或有多台非零出车记录时才汇总总行驶里程，避免单车重复显示
+    if (mileage.total > 0 && (mileage.mobileTotal > 0 || nonZeroVehicleCount > 1)) {
+      if (mileage.dutyTotal > 0 && mileage.mobileTotal > 0) {
+        lines.push(
+          "总行驶里程：" +
+            formatKm(mileage.total) +
+            " 公里（巡查班 " +
+            formatKm(mileage.dutyTotal) +
+            " + 机动班 " +
+            formatKm(mileage.mobileTotal) +
+            "）"
+        );
+      } else if (nonZeroVehicleCount > 1) {
+        lines.push("总行驶里程：" + formatKm(mileage.total) + " 公里");
+      }
+    }
+
+    // 仅输出非零的当班统计项（核心 4 项 + 收缩栏 10 项扩展统计）；全为 0 时不输出标题行
+    const statLines = [];
+    if (ds.facilityDefects > 0) {
+      statLines.push("发现报送道路、交安设施缺陷：" + ds.facilityDefects + " 处");
+    }
+    if (ds.constructionChecked > 0 || ds.constructionCorrected > 0) {
+      statLines.push(
+        "检查施工点：" +
+          ds.constructionChecked +
+          " 个" +
+          (ds.constructionCorrected > 0 ? "（纠正违规 " + ds.constructionCorrected + " 次）" : "")
+      );
+    }
+    if (ds.roadObstacles > 0) {
+      statLines.push("处理路面障碍物：" + ds.roadObstacles + " 处");
+    }
+    if (linkedComp.cases > 0 || linkedComp.amount > 0) {
+      statLines.push("处理路产损害赔偿：" + App.Utils.formatMoney(linkedComp.amount) + " 元 / " + linkedComp.cases + " 宗");
+    }
+    if (ds.accidentTotal > 0 || ds.accidentRoadDamage > 0) {
+      statLines.push("发生交通事故/涉及路产损害：" + ds.accidentTotal + " 宗 / " + ds.accidentRoadDamage + " 宗");
+    }
+    if (ds.insuranceAmount > 0 || ds.insuranceCases > 0) {
+      statLines.push("处理路产保险理赔案件：" + App.Utils.formatMoney(ds.insuranceAmount) + " 元 / " + ds.insuranceCases + " 宗");
+    }
+    if (ds.illegalFound > 0) {
+      statLines.push("发现违法行为：" + ds.illegalFound + " 宗");
+    }
+    if (ds.illegalCorrected > 0) {
+      statLines.push("纠正违法行为：" + ds.illegalCorrected + " 宗");
+    }
+    if (ds.brokenVehicleHelped > 0) {
+      statLines.push("帮助故障车：" + ds.brokenVehicleHelped + " 辆");
+    }
+    if (ds.enforcementNotified > 0) {
+      statLines.push("告知交通综合行政执法局处理案件：" + ds.enforcementNotified + " 宗");
+    }
+    if (ds.legalDocsIssued > 0) {
+      statLines.push("发出法律文书：" + ds.legalDocsIssued + " 份");
+    }
+    if (ds.pedestriansRemoved > 0) {
+      statLines.push("劝离行人：" + ds.pedestriansRemoved + " 人/次");
+    }
+    if (ds.medianBarrierRestored > 0) {
+      statLines.push("恢复中央活动栏杆：" + ds.medianBarrierRestored + " 处");
+    }
+    if (ds.diversionCount > 0) {
+      statLines.push("分流次数：" + ds.diversionCount + " 次");
+    }
+
+    if (statLines.length > 0) {
+      lines.push("—— 当班数据统计 ——");
+      statLines.forEach(function (l) {
+        lines.push(l);
+      });
+    }
+
+    // 仅在有撞障碍物记录（起数 > 0）时输出
+    const validHits = normalizeObstacleHits(rec.obstacleHits);
+    if (validHits.length > 0) {
+      lines.push(formatObstacleSummary(validHits));
+    }
+
+    // 仅在有交接班备注时输出
+    const noteText = rec.handoverNote && String(rec.handoverNote).trim();
+    if (noteText) {
+      lines.push("交接班备注：" + noteText);
+    }
 
     // 自动附加待维修车辆信息（当前无待维修车辆时不显示该行）
     const repairLine = formatRepairVehiclesReportLine();
@@ -2173,7 +2398,7 @@
     shiftCard.className = "card";
 
     const shiftHead = document.createElement("div");
-    shiftHead.className = "card-header";
+    shiftHead.className = "card-header shift-card-head";
     const shiftTitleWrap = document.createElement("div");
     const shiftTitle = document.createElement("h2");
     shiftTitle.className = "card-title";
@@ -2187,6 +2412,29 @@
       shiftTitleWrap.appendChild(draftTagRow);
     }
     shiftHead.appendChild(shiftTitleWrap);
+
+    // 紧凑的当班日期 + 星期几直接放在顶部标题栏中，避免重复占行与重复显示日期
+    const dateRow = document.createElement("div");
+    dateRow.className = "shift-date-inline";
+
+    const dateInput = document.createElement("input");
+    dateInput.id = "shift-date-input";
+    dateInput.type = "date";
+    dateInput.className = "form-control shift-date-input-compact";
+    dateInput.setAttribute("aria-label", "当班日期");
+    dateInput.value = current.date;
+    dateInput.addEventListener("change", function () {
+      current.date = dateInput.value || App.Utils.formatDateOnly(new Date());
+      persistDraft();
+      App.renderCurrentTab();
+    });
+
+    const weekdayPill = App.UI.createBadge(weekdayInfo.label, "primary");
+    weekdayPill.classList.add("shift-weekday-pill");
+
+    dateRow.appendChild(dateInput);
+    dateRow.appendChild(weekdayPill);
+    shiftHead.appendChild(dateRow);
 
     if (current.editingId) {
       const cancelEditBtn = document.createElement("button");
@@ -2276,31 +2524,6 @@
       shiftGrid.appendChild(btn);
     });
     shiftCard.appendChild(shiftGrid);
-
-    const dateRow = document.createElement("div");
-    dateRow.className = "shift-date-row";
-
-    const dateInput = document.createElement("input");
-    dateInput.id = "shift-date-input";
-    dateInput.type = "date";
-    dateInput.className = "form-control";
-    dateInput.value = current.date;
-    dateInput.addEventListener("change", function () {
-      current.date = dateInput.value || App.Utils.formatDateOnly(new Date());
-      persistDraft();
-      App.renderCurrentTab();
-    });
-
-    const weekdayPill = App.UI.createBadge(current.date + "（" + weekdayInfo.label + "）", "primary");
-    weekdayPill.classList.add("shift-weekday-pill");
-
-    dateRow.appendChild(dateInput);
-    dateRow.appendChild(weekdayPill);
-
-    const dateGroup = App.UI.createFormGroup("当班日期", dateRow);
-    dateGroup.style.marginTop = "12px";
-    dateGroup.style.marginBottom = "0";
-    shiftCard.appendChild(dateGroup);
     wrap.appendChild(shiftCard);
 
     // ==================== 2. 当班工作侧重点提醒卡片（中班内置“施工计划审核”重点提示） ====================
@@ -2377,7 +2600,7 @@
     }
     wrap.appendChild(reminderCard);
 
-    // ==================== 3. 统一的「车辆公里数统计」卡片（巡查班 + 机动班合并、待维修标识与快捷录入） ====================
+    // ==================== 3. 统一的「车辆公里数统计」卡片（巡查班 + 机动班合并、车况问题标识与快捷录入） ====================
     const managedVehicles = App.getVehicles ? App.getVehicles() : [];
     const kmCard = document.createElement("section");
     kmCard.className = "card";
@@ -2394,7 +2617,7 @@
     const faultReportBtn = document.createElement("button");
     faultReportBtn.type = "button";
     faultReportBtn.className = "btn btn-sm btn-danger-outline";
-    faultReportBtn.textContent = "记录车辆待维修";
+    faultReportBtn.textContent = "记录车辆问题";
     faultReportBtn.addEventListener("click", function () {
       openReportVehicleFaultModal("");
     });
@@ -2410,9 +2633,9 @@
     const addVehicleBtn = document.createElement("button");
     addVehicleBtn.type = "button";
     addVehicleBtn.className = "btn btn-sm btn-primary";
-    addVehicleBtn.textContent = "+ 新增车辆里程";
+    addVehicleBtn.textContent = "+ 新增机动班车辆";
     addVehicleBtn.addEventListener("click", function () {
-      current.vehicles.push(createVehicleEntry("", "patrol"));
+      current.vehicles.push(createVehicleEntry("", "mobile"));
       persistDraft();
       App.renderCurrentTab();
     });
@@ -2447,63 +2670,48 @@
     }
 
     /**
-     * 构建单条统一车辆里程卡片（含巡查班/机动班切换、下拉选车、待维修红条与接/交班公里数）。
+     * 构建单条车辆里程卡片：第 1 台固定为巡查班（接/交班公里数），新增的均固定为机动班（直接填行驶公里数）。
      * @param {object} veh - 车辆里程对象
-     * @param {number} idx - 索引
+     * @param {number} idx - 索引（0 为巡查班主车，>=1 为机动班车辆）
      * @returns {HTMLDivElement} 车辆卡片节点
      */
     function buildUnifiedVehicleCard(veh, idx) {
-      const isMobile = veh.teamType === "mobile";
+      const isPatrolPrimary = idx === 0;
+      // 第 1 台车固定为巡查班，后续新增均固定为机动班
+      if (isPatrolPrimary) {
+        veh.teamType = "patrol";
+      } else if (veh.teamType !== "mobile") {
+        veh.teamType = "mobile";
+      }
+      const isMobile = !isPatrolPrimary;
       const vCard = document.createElement("div");
       vCard.className = "vehicle-km-card" + (isMobile ? " is-mobile" : "");
 
       const vHead = document.createElement("div");
       vHead.className = "line-item-head";
 
-      // 班次类型切换按钮：巡查班 / 机动班
-      const teamSwitch = document.createElement("div");
-      teamSwitch.className = "vehicle-team-switch";
-      [
-        { key: "patrol", label: "巡查班" },
-        { key: "mobile", label: "机动班" }
-      ].forEach(function (opt) {
-        const tBtn = document.createElement("button");
-        tBtn.type = "button";
-        tBtn.className = "vehicle-team-btn" + ((veh.teamType || "patrol") === opt.key ? " is-active" : "");
-        tBtn.textContent = opt.label;
-        tBtn.addEventListener("click", function () {
-          if (veh.teamType !== opt.key) {
-            if (opt.key === "mobile" && !veh.directKm) {
-              const prevRange = calcRangeDistance(veh.startKm, veh.endKm);
-              if (prevRange.hasRange && !prevRange.isNegative) {
-                veh.directKm = formatKm(prevRange.distance);
-              }
-            }
-            veh.teamType = opt.key;
-            persistDraft();
-            App.renderCurrentTab();
-          }
-        });
-        teamSwitch.appendChild(tBtn);
-      });
-      vHead.appendChild(teamSwitch);
+      const roleBadge = App.UI.createBadge(
+        isPatrolPrimary ? "巡查班车辆" : "机动班车辆 #" + idx,
+        isPatrolPrimary ? "primary" : "info"
+      );
+      roleBadge.classList.add("vehicle-role-badge");
+      vHead.appendChild(roleBadge);
 
-      const delVehBtn = document.createElement("button");
-      delVehBtn.type = "button";
-      delVehBtn.className = "btn btn-sm btn-danger-outline";
-      delVehBtn.textContent = "删除";
-      delVehBtn.addEventListener("click", function () {
-        current.vehicles.splice(idx, 1);
-        if (current.vehicles.length === 0) {
-          current.vehicles.push(createVehicleEntry("", "patrol"));
-        }
-        persistDraft();
-        App.renderCurrentTab();
-      });
-      vHead.appendChild(delVehBtn);
+      if (isMobile) {
+        const delVehBtn = document.createElement("button");
+        delVehBtn.type = "button";
+        delVehBtn.className = "btn btn-sm btn-danger-outline";
+        delVehBtn.textContent = "删除";
+        delVehBtn.addEventListener("click", function () {
+          current.vehicles.splice(idx, 1);
+          persistDraft();
+          App.renderCurrentTab();
+        });
+        vHead.appendChild(delVehBtn);
+      }
       vCard.appendChild(vHead);
 
-      // 车辆下拉选择（待维修车辆醒目标注 [待维修]）
+      // 车辆下拉选择（存在问题的车辆醒目标注 [存在问题]）
       const selectRow = document.createElement("div");
       selectRow.className = "vehicle-select-row";
 
@@ -2532,7 +2740,7 @@
         managedVehicles.forEach(function (mv) {
           const opt = document.createElement("option");
           opt.value = mv.name;
-          opt.textContent = mv.status === "待维修" ? "[待维修] " + mv.name : mv.name;
+          opt.textContent = isVehicleFaulty(mv) ? "[存在问题] " + mv.name : mv.name;
           vehSelect.appendChild(opt);
           if (mv.name === veh.name) {
             foundInManaged = true;
@@ -2563,13 +2771,13 @@
 
       vCard.appendChild(App.UI.createFormGroup("选择车辆", selectRow));
 
-      // 若所选车辆处于「待维修」状态，展示简洁红色故障提示及「已修好」快捷解除按钮
+      // 若所选车辆处于「存在问题」状态，展示简洁红色问题提示及「已解决」快捷解除按钮
       const faultAlertBox = document.createElement("div");
       faultAlertBox.className = "vehicle-fault-bar";
       function renderFaultNotice() {
         faultAlertBox.textContent = "";
         const info = findManagedVehicleByName(veh.name);
-        if (!info || info.status !== "待维修") {
+        if (!isVehicleFaulty(info)) {
           faultAlertBox.hidden = true;
           return;
         }
@@ -2577,14 +2785,14 @@
         const msg = document.createElement("span");
         msg.className = "vehicle-fault-text";
         msg.textContent =
-          "待维修：" +
-          (info.faultDesc || "车辆存在故障") +
+          "存在问题：" +
+          (info.faultDesc || "车辆存在异常") +
           (info.faultTime ? "（" + info.faultTime + "）" : "");
 
         const fixedBtn = document.createElement("button");
         fixedBtn.type = "button";
         fixedBtn.className = "btn btn-sm btn-outline vehicle-fixed-btn";
-        fixedBtn.textContent = "已修好";
+        fixedBtn.textContent = "已解决";
         fixedBtn.addEventListener("click", function () {
           markVehicleRepaired(info.name);
         });
@@ -2613,9 +2821,20 @@
             resultBox.className = "km-highlight-box is-error";
             resultBox.textContent = "里程异常：交班公里数不能小于接班公里数";
           } else {
-            resultBox.className = "km-highlight-box";
             const dist = range.hasRange ? range.distance : parseOptionalNumber(veh.directKm) || 0;
-            resultBox.textContent = "巡查班本车行驶里程：" + formatKm(dist) + " 公里";
+            const anomaly = checkPatrolMileageAnomaly(current.shiftKey, dist, range.hasRange);
+            if (anomaly.isAbnormal) {
+              resultBox.className = "km-highlight-box is-warning";
+              resultBox.textContent =
+                "巡查班本车行驶里程：" +
+                formatKm(dist) +
+                " 公里（" +
+                anomaly.reason +
+                "，请核对接班/交班公里数）";
+            } else {
+              resultBox.className = "km-highlight-box";
+              resultBox.textContent = "巡查班本车行驶里程：" + formatKm(dist) + " 公里";
+            }
           }
         }
         refreshTotalMileageDisplay();
@@ -2691,17 +2910,7 @@
       }
 
       vehSelect.addEventListener("change", function () {
-        const nextName = vehSelect.value;
-        veh.name = nextName;
-        if (!isMobile && startInput && nextName && (!veh.startKm || veh._autoStartKm)) {
-          const lastEndKm = findLastEndKmForVehicle(nextName, current.editingId);
-          if (lastEndKm) {
-            veh.startKm = lastEndKm;
-            veh._autoStartKm = true;
-            startInput.value = lastEndKm;
-            App.UI.showToast("已自动带入「" + nextName + "」上一班交班公里数：" + lastEndKm, "info");
-          }
-        }
+        veh.name = vehSelect.value;
         renderFaultNotice();
         persistDraft();
         refreshThisVehicle();
@@ -2754,7 +2963,7 @@
     refreshTotalMileageDisplay();
     wrap.appendChild(kmCard);
 
-    // ==================== 4. 精简 4 项当班数据统计（含路产赔偿只读自动联动） ====================
+    // ==================== 4. 当班数据统计（4项核心 + 可折叠其余10项） ====================
     const counterCard = document.createElement("section");
     counterCard.className = "card";
 
@@ -2762,7 +2971,7 @@
     counterHead.className = "card-header";
     const counterTitle = document.createElement("h2");
     counterTitle.className = "card-title";
-    counterTitle.textContent = "当班数据统计（4项核心）";
+    counterTitle.textContent = "当班数据统计";
     counterHead.appendChild(counterTitle);
     counterCard.appendChild(counterHead);
 
@@ -2932,12 +3141,168 @@
     statStack.appendChild(compAutoCell);
     counterCard.appendChild(statStack);
 
-    // 4.2 车辆撞障碍物记录
-    const obsSection = document.createElement("div");
-    obsSection.style.margin = "14px 0";
-
+    // 4.1 其余 10 项统计与撞障碍物记录收缩栏（默认折叠，导出时仍自动剔除 0 值）
     const currentHits = normalizeObstacleHits(current.obstacleHits);
     current.obstacleHits = currentHits;
+
+    const moreStatsDetails = document.createElement("details");
+    moreStatsDetails.className = "shift-more-stats";
+    moreStatsDetails.style.marginBottom = "14px";
+    moreStatsDetails.open = moreStatsExpanded;
+    moreStatsDetails.addEventListener("toggle", function () {
+      moreStatsExpanded = moreStatsDetails.open;
+    });
+
+    const moreSummary = document.createElement("summary");
+    moreSummary.className = "shift-more-stats-summary";
+    const moreSummaryTitle = document.createElement("span");
+    moreSummaryTitle.className = "shift-more-stats-title";
+    moreSummaryTitle.textContent = "展开更多统计项（其他 10 项 · 撞障碍物记录）";
+    const moreCountBadge = App.UI.createBadge("", "primary");
+    moreCountBadge.classList.add("shift-more-stats-badge");
+
+    function refreshMoreStatsBadge() {
+      const filled = countNonZeroExtraStats(current.dailySummary) + (currentHits.length > 0 ? 1 : 0);
+      if (filled > 0) {
+        moreCountBadge.textContent = "已填 " + filled + " 项";
+        moreCountBadge.hidden = false;
+      } else {
+        moreCountBadge.hidden = true;
+      }
+    }
+    refreshMoreStatsBadge();
+
+    moreSummary.appendChild(moreSummaryTitle);
+    moreSummary.appendChild(moreCountBadge);
+    moreStatsDetails.appendChild(moreSummary);
+
+    const moreGrid = document.createElement("div");
+    moreGrid.className = "gd-summary-grid shift-more-stats-grid";
+
+    // 扩展 1：发生交通事故 / 其中涉及路产损害（宗 / 宗）
+    const accCell = document.createElement("div");
+    accCell.className = "gd-stat-cell is-pair";
+    const accHead = document.createElement("div");
+    accHead.className = "gd-stat-head";
+    const accLabel = document.createElement("span");
+    accLabel.className = "gd-stat-label";
+    accLabel.textContent = "发生交通事故 / 涉及路产损害";
+    const accUnit = document.createElement("span");
+    accUnit.className = "gd-stat-unit";
+    accUnit.textContent = "宗 / 宗";
+    accHead.appendChild(accLabel);
+    accHead.appendChild(accUnit);
+    accCell.appendChild(accHead);
+
+    const accPair = document.createElement("div");
+    accPair.className = "gd-pair-inputs";
+    const accSlash = document.createElement("span");
+    accSlash.className = "gd-pair-slash";
+    accSlash.textContent = "/";
+    accPair.appendChild(
+      buildIntStepper("交通事故（宗）", current.dailySummary.accidentTotal, function (val) {
+        current.dailySummary.accidentTotal = val;
+        refreshMoreStatsBadge();
+        persistDraft();
+      })
+    );
+    accPair.appendChild(accSlash);
+    accPair.appendChild(
+      buildIntStepper("涉及路产（宗）", current.dailySummary.accidentRoadDamage, function (val) {
+        current.dailySummary.accidentRoadDamage = val;
+        refreshMoreStatsBadge();
+        persistDraft();
+      })
+    );
+    accCell.appendChild(accPair);
+    moreGrid.appendChild(accCell);
+
+    // 扩展 2：处理路产保险理赔案件（元 / 宗）
+    const insCell = document.createElement("div");
+    insCell.className = "gd-stat-cell is-pair";
+    const insHead = document.createElement("div");
+    insHead.className = "gd-stat-head";
+    const insLabel = document.createElement("span");
+    insLabel.className = "gd-stat-label";
+    insLabel.textContent = "处理路产保险理赔案件";
+    const insUnit = document.createElement("span");
+    insUnit.className = "gd-stat-unit";
+    insUnit.textContent = "元 / 宗";
+    insHead.appendChild(insLabel);
+    insHead.appendChild(insUnit);
+    insCell.appendChild(insHead);
+
+    const insPair = document.createElement("div");
+    insPair.className = "gd-pair-inputs";
+    const insMoneyBox = document.createElement("div");
+    insMoneyBox.className = "gd-pair-box";
+    const insMoneySub = document.createElement("span");
+    insMoneySub.className = "gd-pair-sub";
+    insMoneySub.textContent = "金额（元）";
+    const insMoneyInput = document.createElement("input");
+    insMoneyInput.type = "number";
+    insMoneyInput.inputMode = "decimal";
+    insMoneyInput.min = "0";
+    insMoneyInput.step = "0.01";
+    insMoneyInput.className = "gd-num-input is-money";
+    insMoneyInput.value = current.dailySummary.insuranceAmount ? String(current.dailySummary.insuranceAmount) : "0";
+    insMoneyInput.addEventListener("input", function () {
+      current.dailySummary.insuranceAmount = insMoneyInput.value === "" ? 0 : sanitizeCount(insMoneyInput.value, true);
+      refreshMoreStatsBadge();
+      persistDraft();
+    });
+    insMoneyInput.addEventListener("blur", function () {
+      insMoneyInput.value = String(sanitizeCount(current.dailySummary.insuranceAmount, true));
+    });
+    insMoneyBox.appendChild(insMoneySub);
+    insMoneyBox.appendChild(insMoneyInput);
+
+    const insSlash = document.createElement("span");
+    insSlash.className = "gd-pair-slash";
+    insSlash.textContent = "/";
+
+    insPair.appendChild(insMoneyBox);
+    insPair.appendChild(insSlash);
+    insPair.appendChild(
+      buildIntStepper("宗数（宗）", current.dailySummary.insuranceCases, function (val) {
+        current.dailySummary.insuranceCases = val;
+        refreshMoreStatsBadge();
+        persistDraft();
+      })
+    );
+    insCell.appendChild(insPair);
+    moreGrid.appendChild(insCell);
+
+    // 扩展 3~10：单数值步进项
+    [
+      { key: "illegalFound", label: "发现违法行为", unit: "宗" },
+      { key: "illegalCorrected", label: "纠正违法行为", unit: "宗" },
+      { key: "brokenVehicleHelped", label: "帮助故障车", unit: "辆" },
+      { key: "enforcementNotified", label: "告知交通综合行政执法局处理案件", unit: "宗" },
+      { key: "legalDocsIssued", label: "发出法律文书", unit: "份" },
+      { key: "pedestriansRemoved", label: "劝离行人", unit: "人/次" },
+      { key: "medianBarrierRestored", label: "恢复中央活动栏杆", unit: "处" },
+      { key: "diversionCount", label: "分流次数", unit: "次" }
+    ].forEach(function (item) {
+      moreGrid.appendChild(
+        createStatSingleCell({
+          label: item.label,
+          unit: item.unit,
+          value: current.dailySummary[item.key],
+          onChange: function (val) {
+            current.dailySummary[item.key] = val;
+            refreshMoreStatsBadge();
+            persistDraft();
+          }
+        })
+      );
+    });
+
+    moreStatsDetails.appendChild(moreGrid);
+
+    // 4.2 车辆撞障碍物记录（收纳在更多统计项收缩栏内，非每班必有）
+    const obsSection = document.createElement("div");
+    obsSection.className = "shift-more-obs-section";
 
     const obsHead = document.createElement("div");
     obsHead.className = "form-label-row";
@@ -3066,7 +3431,8 @@
       });
       obsSection.appendChild(obsList);
     }
-    counterCard.appendChild(obsSection);
+    moreStatsDetails.appendChild(obsSection);
+    counterCard.appendChild(moreStatsDetails);
 
     const handoverInput = document.createElement("textarea");
     handoverInput.id = "shift-handover-note";
@@ -3108,6 +3474,37 @@
       return true;
     }
 
+    /**
+     * 检查巡查班公里数是否超出当前班次常规区间；若异常则弹窗请用户二次核对后再继续。
+     * @returns {Promise<boolean>} true 表示正常或用户确认继续，false 表示返回修改
+     */
+    function confirmPatrolMileageIfAbnormal() {
+      const summary = calculateMileageSummary(current);
+      const warnings = [];
+      summary.entries.forEach(function (entry) {
+        if (!entry.hasRange || entry.isNegative) {
+          return;
+        }
+        const check = checkPatrolMileageAnomaly(current.shiftKey, entry.distance, true);
+        if (check.isAbnormal) {
+          const vLabel = entry.vehicle && entry.vehicle.name ? "「" + entry.vehicle.name + "」" : "巡查班车辆";
+          warnings.push(vLabel + check.reason);
+        }
+      });
+      if (warnings.length === 0) {
+        return Promise.resolve(true);
+      }
+      return App.UI.confirmDialog(
+        "巡查里程异常提醒",
+        warnings.join("；") + "。请核对接班/交班公里数是否填错，确定要继续吗？",
+        {
+          confirmText: "确认无误，继续",
+          cancelText: "返回核对",
+          danger: true
+        }
+      );
+    }
+
     const copyBtn = document.createElement("button");
     copyBtn.type = "button";
     copyBtn.className = "btn btn-secondary btn-block";
@@ -3116,15 +3513,20 @@
       if (!validateBeforeAction()) {
         return;
       }
-      let reportText = buildHandoverReport(current);
-      if (includeOpenIssuesOnCopy && App.Modules && App.Modules.issues && App.Modules.issues.buildOpenIssuesReport) {
-        const openIssuesText = App.Modules.issues.buildOpenIssuesReport(data.issues);
-        if (openIssuesText) {
-          reportText += "\n\n" + openIssuesText;
+      confirmPatrolMileageIfAbnormal().then(function (okToProceed) {
+        if (!okToProceed) {
+          return;
         }
-      }
-      App.Utils.copyText(reportText).then(function (ok) {
-        App.UI.showToast(ok ? "已复制交接班报告" : "复制失败，请检查浏览器权限", ok ? "success" : "error");
+        let reportText = buildHandoverReport(current);
+        if (includeOpenIssuesOnCopy && App.Modules && App.Modules.issues && App.Modules.issues.buildOpenIssuesReport) {
+          const openIssuesText = App.Modules.issues.buildOpenIssuesReport(data.issues);
+          if (openIssuesText) {
+            reportText += "\n\n" + openIssuesText;
+          }
+        }
+        App.Utils.copyText(reportText).then(function (ok) {
+          App.UI.showToast(ok ? "已复制交接班报告" : "复制失败，请检查浏览器权限", ok ? "success" : "error");
+        });
       });
     });
 
@@ -3136,63 +3538,68 @@
       if (!validateBeforeAction()) {
         return;
       }
-      const cleanedAll = normalizeVehicles(current).filter(function (v) {
-        return v.name || v.startKm || v.endKm || v.directKm;
-      });
-      const mileageSummary = calculateMileageSummary({
-        vehicles: cleanedAll
-      });
-      const ds = normalizeDailySummary(current);
-      const compTotals = getLinkedCompensationTotals(
-        current.date || App.Utils.formatDateOnly(new Date()),
-        current.shiftKey,
-        ds
-      );
-      ds.compensationAmount = compTotals.amount;
-      ds.compensationCases = compTotals.cases;
-      const now = Date.now();
-
-      const record = {
-        id: current.editingId || App.Utils.generateId("shift"),
-        date: current.date || App.Utils.formatDateOnly(new Date()),
-        shiftKey: current.shiftKey,
-        vehicles: cleanedAll,
-        totalDistance: mileageSummary.total,
-        mobilePeople: sanitizeCount(current.mobilePeople, false),
-        dailySummary: ds,
-        // 向后保留兼容字段
-        constructionChecks: ds.constructionChecked,
-        repairCount: ds.facilityDefects,
-        obstacleHits: normalizeObstacleHits(current.obstacleHits),
-        handoverNote: String(current.handoverNote || "").trim(),
-        createdAt: now,
-        updatedAt: now
-      };
-
-      if (!Array.isArray(data.shiftLogs)) {
-        data.shiftLogs = [];
-      }
-
-      const wasEditing = Boolean(current.editingId);
-      if (wasEditing) {
-        data.shiftLogs = data.shiftLogs.map(function (item) {
-          if (item.id === current.editingId) {
-            record.createdAt = item.createdAt || now;
-            return record;
-          }
-          return item;
+      confirmPatrolMileageIfAbnormal().then(function (okToProceed) {
+        if (!okToProceed) {
+          return;
+        }
+        const cleanedAll = normalizeVehicles(current).filter(function (v) {
+          return v.name || v.startKm || v.endKm || v.directKm;
         });
-      } else {
-        data.shiftLogs.unshift(record);
-      }
+        const mileageSummary = calculateMileageSummary({
+          vehicles: cleanedAll
+        });
+        const ds = normalizeDailySummary(current);
+        const compTotals = getLinkedCompensationTotals(
+          current.date || App.Utils.formatDateOnly(new Date()),
+          current.shiftKey,
+          ds
+        );
+        ds.compensationAmount = compTotals.amount;
+        ds.compensationCases = compTotals.cases;
+        const now = Date.now();
 
-      cancelDraftToast();
-      if (App.Storage && App.Storage.clearShiftDraft) {
-        App.Storage.clearShiftDraft();
-      }
-      draft = createDraft(current.shiftKey);
-      App.commitData();
-      App.UI.showToast(wasEditing ? "当班情况已更新" : "本班记录已保存", "success");
+        const record = {
+          id: current.editingId || App.Utils.generateId("shift"),
+          date: current.date || App.Utils.formatDateOnly(new Date()),
+          shiftKey: current.shiftKey,
+          vehicles: cleanedAll,
+          totalDistance: mileageSummary.total,
+          mobilePeople: sanitizeCount(current.mobilePeople, false),
+          dailySummary: ds,
+          // 向后保留兼容字段
+          constructionChecks: ds.constructionChecked,
+          repairCount: ds.facilityDefects,
+          obstacleHits: normalizeObstacleHits(current.obstacleHits),
+          handoverNote: String(current.handoverNote || "").trim(),
+          createdAt: now,
+          updatedAt: now
+        };
+
+        if (!Array.isArray(data.shiftLogs)) {
+          data.shiftLogs = [];
+        }
+
+        const wasEditing = Boolean(current.editingId);
+        if (wasEditing) {
+          data.shiftLogs = data.shiftLogs.map(function (item) {
+            if (item.id === current.editingId) {
+              record.createdAt = item.createdAt || now;
+              return record;
+            }
+            return item;
+          });
+        } else {
+          data.shiftLogs.unshift(record);
+        }
+
+        cancelDraftToast();
+        if (App.Storage && App.Storage.clearShiftDraft) {
+          App.Storage.clearShiftDraft();
+        }
+        draft = createDraft(current.shiftKey);
+        App.commitData();
+        App.UI.showToast(wasEditing ? "当班情况已更新" : "本班记录已保存", "success");
+      });
     });
 
     actionRow.appendChild(copyBtn);
@@ -3301,6 +3708,40 @@
             recComp.cases > 0 ? "primary" : "neutral"
           )
         );
+        if (recDs.accidentTotal > 0 || recDs.accidentRoadDamage > 0) {
+          badgeRow.appendChild(
+            App.UI.createBadge("事故 " + recDs.accidentTotal + "宗/涉路产" + recDs.accidentRoadDamage + "宗", "neutral")
+          );
+        }
+        if (recDs.insuranceAmount > 0 || recDs.insuranceCases > 0) {
+          badgeRow.appendChild(
+            App.UI.createBadge("保险理赔 ¥" + App.Utils.formatMoney(recDs.insuranceAmount) + "/" + recDs.insuranceCases + "宗", "neutral")
+          );
+        }
+        if (recDs.illegalFound > 0) {
+          badgeRow.appendChild(App.UI.createBadge("发现违法 " + recDs.illegalFound + "宗", "neutral"));
+        }
+        if (recDs.illegalCorrected > 0) {
+          badgeRow.appendChild(App.UI.createBadge("纠正违法 " + recDs.illegalCorrected + "宗", "neutral"));
+        }
+        if (recDs.brokenVehicleHelped > 0) {
+          badgeRow.appendChild(App.UI.createBadge("帮故障车 " + recDs.brokenVehicleHelped + "辆", "neutral"));
+        }
+        if (recDs.enforcementNotified > 0) {
+          badgeRow.appendChild(App.UI.createBadge("告知执法 " + recDs.enforcementNotified + "宗", "neutral"));
+        }
+        if (recDs.legalDocsIssued > 0) {
+          badgeRow.appendChild(App.UI.createBadge("法律文书 " + recDs.legalDocsIssued + "份", "neutral"));
+        }
+        if (recDs.pedestriansRemoved > 0) {
+          badgeRow.appendChild(App.UI.createBadge("劝离行人 " + recDs.pedestriansRemoved + "人次", "neutral"));
+        }
+        if (recDs.medianBarrierRestored > 0) {
+          badgeRow.appendChild(App.UI.createBadge("活动栏杆 " + recDs.medianBarrierRestored + "处", "neutral"));
+        }
+        if (recDs.diversionCount > 0) {
+          badgeRow.appendChild(App.UI.createBadge("分流 " + recDs.diversionCount + "次", "neutral"));
+        }
         if (recHits.length > 0) {
           badgeRow.appendChild(App.UI.createBadge("撞障碍物 " + recHits.length + "起", "warning"));
         }
@@ -3351,12 +3792,12 @@
         editItemBtn.className = "btn btn-sm btn-outline";
         editItemBtn.textContent = "编辑";
         editItemBtn.addEventListener("click", function () {
-          const normVehs = normalizeVehicles(rec);
+          const normVehs = enforcePatrolFirstVehicles(normalizeVehicles(rec));
           draft = {
             editingId: rec.id,
             date: rec.date || App.Utils.formatDateOnly(new Date()),
             shiftKey: rec.shiftKey || "morning",
-            vehicles: normVehs.length > 0 ? normVehs : [createVehicleEntry("", "patrol")],
+            vehicles: normVehs,
             mobilePeople: sanitizeCount(rec.mobilePeople, false),
             dailySummary: normalizeDailySummary(rec),
             obstacleHits: normalizeObstacleHits(rec.obstacleHits),
@@ -3421,6 +3862,7 @@
     normalizeVehicles: normalizeVehicles,
     normalizeMobileVehicles: normalizeMobileVehicles,
     calculateMileageSummary: calculateMileageSummary,
+    checkPatrolMileageAnomaly: checkPatrolMileageAnomaly,
     findLastEndKmForVehicle: findLastEndKmForVehicle,
     openVehicleManagerModal: openVehicleManagerModal,
     openReportVehicleFaultModal: openReportVehicleFaultModal,
@@ -3431,6 +3873,7 @@
     getCurrentShiftContext: getCurrentShiftContext,
     getLinkedCompensationTotals: getLinkedCompensationTotals,
     syncCompensationToShiftLogs: syncCompensationToShiftLogs,
+    adjustFacilityDefects: adjustFacilityDefects,
     getWeekdayFixedReminder: getWeekdayFixedReminder,
     openWeekdayReminderModal: openWeekdayReminderModal,
     getFabConfig: getFabConfig,

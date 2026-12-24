@@ -4,6 +4,19 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#1D4ED8">
+  <script>
+    // 首屏零闪烁主题初始化：auto 模式下 07:00-18:59 浅色，19:00-次日06:59 深色
+    (function () {
+      try {
+        var mode = localStorage.getItem("luzheng_theme_mode") || "auto";
+        var h = new Date().getHours();
+        var theme = mode === "dark" ? "dark" : mode === "light" ? "light" : (h >= 7 && h < 19 ? "light" : "dark");
+        document.documentElement.setAttribute("data-theme", theme);
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute("content", theme === "dark" ? "#0F172A" : "#1D4ED8");
+      } catch (e) {}
+    })();
+  </script>
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -122,14 +135,17 @@
             <p id="top-subtitle" class="brand-subtitle">外业巡查与日常协同</p>
           </div>
         </div>
-        <button id="data-backup-btn" class="icon-pill-btn" type="button" aria-label="数据备份与恢复">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-            <polyline points="7 10 12 15 17 10"/>
-            <line x1="12" y1="15" x2="12" y2="3"/>
-          </svg>
-          <span>备份/恢复</span>
-        </button>
+        <div class="top-bar-actions">
+          <button id="theme-toggle-btn" class="theme-toggle-btn" type="button" aria-label="切换主题模式" title="切换主题模式（自动 / 浅色 / 深色）"></button>
+          <button id="data-backup-btn" class="icon-pill-btn" type="button" aria-label="数据备份与恢复">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            <span>备份/恢复</span>
+          </button>
+        </div>
       </div>
     </header>
 

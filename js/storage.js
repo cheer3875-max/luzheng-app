@@ -497,8 +497,9 @@
 
   /**
    * 规范化常用车辆列表（支持 {id, name, status, faultDesc, faultTime} 对象及旧版字符串数组），去重并过滤空白。
+   * 兼容旧版状态“待维修”，统一映射为“存在问题”。
    * @param {unknown} rawList - 原始车辆列表
-   * @returns {Array<{id: string, name: string, status: "正常"|"待维修", faultDesc: string, faultTime: string}>} 清洗后的车辆列表
+   * @returns {Array<{id: string, name: string, status: "正常"|"存在问题", faultDesc: string, faultTime: string}>} 清洗后的车辆列表
    */
   function normalizeVehiclesList(rawList) {
     if (!Array.isArray(rawList)) {
@@ -517,7 +518,7 @@
       } else if (item && typeof item === "object") {
         name = typeof item.name === "string" ? item.name.trim() : "";
         id = typeof item.id === "string" ? item.id.trim() : "";
-        status = item.status === "待维修" ? "待维修" : "正常";
+        status = item.status === "存在问题" || item.status === "待维修" ? "存在问题" : "正常";
         faultDesc = typeof item.faultDesc === "string" ? item.faultDesc.trim() : "";
         faultTime = typeof item.faultTime === "string" ? item.faultTime.trim() : "";
       }
@@ -529,8 +530,8 @@
         id: id || "veh_" + (idx + 1) + "_" + name.length,
         name: name,
         status: status,
-        faultDesc: status === "待维修" ? faultDesc : "",
-        faultTime: status === "待维修" ? faultTime : ""
+        faultDesc: status === "存在问题" ? faultDesc : "",
+        faultTime: status === "存在问题" ? faultTime : ""
       });
     });
     return result;

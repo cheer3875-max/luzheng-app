@@ -226,7 +226,19 @@
         constructionCorrected: 0,
         roadObstacles: 0,
         compensationAmount: 0,
-        compensationCases: 0
+        compensationCases: 0,
+        accidentTotal: 0,
+        accidentRoadDamage: 0,
+        insuranceAmount: 0,
+        insuranceCases: 0,
+        illegalFound: 0,
+        illegalCorrected: 0,
+        brokenVehicleHelped: 0,
+        enforcementNotified: 0,
+        legalDocsIssued: 0,
+        pedestriansRemoved: 0,
+        medianBarrierRestored: 0,
+        diversionCount: 0
       },
       obstacleHits: [],
       handoverNote: ""
@@ -252,6 +264,10 @@
       let m;
       if ((m = line.match(/^日期[:：]\s*(\d{4}-\d{1,2}-\d{1,2})/))) {
         shiftDraft.date = m[1];
+        const inlineShift = line.match(/(早班|中班|晚班)/);
+        if (inlineShift && SHIFT_NAME_TO_KEY[inlineShift[1]]) {
+          shiftDraft.shiftKey = SHIFT_NAME_TO_KEY[inlineShift[1]];
+        }
         hasShiftMarker = true;
       } else if ((m = line.match(/^班次[:：]\s*(早班|中班|晚班)/))) {
         shiftDraft.shiftKey = SHIFT_NAME_TO_KEY[m[1]] || "morning";
@@ -266,7 +282,7 @@
           directKm: m[2]
         });
         hasShiftMarker = true;
-      } else if ((m = line.match(/^(当班车辆|机动班车辆|车辆)\[([^\]]+)\][:：]\s*(.+)$/))) {
+      } else if ((m = line.match(/^(巡查车辆|当班车辆|机动班车辆|车辆)\[([^\]]+)\][:：]\s*(.+)$/))) {
         const vehGroup = m[1];
         const vehName = m[2].trim();
         const vehRest = m[3];
@@ -330,6 +346,38 @@
       } else if ((m = line.match(/^处理路产损害赔偿[:：]\s*([0-9.]+)\s*元\s*\/\s*(\d+)\s*宗/))) {
         shiftDraft.dailySummary.compensationAmount = Number(m[1]) || 0;
         shiftDraft.dailySummary.compensationCases = Number(m[2]) || 0;
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^发生交通事故\/(?:其中)?涉及路产损害[:：]\s*(\d+)\s*宗\s*\/\s*(\d+)\s*宗/))) {
+        shiftDraft.dailySummary.accidentTotal = Number(m[1]) || 0;
+        shiftDraft.dailySummary.accidentRoadDamage = Number(m[2]) || 0;
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^处理路产保险理赔案件[:：]\s*([0-9.]+)\s*元\s*\/\s*(\d+)\s*宗/))) {
+        shiftDraft.dailySummary.insuranceAmount = Number(m[1]) || 0;
+        shiftDraft.dailySummary.insuranceCases = Number(m[2]) || 0;
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^发现违法行为[:：]\s*(\d+)/))) {
+        shiftDraft.dailySummary.illegalFound = Number(m[1]) || 0;
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^纠正违法行为[:：]\s*(\d+)/))) {
+        shiftDraft.dailySummary.illegalCorrected = Number(m[1]) || 0;
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^帮助故障车[:：]\s*(\d+)/))) {
+        shiftDraft.dailySummary.brokenVehicleHelped = Number(m[1]) || 0;
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^告知交通综合行政执法局处理案件[:：]\s*(\d+)/))) {
+        shiftDraft.dailySummary.enforcementNotified = Number(m[1]) || 0;
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^发出法律文书[:：]\s*(\d+)/))) {
+        shiftDraft.dailySummary.legalDocsIssued = Number(m[1]) || 0;
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^劝离行人[:：]\s*(\d+)/))) {
+        shiftDraft.dailySummary.pedestriansRemoved = Number(m[1]) || 0;
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^恢复中央活动栏杆[:：]\s*(\d+)/))) {
+        shiftDraft.dailySummary.medianBarrierRestored = Number(m[1]) || 0;
+        hasShiftMarker = true;
+      } else if ((m = line.match(/^分流次数[:：]\s*(\d+)/))) {
+        shiftDraft.dailySummary.diversionCount = Number(m[1]) || 0;
         hasShiftMarker = true;
       } else if ((m = line.match(/^发现报送道路、交安设施缺陷[:：]\s*(\d+)/))) {
         shiftDraft.dailySummary.facilityDefects = Number(m[1]) || 0;
