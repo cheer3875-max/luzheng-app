@@ -30,6 +30,7 @@
   }
 
   // 默认聚焦“未闭环”，避免历史已闭环记录与当前在办事项混排
+  let activeSubView = "list"; // "list" | "routeLine"
   let filterStatus = "未闭环";
   let filterSource = "全部";
   let filterTag = "全部";
@@ -1546,6 +1547,42 @@
     const data = App.getData();
     const wrap = document.createElement("div");
     wrap.className = "section-stack";
+
+    // 顶部视图切换：事件列表 | 沿线顺路（串联未闭环事件、在施施工点与建控区待查点）
+    const pcMod = App.Modules && App.Modules["patrol-checks"];
+    const wpCount =
+      pcMod && typeof pcMod.collectRouteWaypoints === "function"
+        ? pcMod.collectRouteWaypoints({ direction: "全部", includeNormalCz: false }).length
+        : 0;
+    const subTabs = document.createElement("div");
+    subTabs.className = "sub-tabs sub-tabs-2";
+    [
+      { key: "list", label: "事件列表" },
+      { key: "routeLine", label: "沿线顺路 (" + wpCount + ")" }
+    ].forEach(function (tab) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "sub-tab-btn" + (activeSubView === tab.key ? " is-active" : "");
+      btn.textContent = tab.label;
+      btn.addEventListener("click", function () {
+        if (activeSubView !== tab.key) {
+          activeSubView = tab.key;
+          App.renderCurrentTab();
+        }
+      });
+      subTabs.appendChild(btn);
+    });
+    wrap.appendChild(subTabs);
+
+    if (activeSubView === "routeLine") {
+      if (pcMod && typeof pcMod.renderRouteLineView === "function") {
+        pcMod.renderRouteLineView(wrap);
+      } else {
+        wrap.appendChild(App.UI.createEmptyState("沿线顺路模块暂未加载", "请刷新页面后重试。"));
+      }
+      container.appendChild(wrap);
+      return;
+    }
 
     // 1. 顶部置顶强提醒横幅（已逾期 / 即将到期，支持点击直达对应卡片）
     const urgent = getUrgentIssues(data.issues);

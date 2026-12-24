@@ -3,16 +3,36 @@
 
   const App = (global.LuzhengApp = global.LuzhengApp || {});
 
-  const DIRECTIONS = ["上行", "下行", "双向"];
+  const DIRECTIONS = ["广州方向", "广西方向", "双向"];
 
-  // 内部三视图：construction（施工检查） / serviceArea（服务区检查） / routeLine（沿线顺路串联）
+  // 内部两视图：construction（施工检查） / serviceArea（服务区检查）；沿线顺路已移至「事件跟踪」
   let activeView = "construction";
   let siteFilter = "active"; // "active"（在施+待整改） | "rectify"（待整改） | "ended"（已结束）
   let siteSort = "stake_asc"; // "stake_asc" | "stake_desc" | "updated"
   let saFilter = "all"; // "all" | "pending"（待整改） | "shift"（本班记录）
-  let routeOrder = "asc"; // "asc" | "desc"
-  let routeDirFilter = "全部"; // "全部" | "上行" | "下行"
+  let routeOrder = "asc"; // "asc"（广州方向：从小到大） | "desc"（广西方向：从大到小）
+  let routeDirFilter = "全部"; // "全部" | "广州方向" | "广西方向"
   let routeIncludeNormalCz = false;
+
+  /**
+   * 规范化方向文案，向后兼容历史数据中的“上行/下行/两侧”。
+   * 广州方向对应桩号从小到大，广西方向对应桩号从大到小。
+   * @param {string} raw - 原始方向文本
+   * @returns {"广州方向"|"广西方向"|"双向"} 规范化方向
+   */
+  function normalizeDirection(raw) {
+    const s = String(raw || "").trim();
+    if (s === "下行" || s === "广西方向" || s === "往广西" || s === "往广西方向") {
+      return "广西方向";
+    }
+    if (s === "上行" || s === "广州方向" || s === "往广州" || s === "往广州方向") {
+      return "广州方向";
+    }
+    if (s === "两侧" || s === "双向" || s === "双幅") {
+      return "双向";
+    }
+    return "广州方向";
+  }
 
   /**
    * 兜底获取动态施工点数组。
@@ -122,12 +142,12 @@
         return "双向";
       }
       if (/下行|往广西|广西方向|怀集方向|贺州方向/.test(txt)) {
-        return "下行";
+        return "广西方向";
       }
       if (/上行|往广州|广州方向|肇庆方向|三水方向/.test(txt)) {
-        return "上行";
+        return "广州方向";
       }
-      return "上行";
+      return "广州方向";
     }
 
     // 若多行各自包含桩号则按行拆分为多处施工点；否则整段合并解析为 1 处施工点
@@ -215,7 +235,11 @@
     stakeInput.value = isEdit ? existing.stake || "" : (pre && pre.stake) || "";
     form.appendChild(App.UI.createFormGroup("施工桩号 / 区间", stakeInput, { required: true }));
 
-    let selectedDir = isEdit ? existing.direction || "上行" : (pre && pre.direction) || "上行";
+    let selectedDir = isEdit
+      ? normalizeDirection(existing.direction)
+      : pre && pre.direction
+        ? normalizeDirection(pre.direction)
+        : "广州方向";
     const dirRow = document.createElement("div");
     dirRow.className = "cz-dir-grid";
     function renderDirs() {
@@ -354,7 +378,7 @@
     const textarea = document.createElement("textarea");
     textarea.className = "form-control";
     textarea.rows = 5;
-    textarea.placeholder = "例如：\n1. K2615+200-K2616+000 往广西方向 08:30-17:30 路面坑槽修补\n2. K2642+500 上行 09:00-17:00 波形护栏修复";
+    textarea.placeholder = "例如：\n1. K2615+200-K2616+000 广西方向 08:30-17:30 路面坑槽修补\n2. K2642+500 广州方向 09:00-17:00 波形护栏修复";
     body.appendChild(App.UI.createFormGroup("施工报备原文", textarea, { required: true }));
 
     const footer = document.createDocumentFragment();
@@ -653,7 +677,7 @@
 
     const dirSelect = document.createElement("select");
     dirSelect.className = "form-control";
-    ["双向", "上行", "下行"].forEach(function (d) {
+    ["双向", "广州方向", "广西方向"].forEach(function (d) {
       const opt = document.createElement("option");
       opt.value = d;
       opt.textContent = d;
@@ -1106,7 +1130,7 @@
           " 桩号：" +
           (s.stake || "未填") +
           " ｜ " +
-          (s.direction || "上行") +
+          normalizeDirection(s.direction) +
           " ｜ " +
           (s.title || "涉路施工") +
           (extras.length > 0 ? "（" + extras.join(" ｜ ") + "）" : "")
@@ -1239,7 +1263,7 @@
       badgeRow.appendChild(
         App.UI.createBadge(site.status, isPendingRect ? "danger" : isEnded ? "neutral" : "primary")
       );
-      badgeRow.appendChild(App.UI.createBadge(site.direction || "上行", "neutral"));
+      badgeRow.appendChild(App.UI.createBadge(normalizeDirection(site.direction), "neutral"));
       if (checkedThisShift) {
         badgeRow.appendChild(
           App.UI.createBadge(
@@ -1703,8 +1727,8 @@
       }
       const combined = [iss.stake, iss.description, iss.note].filter(Boolean).join(" ");
       let dir = "双向";
-      if (/下行|往广西|广西方向|怀集方向/.test(combined)) dir = "下行";
-      else if (/上行|往广州|广州方向|肇庆方向/.test(combined)) dir = "上行";
+      if (/下行|往广西|广西方向|怀集方向/.test(combined)) dir = "广西方向";
+      else if (/上行|往广州|广州方向|肇庆方向/.test(combined)) dir = "广州方向";
       const stakeNum = parseStakeNum(iss);
       const stakeMatch = combined.match(/[kK]\s*\d+(?:\+\d{1,4})?/);
       items.push({
@@ -1731,7 +1755,7 @@
         tone: site.status === "待整改" ? "danger" : "primary",
         stakeNum: parseStakeNum(site),
         stakeLabel: site.stake || "未标桩号",
-        direction: site.direction || "双向",
+        direction: normalizeDirection(site.direction),
         title: site.title || "涉路施工",
         sub: [site.schedule ? "时段：" + site.schedule : "", site.lastCheckedAt ? "最近查：" + site.lastCheckedAt : "本班待查"]
           .filter(Boolean)
@@ -1749,7 +1773,7 @@
       if (!incNormalCz && cz.status === "正常监控") {
         return;
       }
-      const d = cz.direction === "两侧" ? "双向" : cz.direction || "双向";
+      const d = normalizeDirection(cz.direction || "双向");
       items.push({
         kind: "controlZone",
         kindLabel: "建控区·" + (cz.status || "待核查"),
@@ -1808,13 +1832,19 @@
       row1.appendChild(btn);
     });
 
-    ["全部", "上行", "下行"].forEach(function (d) {
+    ["全部", "广州方向", "广西方向"].forEach(function (d) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "chip-btn" + (routeDirFilter === d ? " is-active" : "");
       btn.textContent = d === "全部" ? "全部方向" : d;
       btn.addEventListener("click", function () {
         routeDirFilter = d;
+        // 业务规则：广州方向桩号从小到大，广西方向桩号从大到小
+        if (d === "广州方向") {
+          routeOrder = "asc";
+        } else if (d === "广西方向") {
+          routeOrder = "desc";
+        }
         App.renderCurrentTab();
       });
       row1.appendChild(btn);
@@ -1957,15 +1987,13 @@
 
     const activeSitesCount = getConstructionSites().filter(function (s) { return s.status !== "已结束"; }).length;
     const saPendingCount = getServiceAreaLogs().filter(function (l) { return l.hasIssue && l.rectifyStatus === "待整改"; }).length;
-    const wpCount = collectRouteWaypoints({ order: routeOrder, direction: "全部", includeNormalCz: false }).length;
 
-    // 顶部三模式切换胶囊条
+    // 顶部两模式切换胶囊条（沿线顺路已移至「事件跟踪」）
     const modeSwitch = document.createElement("div");
-    modeSwitch.className = "comp-mode-switch comp-mode-switch-3";
+    modeSwitch.className = "comp-mode-switch";
     [
       { key: "construction", label: "施工检查 (" + activeSitesCount + ")" },
-      { key: "serviceArea", label: "服务区" + (saPendingCount > 0 ? " (待改" + saPendingCount + ")" : "") },
-      { key: "routeLine", label: "沿线顺路 (" + wpCount + ")" }
+      { key: "serviceArea", label: "服务区" + (saPendingCount > 0 ? " (待改" + saPendingCount + ")" : "") }
     ].forEach(function (tab) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -1983,8 +2011,6 @@
 
     if (activeView === "serviceArea") {
       renderServiceAreaView(wrap);
-    } else if (activeView === "routeLine") {
-      renderRouteLineView(wrap);
     } else {
       renderConstructionView(wrap);
     }
@@ -2023,7 +2049,9 @@
     openServiceAreaManagerModal: openServiceAreaManagerModal,
     openServiceAreaRectifyModal: openServiceAreaRectifyModal,
     parseConstructionPlanText: parseConstructionPlanText,
+    normalizeDirection: normalizeDirection,
     collectRouteWaypoints: collectRouteWaypoints,
+    renderRouteLineView: renderRouteLineView,
     buildShiftPatrolReportLines: buildShiftPatrolReportLines,
     buildActiveConstructionHandoverBlock: buildActiveConstructionHandoverBlock
   };
