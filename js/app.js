@@ -10,9 +10,12 @@
   const TAB_SUBTITLES = {
     issues: "事件跟踪 · 进展闭环与交接导入",
     "shift-stats": "当班情况 · 班次交接与赔补偿计算",
-    routine: "固定工作 · 外业清单与建控区台账",
+    routine: "固定工作 · 外业清单、建控区与文件学习",
     contacts: "联系人 · 协作单位与村委负责人"
   };
+
+  // 定期备份提醒阈值（14 天）
+  const BACKUP_REMINDER_DAYS = 14;
 
   let state = {
     activeTab: "issues",
@@ -247,14 +250,91 @@
   };
 
   /**
-   * 持久化业务数据并刷新当前页面与提醒角标。
+   * 持久化业务数据并刷新当前页面、紧急角标与备份提醒红点。
    * @returns {void}
    */
   App.commitData = function () {
     App.Storage.saveData(state.data);
     updateUrgentBadge();
+    updateBackupReminderDot();
     App.renderCurrentTab();
   };
+
+  /**
+   * 判断本机是否已有实质业务数据（空表启动时不打扰用户弹备份红点）。
+   * @param {object} d - 主业务数据
+   * @returns {boolean} 是否有实质数据
+   */
+  function hasSubstantialData(d) {
+    if (!d || typeof d !== "object") {
+      return false;
+    }
+    return (
+      (Array.isArray(d.issues) && d.issues.length > 0) ||
+      (Array.isArray(d.shiftLogs) && d.shiftLogs.length > 0) ||
+      (Array.isArray(d.compensations) && d.compensations.length > 0) ||
+      (Array.isArray(d.contacts) && d.contacts.length > 0) ||
+      (d.controlZone && Array.isArray(d.controlZone.records) && d.controlZone.records.length > 0) ||
+      (d.routine && Array.isArray(d.routine.items) && d.routine.items.length > 0) ||
+      (Array.isArray(d.studyDocs) && d.studyDocs.length > 0)
+    );
+  }
+
+  /**
+   * 计算当前备份提醒状态（超过 14 天未导出备份，或已有实质数据且从未导出过备份）。
+   * @returns {{needRemind: boolean, daysSince: number | null, lastBackupAt: number, label: string}} 备份状态
+   */
+  function getBackupReminderStatus() {
+    const lastAt = App.Storage && App.Storage.loadLastBackupAt ? App.Storage.loadLastBackupAt() : 0;
+    const hasData = hasSubstantialData(state.data);
+    if (!hasData) {
+      return {
+        needRemind: false,
+        daysSince: null,
+        lastBackupAt: lastAt,
+        label: lastAt ? "上次备份：" + App.Utils.formatDateTime(new Date(lastAt)) : "当前为空表，录入数据后建议定期导出 JSON 备份"
+      };
+    }
+    if (!lastAt) {
+      return {
+        needRemind: true,
+        daysSince: null,
+        lastBackupAt: 0,
+        label: "已有本地业务数据但尚未导出过备份，建议立即导出 JSON 留存"
+      };
+    }
+    const days = Math.floor((Date.now() - lastAt) / (24 * 60 * 60 * 1000));
+    if (days >= BACKUP_REMINDER_DAYS) {
+      return {
+        needRemind: true,
+        daysSince: days,
+        lastBackupAt: lastAt,
+        label: "距离上次备份已过去 " + days + " 天（" + App.Utils.formatDateOnly(new Date(lastAt)) + "），建议立即导出备份防数据丢失"
+      };
+    }
+    return {
+      needRemind: false,
+      daysSince: days,
+      lastBackupAt: lastAt,
+      label: "上次备份：" + App.Utils.formatDateTime(new Date(lastAt)) + "（" + days + " 天前，状态良好）"
+    };
+  }
+
+  /**
+   * 同步更新顶部「备份/恢复」按钮的 14 天备份提醒小红点。
+   * @returns {void}
+   */
+  function updateBackupReminderDot() {
+    const dot = document.getElementById("backup-reminder-dot");
+    const btn = document.getElementById("data-backup-btn");
+    const st = getBackupReminderStatus();
+    if (dot) {
+      dot.hidden = !st.needRemind;
+    }
+    if (btn) {
+      btn.title = st.needRemind ? "建议导出备份：" + st.label : "数据备份与恢复";
+    }
+  }
 
   /**
    * 刷新底部“事件跟踪”Tab 上的预警角标数量（逾期 + 24小时内到期）。
@@ -388,6 +468,7 @@
         "）",
       "协作联系人：" + d.contacts.length + " 位",
       "当班情况：" + (d.shiftLogs || []).length + " 条（班次提醒 " + totalReminders + " 条 · 常用车辆 " + App.getVehicles().length + " 台）",
+      "路政文件学习：" + (d.studyDocs || []).length + " 份",
       "通讯稿灵感：" + (d.newsIdeas || []).length + " 条"
     ];
     const p = document.createElement("p");
@@ -396,6 +477,13 @@
     p.textContent = summaryLines.join("\n");
     infoCard.appendChild(p);
     body.appendChild(infoCard);
+
+    // 定期备份状态提示条（超过 14 天或从未备份时高亮提示）
+    const backupStatus = getBackupReminderStatus();
+    const backupNotice = document.createElement("div");
+    backupNotice.className = backupStatus.needRemind ? "alert-banner is-warning" : "backup-status-ok";
+    backupNotice.textContent = backupStatus.label;
+    body.appendChild(backupNotice);
 
     const exportBtn = document.createElement("button");
     exportBtn.type = "button";
@@ -411,6 +499,13 @@
       );
       const filename = "路政工作台备份-" + App.Utils.formatDateOnly(new Date()) + ".json";
       App.Utils.triggerBlobDownload(JSON.stringify(payload, null, 2), filename, "application/json;charset=utf-8");
+      if (App.Storage && App.Storage.saveLastBackupAt) {
+        App.Storage.saveLastBackupAt(Date.now());
+      }
+      updateBackupReminderDot();
+      const latestSt = getBackupReminderStatus();
+      backupNotice.className = "backup-status-ok";
+      backupNotice.textContent = latestSt.label;
       App.UI.showToast("已导出全部数据备份文件", "success");
     });
 
@@ -956,6 +1051,7 @@
 
     bindGlobalEvents();
     updateUrgentBadge();
+    updateBackupReminderDot();
     App.renderCurrentTab();
     // 主视图首次渲染完成后立即平滑隐藏内联启动等待页
     if (typeof global.hideAppSplash === "function") {

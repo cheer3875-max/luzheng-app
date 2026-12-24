@@ -192,6 +192,7 @@ textarea {
 }
 
 .icon-pill-btn {
+  position: relative;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
@@ -206,6 +207,33 @@ textarea {
   font-weight: 600;
   cursor: pointer;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+/* 14 天未导出备份时的提醒小红点 */
+.backup-reminder-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: #EF4444;
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.35);
+}
+
+.backup-reminder-dot[hidden] {
+  display: none;
+}
+
+.backup-status-ok {
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  background: var(--success-bg);
+  border: 1px solid var(--success-border);
+  color: var(--success);
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .icon-pill-btn:active {
@@ -722,6 +750,10 @@ textarea {
 
 .sub-tabs-2 {
   grid-template-columns: repeat(2, 1fr);
+}
+
+.sub-tabs-3 {
+  grid-template-columns: repeat(3, 1fr);
 }
 
 .std-price {
@@ -3161,6 +3193,246 @@ body,
 
 [data-theme="dark"] .shift-more-stats-summary {
   color: var(--primary);
+}
+
+/* ==================== 剪贴板速录、固定工作融合进度条、月度汇总表与 PDF 文件学习 ==================== */
+.issue-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.issue-search-row .issue-search-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.issue-clip-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+  min-height: 40px;
+}
+
+.issue-hero-main.is-static {
+  cursor: default;
+}
+
+.routine-hero-progress-wrap {
+  margin-bottom: 12px;
+}
+
+.routine-hero-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.routine-hero-track {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+}
+
+.routine-hero-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #FFFFFF;
+  transition: width 0.25s ease;
+}
+
+.routine-hero-fill.is-complete {
+  background: #4ADE80;
+}
+
+/* 月度 / 区间汇总键值清单 */
+.summary-kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.summary-kv-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--border);
+  font-size: 13px;
+  color: var(--text-sub);
+}
+
+.summary-kv-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.summary-kv-row strong {
+  color: var(--text-main);
+  font-weight: 800;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 路政文件学习（PDF 离线库、搜索高亮、笔记与预览） */
+.study-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.study-storage-text {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.study-doc-card.is-studied {
+  border-left: 4px solid var(--success);
+}
+
+.study-doc-title {
+  margin-top: 2px;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.study-star-btn {
+  flex-shrink: 0;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-subtle);
+  color: var(--text-sub);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.study-star-btn.is-starred {
+  background: var(--warning-bg);
+  border-color: var(--warning-border);
+  color: var(--warning);
+}
+
+.study-summary-text {
+  white-space: pre-wrap;
+  line-height: 1.55;
+}
+
+.study-note-box {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  color: var(--primary-dark);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.study-highlight {
+  padding: 0 2px;
+  border-radius: 3px;
+  background: #FEF08A;
+  color: #0F172A;
+  font-weight: 700;
+}
+
+.study-pdf-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px dashed var(--primary-border);
+}
+
+.study-pdf-picker-info {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-main);
+  word-break: break-all;
+}
+
+.study-pdf-frame-wrap {
+  width: 100%;
+  height: 58vh;
+  min-height: 320px;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #0F172A;
+}
+
+.study-pdf-iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+
+.study-batch-list {
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+
+.study-batch-item {
+  font-size: 13px;
+  color: var(--text-main);
+  word-break: break-all;
+}
+
+[data-theme="dark"] .study-star-btn {
+  background: #0F172A;
+  border-color: #334155;
+  color: var(--text-sub);
+}
+
+[data-theme="dark"] .study-star-btn.is-starred {
+  background: rgba(251, 146, 60, 0.18);
+  border-color: rgba(251, 146, 60, 0.45);
+  color: #FDBA74;
+}
+
+[data-theme="dark"] .study-pdf-picker,
+[data-theme="dark"] .study-batch-list {
+  background: #0F172A;
+  border-color: #334155;
+}
+
+[data-theme="dark"] .study-note-box {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.34);
+  color: #BAE6FD;
+}
+
+[data-theme="dark"] .study-highlight {
+  background: #CA8A04;
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .backup-status-ok {
+  background: rgba(74, 222, 128, 0.12);
+  border-color: rgba(74, 222, 128, 0.34);
+  color: #86EFAC;
 }
 
 .shift-comp-readonly {

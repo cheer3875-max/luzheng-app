@@ -10,6 +10,7 @@
   const SHIFT_DRAFT_KEY = "luzheng_shift_draft";
   const VEHICLES_KEY = "luzheng_vehicles";
   const WEEKDAY_REMINDERS_KEY = "luzheng_weekday_reminders";
+  const LAST_BACKUP_KEY = "luzheng_last_backup_at";
   const SCHEMA_VERSION = 1;
 
   /** @type {Function | null} */
@@ -47,7 +48,8 @@
       riskTypes: [],
       shiftLogs: [],
       vehicleMemory: [],
-      newsIdeas: []
+      newsIdeas: [],
+      studyDocs: []
     };
   }
 
@@ -307,6 +309,47 @@
   }
 
   /**
+   * 规范化路政学习文件数组，向后兼容不含 studyDocs 字段的旧备份。
+   * @param {unknown} rawDocs - 原始学习文件数组
+   * @returns {Array<object>} 清洗后的学习文件列表
+   */
+  function normalizeStudyDocs(rawDocs) {
+    const validCategories = {
+      法律法规: true,
+      涉路施工: true,
+      赔补偿依据: true,
+      建控区与治超: true,
+      内部通知: true,
+      安全学习: true
+    };
+    return normalizeObjectArray(rawDocs)
+      .map(function (item, idx) {
+        const title = typeof item.title === "string" ? item.title.trim() : "";
+        if (!title) {
+          return null;
+        }
+        const sizeNum = Number(item.fileSize);
+        return {
+          id: typeof item.id === "string" && item.id.trim() ? item.id.trim() : "doc_" + (idx + 1),
+          title: title,
+          docNo: typeof item.docNo === "string" ? item.docNo.trim() : "",
+          category: validCategories[item.category] ? item.category : "法律法规",
+          summary: typeof item.summary === "string" ? item.summary.trim() : "",
+          note: typeof item.note === "string" ? item.note.trim() : "",
+          fileId: typeof item.fileId === "string" ? item.fileId.trim() : "",
+          fileName: typeof item.fileName === "string" ? item.fileName.trim() : "",
+          fileSize: Number.isFinite(sizeNum) && sizeNum > 0 ? Math.floor(sizeNum) : 0,
+          starred: Boolean(item.starred),
+          studied: Boolean(item.studied),
+          studiedAt: typeof item.studiedAt === "string" ? item.studiedAt.trim() : "",
+          createdAt: Number(item.createdAt) || Number(item.updatedAt) || Date.now(),
+          updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now()
+        };
+      })
+      .filter(Boolean);
+  }
+
+  /**
    * 规范化并兜底主业务数据结构，兼容旧备份或部分字段缺失情况。
    * @param {unknown} raw - 反序列化后的对象
    * @returns {object} 结构完整的业务数据对象
@@ -342,7 +385,8 @@
       riskTypes: normalizeStringArray(raw.riskTypes),
       shiftLogs: normalizeObjectArray(raw.shiftLogs),
       vehicleMemory: normalizeStringArray(raw.vehicleMemory),
-      newsIdeas: normalizeObjectArray(raw.newsIdeas)
+      newsIdeas: normalizeObjectArray(raw.newsIdeas),
+      studyDocs: normalizeStudyDocs(raw.studyDocs)
     };
   }
 
@@ -769,6 +813,35 @@
     }
   }
 
+  /**
+   * 读取上次导出 JSON 备份的时间戳（毫秒），未备份过返回 0。
+   * @returns {number} 时间戳（毫秒）或 0
+   */
+  function loadLastBackupAt() {
+    try {
+      const raw = global.localStorage.getItem(LAST_BACKUP_KEY);
+      const ts = Number(raw);
+      return Number.isFinite(ts) && ts > 0 ? ts : 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /**
+   * 保存上次导出 JSON 备份的时间戳。
+   * @param {number} [ts=Date.now()] - 时间戳（毫秒）
+   * @returns {boolean} 是否写入成功
+   */
+  function saveLastBackupAt(ts) {
+    try {
+      const val = Number.isFinite(Number(ts)) && Number(ts) > 0 ? Math.floor(Number(ts)) : Date.now();
+      global.localStorage.setItem(LAST_BACKUP_KEY, String(val));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   App.Storage = {
     DATA_KEY: DATA_KEY,
     QUICK_TAGS_KEY: QUICK_TAGS_KEY,
@@ -776,6 +849,7 @@
     SHIFT_DRAFT_KEY: SHIFT_DRAFT_KEY,
     VEHICLES_KEY: VEHICLES_KEY,
     WEEKDAY_REMINDERS_KEY: WEEKDAY_REMINDERS_KEY,
+    LAST_BACKUP_KEY: LAST_BACKUP_KEY,
     createEmptyData: createEmptyData,
     createEmptyShiftReminders: createEmptyShiftReminders,
     createEmptyWeekdayReminders: createEmptyWeekdayReminders,
@@ -793,6 +867,8 @@
     loadShiftDraft: loadShiftDraft,
     saveShiftDraft: saveShiftDraft,
     clearShiftDraft: clearShiftDraft,
+    loadLastBackupAt: loadLastBackupAt,
+    saveLastBackupAt: saveLastBackupAt,
     buildBackupPayload: buildBackupPayload,
     parseBackupPayload: parseBackupPayload
   };

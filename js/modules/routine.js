@@ -675,136 +675,127 @@
       wrap.appendChild(alertBox);
     }
 
-    // 2. 顶部三个周期切换标签（每日 / 每周 / 每月25日前），实时展示完成进度
-    const cycleTabs = document.createElement("div");
-    cycleTabs.className = "routine-cycle-grid";
-    cycleTabs.setAttribute("role", "tablist");
+    // 2. 顶部融合仪表盘主卡片（深蓝渐变：左侧当前周期大字进度 + 右侧三周期切换药丸 + 进度条 + 底部快捷操作）
+    const activeCfg =
+      CYCLES.find(function (c) {
+        return c.key === activeCycle;
+      }) || CYCLES[0];
+    const currentItems = getCycleItems(activeCycle);
+    const currentStats = getCycleStats(activeCycle);
+
+    const heroCard = document.createElement("section");
+    heroCard.className = "issue-hero-dashboard";
+    heroCard.setAttribute("aria-label", "固定工作进度仪表盘");
+
+    const heroTop = document.createElement("div");
+    heroTop.className = "issue-hero-top";
+
+    const mainStat = document.createElement("div");
+    mainStat.className = "issue-hero-main is-static";
+    const mainLabel = document.createElement("span");
+    mainLabel.className = "issue-hero-main-label";
+    mainLabel.textContent = activeCfg.label + "已完成";
+    const mainNum = document.createElement("span");
+    mainNum.className = "issue-hero-main-num";
+    mainNum.textContent = currentStats.done + "/" + currentStats.total;
+    mainStat.appendChild(mainLabel);
+    mainStat.appendChild(mainNum);
+
+    const cyclePills = document.createElement("div");
+    cyclePills.className = "issue-hero-pills";
+    cyclePills.setAttribute("role", "tablist");
 
     CYCLES.forEach(function (cfg) {
-      const stats = getCycleStats(cfg.key);
+      const st = getCycleStats(cfg.key);
       const isSelected = activeCycle === cfg.key;
       const isMonthlyAlert = cfg.key === "monthly" && warning.active;
-      const isAllDone = stats.total > 0 && stats.done === stats.total;
+      const pillBtn = document.createElement("button");
+      pillBtn.type = "button";
+      pillBtn.setAttribute("role", "tab");
+      pillBtn.setAttribute("aria-selected", isSelected ? "true" : "false");
+      pillBtn.className =
+        "issue-hero-pill" +
+        (isMonthlyAlert ? " is-overdue" : "") +
+        (isSelected ? " is-active" : "");
 
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.setAttribute("role", "tab");
-      btn.setAttribute("aria-selected", isSelected ? "true" : "false");
-      btn.className =
-        "routine-cycle-tab" +
-        (isSelected ? " is-active" : "") +
-        (isMonthlyAlert ? " is-alert" : "") +
-        (isAllDone ? " is-complete" : "");
+      const pLabel = document.createElement("span");
+      pLabel.className = "issue-hero-pill-label";
+      pLabel.textContent = cfg.key === "monthly" ? "每月25日" : cfg.label;
+      const pNum = document.createElement("strong");
+      pNum.className = "issue-hero-pill-num";
+      pNum.textContent = st.done + "/" + st.total;
 
-      const nameEl = document.createElement("span");
-      nameEl.className = "routine-cycle-name";
-      nameEl.textContent = cfg.label;
-
-      const progressEl = document.createElement("span");
-      progressEl.className = "routine-cycle-progress";
-      progressEl.textContent = "已完成 " + stats.done + "/" + stats.total;
-
-      btn.appendChild(nameEl);
-      btn.appendChild(progressEl);
-
-      btn.addEventListener("click", function () {
+      pillBtn.appendChild(pLabel);
+      pillBtn.appendChild(pNum);
+      pillBtn.addEventListener("click", function () {
         if (activeCycle !== cfg.key) {
           activeCycle = cfg.key;
           App.renderCurrentTab();
         }
       });
-
-      cycleTabs.appendChild(btn);
-    });
-    wrap.appendChild(cycleTabs);
-
-    // 3. 当前周期进度与顶部工具栏卡片
-    const activeCfg = CYCLES.find(function (c) {
-      return c.key === activeCycle;
-    }) || CYCLES[0];
-    const currentItems = getCycleItems(activeCycle);
-    const currentStats = getCycleStats(activeCycle);
-
-    const headerCard = document.createElement("section");
-    headerCard.className = "card";
-
-    const cardHead = document.createElement("div");
-    cardHead.className = "card-header";
-    cardHead.style.marginBottom = "8px";
-
-    const titleWrap = document.createElement("div");
-    const h2 = document.createElement("h2");
-    h2.className = "card-title";
-    h2.textContent = activeCfg.label + "外业清单";
-
-    const subCaption = document.createElement("div");
-    subCaption.className = "text-muted";
-    subCaption.style.marginTop = "2px";
-    subCaption.textContent = getCycleDateCaption(activeCycle);
-
-    titleWrap.appendChild(h2);
-    titleWrap.appendChild(subCaption);
-
-    const resetBtn = document.createElement("button");
-    resetBtn.type = "button";
-    resetBtn.className = "btn btn-sm btn-outline";
-    resetBtn.textContent = "重置勾选";
-    resetBtn.disabled = currentStats.done === 0;
-    resetBtn.addEventListener("click", function () {
-      confirmResetCurrentCycle(activeCycle);
+      cyclePills.appendChild(pillBtn);
     });
 
-    cardHead.appendChild(titleWrap);
-    cardHead.appendChild(resetBtn);
-    headerCard.appendChild(cardHead);
+    heroTop.appendChild(mainStat);
+    heroTop.appendChild(cyclePills);
+    heroCard.appendChild(heroTop);
 
-    const progressHead = document.createElement("div");
-    progressHead.className = "progress-header";
+    // 仪表盘内紧凑进度条与周期重置说明
+    const heroProgressWrap = document.createElement("div");
+    heroProgressWrap.className = "routine-hero-progress-wrap";
 
-    const progressText = document.createElement("strong");
-    progressText.style.color = currentStats.total > 0 && currentStats.done === currentStats.total ? "var(--success)" : "var(--primary)";
-    progressText.textContent = "已完成 " + currentStats.done + " / " + currentStats.total;
-
-    const percentText = document.createElement("span");
-    percentText.className = "text-muted";
-    percentText.textContent = currentStats.percent + "%";
-
-    progressHead.appendChild(progressText);
-    progressHead.appendChild(percentText);
-    headerCard.appendChild(progressHead);
+    const heroMetaRow = document.createElement("div");
+    heroMetaRow.className = "routine-hero-meta";
+    const capSpan = document.createElement("span");
+    capSpan.textContent = getCycleDateCaption(activeCycle);
+    const pctSpan = document.createElement("strong");
+    pctSpan.textContent = currentStats.percent + "%";
+    heroMetaRow.appendChild(capSpan);
+    heroMetaRow.appendChild(pctSpan);
 
     const track = document.createElement("div");
-    track.className = "progress-track";
+    track.className = "routine-hero-track";
     const fill = document.createElement("div");
-    fill.className = "progress-fill" + (currentStats.total > 0 && currentStats.done === currentStats.total ? " is-complete" : "");
+    fill.className = "routine-hero-fill" + (currentStats.total > 0 && currentStats.done === currentStats.total ? " is-complete" : "");
     fill.style.width = currentStats.percent + "%";
     track.appendChild(fill);
-    headerCard.appendChild(track);
 
-    // 工具栏按钮行：一键导入外业工作清单 + 手动新增
-    const toolbarRow = document.createElement("div");
-    toolbarRow.className = "form-row-2";
-    toolbarRow.style.marginTop = "12px";
+    heroProgressWrap.appendChild(heroMetaRow);
+    heroProgressWrap.appendChild(track);
+    heroCard.appendChild(heroProgressWrap);
+
+    // 下半区快捷操作栏
+    const heroActions = document.createElement("div");
+    heroActions.className = "issue-hero-actions";
 
     const importBtn = document.createElement("button");
     importBtn.type = "button";
-    importBtn.className = totalAll === 0 ? "btn btn-primary btn-block" : "btn btn-secondary btn-block";
-    importBtn.textContent = "一键导入外业工作清单";
+    importBtn.className = "issue-hero-action-btn";
+    importBtn.textContent = "一键导入外业清单";
     importBtn.addEventListener("click", importDefaultFieldWorkList);
 
-    const addBtn = document.createElement("button");
-    addBtn.type = "button";
-    addBtn.className = "btn btn-outline btn-block";
-    addBtn.textContent = "+ 新增固定工作";
-    addBtn.addEventListener("click", function () {
-      openRoutineItemModal(null);
+    const sep = document.createElement("span");
+    sep.className = "issue-hero-divider";
+    sep.setAttribute("aria-hidden", "true");
+
+    const resetBtn = document.createElement("button");
+    resetBtn.type = "button";
+    resetBtn.className = "issue-hero-action-btn";
+    resetBtn.textContent = currentStats.done > 0 ? "重置本周期勾选" : "+ 新增固定工作";
+    resetBtn.addEventListener("click", function () {
+      if (currentStats.done > 0) {
+        confirmResetCurrentCycle(activeCycle);
+      } else {
+        openRoutineItemModal(null);
+      }
     });
 
-    toolbarRow.appendChild(importBtn);
-    toolbarRow.appendChild(addBtn);
-    headerCard.appendChild(toolbarRow);
+    heroActions.appendChild(importBtn);
+    heroActions.appendChild(sep);
+    heroActions.appendChild(resetBtn);
+    heroCard.appendChild(heroActions);
 
-    wrap.appendChild(headerCard);
+    wrap.appendChild(heroCard);
 
     // 4. 空状态或勾选卡片列表
     if (totalAll === 0) {
@@ -842,7 +833,7 @@
   }
 
   /**
-   * 渲染固定工作主视图（含“外业工作清单 / 建控区台账”双子 Tab）。
+   * 渲染固定工作主视图（含“外业清单 / 建控区 / 文件学习”三子 Tab）。
    * @param {HTMLElement} container - 主内容挂载容器
    * @returns {void}
    */
@@ -851,10 +842,11 @@
     wrap.className = "section-stack";
 
     const subTabs = document.createElement("div");
-    subTabs.className = "sub-tabs sub-tabs-2";
+    subTabs.className = "sub-tabs sub-tabs-3";
     [
-      { key: "checklist", label: "外业工作清单" },
-      { key: "controlZone", label: "建控区台账" }
+      { key: "checklist", label: "外业清单" },
+      { key: "controlZone", label: "建控区" },
+      { key: "study", label: "文件学习" }
     ].forEach(function (tab) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -879,12 +871,21 @@
       return;
     }
 
+    const studyMod = App.Modules && App.Modules.study;
+    if (activeSubTab === "study") {
+      if (studyMod && typeof studyMod.render === "function") {
+        studyMod.render(wrap);
+      }
+      container.appendChild(wrap);
+      return;
+    }
+
     renderFieldChecklist(wrap);
     container.appendChild(wrap);
   }
 
   /**
-   * 根据当前子 Tab（外业工作清单 / 建控区台账）返回动态悬浮 + 按钮配置。
+   * 根据当前子 Tab（外业清单 / 建控区 / 文件学习）返回动态悬浮 + 按钮配置。
    * @returns {{label: string, action: Function}} FAB 配置
    */
   function getFabConfig() {
@@ -895,6 +896,17 @@
         action: function () {
           if (czMod && czMod.openRecordModal) {
             czMod.openRecordModal(null);
+          }
+        }
+      };
+    }
+    const studyMod = App.Modules && App.Modules.study;
+    if (activeSubTab === "study") {
+      return {
+        label: "新增学习文件",
+        action: function () {
+          if (studyMod && studyMod.openDocModal) {
+            studyMod.openDocModal(null, null);
           }
         }
       };

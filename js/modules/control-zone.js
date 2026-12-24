@@ -759,6 +759,48 @@
         });
         actions.appendChild(reviewedBtn);
 
+        // 一键转为「事件跟踪」记录持续盯办（打开预填好的事件弹窗，确认即可入账）
+        const toIssueBtn = document.createElement("button");
+        toIssueBtn.type = "button";
+        toIssueBtn.className = "btn btn-sm btn-secondary";
+        toIssueBtn.textContent = "转事件跟踪";
+        toIssueBtn.addEventListener("click", function () {
+          if (!App.Modules || !App.Modules.issues || typeof App.Modules.issues.openIssueModal !== "function") {
+            App.UI.showToast("事件跟踪模块暂不可用", "error");
+            return;
+          }
+          const descParts = [
+            item.stake || "",
+            item.direction && item.direction !== "两侧" ? item.direction : item.direction ? "两侧" : "",
+            item.title || item.category || "建控区隐患"
+          ].filter(Boolean);
+          if (item.distanceMeters) {
+            const suf = /m|米/i.test(item.distanceMeters) ? "" : "m";
+            descParts.push("（距隔离栅约" + item.distanceMeters + suf + "）");
+          }
+          const noteParts = ["来源：建控区台账（" + (item.category || "建控区") + "）"];
+          if (item.contactName) {
+            noteParts.push("权属/联系人：" + item.contactName + (item.contactPhone ? " " + item.contactPhone : ""));
+          }
+          if (item.note) {
+            noteParts.push(item.note);
+          }
+          const preTypes = [];
+          if (item.category === "建构筑物/施工") {
+            preTypes.push("涉路施工");
+          } else if (item.category === "重点区域/界桩") {
+            preTypes.push("路产设施");
+          }
+          App.Modules.issues.openIssueModal(null, {
+            description: descParts.join(" "),
+            stake: item.stake || "",
+            source: "现场巡查",
+            note: noteParts.join("；"),
+            eventTypes: preTypes
+          });
+        });
+        actions.appendChild(toIssueBtn);
+
         if (item.contactPhone) {
           actions.appendChild(createCallLink(item.contactPhone, "拨打"));
         }

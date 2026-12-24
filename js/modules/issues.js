@@ -950,16 +950,18 @@
   }
 
   /**
-   * 打开事件极速录入/编辑弹窗（可由任意页面的右下角悬浮 + 按钮唤起）。
+   * 打开事件极速录入/编辑弹窗（可由任意页面的右下角悬浮 + 按钮或建控区/剪贴板速录唤起）。
    * 支持可选来源、点选“路面病害/路产设施”自动设 3 天修复时限（允许手动改）。
    * @param {object | null} [existingIssue=null] - 编辑模式时传入原事件对象
+   * @param {{description?: string, stake?: string, note?: string, source?: string, eventTypes?: string[]}} [prefill=null] - 新建模式预填内容
    * @returns {void}
    */
-  function openIssueModal(existingIssue) {
+  function openIssueModal(existingIssue, prefill) {
     const isEdit = Boolean(existingIssue);
+    const pre = !isEdit && prefill && typeof prefill === "object" ? prefill : null;
     const form = document.createElement("div");
 
-    // 选中的事件类型集合（编辑时从 eventTypes 或 autoTags 恢复）
+    // 选中的事件类型集合（编辑时从 eventTypes 或 autoTags 恢复，新建时支持外部预填）
     const selectedTypes = new Set();
     if (isEdit) {
       const initialTypes = Array.isArray(existingIssue.eventTypes)
@@ -969,6 +971,12 @@
         const mapped = t === "路产受损" ? "路产设施" : t;
         if (QUICK_EVENT_TYPES.indexOf(mapped) !== -1) {
           selectedTypes.add(mapped);
+        }
+      });
+    } else if (pre && Array.isArray(pre.eventTypes)) {
+      pre.eventTypes.forEach(function (t) {
+        if (QUICK_EVENT_TYPES.indexOf(t) !== -1) {
+          selectedTypes.add(t);
         }
       });
     }
@@ -982,7 +990,7 @@
     descInput.id = "issue-desc-input";
     descInput.className = "form-control";
     descInput.placeholder = "输入事件描述（可带桩号如：广西方向K2612+500路面坑槽 / 护栏受损），系统自动分类并支持按桩号排序...";
-    descInput.value = isEdit ? existingIssue.description || "" : "";
+    descInput.value = isEdit ? existingIssue.description || "" : pre && pre.description ? String(pre.description) : "";
 
     const manageTagBtn = document.createElement("button");
     manageTagBtn.type = "button";
@@ -1150,7 +1158,12 @@
       opt.textContent = src;
       sourceSelect.appendChild(opt);
     });
-    sourceSelect.value = isEdit && existingIssue.source ? existingIssue.source : "";
+    sourceSelect.value =
+      isEdit && existingIssue.source
+        ? existingIssue.source
+        : pre && pre.source && SOURCES.indexOf(pre.source) !== -1
+          ? pre.source
+          : "";
 
     const statusSelect = document.createElement("select");
     statusSelect.id = "issue-status-select";
@@ -1265,7 +1278,7 @@
     noteInput.id = "issue-note-input";
     noteInput.className = "form-control";
     noteInput.placeholder = "补充现场处置情况、对接人或后续跟进要点...";
-    noteInput.value = isEdit ? existingIssue.note || "" : "";
+    noteInput.value = isEdit ? existingIssue.note || "" : pre && pre.note ? String(pre.note) : "";
     form.appendChild(App.UI.createFormGroup("备注", noteInput));
 
     descInput.addEventListener("input", renderAutoTagPreview);
@@ -1393,7 +1406,7 @@
         data.issues.unshift({
           id: App.Utils.generateId("issue"),
           description: description,
-          stake: "",
+          stake: pre && pre.stake ? String(pre.stake).trim() : "",
           source: sourceSelect.value,
           status: nextStatus,
           note: noteText,
@@ -1417,6 +1430,82 @@
       close();
       App.UI.showToast((isEdit ? "事件已更新" : "事件已录入") + defectSyncToast, "success");
     });
+  }
+
+  /**
+   * 剪贴板速录事件：优先读取系统剪贴板文本自动填充事件描述与标签；
+   * 若浏览器限制自动读取或剪贴板为空，则降级弹出极速粘贴框供粘贴后一键进入录入弹窗。
+   * @returns {void}
+   */
+  function openClipboardQuickIssue() {
+    function openManualPasteFallback(hintMsg) {
+      const body = document.createElement("div");
+      body.className = "section-stack";
+      if (hintMsg) {
+        const hint = document.createElement("p");
+        hint.className = "text-muted";
+        hint.style.margin = "0";
+        hint.textContent = hintMsg;
+        body.appendChild(hint);
+      }
+      const pasteArea = document.createElement("textarea");
+      pasteArea.className = "form-control";
+      pasteArea.rows = 4;
+      pasteArea.placeholder = "在此粘贴微信群或监控中心发来的隐患文字（如：广西方向K2684+200应急车道有散落轮胎皮）...";
+      body.appendChild(App.UI.createFormGroup("粘贴事件原文", pasteArea, { required: true }));
+
+      const footer = document.createDocumentFragment();
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "btn btn-outline";
+      cancelBtn.textContent = "取消";
+      const nextBtn = document.createElement("button");
+      nextBtn.type = "button";
+      nextBtn.className = "btn btn-primary";
+      nextBtn.textContent = "识别并录入";
+      footer.appendChild(cancelBtn);
+      footer.appendChild(nextBtn);
+
+      const close = App.UI.openModal({
+        title: "剪贴板速录事件",
+        bodyEl: body,
+        footerEl: footer
+      });
+      cancelBtn.addEventListener("click", close);
+      nextBtn.addEventListener("click", function () {
+        const raw = pasteArea.value.trim();
+        if (!raw) {
+          App.UI.showToast("请先粘贴事件文字", "warning");
+          pasteArea.focus();
+          return;
+        }
+        close();
+        openIssueModal(null, { description: raw });
+      });
+      global.requestAnimationFrame(function () {
+        pasteArea.focus();
+      });
+    }
+
+    if (navigator.clipboard && typeof navigator.clipboard.readText === "function" && global.isSecureContext) {
+      navigator.clipboard.readText().then(
+        function (clipText) {
+          const text = String(clipText || "").trim();
+          if (text) {
+            openIssueModal(null, { description: text });
+            App.UI.showToast("已读取剪贴板文字并自动识别标签，请确认后录入", "success");
+          } else {
+            openManualPasteFallback("剪贴板暂无文字内容，可直接在下方粘贴后速录。");
+          }
+        },
+        function () {
+          openManualPasteFallback("当前浏览器需手动粘贴，请在下方长按粘贴文字后点击「识别并录入」。");
+        }
+      );
+      return;
+    }
+
+    openManualPasteFallback("请在下方粘贴微信群或监控中心发来的隐患文字，系统将自动识别桩号与标签。");
   }
 
   /**
@@ -1589,16 +1678,28 @@
     heroCard.appendChild(heroActions);
     wrap.appendChild(heroCard);
 
-    // 3. 精简紧凑搜索与筛选卡片（去掉多余说明小字，释放纵向空间给事件列表）
+    // 3. 精简紧凑搜索与筛选卡片（含「剪贴板速录」快捷入口，释放纵向空间给事件列表）
     const filterCard = document.createElement("section");
     filterCard.className = "card issue-filter-card";
+
+    const searchRow = document.createElement("div");
+    searchRow.className = "issue-search-row";
 
     const searchInput = document.createElement("input");
     searchInput.type = "search";
     searchInput.className = "form-control issue-search-input";
     searchInput.placeholder = "搜索事件描述、桩号、备注或进展...";
     searchInput.value = searchKeyword;
-    filterCard.appendChild(searchInput);
+
+    const clipQuickBtn = document.createElement("button");
+    clipQuickBtn.type = "button";
+    clipQuickBtn.className = "btn btn-sm btn-secondary issue-clip-btn";
+    clipQuickBtn.textContent = "剪贴板速录";
+    clipQuickBtn.addEventListener("click", openClipboardQuickIssue);
+
+    searchRow.appendChild(searchInput);
+    searchRow.appendChild(clipQuickBtn);
+    filterCard.appendChild(searchRow);
 
     const statusChips = document.createElement("div");
     statusChips.className = "chip-scroll-x issue-filter-row";
@@ -2069,6 +2170,7 @@
   App.Modules.issues = {
     render: render,
     openIssueModal: openIssueModal,
+    openClipboardQuickIssue: openClipboardQuickIssue,
     getUrgentIssues: getUrgentIssues,
     computeStats: computeStats,
     filterIssues: filterIssues,
