@@ -3,12 +3,13 @@
 
   const App = (global.LuzhengApp = global.LuzhengApp || {});
 
-  // 主业务数据、快捷标签、班次侧重点提醒、当班草稿与常用车辆按独立键名存储，均保持初始为空表
+  // 主业务数据、快捷标签、班次侧重点提醒、当班草稿、常用车辆与固定日提醒按独立键名存储，均保持初始为空表
   const DATA_KEY = "luzheng_workbench_data_v1";
   const QUICK_TAGS_KEY = "luzheng_issue_quick_tags_v1";
   const SHIFT_REMINDERS_KEY = "luzheng_shift_reminders_v1";
   const SHIFT_DRAFT_KEY = "luzheng_shift_draft";
   const VEHICLES_KEY = "luzheng_vehicles";
+  const WEEKDAY_REMINDERS_KEY = "luzheng_weekday_reminders";
   const SCHEMA_VERSION = 1;
 
   /** @type {Function | null} */
@@ -377,9 +378,9 @@
   }
 
   /**
-   * 规范化常用车辆列表（支持 {id, name} 对象及旧版字符串数组），去重并过滤空白。
+   * 规范化常用车辆列表（支持 {id, name, status, faultDesc, faultTime} 对象及旧版字符串数组），去重并过滤空白。
    * @param {unknown} rawList - 原始车辆列表
-   * @returns {Array<{id: string, name: string}>} 清洗后的车辆列表
+   * @returns {Array<{id: string, name: string, status: "正常"|"待维修", faultDesc: string, faultTime: string}>} 清洗后的车辆列表
    */
   function normalizeVehiclesList(rawList) {
     if (!Array.isArray(rawList)) {
@@ -390,11 +391,17 @@
     rawList.forEach(function (item, idx) {
       let name = "";
       let id = "";
+      let status = "正常";
+      let faultDesc = "";
+      let faultTime = "";
       if (typeof item === "string") {
         name = item.trim();
       } else if (item && typeof item === "object") {
         name = typeof item.name === "string" ? item.name.trim() : "";
         id = typeof item.id === "string" ? item.id.trim() : "";
+        status = item.status === "待维修" ? "待维修" : "正常";
+        faultDesc = typeof item.faultDesc === "string" ? item.faultDesc.trim() : "";
+        faultTime = typeof item.faultTime === "string" ? item.faultTime.trim() : "";
       }
       if (!name || seen.has(name)) {
         return;
@@ -402,7 +409,10 @@
       seen.add(name);
       result.push({
         id: id || "veh_" + (idx + 1) + "_" + name.length,
-        name: name
+        name: name,
+        status: status,
+        faultDesc: status === "待维修" ? faultDesc : "",
+        faultTime: status === "待维修" ? faultTime : ""
       });
     });
     return result;
@@ -449,14 +459,93 @@
   }
 
   /**
-   * 组装包含主业务数据、快捷标签、班次提醒与常用车辆的完整备份对象，用于导出 JSON。
+   * 创建全新的星期一至星期日固定日工作提醒空对象（键 0=周日, 1=周一 .. 6=周六），保证初始为空表。
+   * @returns {Record<string, string[]>} 空固定日提醒对象
+   */
+  function createEmptyWeekdayReminders() {
+    return {
+      "1": [],
+      "2": [],
+      "3": [],
+      "4": [],
+      "5": [],
+      "6": [],
+      "0": []
+    };
+  }
+
+  /**
+   * 规范化星期一至星期日固定日工作提醒对象，去重并过滤空白条目。
+   * @param {unknown} raw - 原始对象
+   * @returns {Record<string, string[]>} 清洗后的固定日提醒对象
+   */
+  function normalizeWeekdayReminders(raw) {
+    const base = createEmptyWeekdayReminders();
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return base;
+    }
+    ["1", "2", "3", "4", "5", "6", "0"].forEach(function (k) {
+      base[k] = normalizeStringArray(raw[k]);
+    });
+    return base;
+  }
+
+  /**
+   * 读取星期一至星期日固定日工作提醒（独立 key: luzheng_weekday_reminders，初始为空）。
+   * @returns {Record<string, string[]>} 固定日提醒对象
+   */
+  function loadWeekdayReminders() {
+    let rawText = null;
+    try {
+      rawText = global.localStorage.getItem(WEEKDAY_REMINDERS_KEY);
+    } catch (error) {
+      reportError("无法读取本地固定日工作提醒，请检查浏览器存储权限。", error);
+      return createEmptyWeekdayReminders();
+    }
+
+    if (!rawText) {
+      return createEmptyWeekdayReminders();
+    }
+
+    try {
+      return normalizeWeekdayReminders(JSON.parse(rawText));
+    } catch (error) {
+      reportError("本地固定日工作提醒数据损坏，已暂按空列表展示。", error);
+      return createEmptyWeekdayReminders();
+    }
+  }
+
+  /**
+   * 保存星期一至星期日固定日工作提醒到 localStorage。
+   * @param {Record<string, string[]>} reminders - 固定日提醒对象
+   * @returns {boolean} 是否保存成功
+   */
+  function saveWeekdayReminders(reminders) {
+    try {
+      global.localStorage.setItem(WEEKDAY_REMINDERS_KEY, JSON.stringify(normalizeWeekdayReminders(reminders)));
+      return true;
+    } catch (error) {
+      reportError("保存固定日工作提醒失败，请检查本地存储空间或权限。", error);
+      return false;
+    }
+  }
+
+  /**
+   * 组装包含主业务数据、快捷标签、班次提醒、常用车辆与固定日提醒的完整备份对象，用于导出 JSON。
    * @param {object} currentData - 当前内存中的主业务数据
    * @param {string[]} currentQuickTags - 当前内存中的快捷标签
    * @param {{morning: string[], middle: string[], night: string[]}} [currentShiftReminders] - 当前三班次提醒
-   * @param {Array<{id: string, name: string}>} [currentVehicles] - 当前常用车辆列表
+   * @param {Array<object>} [currentVehicles] - 当前常用车辆列表
+   * @param {Record<string, string[]>} [currentWeekdayReminders] - 当前固定日工作提醒
    * @returns {object} 可序列化导出的备份包
    */
-  function buildBackupPayload(currentData, currentQuickTags, currentShiftReminders, currentVehicles) {
+  function buildBackupPayload(
+    currentData,
+    currentQuickTags,
+    currentShiftReminders,
+    currentVehicles,
+    currentWeekdayReminders
+  ) {
     return {
       app: "luzheng-workbench",
       version: SCHEMA_VERSION,
@@ -464,14 +553,15 @@
       data: normalizeData(currentData),
       quickTags: normalizeStringArray(currentQuickTags),
       shiftReminders: normalizeShiftReminders(currentShiftReminders || loadShiftReminders()),
-      vehicles: normalizeVehiclesList(currentVehicles || loadVehicles())
+      vehicles: normalizeVehiclesList(currentVehicles || loadVehicles()),
+      weekdayReminders: normalizeWeekdayReminders(currentWeekdayReminders || loadWeekdayReminders())
     };
   }
 
   /**
-   * 解析并校验导入的 JSON 备份文本（向后兼容旧版不含 shiftReminders / vehicles 的备份）。
+   * 解析并校验导入的 JSON 备份文本（向后兼容旧版不含 shiftReminders / vehicles / weekdayReminders 的备份）。
    * @param {string} jsonText - 用户选择的备份文件文本
-   * @returns {{data: object, quickTags: string[], shiftReminders: object, vehicles: Array<{id: string, name: string}>}} 校验通过后的全量数据
+   * @returns {{data: object, quickTags: string[], shiftReminders: object, vehicles: Array<object>, weekdayReminders: Record<string, string[]>}} 校验通过后的全量数据
    */
   function parseBackupPayload(jsonText) {
     if (!jsonText || !jsonText.trim()) {
@@ -495,12 +585,17 @@
     const normalizedVehicles = Array.isArray(parsed.vehicles)
       ? normalizeVehiclesList(parsed.vehicles)
       : loadVehicles();
+    const normalizedWeekdayReminders =
+      parsed.weekdayReminders && typeof parsed.weekdayReminders === "object"
+        ? normalizeWeekdayReminders(parsed.weekdayReminders)
+        : loadWeekdayReminders();
 
     return {
       data: normalizedData,
       quickTags: normalizedTags,
       shiftReminders: normalizedReminders,
-      vehicles: normalizedVehicles
+      vehicles: normalizedVehicles,
+      weekdayReminders: normalizedWeekdayReminders
     };
   }
 
@@ -561,8 +656,10 @@
     SHIFT_REMINDERS_KEY: SHIFT_REMINDERS_KEY,
     SHIFT_DRAFT_KEY: SHIFT_DRAFT_KEY,
     VEHICLES_KEY: VEHICLES_KEY,
+    WEEKDAY_REMINDERS_KEY: WEEKDAY_REMINDERS_KEY,
     createEmptyData: createEmptyData,
     createEmptyShiftReminders: createEmptyShiftReminders,
+    createEmptyWeekdayReminders: createEmptyWeekdayReminders,
     setErrorListener: setErrorListener,
     loadData: loadData,
     saveData: saveData,
@@ -572,6 +669,8 @@
     saveShiftReminders: saveShiftReminders,
     loadVehicles: loadVehicles,
     saveVehicles: saveVehicles,
+    loadWeekdayReminders: loadWeekdayReminders,
+    saveWeekdayReminders: saveWeekdayReminders,
     loadShiftDraft: loadShiftDraft,
     saveShiftDraft: saveShiftDraft,
     clearShiftDraft: clearShiftDraft,

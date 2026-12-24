@@ -18,6 +18,7 @@
     quickTags: [],
     shiftReminders: null,
     vehicles: [],
+    weekdayReminders: null,
     deferredInstallPrompt: null
   };
 
@@ -84,6 +85,27 @@
   App.setVehicles = function (nextVehicles) {
     state.vehicles = Array.isArray(nextVehicles) ? nextVehicles : [];
     App.Storage.saveVehicles(state.vehicles);
+  };
+
+  /**
+   * 获取星期一至星期日固定日工作提醒（独立 localStorage 键 luzheng_weekday_reminders）。
+   * @returns {Record<string, string[]>} 固定日提醒对象
+   */
+  App.getWeekdayReminders = function () {
+    if (!state.weekdayReminders) {
+      state.weekdayReminders = App.Storage.createEmptyWeekdayReminders();
+    }
+    return state.weekdayReminders;
+  };
+
+  /**
+   * 更新并持久化星期一至星期日固定日工作提醒。
+   * @param {Record<string, string[]>} nextMap - 新的固定日提醒对象
+   * @returns {void}
+   */
+  App.setWeekdayReminders = function (nextMap) {
+    state.weekdayReminders = nextMap;
+    App.Storage.saveWeekdayReminders(nextMap);
   };
 
   /**
@@ -263,7 +285,8 @@
         state.data,
         state.quickTags,
         App.getShiftReminders(),
-        App.getVehicles()
+        App.getVehicles(),
+        App.getWeekdayReminders()
       );
       const filename = "路政工作台备份-" + App.Utils.formatDateOnly(new Date()) + ".json";
       App.Utils.triggerBlobDownload(JSON.stringify(payload, null, 2), filename, "application/json;charset=utf-8");
@@ -293,28 +316,37 @@
     vehTitle.textContent = "常用车辆管理（" + App.getVehicles().length + " 台）";
     vehCard.appendChild(vehTitle);
 
+    function formatVehiclesSummaryText(list) {
+      if (!list || list.length === 0) {
+        return "暂未添加常用车辆，添加后可在「当班情况」下拉选择并自动带入上一班交班公里数。";
+      }
+      const repairCount = list.filter(function (v) {
+        return v && v.status === "待维修";
+      }).length;
+      const names = list
+        .map(function (v) {
+          return v.status === "待维修" ? "[待维修]" + v.name : v.name;
+        })
+        .join("、");
+      return "已维护：" + names + (repairCount > 0 ? "（其中待维修 " + repairCount + " 台）" : "");
+    }
+
     const vehDesc = document.createElement("p");
     vehDesc.className = "text-muted";
     vehDesc.style.margin = "0 0 10px";
-    vehDesc.textContent =
-      App.getVehicles().length > 0
-        ? "已维护：" + App.getVehicles().map(function (v) { return v.name; }).join("、")
-        : "暂未添加常用车辆，添加后可在「当班情况」下拉选择并自动带入上一班交班公里数。";
+    vehDesc.textContent = formatVehiclesSummaryText(App.getVehicles());
     vehCard.appendChild(vehDesc);
 
     const openVehBtn = document.createElement("button");
     openVehBtn.type = "button";
     openVehBtn.className = "btn btn-secondary btn-block";
-    openVehBtn.textContent = "管理常用车辆（新增 / 编辑 / 删除）";
+    openVehBtn.textContent = "管理常用车辆（新增 / 编辑 / 待维修）";
     openVehBtn.addEventListener("click", function () {
       if (App.Modules && App.Modules["shift-stats"] && App.Modules["shift-stats"].openVehicleManagerModal) {
         App.Modules["shift-stats"].openVehicleManagerModal(function () {
           const list = App.getVehicles();
           vehTitle.textContent = "常用车辆管理（" + list.length + " 台）";
-          vehDesc.textContent =
-            list.length > 0
-              ? "已维护：" + list.map(function (v) { return v.name; }).join("、")
-              : "暂未添加常用车辆，添加后可在「当班情况」下拉选择并自动带入上一班交班公里数。";
+          vehDesc.textContent = formatVehiclesSummaryText(list);
         });
       }
     });
@@ -505,10 +537,12 @@
               state.quickTags = parsed.quickTags;
               state.shiftReminders = parsed.shiftReminders;
               state.vehicles = parsed.vehicles || [];
+              state.weekdayReminders = parsed.weekdayReminders || App.Storage.createEmptyWeekdayReminders();
               App.Storage.saveData(state.data);
               App.Storage.saveQuickTags(state.quickTags);
               App.Storage.saveShiftReminders(state.shiftReminders);
               App.Storage.saveVehicles(state.vehicles);
+              App.Storage.saveWeekdayReminders(state.weekdayReminders);
               updateUrgentBadge();
               App.renderCurrentTab();
               close();
@@ -627,12 +661,14 @@
         event.key === App.Storage.DATA_KEY ||
         event.key === App.Storage.QUICK_TAGS_KEY ||
         event.key === App.Storage.SHIFT_REMINDERS_KEY ||
-        event.key === App.Storage.VEHICLES_KEY
+        event.key === App.Storage.VEHICLES_KEY ||
+        event.key === App.Storage.WEEKDAY_REMINDERS_KEY
       ) {
         state.data = App.Storage.loadData();
         state.quickTags = App.Storage.loadQuickTags();
         state.shiftReminders = App.Storage.loadShiftReminders();
         state.vehicles = App.Storage.loadVehicles();
+        state.weekdayReminders = App.Storage.loadWeekdayReminders();
         updateUrgentBadge();
         App.renderCurrentTab();
       }
@@ -774,6 +810,7 @@
     state.quickTags = App.Storage.loadQuickTags();
     state.shiftReminders = App.Storage.loadShiftReminders();
     state.vehicles = App.Storage.loadVehicles();
+    state.weekdayReminders = App.Storage.loadWeekdayReminders();
 
     // 启动时静默检查固定工作周期变化（跨日/跨自然周/跨自然月自动重置）
     if (App.Modules && App.Modules.routine && typeof App.Modules.routine.checkAndResetCycles === "function") {

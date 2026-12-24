@@ -7,18 +7,33 @@
   const modalStack = [];
 
   /**
-   * 顶部轻提示（Toast），用于操作成功或输入校验反馈。
+   * 顶部轻提示（Toast），用于操作成功、输入校验反馈或非阻塞暂存提示。
    * @param {string} message - 简体中文提示内容
    * @param {"info"|"success"|"warning"|"error"} [type="info"] - 提示类型
+   * @param {{duration?: number, key?: string}} [options] - 可选持续毫秒数与防堆叠唯一键
    * @returns {void}
    */
-  function showToast(message, type) {
+  function showToast(message, type, options) {
     const root = document.getElementById("toast-root");
     if (!root) {
       return;
     }
+    const opts = options || {};
+    const duration = typeof opts.duration === "number" && opts.duration > 0 ? opts.duration : 2600;
+    const key = typeof opts.key === "string" && opts.key ? opts.key : "";
+
+    if (key) {
+      const existing = root.querySelector('[data-toast-key="' + key + '"]');
+      if (existing && existing.parentNode) {
+        existing.parentNode.removeChild(existing);
+      }
+    }
+
     const item = document.createElement("div");
     item.className = "toast-item" + (type ? " is-" + type : "");
+    if (key) {
+      item.setAttribute("data-toast-key", key);
+    }
     item.textContent = message;
     root.appendChild(item);
 
@@ -26,7 +41,7 @@
       if (item.parentNode) {
         item.parentNode.removeChild(item);
       }
-    }, 2600);
+    }, duration);
   }
 
   /**

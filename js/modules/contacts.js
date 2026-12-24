@@ -6,9 +6,96 @@
   // 仅作为录入时的快捷分类参考词，不产生任何预制联系人数据
   const SUGGESTED_CATEGORIES = ["交警", "拯救", "养护", "服务区", "收费站", "监控中心", "内部"];
 
+  // 联系人关键词自动打标签集中配置对象（方便后续随时增改）
+  const CONTACT_TAG_RULES = [
+    { tag: "电力/电塔", keywords: ["电塔", "供电", "电力", "电网", "电缆"] },
+    { tag: "管线/燃气", keywords: ["燃气", "管道", "天然气", "油气"] },
+    { tag: "村委/地方", keywords: ["村委", "镇", "街道", "书记", "村长"] },
+    { tag: "施工/养护", keywords: ["施工", "养护", "项目部", "工程"] },
+    { tag: "联动单位", keywords: ["交警", "执法", "消防", "应急", "监控"] },
+    { tag: "救援", keywords: ["拯救", "救援", "拖车"] },
+    { tag: "站区", keywords: ["服务区", "收费站"] }
+  ];
+
   let selectedCategory = "全部";
+  let selectedTag = "全部";
   let keyword = "";
   let activeSubTab = "units";
+
+  /**
+   * 清洗并去重标签数组，兼容历史无 tags 字段的旧联系人。
+   * @param {unknown} rawTags - 原始标签值
+   * @returns {string[]} 清洗后的标签数组
+   */
+  function normalizeContactTags(rawTags) {
+    if (!Array.isArray(rawTags)) {
+      return [];
+    }
+    const seen = new Set();
+    const list = [];
+    rawTags.forEach(function (t) {
+      if (typeof t === "string") {
+        const text = t.trim();
+        if (text && !seen.has(text)) {
+          seen.add(text);
+          list.push(text);
+        }
+      }
+    });
+    return list;
+  }
+
+  /**
+   * 根据姓名/备注/单位文本自动匹配关键词标签并提取主桩号（如 K2684、K2612+500 -> K2612）。
+   * 未匹配到任何规则时返回空数组，不强行塞默认标签。
+   * @param {string} text - 待分析文本
+   * @returns {string[]} 匹配到的建议标签数组
+   */
+  function extractContactAutoTags(text) {
+    const content = String(text || "").trim();
+    if (!content) {
+      return [];
+    }
+
+    const tags = [];
+    // 1. 关键词规则匹配
+    CONTACT_TAG_RULES.forEach(function (rule) {
+      const hit = rule.keywords.some(function (kw) {
+        return content.indexOf(kw) !== -1;
+      });
+      if (hit && tags.indexOf(rule.tag) === -1) {
+        tags.push(rule.tag);
+      }
+    });
+
+    // 2. 主桩号提取（如 K2684、K2612+500 -> K2684、K2612）
+    const stakeRegex = /[kK]\s*(\d+)(?:\s*\+\s*\d+)?/g;
+    let m;
+    while ((m = stakeRegex.exec(content)) !== null) {
+      const mainStake = "K" + m[1];
+      if (tags.indexOf(mainStake) === -1) {
+        tags.push(mainStake);
+      }
+    }
+
+    return tags;
+  }
+
+  /**
+   * 拼装单条联系人的微信分享纯文本。
+   * 例：【电力/电塔】陈应强 - 138xxxxxxxx（备注：K2684电塔负责人）
+   * @param {object} item - 联系人对象
+   * @returns {string} 规整纯文本
+   */
+  function formatContactCopyText(item) {
+    if (!item || typeof item !== "object") {
+      return "";
+    }
+    const prefix = item.category ? "【" + item.category + "】" : "";
+    const base = prefix + (item.name || "") + " - " + (item.phone || "");
+    const note = String(item.roleNote || "").trim();
+    return note ? base + "（备注：" + note + "）" : base;
+  }
 
   /**
    * 汇总当前可用于筛选的分类列表（来自自定义分类与已录入联系人）。
@@ -23,11 +110,54 @@
       }
     });
     (data.contacts || []).forEach(function (item) {
-      if (item.category) {
+      if (item && item.category) {
         set.add(item.category);
       }
     });
     return Array.from(set);
+  }
+
+  /**
+   * 汇总当前所有联系人中已出现的标签集合，供顶部横向滑动标签筛选栏使用。
+   * @param {object} data - 全局业务数据
+   * @returns {string[]} 去重后的标签列表
+   */
+  function getAvailableTags(data) {
+    const set = new Set();
+    (data.contacts || []).forEach(function (item) {
+      normalizeContactTags(item && item.tags).forEach(function (t) {
+        set.add(t);
+      });
+    });
+    return Array.from(set);
+  }
+
+  /**
+   * 创建带 × 删除按钮的标签胶囊节点。
+   * @param {string} tagText - 标签文本
+   * @param {Function} onRemove - 点击删除回调
+   * @returns {HTMLSpanElement} 胶囊节点
+   */
+  function createRemovableTagPill(tagText, onRemove) {
+    const pill = document.createElement("span");
+    pill.className = "contact-tag-pill";
+
+    const label = document.createElement("span");
+    label.textContent = tagText;
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "contact-tag-del";
+    delBtn.setAttribute("aria-label", "删除标签 " + tagText);
+    delBtn.textContent = "×";
+    delBtn.addEventListener("click", function (event) {
+      event.stopPropagation();
+      onRemove(tagText);
+    });
+
+    pill.appendChild(label);
+    pill.appendChild(delBtn);
+    return pill;
   }
 
   /**
@@ -138,7 +268,7 @@
   }
 
   /**
-   * 打开新增/编辑联系人弹窗。
+   * 打开新增/编辑联系人弹窗（支持自动识别打标签、手动删除不复生与自定义标签增补）。
    * @param {object | null} [existing=null] - 编辑时传入原联系人
    * @returns {void}
    */
@@ -146,6 +276,10 @@
     const isEdit = Boolean(existing);
     const data = App.getData();
     const form = document.createElement("div");
+
+    // 当前编辑中的标签与用户手动删除过的自动标签（防止编辑保存时重新加回）
+    let currentTags = isEdit ? normalizeContactTags(existing.tags) : [];
+    const suppressedSet = new Set(isEdit ? normalizeContactTags(existing.suppressedAutoTags) : []);
 
     const categoryInput = document.createElement("input");
     categoryInput.type = "text";
@@ -155,7 +289,6 @@
 
     const catGroup = App.UI.createFormGroup("单位 / 分类", categoryInput, { required: true });
 
-    // 提供常用分类点选与已自定义分类点选，加速手机录入
     const quickCats = Array.from(new Set((data.contactCategories || []).concat(SUGGESTED_CATEGORIES)));
     const quickBox = document.createElement("div");
     quickBox.className = "quick-tags-box";
@@ -166,6 +299,7 @@
       btn.textContent = cat;
       btn.addEventListener("click", function () {
         categoryInput.value = cat;
+        syncAutoTagsFromInputs();
       });
       quickBox.appendChild(btn);
     });
@@ -174,7 +308,7 @@
     const nameInput = document.createElement("input");
     nameInput.type = "text";
     nameInput.className = "form-control";
-    nameInput.placeholder = "姓名或值班室名称";
+    nameInput.placeholder = "姓名或值班室名称（如：K2684电塔负责人陈应强）";
     nameInput.value = isEdit ? existing.name || "" : "";
 
     const phoneInput = document.createElement("input");
@@ -185,13 +319,115 @@
 
     const roleInput = document.createElement("textarea");
     roleInput.className = "form-control";
-    roleInput.placeholder = "岗位职责、管辖路段或备注信息...";
+    roleInput.placeholder = "岗位职责、管辖路段或备注信息（自动提取桩号与业务标签）...";
     roleInput.value = isEdit ? existing.roleNote || "" : "";
+
+    // 标签展示与自定义增补区
+    const tagSection = document.createElement("div");
+    tagSection.className = "form-group";
+
+    const tagHeader = document.createElement("div");
+    tagHeader.className = "form-label-row";
+    const tagTitle = document.createElement("span");
+    tagTitle.className = "form-label";
+    tagTitle.textContent = "联系人标签（自动识别 · 可点 × 删除或手动增补）";
+    tagHeader.appendChild(tagTitle);
+    tagSection.appendChild(tagHeader);
+
+    const tagPillsBox = document.createElement("div");
+    tagPillsBox.className = "contact-tags-wrap";
+    tagSection.appendChild(tagPillsBox);
+
+    const customTagRow = document.createElement("div");
+    customTagRow.className = "search-row";
+    customTagRow.style.marginTop = "8px";
+
+    const customTagInput = document.createElement("input");
+    customTagInput.type = "text";
+    customTagInput.className = "form-control";
+    customTagInput.placeholder = "+ 自定义标签（回车或点击添加）";
+    customTagInput.maxLength = 24;
+
+    const addTagBtn = document.createElement("button");
+    addTagBtn.type = "button";
+    addTagBtn.className = "btn btn-sm btn-secondary";
+    addTagBtn.textContent = "添加";
+
+    customTagRow.appendChild(customTagInput);
+    customTagRow.appendChild(addTagBtn);
+    tagSection.appendChild(customTagRow);
+
+    function renderTagPills() {
+      tagPillsBox.textContent = "";
+      if (currentTags.length === 0) {
+        const emptyHint = document.createElement("span");
+        emptyHint.className = "text-muted";
+        emptyHint.textContent = "暂无标签（输入含电塔/燃气/村委/施工/K桩号等关键词将自动生成，也可下方手动添加）";
+        tagPillsBox.appendChild(emptyHint);
+        return;
+      }
+      currentTags.forEach(function (t) {
+        tagPillsBox.appendChild(
+          createRemovableTagPill(t, function (removedTag) {
+            currentTags = currentTags.filter(function (x) {
+              return x !== removedTag;
+            });
+            // 记录到已屏蔽自动标签集，确保后续输入或保存时不再自动加回
+            suppressedSet.add(removedTag);
+            renderTagPills();
+          })
+        );
+      });
+    }
+
+    function syncAutoTagsFromInputs() {
+      const combined = [categoryInput.value, nameInput.value, roleInput.value].filter(Boolean).join(" ");
+      const autoList = extractContactAutoTags(combined);
+      let changed = false;
+      autoList.forEach(function (t) {
+        if (!suppressedSet.has(t) && currentTags.indexOf(t) === -1) {
+          currentTags.push(t);
+          changed = true;
+        }
+      });
+      if (changed) {
+        renderTagPills();
+      }
+    }
+
+    function handleAddCustomTag() {
+      const val = customTagInput.value.trim();
+      if (!val) {
+        return;
+      }
+      suppressedSet.delete(val);
+      if (currentTags.indexOf(val) === -1) {
+        currentTags.push(val);
+        renderTagPills();
+      }
+      customTagInput.value = "";
+      customTagInput.focus();
+    }
+
+    addTagBtn.addEventListener("click", handleAddCustomTag);
+    customTagInput.addEventListener("keydown", function (event) {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        handleAddCustomTag();
+      }
+    });
+
+    categoryInput.addEventListener("input", syncAutoTagsFromInputs);
+    nameInput.addEventListener("input", syncAutoTagsFromInputs);
+    roleInput.addEventListener("input", syncAutoTagsFromInputs);
 
     form.appendChild(catGroup);
     form.appendChild(App.UI.createFormGroup("姓名", nameInput, { required: true }));
     form.appendChild(App.UI.createFormGroup("电话", phoneInput, { required: true }));
     form.appendChild(App.UI.createFormGroup("岗位 / 备注", roleInput));
+    form.appendChild(tagSection);
+
+    renderTagPills();
 
     const footer = document.createDocumentFragment();
     const cancelBtn = document.createElement("button");
@@ -216,6 +452,7 @@
       const category = categoryInput.value.trim();
       const name = nameInput.value.trim();
       const phone = phoneInput.value.trim();
+      const roleNote = roleInput.value.trim();
 
       if (!category) {
         App.UI.showToast("请填写单位或分类", "warning");
@@ -233,6 +470,9 @@
         return;
       }
 
+      // 保存前补跑一次自动标签识别，严格跳过用户已手动删掉的标签
+      syncAutoTagsFromInputs();
+
       if (data.contactCategories.indexOf(category) === -1) {
         data.contactCategories.push(category);
       }
@@ -242,7 +482,9 @@
         category: category,
         name: name,
         phone: phone,
-        roleNote: roleInput.value.trim(),
+        roleNote: roleNote,
+        tags: normalizeContactTags(currentTags),
+        suppressedAutoTags: Array.from(suppressedSet),
         updatedAt: Date.now()
       };
 
@@ -261,7 +503,7 @@
   }
 
   /**
-   * 渲染辖区协作联系人主视图（含“协作单位 / 村委负责人”双子 Tab）。
+   * 渲染辖区协作联系人主视图（含“协作单位 / 村委负责人”双子 Tab、标签横向筛选与一键复制）。
    * @param {HTMLElement} container - 主内容挂载容器
    * @returns {void}
    */
@@ -300,7 +542,7 @@
 
     const data = App.getData();
 
-    // 1. 顶部操作、关键词秒搜与分类筛选
+    // 1. 顶部操作、关键词秒搜、标签横向滑动筛选与分类筛选
     const topCard = document.createElement("section");
     topCard.className = "card";
 
@@ -335,15 +577,50 @@
     const searchInput = document.createElement("input");
     searchInput.type = "search";
     searchInput.className = "form-control";
-    searchInput.placeholder = "关键词秒搜：姓名、单位/分类、岗位或号码...";
+    searchInput.placeholder = "关键词秒搜：姓名、单位/分类、标签、桩号或号码...";
     searchInput.value = keyword;
     searchInput.style.marginBottom = "10px";
     topCard.appendChild(searchInput);
 
+    // 顶部可横向滑动的标签筛选胶囊（全部 + 当前所有联系人中已出现的标签）
+    const availableTags = getAvailableTags(data);
+    if (selectedTag !== "全部" && availableTags.indexOf(selectedTag) === -1) {
+      selectedTag = "全部";
+    }
+    if (availableTags.length > 0) {
+      const tagLabel = document.createElement("div");
+      tagLabel.className = "text-muted";
+      tagLabel.style.marginBottom = "6px";
+      tagLabel.textContent = "按标签筛选";
+      topCard.appendChild(tagLabel);
+
+      const tagChips = document.createElement("div");
+      tagChips.className = "chip-scroll-x";
+      tagChips.style.marginBottom = "10px";
+      ["全部"].concat(availableTags).forEach(function (tg) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "chip-btn" + (selectedTag === tg ? " is-active" : "");
+        btn.textContent = tg === "全部" ? "全部标签" : tg;
+        btn.addEventListener("click", function () {
+          selectedTag = tg;
+          App.renderCurrentTab();
+        });
+        tagChips.appendChild(btn);
+      });
+      topCard.appendChild(tagChips);
+    }
+
     const categories = getAvailableCategories(data);
     if (categories.length > 0) {
+      const catLabel = document.createElement("div");
+      catLabel.className = "text-muted";
+      catLabel.style.marginBottom = "6px";
+      catLabel.textContent = "按单位/分类筛选";
+      topCard.appendChild(catLabel);
+
       const chips = document.createElement("div");
-      chips.className = "chip-scroll";
+      chips.className = "chip-scroll-x";
       ["全部"].concat(categories).forEach(function (cat) {
         const btn = document.createElement("button");
         btn.type = "button";
@@ -369,14 +646,24 @@
       listBox.textContent = "";
       const kw = keyword.trim().toLowerCase();
       const filtered = data.contacts.filter(function (c) {
+        if (!c) {
+          return false;
+        }
         const matchCat = selectedCategory === "全部" || c.category === selectedCategory;
         if (!matchCat) {
+          return false;
+        }
+        const cTags = normalizeContactTags(c.tags);
+        if (selectedTag !== "全部" && cTags.indexOf(selectedTag) === -1) {
           return false;
         }
         if (!kw) {
           return true;
         }
-        return [c.category, c.name, c.roleNote, c.phone].join(" ").toLowerCase().indexOf(kw) !== -1;
+        return [c.category, c.name, c.roleNote, c.phone, cTags.join(" ")]
+          .join(" ")
+          .toLowerCase()
+          .indexOf(kw) !== -1;
       });
 
       if (filtered.length === 0) {
@@ -384,8 +671,8 @@
           App.UI.createEmptyState(
             data.contacts.length === 0 ? "暂无协作联系人" : "未找到匹配的联系人",
             data.contacts.length === 0
-              ? "录入交警、拯救、养护、收费站等辖区联动人员，外业处置时点击号码一键拨号。"
-              : "请尝试调整分类标签或搜索关键词。",
+              ? "录入交警、拯救、养护、电力、村委等辖区联动人员，支持一键拨号、复制发微信与自动打标。"
+              : "请尝试调整标签、分类或搜索关键词。",
             data.contacts.length === 0 ? "新增联系人" : "",
             function () {
               openContactModal(null);
@@ -407,6 +694,30 @@
         head.appendChild(h3);
         head.appendChild(App.UI.createBadge(item.category, "primary"));
         card.appendChild(head);
+
+        // 展示可点击 × 直接删除的标签胶囊
+        const itemTags = normalizeContactTags(item.tags);
+        if (itemTags.length > 0) {
+          const tagsRow = document.createElement("div");
+          tagsRow.className = "contact-tags-wrap";
+          tagsRow.style.marginBottom = "8px";
+          itemTags.forEach(function (t) {
+            tagsRow.appendChild(
+              createRemovableTagPill(t, function (removedTag) {
+                item.tags = normalizeContactTags(item.tags).filter(function (x) {
+                  return x !== removedTag;
+                });
+                const sup = new Set(normalizeContactTags(item.suppressedAutoTags));
+                sup.add(removedTag);
+                item.suppressedAutoTags = Array.from(sup);
+                item.updatedAt = Date.now();
+                App.commitData();
+                App.UI.showToast("已移除标签「" + removedTag + "」", "info");
+              })
+            );
+          });
+          card.appendChild(tagsRow);
+        }
 
         if (item.roleNote) {
           const note = document.createElement("p");
@@ -433,6 +744,18 @@
           });
         }
         actions.appendChild(callBtn);
+
+        // 醒目一键复制按钮（与拨号按钮并列，方便发微信）
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "btn btn-sm btn-secondary";
+        copyBtn.textContent = "复制";
+        copyBtn.addEventListener("click", function () {
+          App.Utils.copyText(formatContactCopyText(item)).then(function (ok) {
+            App.UI.showToast(ok ? "已复制，可直接发微信" : "复制失败，请检查浏览器权限", ok ? "success" : "error");
+          });
+        });
+        actions.appendChild(copyBtn);
 
         const editBtn = document.createElement("button");
         editBtn.type = "button";
@@ -506,6 +829,9 @@
   App.Modules = App.Modules || {};
   App.Modules.contacts = {
     render: render,
-    getFabConfig: getFabConfig
+    getFabConfig: getFabConfig,
+    extractContactAutoTags: extractContactAutoTags,
+    formatContactCopyText: formatContactCopyText,
+    CONTACT_TAG_RULES: CONTACT_TAG_RULES
   };
 })(window);

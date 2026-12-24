@@ -1,5 +1,5 @@
 // 每次更新静态文件或标准数据时递增版本号，触发客户端平滑清理旧缓存
-const CACHE_NAME = "luzheng-workbench-cache-v17";
+const CACHE_NAME = "luzheng-workbench-cache-v19";
 
 const CORE_ASSETS = [
   "./",

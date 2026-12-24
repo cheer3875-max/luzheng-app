@@ -256,6 +256,16 @@
       } else if ((m = line.match(/^班次[:：]\s*(早班|中班|晚班)/))) {
         shiftDraft.shiftKey = SHIFT_NAME_TO_KEY[m[1]] || "morning";
         hasShiftMarker = true;
+      } else if ((m = line.match(/^机动班[（(]([^）)]+)[）)][:：]\s*([0-9.]+)\s*(?:km|公里)?/i))) {
+        shiftDraft.vehicles.push({
+          id: App.Utils.generateId("mveh"),
+          teamType: "mobile",
+          name: m[1].trim(),
+          startKm: "",
+          endKm: "",
+          directKm: m[2]
+        });
+        hasShiftMarker = true;
       } else if ((m = line.match(/^(当班车辆|机动班车辆|车辆)\[([^\]]+)\][:：]\s*(.+)$/))) {
         const vehGroup = m[1];
         const vehName = m[2].trim();
