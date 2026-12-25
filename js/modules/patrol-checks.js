@@ -2040,7 +2040,324 @@
   }
 
   const ROUTE_STORAGE_KEY = "luzheng_patrol_route_v1";
+  const KEY_STAKES_STORAGE_KEY = "luzheng_key_stakes_v1";
   let routePlannerExpanded = false;
+
+  // 三中队辖区默认重要桩号模板（自北向南 / 广州方向递增），仅在用户主动点击「一键导入」时写入
+  const DEFAULT_KEY_STAKES = [
+    { name: "黄田站", stake: "K2658+000", note: "" },
+    { name: "英兴互通", stake: "K2661+800", note: "" },
+    { name: "大崛岭2号隧道", stake: "K2662+326", note: "" },
+    { name: "大崛岭1号隧道", stake: "K2663+500", note: "" },
+    { name: "马头塘隧道", stake: "K2665+590", note: "" },
+    { name: "下布隧道", stake: "K2668+650", note: "" },
+    { name: "四会西站", stake: "K2671+580", note: "" },
+    { name: "龙甫服务区", stake: "K2677+790", note: "" },
+    { name: "张洞互通", stake: "K2686+830", note: "" },
+    { name: "沙沥互通", stake: "K2691+600", note: "" },
+    { name: "大旺站", stake: "K2694+876", note: "" },
+    { name: "肇庆佛山分界点", stake: "K2699+100", note: "" },
+    { name: "唐家站", stake: "K2703+840", note: "" }
+  ];
+
+  /**
+   * 读取本地保存的重要桩号列表（按桩号从小到大排序）。
+   * @returns {Array<{id: string, name: string, stake: string, note: string}>} 重要桩号数组
+   */
+  function loadKeyStakes() {
+    try {
+      const raw = global.localStorage.getItem(KEY_STAKES_STORAGE_KEY);
+      if (!raw) {
+        return [];
+      }
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) {
+        return [];
+      }
+      return parsed
+        .filter(function (x) {
+          return x && typeof x === "object" && String(x.name || "").trim() && String(x.stake || "").trim();
+        })
+        .map(function (x, i) {
+          const exact = parseExactStake(x.stake);
+          return {
+            id: typeof x.id === "string" && x.id ? x.id : "ks_" + (i + 1) + "_" + Date.now(),
+            name: String(x.name || "").trim(),
+            stake: exact !== null ? formatExactStake(exact) : String(x.stake || "").trim(),
+            note: typeof x.note === "string" ? x.note.trim() : ""
+          };
+        })
+        .sort(function (a, b) {
+          const na = parseExactStake(a.stake);
+          const nb = parseExactStake(b.stake);
+          if (na !== null && nb !== null) return na - nb;
+          return 0;
+        });
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /**
+   * 保存重要桩号列表至 localStorage。
+   * @param {Array<{id: string, name: string, stake: string, note?: string}>} list - 重要桩号列表
+   * @returns {void}
+   */
+  function saveKeyStakes(list) {
+    try {
+      const sorted = (Array.isArray(list) ? list : [])
+        .slice()
+        .sort(function (a, b) {
+          const na = parseExactStake(a.stake);
+          const nb = parseExactStake(b.stake);
+          if (na !== null && nb !== null) return na - nb;
+          return 0;
+        });
+      global.localStorage.setItem(KEY_STAKES_STORAGE_KEY, JSON.stringify(sorted));
+    } catch (_) {
+      // 忽略异常
+    }
+  }
+
+  /**
+   * 解析路线节点输入（支持直接填精确桩号如 K2677+790，也支持填已保存的重要桩号名称如「龙甫服务区」）。
+   * @param {string} raw - 用户输入文本
+   * @param {Array<object>} [keyStakes] - 可选传入的重要桩号列表
+   * @returns {{km: number, label: string, name: string} | null} 解析结果或 null
+   */
+  function resolveRouteNode(raw, keyStakes) {
+    const text = String(raw || "").trim();
+    if (!text) {
+      return null;
+    }
+    const list = Array.isArray(keyStakes) ? keyStakes : loadKeyStakes();
+    // 1. 优先精准匹配重要桩号名称（或包含“名称 桩号”的 datalist 选中值）
+    for (let i = 0; i < list.length; i += 1) {
+      const item = list[i];
+      if (text === item.name || text.indexOf(item.name) === 0) {
+        const km = parseExactStake(item.stake);
+        if (km !== null) {
+          return { km: km, label: item.name + " " + formatExactStake(km), name: item.name };
+        }
+      }
+    }
+    // 2. 尝试按精确桩号解析
+    const directKm = parseExactStake(text);
+    if (directKm !== null) {
+      // 若恰好匹配某个重要桩号，顺带附带名称更直观
+      const matched = list.find(function (item) {
+        const ikm = parseExactStake(item.stake);
+        return ikm !== null && Math.abs(ikm - directKm) < 0.0005;
+      });
+      return {
+        km: directKm,
+        label: matched ? matched.name + " " + formatExactStake(directKm) : formatExactStake(directKm),
+        name: matched ? matched.name : ""
+      };
+    }
+    return null;
+  }
+
+  /**
+   * 打开「重要桩号管理」弹窗（支持新增、编辑、删除及一键导入三中队 13 个默认桩号）。
+   * @param {Function} [onChanged] - 数据变更回调
+   * @returns {void}
+   */
+  function openKeyStakesModal(onChanged) {
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    const addCard = document.createElement("div");
+    addCard.className = "card";
+
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.className = "form-control";
+    nameInput.placeholder = "名称（如：龙甫服务区、黄田站、云东海）";
+
+    const stakeInput = document.createElement("input");
+    stakeInput.type = "text";
+    stakeInput.className = "form-control";
+    stakeInput.placeholder = "精确桩号（如：K2677+790）";
+
+    const noteInput = document.createElement("input");
+    noteInput.type = "text";
+    noteInput.className = "form-control";
+    noteInput.placeholder = "备注（选填）";
+
+    const row1 = document.createElement("div");
+    row1.className = "form-row-2";
+    row1.appendChild(App.UI.createFormGroup("点位名称", nameInput));
+    row1.appendChild(App.UI.createFormGroup("精确桩号", stakeInput));
+
+    const btnRow = document.createElement("div");
+    btnRow.className = "form-row-2";
+    btnRow.style.marginTop = "8px";
+
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "btn btn-primary btn-block";
+    addBtn.textContent = "+ 添加桩号";
+
+    const importBtn = document.createElement("button");
+    importBtn.type = "button";
+    importBtn.className = "btn btn-secondary btn-block";
+    importBtn.textContent = "导入三中队默认(13个)";
+
+    btnRow.appendChild(addBtn);
+    btnRow.appendChild(importBtn);
+
+    addCard.appendChild(row1);
+    addCard.appendChild(App.UI.createFormGroup("备注（选填）", noteInput));
+    addCard.appendChild(btnRow);
+    body.appendChild(addCard);
+
+    const listBox = document.createElement("div");
+    listBox.className = "section-stack";
+    body.appendChild(listBox);
+
+    function notify() {
+      if (typeof onChanged === "function") {
+        onChanged();
+      }
+      App.renderCurrentTab();
+    }
+
+    function renderList() {
+      listBox.textContent = "";
+      const list = loadKeyStakes();
+      if (list.length === 0) {
+        listBox.appendChild(
+          App.UI.createEmptyState(
+            "暂无重要桩号",
+            "可手动添加辖区关键收费站、服务区、互通、隧道桩号，或点击「导入三中队默认(13个)」。"
+          )
+        );
+        return;
+      }
+      list.forEach(function (item) {
+        const card = document.createElement("div");
+        card.className = "card";
+        card.style.padding = "10px 12px";
+
+        const head = document.createElement("div");
+        head.className = "card-header";
+        head.style.marginBottom = "0";
+
+        const info = document.createElement("div");
+        const title = document.createElement("strong");
+        title.textContent = item.name;
+        const meta = document.createElement("span");
+        meta.className = "badge badge-primary";
+        meta.style.marginLeft = "8px";
+        meta.textContent = item.stake;
+        info.appendChild(title);
+        info.appendChild(meta);
+        if (item.note) {
+          const noteDiv = document.createElement("div");
+          noteDiv.className = "text-muted";
+          noteDiv.style.marginTop = "4px";
+          noteDiv.textContent = item.note;
+          info.appendChild(noteDiv);
+        }
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-sm btn-danger-outline";
+        delBtn.textContent = "删除";
+        delBtn.addEventListener("click", function () {
+          const next = loadKeyStakes().filter(function (x) {
+            return x.id !== item.id;
+          });
+          saveKeyStakes(next);
+          renderList();
+          notify();
+          App.UI.showToast("已删除该重要桩号", "info");
+        });
+
+        head.appendChild(info);
+        head.appendChild(delBtn);
+        card.appendChild(head);
+        listBox.appendChild(card);
+      });
+    }
+
+    addBtn.addEventListener("click", function () {
+      const name = nameInput.value.trim();
+      const stakeRaw = stakeInput.value.trim();
+      const km = parseExactStake(stakeRaw);
+      if (!name) {
+        App.UI.showToast("请填写点位名称", "warning");
+        nameInput.focus();
+        return;
+      }
+      if (km === null) {
+        App.UI.showToast("请输入有效的精确桩号（如 K2677+790）", "warning");
+        stakeInput.focus();
+        return;
+      }
+      const list = loadKeyStakes();
+      const formatted = formatExactStake(km);
+      const existsIdx = list.findIndex(function (x) {
+        return x.name === name;
+      });
+      if (existsIdx !== -1) {
+        list[existsIdx].stake = formatted;
+        list[existsIdx].note = noteInput.value.trim();
+      } else {
+        list.push({
+          id: App.Utils.generateId("ks"),
+          name: name,
+          stake: formatted,
+          note: noteInput.value.trim()
+        });
+      }
+      saveKeyStakes(list);
+      nameInput.value = "";
+      stakeInput.value = "";
+      noteInput.value = "";
+      renderList();
+      notify();
+      App.UI.showToast("已保存重要桩号：" + name + " " + formatted, "success");
+    });
+
+    importBtn.addEventListener("click", function () {
+      const list = loadKeyStakes();
+      let added = 0;
+      DEFAULT_KEY_STAKES.forEach(function (def, i) {
+        if (!list.some(function (x) { return x.name === def.name; })) {
+          list.push({
+            id: App.Utils.generateId("ks" + i),
+            name: def.name,
+            stake: def.stake,
+            note: def.note
+          });
+          added += 1;
+        }
+      });
+      if (added === 0) {
+        App.UI.showToast("三中队默认 13 个桩号已全部在列表中", "info");
+        return;
+      }
+      saveKeyStakes(list);
+      renderList();
+      notify();
+      App.UI.showToast("已导入 " + added + " 个三中队重要桩号", "success");
+    });
+
+    renderList();
+
+    const footer = document.createElement("button");
+    footer.type = "button";
+    footer.className = "btn btn-primary";
+    footer.textContent = "完成";
+    const close = App.UI.openModal({
+      title: "重要桩号管理",
+      bodyEl: body,
+      footerEl: footer
+    });
+    footer.addEventListener("click", close);
+  }
 
   /**
    * 精确到米的桩号解析函数，兼容“广州方向K2610+500”“广西方向K2685+050”“K2610+500”“2610.5”等格式。
@@ -2104,8 +2421,8 @@
   }
 
   /**
-   * 读取保存的本班巡查路线桩号（出发 / 调头 / 结束）。
-   * @returns {{start: string, turn: string, end: string}} 路线桩号对象
+   * 读取保存的本班巡查路线节点（出发 / 调头1 / 调头2 / 结束）。
+   * @returns {{start: string, turn: string, turn2: string, end: string}} 路线节点对象
    */
   function loadSavedRoute() {
     try {
@@ -2116,6 +2433,7 @@
           return {
             start: typeof parsed.start === "string" ? parsed.start : "",
             turn: typeof parsed.turn === "string" ? parsed.turn : "",
+            turn2: typeof parsed.turn2 === "string" ? parsed.turn2 : "",
             end: typeof parsed.end === "string" ? parsed.end : ""
           };
         }
@@ -2123,12 +2441,12 @@
     } catch (_) {
       // 忽略异常
     }
-    return { start: "", turn: "", end: "" };
+    return { start: "", turn: "", turn2: "", end: "" };
   }
 
   /**
-   * 保存巡查路线桩号到本地 localStorage，方便下次开班直接复用。
-   * @param {{start: string, turn: string, end: string}} route - 路线桩号对象
+   * 保存巡查路线节点到本地 localStorage，方便下次开班直接复用。
+   * @param {{start: string, turn: string, turn2?: string, end: string}} route - 路线节点对象
    * @returns {void}
    */
   function saveRoute(route) {
@@ -2136,6 +2454,7 @@
       global.localStorage.setItem(ROUTE_STORAGE_KEY, JSON.stringify({
         start: String(route.start || "").trim(),
         turn: String(route.turn || "").trim(),
+        turn2: String(route.turn2 || "").trim(),
         end: String(route.end || "").trim()
       }));
     } catch (_) {
@@ -2144,18 +2463,22 @@
   }
 
   /**
-   * 根据出发、调头、结束桩号（精确到米）生成去程与返程顺路待办清单。
+   * 根据出发、调头1、调头2（选填）、结束（选填，留空同出发）生成完整一趟的顺路待办清单。
+   * 支持直接填精确桩号（如 K2677+790）或已保存的重要桩号名称（如 龙甫服务区）。
    * 广州方向：桩号从小到大（asc）；广西方向：桩号从大到小（desc）。
-   * @param {string} startRaw - 出发桩号（如 广州方向K2610+500）
-   * @param {string} turnRaw - 调头桩号（如 K2685+200）
-   * @param {string} endRaw - 结束桩号（留空默认等于出发桩号）
-   * @param {{includeNormalCz?: boolean}} [opts] - 附加筛选选项
+   * @param {string} startRaw - 出发点
+   * @param {string} turn1Raw - 调头点 1
+   * @param {string} endRaw - 结束点（留空默认等于出发点）
+   * @param {{includeNormalCz?: boolean, turn2Raw?: string}} [opts] - 附加选项（含调头点 2）
    * @returns {{legs: Array<object>, totalCount: number, hasValidRoute: boolean, unlocatedCount: number}} 规划结果
    */
-  function planRouteLegs(startRaw, turnRaw, endRaw, opts) {
-    const startKm = parseExactStake(startRaw);
-    const turnKm = parseExactStake(turnRaw);
-    const endKm = String(endRaw || "").trim() ? parseExactStake(endRaw) : startKm;
+  function planRouteLegs(startRaw, turn1Raw, endRaw, opts) {
+    const keyStakes = loadKeyStakes();
+    const startNode = resolveRouteNode(startRaw, keyStakes);
+    const turn1Node = resolveRouteNode(turn1Raw, keyStakes);
+    const turn2Raw = opts && typeof opts.turn2Raw === "string" ? opts.turn2Raw : "";
+    const turn2Node = String(turn2Raw || "").trim() ? resolveRouteNode(turn2Raw, keyStakes) : null;
+    const endNode = String(endRaw || "").trim() ? resolveRouteNode(endRaw, keyStakes) : startNode;
     const incNormalCz = Boolean(opts && opts.includeNormalCz);
 
     const allPoints = collectRouteWaypoints({
@@ -2174,7 +2497,20 @@
       return p.stakeNum === null;
     }).length;
 
-    if (startKm === null || turnKm === null || startKm === turnKm) {
+    // 构建顺序节点链：出发 -> 调头1 -> (调头2) -> (结束)
+    const nodes = [];
+    if (startNode) nodes.push(startNode);
+    if (turn1Node && (!nodes.length || nodes[nodes.length - 1].km !== turn1Node.km)) {
+      nodes.push(turn1Node);
+    }
+    if (turn2Node && (!nodes.length || nodes[nodes.length - 1].km !== turn2Node.km)) {
+      nodes.push(turn2Node);
+    }
+    if (endNode && (!nodes.length || nodes[nodes.length - 1].km !== endNode.km)) {
+      nodes.push(endNode);
+    }
+
+    if (nodes.length < 2) {
       return {
         legs: [],
         totalCount: 0,
@@ -2183,11 +2519,11 @@
       };
     }
 
-    function buildLeg(label, fromKm, toKm) {
-      const isAsc = toKm > fromKm;
+    function buildLeg(label, fromNode, toNode) {
+      const isAsc = toNode.km > fromNode.km;
       const direction = isAsc ? "广州方向" : "广西方向";
-      const minKm = Math.min(fromKm, toKm);
-      const maxKm = Math.max(fromKm, toKm);
+      const minKm = Math.min(fromNode.km, toNode.km);
+      const maxKm = Math.max(fromNode.km, toNode.km);
       const points = allPoints
         .filter(function (p) {
           if (p.stakeNum === null) {
@@ -2205,16 +2541,18 @@
       return {
         label: label,
         direction: direction,
-        fromLabel: formatExactStake(fromKm),
-        toLabel: formatExactStake(toKm),
+        fromLabel: fromNode.label,
+        toLabel: toNode.label,
         orderSymbol: isAsc ? "↑" : "↓",
         points: points
       };
     }
 
-    const legs = [buildLeg("去程", startKm, turnKm)];
-    if (endKm !== null && endKm !== turnKm) {
-      legs.push(buildLeg("返程", turnKm, endKm));
+    const legs = [];
+    const segCount = nodes.length - 1;
+    for (let i = 0; i < segCount; i += 1) {
+      const label = segCount === 2 ? (i === 0 ? "去程" : "返程") : "第 " + (i + 1) + " 段";
+      legs.push(buildLeg(label, nodes[i], nodes[i + 1]));
     }
 
     const totalCount = legs.reduce(function (sum, leg) {
@@ -2231,13 +2569,14 @@
 
   /**
    * 渲染可嵌入「当班情况 → 班次与交接」的可折叠「本班巡查路线」卡片。
-   * 支持输入精确到米的出发 / 调头 / 结束桩号（如 广州方向K2610+500）。
+   * 支持 2 个调头位（如 龙甫服务区 -> 云东海 -> 黄田站 -> 龙甫服务区）及重要桩号库快速选择。
    * @param {HTMLElement} wrap - 挂载容器
    * @returns {void}
    */
   function renderShiftRoutePlanner(wrap) {
     const saved = loadSavedRoute();
     const initialPlan = planRouteLegs(saved.start, saved.turn, saved.end, {
+      turn2Raw: saved.turn2,
       includeNormalCz: routeIncludeNormalCz
     });
 
@@ -2252,7 +2591,7 @@
     summary.className = "shift-route-summary";
     const titleWrap = document.createElement("span");
     titleWrap.className = "shift-route-title";
-    titleWrap.textContent = "本班巡查路线（出发 → 调头 → 结束）";
+    titleWrap.textContent = "本班巡查路线（支持 2 个调头位）";
     const countBadge = App.UI.createBadge(
       initialPlan.hasValidRoute ? "顺路 " + initialPlan.totalCount + " 处" : "点击规划",
       initialPlan.hasValidRoute && initialPlan.totalCount > 0 ? "primary" : "neutral"
@@ -2268,8 +2607,24 @@
     tip.className = "text-muted";
     tip.style.marginBottom = "8px";
     tip.textContent =
-      "支持精确到米输入（如 广州方向K2610+500 或 K2685+200）；广州方向自动从小到大排，广西方向从大到小排。";
+      "直接填桩号（如 K2677+790）或重要桩号名称（如 龙甫服务区、黄田站）；广州方向自动从小到大排，广西方向从大到小排。";
     body.appendChild(tip);
+
+    // 挂载重要桩号下拉建议 datalist
+    const datalistId = "luzheng-key-stakes-list";
+    const datalist = document.createElement("datalist");
+    datalist.id = datalistId;
+    function refreshDatalist() {
+      datalist.textContent = "";
+      loadKeyStakes().forEach(function (item) {
+        const opt = document.createElement("option");
+        opt.value = item.name;
+        opt.label = item.stake;
+        datalist.appendChild(opt);
+      });
+    }
+    refreshDatalist();
+    body.appendChild(datalist);
 
     const inputsGrid = document.createElement("div");
     inputsGrid.className = "shift-route-inputs";
@@ -2277,24 +2632,35 @@
     const startInput = document.createElement("input");
     startInput.type = "text";
     startInput.className = "form-control";
-    startInput.placeholder = "出发桩号（如 K2610+500）";
+    startInput.setAttribute("list", datalistId);
+    startInput.placeholder = "如：龙甫服务区 / K2677+790";
     startInput.value = saved.start;
 
     const turnInput = document.createElement("input");
     turnInput.type = "text";
     turnInput.className = "form-control";
-    turnInput.placeholder = "调头桩号（如 K2685+200）";
+    turnInput.setAttribute("list", datalistId);
+    turnInput.placeholder = "如：唐家站 / K2703+840";
     turnInput.value = saved.turn;
+
+    const turn2Input = document.createElement("input");
+    turn2Input.type = "text";
+    turn2Input.className = "form-control";
+    turn2Input.setAttribute("list", datalistId);
+    turn2Input.placeholder = "选填（如：黄田站 / K2658）";
+    turn2Input.value = saved.turn2;
 
     const endInput = document.createElement("input");
     endInput.type = "text";
     endInput.className = "form-control";
-    endInput.placeholder = "结束（留空同出发）";
+    endInput.setAttribute("list", datalistId);
+    endInput.placeholder = "留空默认回到出发点";
     endInput.value = saved.end;
 
-    inputsGrid.appendChild(App.UI.createFormGroup("出发桩号", startInput));
-    inputsGrid.appendChild(App.UI.createFormGroup("调头桩号", turnInput));
-    inputsGrid.appendChild(App.UI.createFormGroup("结束桩号（选填）", endInput));
+    inputsGrid.appendChild(App.UI.createFormGroup("1. 出发点", startInput));
+    inputsGrid.appendChild(App.UI.createFormGroup("2. 调头位 1", turnInput));
+    inputsGrid.appendChild(App.UI.createFormGroup("3. 调头位 2（选填）", turn2Input));
+    inputsGrid.appendChild(App.UI.createFormGroup("4. 结束点（选填）", endInput));
     body.appendChild(inputsGrid);
 
     const optRow = document.createElement("div");
@@ -2311,13 +2677,30 @@
     czLabel.appendChild(czCb);
     czLabel.appendChild(czSpan);
 
+    const rightOps = document.createElement("div");
+    rightOps.className = "badge-row";
+
+    const keyStakeBtn = document.createElement("button");
+    keyStakeBtn.type = "button";
+    keyStakeBtn.className = "btn btn-sm btn-secondary";
+    keyStakeBtn.textContent = "重要桩号 (" + loadKeyStakes().length + ")";
+    keyStakeBtn.addEventListener("click", function () {
+      openKeyStakesModal(function () {
+        refreshDatalist();
+        keyStakeBtn.textContent = "重要桩号 (" + loadKeyStakes().length + ")";
+        renderResult();
+      });
+    });
+
     const clearBtn = document.createElement("button");
     clearBtn.type = "button";
     clearBtn.className = "btn btn-sm btn-outline";
     clearBtn.textContent = "清空路线";
 
+    rightOps.appendChild(keyStakeBtn);
+    rightOps.appendChild(clearBtn);
     optRow.appendChild(czLabel);
-    optRow.appendChild(clearBtn);
+    optRow.appendChild(rightOps);
     body.appendChild(optRow);
 
     const resultBox = document.createElement("div");
@@ -2330,10 +2713,12 @@
       const curRoute = {
         start: startInput.value,
         turn: turnInput.value,
+        turn2: turn2Input.value,
         end: endInput.value
       };
       saveRoute(curRoute);
       const plan = planRouteLegs(curRoute.start, curRoute.turn, curRoute.end, {
+        turn2Raw: curRoute.turn2,
         includeNormalCz: routeIncludeNormalCz
       });
 
@@ -2342,7 +2727,7 @@
         countBadge.className = "badge badge-neutral";
         const hint = document.createElement("div");
         hint.className = "text-muted";
-        hint.textContent = "请输入有效的「出发桩号」与「调头桩号」（且两者不能相同），即可按行驶顺序列出沿途待处理事项。";
+        hint.textContent = "请输入至少两个不同的桩号或已保存的重要桩号名称（如 出发：龙甫服务区，调头1：云东海，调头2：黄田站）。";
         resultBox.appendChild(hint);
         return;
       }
@@ -2457,6 +2842,7 @@
 
     startInput.addEventListener("input", renderResult);
     turnInput.addEventListener("input", renderResult);
+    turn2Input.addEventListener("input", renderResult);
     endInput.addEventListener("input", renderResult);
     czCb.addEventListener("change", function () {
       routeIncludeNormalCz = czCb.checked;
@@ -2465,6 +2851,7 @@
     clearBtn.addEventListener("click", function () {
       startInput.value = "";
       turnInput.value = "";
+      turn2Input.value = "";
       endInput.value = "";
       renderResult();
     });
@@ -2486,6 +2873,11 @@
     parseConstructionPlanText: parseConstructionPlanText,
     parseExactStake: parseExactStake,
     formatExactStake: formatExactStake,
+    loadKeyStakes: loadKeyStakes,
+    saveKeyStakes: saveKeyStakes,
+    resolveRouteNode: resolveRouteNode,
+    openKeyStakesModal: openKeyStakesModal,
+    DEFAULT_KEY_STAKES: DEFAULT_KEY_STAKES,
     planRouteLegs: planRouteLegs,
     renderShiftRoutePlanner: renderShiftRoutePlanner,
     normalizeDirection: normalizeDirection,
