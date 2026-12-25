@@ -5,6 +5,68 @@
 
   // 路政文件学习 6 大实战分类
   const CATEGORIES = ["法律法规", "涉路施工", "赔补偿依据", "建控区与治超", "内部通知", "安全学习"];
+  const BUILTIN_NOTICE_FLAG = "luzheng_study_builtin_20261225";
+
+  // 首次自动收录一次的中队内部通知（用户可自由编辑或删除，删除后不会重复加入）
+  const BUILTIN_NOTICES = [
+    {
+      title: "关于赔补偿案件材料时间的相关说明",
+      docNo: "2026-12-25",
+      category: "内部通知",
+      summary: [
+        "1、勘验笔录的【结束】时间要早于【询问】笔录时间。",
+        "2、勘验图：介于【勘验】时间与【询问】笔录之间。",
+        "3、清单：【案发时间】。",
+        "示例（案发时间 12月20日 09时50分）：",
+        "• 清单：12月20日 09时50分",
+        "• 勘验时间：12月20日 10时05分 至 10时15分",
+        "• 勘验图绘图时间：12月20日 10时20分",
+        "• 询问笔录：12月20日 10时25分（原文笔误作“10月25分”）"
+      ].join("\n"),
+      note: "案件制作时务必核对：清单(案发) < 勘验(起止) < 勘验图 < 询问笔录。"
+    }
+  ];
+
+  function ensureBuiltinNotices() {
+    try {
+      if (global.localStorage.getItem(BUILTIN_NOTICE_FLAG) === "1") {
+        return;
+      }
+      const docs = getDocs();
+      const now = Date.now();
+      let changed = false;
+      BUILTIN_NOTICES.forEach(function (item) {
+        const exists = docs.some(function (d) {
+          return d && d.title === item.title;
+        });
+        if (!exists) {
+          docs.unshift({
+            id: App.Utils.generateId("study"),
+            title: item.title,
+            docNo: item.docNo,
+            category: item.category,
+            summary: item.summary,
+            note: item.note,
+            fileName: "",
+            fileId: "",
+            fileSize: 0,
+            starred: true,
+            studied: false,
+            studiedAt: "",
+            createdAt: now,
+            updatedAt: now
+          });
+          changed = true;
+        }
+      });
+      global.localStorage.setItem(BUILTIN_NOTICE_FLAG, "1");
+      if (changed && App.commitData) {
+        App.commitData();
+      }
+    } catch (_) {
+      // 忽略异常
+    }
+  }
 
   let filterCategory = "全部";
   let filterStatus = "全部"; // "全部" | "未学" | "已学" | "收藏"
@@ -781,6 +843,7 @@
    * @returns {void}
    */
   function render(container) {
+    ensureBuiltinNotices();
     const wrap = document.createElement("div");
     wrap.className = "section-stack";
 

@@ -3,12 +3,239 @@
 
   const App = (global.LuzhengApp = global.LuzhengApp || {});
 
-  // 三个外业工作周期定义：每日、每周（周一重置）、每月25日前（自然月重置）
+  // 四个外业工作周期定义：每日、每周（周一重置）、每月25日前（自然月重置）、专项/临时（不自动重置）
   const CYCLES = [
     { key: "daily", label: "每日", shortHint: "每日零点自动重置" },
     { key: "weekly", label: "每周", shortHint: "每周一自动重置" },
-    { key: "monthly", label: "每月25日前", shortHint: "跨自然月自动重置，20~25日未完成红牌提醒" }
+    { key: "monthly", label: "每月25日前", shortHint: "跨自然月自动重置，20~25日未完成红牌提醒" },
+    { key: "special", label: "专项/临时", shortHint: "不自动重置，完成后可手动删除" }
   ];
+
+  const BUILTIN_SPECIAL_FLAG = "luzheng_routine_special_20261225";
+
+  // 首次自动收录一次的专项工作安排（图 2《元旦、春运前联动单位检查》，用户可自由增删改）
+  const BUILTIN_SPECIAL_ITEMS = [
+    { title: "元旦/春运联动单位检查：养护（重点检查潮汐借道物资）", note: "钱大勋班组 · 元旦12月27日前/春运1月18日前" },
+    { title: "元旦/春运联动单位检查：拯救（应急物资、装备、人员在岗）", note: "潘晓东班组 · 元旦12月27日前/春运1月18日前" },
+    { title: "元旦/春运联动单位检查：服务区（加强消防安全排查）", note: "罗业友班组 · 元旦12月27日前/春运1月18日前" },
+    { title: "元旦/春运联动单位检查：全线沙桶、水马、黄闪灯、路灯", note: "莫真科班组 · 元旦12月27日前/春运1月18日前" },
+    { title: "全线排查：路面病害排查（坑槽、伸缩缝等）", note: "元旦12月27日前/春运1月15日前" },
+    { title: "全线排查：标志牌（遮挡/反光差/字不清）、标线（脱落/实线连续）", note: "元旦12月27日前/春运1月15日前" },
+    { title: "全线排查：隧道交通锥、路面重点路段交通锥补充与更换", note: "元旦12月27日前/春运1月15日前" },
+    { title: "全线排查：编织网（行人易进入位置）与声屏障", note: "元旦12月27日前/春运1月15日前" },
+    { title: "全线排查：隧道设施（喇叭、消防通道、盖板、消防设备、指引灯）", note: "元旦12月27日前/春运1月15日前" },
+    { title: "全线排查：路面损坏设施修复情况", note: "元旦12月27日前/春运1月15日前" },
+    { title: "全线排查：潮汐借道开口位护栏及设施情况", note: "K2659+550、K2673+120 · 12月27日/1月15日前" },
+    { title: "辖区全线排查：构造物（桥涵、边坡、排水沟、中分带超高排水路段等）", note: "1月20日前" }
+  ];
+
+  function ensureBuiltinSpecialItems() {
+    try {
+      if (global.localStorage.getItem(BUILTIN_SPECIAL_FLAG) === "1") {
+        return;
+      }
+      const routine = ensureRoutineStore();
+      const now = Date.now();
+      let orderBase = routine.items.length + 1;
+      let changed = false;
+      BUILTIN_SPECIAL_ITEMS.forEach(function (it) {
+        const exists = routine.items.some(function (ex) {
+          return ex && ex.cycle === "special" && ex.title === it.title;
+        });
+        if (!exists) {
+          routine.items.push({
+            id: App.Utils.generateId("rt"),
+            order: orderBase,
+            cycle: "special",
+            title: it.title,
+            note: it.note,
+            completed: false,
+            completedAt: "",
+            createdAt: now,
+            updatedAt: now
+          });
+          orderBase += 1;
+          changed = true;
+        }
+      });
+      global.localStorage.setItem(BUILTIN_SPECIAL_FLAG, "1");
+      if (changed && App.Storage && App.Storage.saveData) {
+        App.Storage.saveData(App.getData());
+      }
+    } catch (_) {
+      // 忽略异常
+    }
+  }
+
+  /**
+   * 智能拆解粘贴的 Word/微信工作安排文本，提取编号条目、截止日期、责任班组与关键桩号。
+   * @param {string} rawText - 粘贴文本
+   * @returns {Array<{title: string, note: string}>} 拆解后的待办条目数组
+   */
+  function parseWorkScheduleText(rawText) {
+    const lines = String(rawText || "")
+      .replace(/\r\n/g, "\n")
+      .split("\n")
+      .map(function (l) {
+        return l.trim();
+      })
+      .filter(Boolean);
+    if (lines.length === 0) {
+      return [];
+    }
+
+    let currentDeadline = "";
+    const deadlineRe = /(\d{1,2}月\d{1,2}日(?:前|止)?)/g;
+    const teamRe = /([\u4e00-\u9fa5]{2,4}班组)/g;
+    const stakeRe = /[kK]\d{3,5}(?:\+\d{1,4})?/g;
+    const results = [];
+
+    lines.forEach(function (line) {
+      const dates = line.match(deadlineRe);
+      if (dates && dates.length > 0) {
+        currentDeadline = dates.join("/");
+      }
+      // 识别编号行或明显任务行；纯标题行只更新 currentDeadline 不单独拆为任务
+      const isItem = /^\d+\s*[、\.．\)）]/.test(line);
+      if (!isItem) {
+        return;
+      }
+      const cleanTitle = line.replace(/^\d+\s*[、\.．\)）]\s*/, "").replace(/[。；;]+$/, "").trim();
+      if (!cleanTitle) {
+        return;
+      }
+      const teams = line.match(teamRe) || [];
+      const stakes = line.match(stakeRe) || [];
+      const noteParts = [];
+      if (teams.length > 0) {
+        noteParts.push(Array.from(new Set(teams)).join("、"));
+      }
+      if (stakes.length > 0) {
+        noteParts.push(Array.from(new Set(stakes)).map(function (s) { return s.toUpperCase(); }).join("、"));
+      }
+      if (currentDeadline) {
+        noteParts.push(currentDeadline);
+      }
+      results.push({
+        title: cleanTitle,
+        note: noteParts.join(" · ")
+      });
+    });
+
+    // 若文本无编号行，则按换行整段兜底拆分
+    if (results.length === 0) {
+      lines.forEach(function (l) {
+        if (l.length >= 4) {
+          results.push({
+            title: l.replace(/[。；;]+$/, ""),
+            note: currentDeadline
+          });
+        }
+      });
+    }
+    return results;
+  }
+
+  /**
+   * 打开「粘贴工作安排」一键拆解弹窗，批量导入至「专项/临时」分组。
+   * @returns {void}
+   */
+  function openPasteSpecialTasksModal() {
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    const tip = document.createElement("p");
+    tip.className = "text-muted";
+    tip.style.margin = "0";
+    tip.textContent = "直接从微信 / Word 全选复制工作安排通知粘贴到下方，系统自动按编号拆分并提取截止日期、责任班组和桩号，一键导入「专项/临时」清单。";
+    body.appendChild(tip);
+
+    const textarea = document.createElement("textarea");
+    textarea.className = "form-control";
+    textarea.rows = 7;
+    textarea.placeholder = "在此粘贴工作安排全文...";
+    body.appendChild(App.UI.createFormGroup("工作安排原文", textarea, { required: true }));
+
+    const previewBox = document.createElement("div");
+    previewBox.className = "section-stack";
+    body.appendChild(previewBox);
+
+    function renderPreview() {
+      previewBox.textContent = "";
+      const items = parseWorkScheduleText(textarea.value);
+      if (items.length === 0) return;
+      const head = document.createElement("div");
+      head.className = "text-muted";
+      head.style.fontWeight = "600";
+      head.textContent = "已识别 " + items.length + " 条专项任务：";
+      previewBox.appendChild(head);
+      items.slice(0, 8).forEach(function (it, idx) {
+        const row = document.createElement("div");
+        row.className = "card";
+        row.style.padding = "8px 10px";
+        row.textContent = idx + 1 + ". " + it.title + (it.note ? " [" + it.note + "]" : "");
+        previewBox.appendChild(row);
+      });
+      if (items.length > 8) {
+        const more = document.createElement("div");
+        more.className = "text-muted";
+        more.textContent = "…其余 " + (items.length - 8) + " 条将在导入时一并加入";
+        previewBox.appendChild(more);
+      }
+    }
+    textarea.addEventListener("input", renderPreview);
+    textarea.addEventListener("paste", function () {
+      global.setTimeout(renderPreview, 50);
+    });
+
+    const footer = document.createDocumentFragment();
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-outline";
+    cancelBtn.textContent = "取消";
+
+    const importBtn = document.createElement("button");
+    importBtn.type = "button";
+    importBtn.className = "btn btn-primary";
+    importBtn.textContent = "拆解并导入专项清单";
+    footer.appendChild(cancelBtn);
+    footer.appendChild(importBtn);
+
+    const close = App.UI.openModal({
+      title: "粘贴工作安排 · 一键拆解",
+      bodyEl: body,
+      footerEl: footer
+    });
+    cancelBtn.addEventListener("click", close);
+    importBtn.addEventListener("click", function () {
+      const items = parseWorkScheduleText(textarea.value);
+      if (items.length === 0) {
+        App.UI.showToast("请先粘贴工作安排文字", "warning");
+        return;
+      }
+      const routine = ensureRoutineStore();
+      const now = Date.now();
+      let orderBase = routine.items.length + 1;
+      items.forEach(function (it) {
+        routine.items.push({
+          id: App.Utils.generateId("rt"),
+          order: orderBase,
+          cycle: "special",
+          title: it.title,
+          note: it.note,
+          completed: false,
+          completedAt: "",
+          createdAt: now,
+          updatedAt: now
+        });
+        orderBase += 1;
+      });
+      activeCycle = "special";
+      App.commitData();
+      close();
+      App.UI.showToast("已拆解并导入 " + items.length + " 条专项/临时任务", "success");
+    });
+  }
 
   // 新增/编辑固定工作时的常用备注快捷词
   const QUICK_NOTES = ["排班表为准", "按分配", "通知为准", "分配为准"];
@@ -106,6 +333,10 @@
 
     CYCLES.forEach(function (cfg) {
       const key = cfg.key;
+      if (key === "special") {
+        // 专项/临时任务不随自然日/周/月自动重置
+        return;
+      }
       const lastKey = typeof routine.resetKeys[key] === "string" ? routine.resetKeys[key] : "";
       const nextKey = currentKeys[key];
 
@@ -666,6 +897,7 @@
    */
   function renderFieldChecklist(wrap) {
     // 每次进入视图自动检查周期变化并重置过期勾选
+    ensureBuiltinSpecialItems();
     checkAndResetCycles({ silent: false });
 
     const routine = ensureRoutineStore();
@@ -847,10 +1079,22 @@
       importBtn.textContent = "导入默认清单";
       importBtn.addEventListener("click", importDefaultFieldWorkList);
 
+      const pasteTaskBtn = document.createElement("button");
+      pasteTaskBtn.type = "button";
+      pasteTaskBtn.className = "issue-hero-action-btn";
+      pasteTaskBtn.textContent = "粘贴工作安排";
+      pasteTaskBtn.addEventListener("click", openPasteSpecialTasksModal);
+
+      const sep3 = document.createElement("span");
+      sep3.className = "issue-hero-divider";
+      sep3.setAttribute("aria-hidden", "true");
+
       heroActions.appendChild(selectAllBtn);
       heroActions.appendChild(sep1);
       heroActions.appendChild(resetBtn);
       heroActions.appendChild(sep2);
+      heroActions.appendChild(pasteTaskBtn);
+      heroActions.appendChild(sep3);
       heroActions.appendChild(importBtn);
     } else {
       const importBtn = document.createElement("button");
