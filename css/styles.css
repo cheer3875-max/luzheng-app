@@ -3651,6 +3651,81 @@ body,
   color: var(--primary);
 }
 
+/* 固定巡查路线一键切换按钮组与事件重点桩号徽标 */
+.preset-route-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+@media (max-width: 520px) {
+  .preset-route-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.preset-route-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-strong);
+  background: var(--bg-subtle);
+  color: var(--text-main);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.preset-route-btn strong {
+  font-size: 14px;
+}
+
+.preset-route-btn span {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.preset-route-btn.is-active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #FFFFFF;
+}
+
+.preset-route-btn.is-active span {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.quick-stake-bar {
+  margin-top: 6px;
+}
+
+.quick-tag-btn.is-dir {
+  font-weight: 700;
+  color: var(--primary-dark);
+  border-color: var(--primary-border);
+}
+
+.issue-loc-badge {
+  font-weight: 700;
+}
+
+[data-theme="dark"] .preset-route-btn {
+  background: #0F172A;
+  border-color: #334155;
+  color: var(--text-main);
+}
+
+[data-theme="dark"] .preset-route-btn.is-active {
+  background: var(--primary-dark);
+  border-color: var(--primary);
+  color: #FFFFFF;
+}
+
 [data-theme="dark"] .sa-quick-row,
 [data-theme="dark"] .patrol-rectify-box.is-resolved {
   background: #162032;

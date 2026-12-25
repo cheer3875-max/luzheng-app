@@ -33,6 +33,7 @@
   let filterStatus = "未闭环";
   let filterSource = "全部";
   let filterTag = "全部";
+  let filterKeyStake = null; // { name, centerKm, radiusKm }
   let sortMode = "time"; // "time" | "stake_asc" | "stake_desc"
   let searchKeyword = "";
   let highlightedIssueId = null;
@@ -391,6 +392,14 @@
       const itemTags = getIssueAutoTags(item);
       if (tag !== "全部" && itemTags.indexOf(tag) === -1) {
         return false;
+      }
+
+      if (options.keyStake && typeof options.keyStake.centerKm === "number") {
+        const km = parseStakeValue(item);
+        const rad = typeof options.keyStake.radiusKm === "number" ? options.keyStake.radiusKm : 0.5;
+        if (km === null || Math.abs(km - options.keyStake.centerKm) > rad) {
+          return false;
+        }
       }
 
       if (terms.length > 0) {
@@ -1009,6 +1018,44 @@
     const quickTagBox = document.createElement("div");
     quickTagBox.className = "quick-tags-box";
     descGroup.appendChild(quickTagBox);
+
+    // 重点桩号与方向一键插入条（外业无需手打长串桩号）
+    const pcForStakes = App.Modules && App.Modules["patrol-checks"];
+    const keyStakesList = pcForStakes && typeof pcForStakes.loadKeyStakes === "function" ? pcForStakes.loadKeyStakes() : [];
+    if (keyStakesList.length > 0) {
+      const stakeBar = document.createElement("div");
+      stakeBar.className = "chip-scroll-x quick-stake-bar";
+      ["广州方向", "广西方向"].forEach(function (dirText) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "quick-tag-btn is-dir";
+        btn.textContent = "+ " + dirText;
+        btn.addEventListener("click", function () {
+          const cur = descInput.value;
+          const sep = cur && !/[\s，。；、]$/.test(cur) ? " " : "";
+          descInput.value = cur + sep + dirText;
+          descInput.focus();
+          renderAutoTagPreview();
+        });
+        stakeBar.appendChild(btn);
+      });
+      keyStakesList.forEach(function (ks) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "quick-tag-btn";
+        btn.textContent = ks.name + " " + ks.stake;
+        btn.addEventListener("click", function () {
+          const cur = descInput.value;
+          const sep = cur && !/[\s，。；、方向]$/.test(cur) ? " " : "";
+          descInput.value = cur + sep + ks.stake + "（" + ks.name + "）";
+          descInput.focus();
+          renderAutoTagPreview();
+        });
+        stakeBar.appendChild(btn);
+      });
+      descGroup.appendChild(stakeBar);
+    }
+
     form.appendChild(descGroup);
 
     // 2. 事件类型快捷选择（选中「路面病害」或「路产设施」自动将截止日期默认设为当前日期 + 3 天）
@@ -1547,6 +1594,28 @@
     const wrap = document.createElement("div");
     wrap.className = "section-stack";
 
+    if (filterKeyStake) {
+      const ksBanner = document.createElement("div");
+      ksBanner.className = "alert-banner is-warning";
+      ksBanner.style.display = "flex";
+      ksBanner.style.alignItems = "center";
+      ksBanner.style.justifyContent = "space-between";
+      ksBanner.style.gap = "8px";
+      const ksTxt = document.createElement("span");
+      ksTxt.textContent = "已筛选重点桩号周边：" + filterKeyStake.name + "（±" + Math.round((filterKeyStake.radiusKm || 0.5) * 1000) + "m）";
+      const ksClearBtn = document.createElement("button");
+      ksClearBtn.type = "button";
+      ksClearBtn.className = "btn btn-sm btn-outline";
+      ksClearBtn.textContent = "清除筛选";
+      ksClearBtn.addEventListener("click", function () {
+        filterKeyStake = null;
+        App.renderCurrentTab();
+      });
+      ksBanner.appendChild(ksTxt);
+      ksBanner.appendChild(ksClearBtn);
+      wrap.appendChild(ksBanner);
+    }
+
     // 1. 顶部置顶强提醒横幅（已逾期 / 即将到期，支持点击直达对应卡片）
     const urgent = getUrgentIssues(data.issues);
     if (urgent.overdue.length > 0 || urgent.soon.length > 0) {
@@ -1818,6 +1887,7 @@
           status: filterStatus,
           source: filterSource,
           tag: filterTag,
+          keyStake: filterKeyStake,
           keyword: searchKeyword
         }),
         sortMode
@@ -1900,10 +1970,20 @@
     card.appendChild(head);
 
     const itemTags = getIssueAutoTags(item);
-    if (itemTags.length > 0) {
+    const pcForLoc = App.Modules && App.Modules["patrol-checks"];
+    const locDesc =
+      pcForLoc && typeof pcForLoc.describeStakeLocation === "function"
+        ? pcForLoc.describeStakeLocation(item)
+        : null;
+    if (itemTags.length > 0 || (locDesc && locDesc.badgeLabel)) {
       const tagRow = document.createElement("div");
       tagRow.className = "badge-row";
       tagRow.style.marginTop = "6px";
+      if (locDesc && locDesc.badgeLabel) {
+        const locBadge = App.UI.createBadge(locDesc.badgeLabel, "primary");
+        locBadge.classList.add("issue-loc-badge");
+        tagRow.appendChild(locBadge);
+      }
       itemTags.forEach(function (tg) {
         tagRow.appendChild(App.UI.createBadge(tg, getAutoTagTone(tg)));
       });
@@ -2166,11 +2246,31 @@
     return card;
   }
 
+  /**
+   * 按重点桩号及半径筛选事件跟踪列表（供「重要桩号 → 看事件」一键跳转）。
+   * @param {string} name - 重点桩号名称
+   * @param {number} centerKm - 中心公里数值
+   * @param {number} [radiusKm=0.5] - 半径（公里）
+   * @returns {void}
+   */
+  function focusByKeyStake(name, centerKm, radiusKm) {
+    filterKeyStake = {
+      name: String(name || ""),
+      centerKm: Number(centerKm),
+      radiusKm: typeof radiusKm === "number" ? radiusKm : 0.5
+    };
+    filterStatus = "全部";
+    filterSource = "全部";
+    filterTag = "全部";
+    searchKeyword = "";
+  }
+
   App.Modules = App.Modules || {};
   App.Modules.issues = {
     render: render,
     openIssueModal: openIssueModal,
     openClipboardQuickIssue: openClipboardQuickIssue,
+    focusByKeyStake: focusByKeyStake,
     getUrgentIssues: getUrgentIssues,
     computeStats: computeStats,
     filterIssues: filterIssues,

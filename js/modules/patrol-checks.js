@@ -2040,8 +2040,30 @@
   }
 
   const ROUTE_STORAGE_KEY = "luzheng_patrol_route_v1";
+  const PRESET_ROUTES_STORAGE_KEY = "luzheng_preset_routes_v1";
   const KEY_STAKES_STORAGE_KEY = "luzheng_key_stakes_v1";
   let routePlannerExpanded = false;
+  let activeRouteId = "";
+
+  // 三中队参考固定路线（仅在用户点击「一键导入参考路线」时写入，支持自由改名与调整节点）
+  const DEFAULT_PRESET_ROUTES = [
+    {
+      id: "route_demo_1",
+      name: "路线一（南段+北段全线）",
+      start: "龙甫服务区",
+      turn: "唐家站",
+      turn2: "黄田站",
+      end: "龙甫服务区"
+    },
+    {
+      id: "route_demo_2",
+      name: "路线二（北段隧道巡查）",
+      start: "龙甫服务区",
+      turn: "黄田站",
+      turn2: "",
+      end: "龙甫服务区"
+    }
+  ];
 
   // 三中队辖区默认重要桩号模板（自北向南 / 广州方向递增），仅在用户主动点击「一键导入」时写入
   const DEFAULT_KEY_STAKES = [
@@ -2261,6 +2283,35 @@
           info.appendChild(noteDiv);
         }
 
+        // 显示该重点桩号周边（±500m）的未闭环与历史累计事件数量
+        const nearStats = countEventsNearKeyStake(item, 0.5);
+        const statRow = document.createElement("div");
+        statRow.className = "badge-row";
+        statRow.style.marginTop = "6px";
+        statRow.appendChild(
+          App.UI.createBadge("待办 " + nearStats.openCount, nearStats.openCount > 0 ? "danger" : "neutral")
+        );
+        statRow.appendChild(App.UI.createBadge("累计 " + nearStats.totalCount, "neutral"));
+        info.appendChild(statRow);
+
+        const ops = document.createElement("div");
+        ops.className = "badge-row";
+
+        if (nearStats.totalCount > 0) {
+          const viewEventsBtn = document.createElement("button");
+          viewEventsBtn.type = "button";
+          viewEventsBtn.className = "btn btn-sm btn-secondary";
+          viewEventsBtn.textContent = "看事件";
+          viewEventsBtn.addEventListener("click", function () {
+            const centerKm = parseExactStake(item.stake);
+            if (centerKm !== null && App.Modules && App.Modules.issues && App.Modules.issues.focusByKeyStake) {
+              App.Modules.issues.focusByKeyStake(item.name, centerKm, 0.5);
+              App.navigateTo("issues");
+            }
+          });
+          ops.appendChild(viewEventsBtn);
+        }
+
         const delBtn = document.createElement("button");
         delBtn.type = "button";
         delBtn.className = "btn btn-sm btn-danger-outline";
@@ -2274,9 +2325,10 @@
           notify();
           App.UI.showToast("已删除该重要桩号", "info");
         });
+        ops.appendChild(delBtn);
 
         head.appendChild(info);
-        head.appendChild(delBtn);
+        head.appendChild(ops);
         card.appendChild(head);
         listBox.appendChild(card);
       });
@@ -2568,15 +2620,407 @@
   }
 
   /**
+   * 计算指定桩号（或事件/记录对象）相对于重点桩号库的临近点位与所属区间文案。
+   * 例如：“近龙甫服务区（约350m）” 或 “四会西站 ↔ 龙甫服务区”。
+   * @param {string | object} raw - 桩号文本或事件/施工/建控区对象
+   * @param {Array<object>} [keyStakes] - 可选传入重点桩号列表
+   * @returns {{km: number, nearLabel: string, segmentLabel: string, badgeLabel: string} | null} 定位描述或 null
+   */
+  function describeStakeLocation(raw, keyStakes) {
+    const list = Array.isArray(keyStakes) ? keyStakes : loadKeyStakes();
+    if (list.length === 0) {
+      return null;
+    }
+    const km = parseExactStake(raw);
+    if (km === null) {
+      return null;
+    }
+    const parsedList = list
+      .map(function (it) {
+        return { name: it.name, km: parseExactStake(it.stake) };
+      })
+      .filter(function (it) {
+        return it.km !== null;
+      })
+      .sort(function (a, b) {
+        return a.km - b.km;
+      });
+    if (parsedList.length === 0) {
+      return null;
+    }
+
+    // 1. 找最近点位
+    let nearest = parsedList[0];
+    let minDiff = Math.abs(km - nearest.km);
+    for (let i = 1; i < parsedList.length; i += 1) {
+      const diff = Math.abs(km - parsedList[i].km);
+      if (diff < minDiff) {
+        minDiff = diff;
+        nearest = parsedList[i];
+      }
+    }
+    const diffMeters = Math.round(minDiff * 1000);
+    let nearLabel = "";
+    if (diffMeters <= 30) {
+      nearLabel = nearest.name;
+    } else if (diffMeters <= 500) {
+      nearLabel = "近" + nearest.name + "（约" + diffMeters + "m）";
+    }
+
+    // 2. 找所属区间（前后两个重点桩号）
+    let segmentLabel = "";
+    for (let j = 0; j < parsedList.length - 1; j += 1) {
+      const a = parsedList[j];
+      const b = parsedList[j + 1];
+      if (km >= a.km && km <= b.km) {
+        segmentLabel = a.name + " ↔ " + b.name;
+        break;
+      }
+    }
+    if (!segmentLabel) {
+      if (km < parsedList[0].km) {
+        segmentLabel = parsedList[0].name + "以北";
+      } else if (km > parsedList[parsedList.length - 1].km) {
+        segmentLabel = parsedList[parsedList.length - 1].name + "以南";
+      }
+    }
+
+    return {
+      km: km,
+      nearLabel: nearLabel,
+      segmentLabel: segmentLabel,
+      badgeLabel: nearLabel || segmentLabel
+    };
+  }
+
+  /**
+   * 统计某个重点桩号周边（默认 ±500m）的未闭环事件数与历史累计事件数。
+   * @param {{km?: number, stake?: string}} item - 重点桩号对象
+   * @param {number} [radiusKm=0.5] - 半径（公里）
+   * @returns {{openCount: number, totalCount: number}} 统计结果
+   */
+  function countEventsNearKeyStake(item, radiusKm) {
+    const center = typeof item.km === "number" ? item.km : parseExactStake(item.stake);
+    const radius = typeof radiusKm === "number" ? radiusKm : 0.5;
+    if (center === null) {
+      return { openCount: 0, totalCount: 0 };
+    }
+    const issues = (App.getData && App.getData().issues) || [];
+    let openCount = 0;
+    let totalCount = 0;
+    issues.forEach(function (iss) {
+      if (!iss) return;
+      const km = parseExactStake(iss);
+      if (km !== null && Math.abs(km - center) <= radius) {
+        totalCount += 1;
+        if (iss.status !== "已闭环" && iss.status !== "已销号") {
+          openCount += 1;
+        }
+      }
+    });
+    return { openCount: openCount, totalCount: totalCount };
+  }
+
+  /**
+   * 读取保存的固定巡查路线列表。
+   * @returns {Array<{id: string, name: string, start: string, turn: string, turn2: string, end: string}>} 固定路线数组
+   */
+  function loadPresetRoutes() {
+    try {
+      const raw = global.localStorage.getItem(PRESET_ROUTES_STORAGE_KEY);
+      if (!raw) {
+        return [];
+      }
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) {
+        return [];
+      }
+      return parsed
+        .filter(function (x) {
+          return x && typeof x === "object" && String(x.name || "").trim();
+        })
+        .map(function (x, i) {
+          return {
+            id: typeof x.id === "string" && x.id ? x.id : "route_" + (i + 1),
+            name: String(x.name || "").trim(),
+            start: String(x.start || "").trim(),
+            turn: String(x.turn || "").trim(),
+            turn2: String(x.turn2 || "").trim(),
+            end: String(x.end || "").trim()
+          };
+        });
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /**
+   * 保存固定巡查路线列表。
+   * @param {Array<object>} list - 路线列表
+   * @returns {void}
+   */
+  function savePresetRoutes(list) {
+    try {
+      global.localStorage.setItem(PRESET_ROUTES_STORAGE_KEY, JSON.stringify(Array.isArray(list) ? list : []));
+    } catch (_) {
+      // 忽略异常
+    }
+  }
+
+  /**
+   * 生成本趟巡查重点提示纯文本（发车前一键发班组群提醒司机与副驾）。
+   * @param {string} routeName - 当前路线名称
+   * @param {object} plan - planRouteLegs 返回结果
+   * @returns {string} 简明重点提示文本
+   */
+  function buildRouteBriefText(routeName, plan) {
+    const lines = [
+      "【本趟巡查重点 · " + (routeName || "固定路线") + "】",
+      "共 " + (plan && plan.totalCount ? plan.totalCount : 0) + " 处沿途重点事项："
+    ];
+    const keyStakes = loadKeyStakes();
+    (plan && plan.legs ? plan.legs : []).forEach(function (leg) {
+      if (!leg.points || leg.points.length === 0) {
+        return;
+      }
+      lines.push("▸ " + leg.label + "（" + leg.direction + "：" + leg.fromLabel + " " + leg.orderSymbol + " " + leg.toLabel + "）");
+      leg.points.forEach(function (wp, idx) {
+        const loc = describeStakeLocation(wp.stakeLabel, keyStakes);
+        const locTag = loc && loc.badgeLabel ? "（" + loc.badgeLabel + "）" : "";
+        lines.push("  " + (idx + 1) + ". [" + wp.kindLabel + "] " + wp.stakeLabel + locTag + " " + wp.title);
+      });
+    });
+    return lines.join("\n");
+  }
+
+  /**
+   * 打开「固定巡查路线设置」弹窗（支持维护中队常用的 2 条或多条路线及一键导入参考模板）。
+   * @param {Function} [onChanged] - 变更回调
+   * @returns {void}
+   */
+  function openPresetRoutesModal(onChanged) {
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    const addCard = document.createElement("div");
+    addCard.className = "card";
+
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.className = "form-control";
+    nameInput.placeholder = "路线名称（如：路线一 · 全线北南往返）";
+
+    const datalistId = "luzheng-key-stakes-modal-dl";
+    const dl = document.createElement("datalist");
+    dl.id = datalistId;
+    loadKeyStakes().forEach(function (ks) {
+      const opt = document.createElement("option");
+      opt.value = ks.name;
+      opt.label = ks.stake;
+      dl.appendChild(opt);
+    });
+    addCard.appendChild(dl);
+
+    const sInput = document.createElement("input");
+    sInput.type = "text";
+    sInput.className = "form-control";
+    sInput.setAttribute("list", datalistId);
+    sInput.placeholder = "出发（如 龙甫服务区）";
+
+    const t1Input = document.createElement("input");
+    t1Input.type = "text";
+    t1Input.className = "form-control";
+    t1Input.setAttribute("list", datalistId);
+    t1Input.placeholder = "调头1（如 唐家站）";
+
+    const t2Input = document.createElement("input");
+    t2Input.type = "text";
+    t2Input.className = "form-control";
+    t2Input.setAttribute("list", datalistId);
+    t2Input.placeholder = "调头2 选填（如 黄田站）";
+
+    const eInput = document.createElement("input");
+    eInput.type = "text";
+    eInput.className = "form-control";
+    eInput.setAttribute("list", datalistId);
+    eInput.placeholder = "结束 选填（留空同出发）";
+
+    const grid = document.createElement("div");
+    grid.className = "shift-route-inputs";
+    grid.appendChild(App.UI.createFormGroup("出发点", sInput));
+    grid.appendChild(App.UI.createFormGroup("调头位 1", t1Input));
+    grid.appendChild(App.UI.createFormGroup("调头位 2（选填）", t2Input));
+    grid.appendChild(App.UI.createFormGroup("结束点（选填）", eInput));
+
+    const btnRow = document.createElement("div");
+    btnRow.className = "form-row-2";
+    btnRow.style.marginTop = "8px";
+
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "btn btn-primary btn-block";
+    addBtn.textContent = "+ 保存为固定路线";
+
+    const demoBtn = document.createElement("button");
+    demoBtn.type = "button";
+    demoBtn.className = "btn btn-secondary btn-block";
+    demoBtn.textContent = "导入参考路线(2条)";
+
+    btnRow.appendChild(addBtn);
+    btnRow.appendChild(demoBtn);
+
+    addCard.appendChild(App.UI.createFormGroup("路线名称", nameInput));
+    addCard.appendChild(grid);
+    addCard.appendChild(btnRow);
+    body.appendChild(addCard);
+
+    const listBox = document.createElement("div");
+    listBox.className = "section-stack";
+    body.appendChild(listBox);
+
+    function notify() {
+      if (typeof onChanged === "function") onChanged();
+      App.renderCurrentTab();
+    }
+
+    function renderRoutesList() {
+      listBox.textContent = "";
+      const list = loadPresetRoutes();
+      if (list.length === 0) {
+        listBox.appendChild(
+          App.UI.createEmptyState("暂无固定路线", "添加本中队常用的 2 条路线后，出车前点一下即可切换查看整趟顺路待办。")
+        );
+        return;
+      }
+      list.forEach(function (r) {
+        const card = document.createElement("div");
+        card.className = "card";
+        card.style.padding = "10px 12px";
+
+        const head = document.createElement("div");
+        head.className = "card-header";
+        head.style.marginBottom = "0";
+
+        const info = document.createElement("div");
+        const title = document.createElement("strong");
+        title.textContent = r.name;
+        const seq = [r.start, r.turn, r.turn2, r.end || r.start].filter(Boolean).join(" → ");
+        const sub = document.createElement("div");
+        sub.className = "text-muted";
+        sub.style.marginTop = "2px";
+        sub.textContent = seq;
+        info.appendChild(title);
+        info.appendChild(sub);
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-sm btn-danger-outline";
+        delBtn.textContent = "删除";
+        delBtn.addEventListener("click", function () {
+          const next = loadPresetRoutes().filter(function (x) {
+            return x.id !== r.id;
+          });
+          savePresetRoutes(next);
+          if (activeRouteId === r.id) {
+            activeRouteId = next[0] ? next[0].id : "";
+          }
+          renderRoutesList();
+          notify();
+          App.UI.showToast("已删除该固定路线", "info");
+        });
+
+        head.appendChild(info);
+        head.appendChild(delBtn);
+        card.appendChild(head);
+        listBox.appendChild(card);
+      });
+    }
+
+    addBtn.addEventListener("click", function () {
+      const name = nameInput.value.trim();
+      const start = sInput.value.trim();
+      const turn = t1Input.value.trim();
+      if (!name || !start || !turn) {
+        App.UI.showToast("请填写路线名称、出发点与调头位1", "warning");
+        return;
+      }
+      const list = loadPresetRoutes();
+      const newId = App.Utils.generateId("rt");
+      list.push({
+        id: newId,
+        name: name,
+        start: start,
+        turn: turn,
+        turn2: t2Input.value.trim(),
+        end: eInput.value.trim()
+      });
+      savePresetRoutes(list);
+      activeRouteId = newId;
+      nameInput.value = "";
+      sInput.value = "";
+      t1Input.value = "";
+      t2Input.value = "";
+      eInput.value = "";
+      renderRoutesList();
+      notify();
+      App.UI.showToast("已保存固定路线：" + name, "success");
+    });
+
+    demoBtn.addEventListener("click", function () {
+      const list = loadPresetRoutes();
+      let added = 0;
+      DEFAULT_PRESET_ROUTES.forEach(function (d) {
+        if (!list.some(function (x) { return x.name === d.name; })) {
+          list.push(Object.assign({}, d, { id: App.Utils.generateId("rt") }));
+          added += 1;
+        }
+      });
+      if (added === 0) {
+        App.UI.showToast("参考路线已在列表中", "info");
+        return;
+      }
+      savePresetRoutes(list);
+      if (!activeRouteId && list[0]) {
+        activeRouteId = list[0].id;
+      }
+      renderRoutesList();
+      notify();
+      App.UI.showToast("已导入 " + added + " 条参考路线，可自由修改", "success");
+    });
+
+    renderRoutesList();
+
+    const footer = document.createElement("button");
+    footer.type = "button";
+    footer.className = "btn btn-primary";
+    footer.textContent = "完成";
+    const close = App.UI.openModal({
+      title: "固定巡查路线设置",
+      bodyEl: body,
+      footerEl: footer
+    });
+    footer.addEventListener("click", close);
+  }
+
+  /**
    * 渲染可嵌入「当班情况 → 班次与交接」的可折叠「本班巡查路线」卡片。
-   * 支持 2 个调头位（如 龙甫服务区 -> 云东海 -> 黄田站 -> 龙甫服务区）及重要桩号库快速选择。
+   * 优先展示 2 条（或多条）固定路线一键切换，附「重要桩号」「路线设置」「复制本趟重点」。
    * @param {HTMLElement} wrap - 挂载容器
    * @returns {void}
    */
   function renderShiftRoutePlanner(wrap) {
+    const routes = loadPresetRoutes();
+    if (!routes.some(function (r) { return r.id === activeRouteId; })) {
+      activeRouteId = routes[0] ? routes[0].id : "";
+    }
+    const activeRoute = routes.find(function (r) { return r.id === activeRouteId; }) || null;
     const saved = loadSavedRoute();
-    const initialPlan = planRouteLegs(saved.start, saved.turn, saved.end, {
-      turn2Raw: saved.turn2,
+    const curRouteData = activeRoute
+      ? { start: activeRoute.start, turn: activeRoute.turn, turn2: activeRoute.turn2, end: activeRoute.end }
+      : saved;
+
+    const initialPlan = planRouteLegs(curRouteData.start, curRouteData.turn, curRouteData.end, {
+      turn2Raw: curRouteData.turn2,
       includeNormalCz: routeIncludeNormalCz
     });
 
@@ -2591,9 +3035,11 @@
     summary.className = "shift-route-summary";
     const titleWrap = document.createElement("span");
     titleWrap.className = "shift-route-title";
-    titleWrap.textContent = "本班巡查路线（支持 2 个调头位）";
+    titleWrap.textContent = activeRoute
+      ? "本班路线：" + activeRoute.name
+      : "本班巡查路线（固定路线切换）";
     const countBadge = App.UI.createBadge(
-      initialPlan.hasValidRoute ? "顺路 " + initialPlan.totalCount + " 处" : "点击规划",
+      initialPlan.hasValidRoute ? "顺路 " + initialPlan.totalCount + " 处" : "点击选择",
       initialPlan.hasValidRoute && initialPlan.totalCount > 0 ? "primary" : "neutral"
     );
     summary.appendChild(titleWrap);
@@ -2603,68 +3049,40 @@
     const body = document.createElement("div");
     body.className = "shift-route-body";
 
-    const tip = document.createElement("div");
-    tip.className = "text-muted";
-    tip.style.marginBottom = "8px";
-    tip.textContent =
-      "直接填桩号（如 K2677+790）或重要桩号名称（如 龙甫服务区、黄田站）；广州方向自动从小到大排，广西方向从大到小排。";
-    body.appendChild(tip);
-
-    // 挂载重要桩号下拉建议 datalist
-    const datalistId = "luzheng-key-stakes-list";
-    const datalist = document.createElement("datalist");
-    datalist.id = datalistId;
-    function refreshDatalist() {
-      datalist.textContent = "";
-      loadKeyStakes().forEach(function (item) {
-        const opt = document.createElement("option");
-        opt.value = item.name;
-        opt.label = item.stake;
-        datalist.appendChild(opt);
+    // 1. 固定路线大号切换按钮栏
+    if (routes.length > 0) {
+      const routeBtnGrid = document.createElement("div");
+      routeBtnGrid.className = "preset-route-grid";
+      routes.forEach(function (r) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "preset-route-btn" + (r.id === activeRouteId ? " is-active" : "");
+        const nSpan = document.createElement("strong");
+        nSpan.textContent = r.name;
+        const seqSpan = document.createElement("span");
+        seqSpan.textContent = [r.start, r.turn, r.turn2, r.end || r.start].filter(Boolean).join(" → ");
+        btn.appendChild(nSpan);
+        btn.appendChild(seqSpan);
+        btn.addEventListener("click", function () {
+          activeRouteId = r.id;
+          App.renderCurrentTab();
+        });
+        routeBtnGrid.appendChild(btn);
       });
+      body.appendChild(routeBtnGrid);
+    } else {
+      const emptyTip = document.createElement("div");
+      emptyTip.className = "text-muted";
+      emptyTip.style.marginBottom = "8px";
+      emptyTip.textContent = "暂未配置固定路线：点击「路线设置」添加本中队常用 2 条路线，此后出车前点一下即可。";
+      body.appendChild(emptyTip);
     }
-    refreshDatalist();
-    body.appendChild(datalist);
 
-    const inputsGrid = document.createElement("div");
-    inputsGrid.className = "shift-route-inputs";
-
-    const startInput = document.createElement("input");
-    startInput.type = "text";
-    startInput.className = "form-control";
-    startInput.setAttribute("list", datalistId);
-    startInput.placeholder = "如：龙甫服务区 / K2677+790";
-    startInput.value = saved.start;
-
-    const turnInput = document.createElement("input");
-    turnInput.type = "text";
-    turnInput.className = "form-control";
-    turnInput.setAttribute("list", datalistId);
-    turnInput.placeholder = "如：唐家站 / K2703+840";
-    turnInput.value = saved.turn;
-
-    const turn2Input = document.createElement("input");
-    turn2Input.type = "text";
-    turn2Input.className = "form-control";
-    turn2Input.setAttribute("list", datalistId);
-    turn2Input.placeholder = "选填（如：黄田站 / K2658）";
-    turn2Input.value = saved.turn2;
-
-    const endInput = document.createElement("input");
-    endInput.type = "text";
-    endInput.className = "form-control";
-    endInput.setAttribute("list", datalistId);
-    endInput.placeholder = "留空默认回到出发点";
-    endInput.value = saved.end;
-
-    inputsGrid.appendChild(App.UI.createFormGroup("1. 出发点", startInput));
-    inputsGrid.appendChild(App.UI.createFormGroup("2. 调头位 1", turnInput));
-    inputsGrid.appendChild(App.UI.createFormGroup("3. 调头位 2（选填）", turn2Input));
-    inputsGrid.appendChild(App.UI.createFormGroup("4. 结束点（选填）", endInput));
-    body.appendChild(inputsGrid);
-
+    // 2. 操作栏：含正常监控建控区 + 重要桩号 + 路线设置 + 复制本趟重点
     const optRow = document.createElement("div");
     optRow.className = "shift-route-opt-row";
+    optRow.style.flexWrap = "wrap";
+
     const czLabel = document.createElement("label");
     czLabel.className = "inline-check-row";
     const czCb = document.createElement("input");
@@ -2683,59 +3101,65 @@
     const keyStakeBtn = document.createElement("button");
     keyStakeBtn.type = "button";
     keyStakeBtn.className = "btn btn-sm btn-secondary";
-    keyStakeBtn.textContent = "重要桩号 (" + loadKeyStakes().length + ")";
+    keyStakeBtn.textContent = "重要桩号(" + loadKeyStakes().length + ")";
     keyStakeBtn.addEventListener("click", function () {
       openKeyStakesModal(function () {
-        refreshDatalist();
-        keyStakeBtn.textContent = "重要桩号 (" + loadKeyStakes().length + ")";
-        renderResult();
+        keyStakeBtn.textContent = "重要桩号(" + loadKeyStakes().length + ")";
       });
     });
 
-    const clearBtn = document.createElement("button");
-    clearBtn.type = "button";
-    clearBtn.className = "btn btn-sm btn-outline";
-    clearBtn.textContent = "清空路线";
+    const routeCfgBtn = document.createElement("button");
+    routeCfgBtn.type = "button";
+    routeCfgBtn.className = "btn btn-sm btn-outline";
+    routeCfgBtn.textContent = "路线设置";
+    routeCfgBtn.addEventListener("click", function () {
+      openPresetRoutesModal();
+    });
+
+    const copyBriefBtn = document.createElement("button");
+    copyBriefBtn.type = "button";
+    copyBriefBtn.className = "btn btn-sm btn-primary";
+    copyBriefBtn.textContent = "复制本趟重点";
+    copyBriefBtn.addEventListener("click", function () {
+      if (!initialPlan.hasValidRoute || initialPlan.totalCount === 0) {
+        App.UI.showToast("当前路线暂无可复制的沿途重点事项", "info");
+        return;
+      }
+      const text = buildRouteBriefText(activeRoute ? activeRoute.name : "本班路线", initialPlan);
+      App.Utils.copyText(text).then(function (ok) {
+        App.UI.showToast(ok ? "已复制本趟巡查重点，可直接发班组群" : "复制失败", ok ? "success" : "error");
+      });
+    });
 
     rightOps.appendChild(keyStakeBtn);
-    rightOps.appendChild(clearBtn);
+    rightOps.appendChild(routeCfgBtn);
+    rightOps.appendChild(copyBriefBtn);
     optRow.appendChild(czLabel);
     optRow.appendChild(rightOps);
     body.appendChild(optRow);
 
+    czCb.addEventListener("change", function () {
+      routeIncludeNormalCz = czCb.checked;
+      App.renderCurrentTab();
+    });
+
+    // 3. 分段顺路待办列表
     const resultBox = document.createElement("div");
     resultBox.className = "section-stack";
     resultBox.style.marginTop = "10px";
-    body.appendChild(resultBox);
 
-    function renderResult() {
-      resultBox.textContent = "";
-      const curRoute = {
-        start: startInput.value,
-        turn: turnInput.value,
-        turn2: turn2Input.value,
-        end: endInput.value
-      };
-      saveRoute(curRoute);
-      const plan = planRouteLegs(curRoute.start, curRoute.turn, curRoute.end, {
-        turn2Raw: curRoute.turn2,
-        includeNormalCz: routeIncludeNormalCz
+    if (!initialPlan.hasValidRoute) {
+      const quickDemoBtn = document.createElement("button");
+      quickDemoBtn.type = "button";
+      quickDemoBtn.className = "btn btn-sm btn-primary";
+      quickDemoBtn.textContent = "+ 立即配置本中队固定路线";
+      quickDemoBtn.addEventListener("click", function () {
+        openPresetRoutesModal();
       });
-
-      if (!plan.hasValidRoute) {
-        countBadge.textContent = "点击规划";
-        countBadge.className = "badge badge-neutral";
-        const hint = document.createElement("div");
-        hint.className = "text-muted";
-        hint.textContent = "请输入至少两个不同的桩号或已保存的重要桩号名称（如 出发：龙甫服务区，调头1：云东海，调头2：黄田站）。";
-        resultBox.appendChild(hint);
-        return;
-      }
-
-      countBadge.textContent = "顺路 " + plan.totalCount + " 处";
-      countBadge.className = plan.totalCount > 0 ? "badge badge-primary" : "badge badge-neutral";
-
-      plan.legs.forEach(function (leg) {
+      resultBox.appendChild(quickDemoBtn);
+    } else {
+      const keyStakes = loadKeyStakes();
+      initialPlan.legs.forEach(function (leg) {
         const legCard = document.createElement("div");
         legCard.className = "route-leg-block";
 
@@ -2765,6 +3189,10 @@
             const sBadge = App.UI.createBadge(wp.stakeLabel, "primary");
             sBadge.classList.add("route-stake-pill");
             topRow.appendChild(sBadge);
+            const locInfo = describeStakeLocation(wp.stakeLabel, keyStakes);
+            if (locInfo && locInfo.badgeLabel) {
+              topRow.appendChild(App.UI.createBadge(locInfo.badgeLabel, "neutral"));
+            }
             topRow.appendChild(App.UI.createBadge(wp.kindLabel, wp.tone));
             item.appendChild(topRow);
 
@@ -2840,23 +3268,7 @@
       });
     }
 
-    startInput.addEventListener("input", renderResult);
-    turnInput.addEventListener("input", renderResult);
-    turn2Input.addEventListener("input", renderResult);
-    endInput.addEventListener("input", renderResult);
-    czCb.addEventListener("change", function () {
-      routeIncludeNormalCz = czCb.checked;
-      renderResult();
-    });
-    clearBtn.addEventListener("click", function () {
-      startInput.value = "";
-      turnInput.value = "";
-      turn2Input.value = "";
-      endInput.value = "";
-      renderResult();
-    });
-
-    renderResult();
+    body.appendChild(resultBox);
     details.appendChild(body);
     wrap.appendChild(details);
   }
@@ -2878,6 +3290,13 @@
     resolveRouteNode: resolveRouteNode,
     openKeyStakesModal: openKeyStakesModal,
     DEFAULT_KEY_STAKES: DEFAULT_KEY_STAKES,
+    DEFAULT_PRESET_ROUTES: DEFAULT_PRESET_ROUTES,
+    describeStakeLocation: describeStakeLocation,
+    countEventsNearKeyStake: countEventsNearKeyStake,
+    loadPresetRoutes: loadPresetRoutes,
+    savePresetRoutes: savePresetRoutes,
+    buildRouteBriefText: buildRouteBriefText,
+    openPresetRoutesModal: openPresetRoutesModal,
     planRouteLegs: planRouteLegs,
     renderShiftRoutePlanner: renderShiftRoutePlanner,
     normalizeDirection: normalizeDirection,
