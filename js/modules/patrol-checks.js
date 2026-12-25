@@ -2039,6 +2039,441 @@
     };
   }
 
+  const ROUTE_STORAGE_KEY = "luzheng_patrol_route_v1";
+  let routePlannerExpanded = false;
+
+  /**
+   * 精确到米的桩号解析函数，兼容“广州方向K2610+500”“广西方向K2685+050”“K2610+500”“2610.5”等格式。
+   * @param {string | object} raw - 原始文本或记录对象
+   * @returns {number | null} 精确到米的公里数值（如 2610.5 表示 K2610+500），无法解析返回 null
+   */
+  function parseExactStake(raw) {
+    const candidates =
+      typeof raw === "string"
+        ? [raw]
+        : raw && typeof raw === "object"
+          ? [raw.stake, raw.title, raw.description, raw.areaName, raw.note]
+          : [];
+    for (let i = 0; i < candidates.length; i += 1) {
+      const text = String(candidates[i] || "").trim();
+      if (!text) {
+        continue;
+      }
+      // 优先匹配 K2610+500 或 2610+500（精确到米）
+      const plusMatch = text.match(/[kK]?\s*(\d{1,5})\s*\+\s*(\d{1,4})/);
+      if (plusMatch) {
+        const km = Number(plusMatch[1]);
+        const meters = Number(plusMatch[2]);
+        if (Number.isFinite(km) && Number.isFinite(meters)) {
+          return Math.round((km * 1000 + meters)) / 1000;
+        }
+      }
+      // 其次匹配 K2610.5 或 K2610
+      const kMatch = text.match(/[kK]\s*(\d{1,5}(?:\.\d{1,3})?)/);
+      if (kMatch) {
+        const val = Number(kMatch[1]);
+        if (Number.isFinite(val)) {
+          return Math.round(val * 1000) / 1000;
+        }
+      }
+      // 纯数字输入（如路线框里直接填 2610.5）
+      const pureMatch = text.match(/^(\d{1,5}(?:\.\d{1,3})?)$/);
+      if (pureMatch) {
+        const num = Number(pureMatch[1]);
+        if (Number.isFinite(num)) {
+          return Math.round(num * 1000) / 1000;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * 将公里数值格式化为标准精确桩号（如 2610.5 -> K2610+500）。
+   * @param {number} kmVal - 精确到米的公里数值
+   * @returns {string} 标准桩号字符串
+   */
+  function formatExactStake(kmVal) {
+    if (!Number.isFinite(kmVal)) {
+      return "";
+    }
+    const totalMeters = Math.round(kmVal * 1000);
+    const km = Math.floor(totalMeters / 1000);
+    const m = Math.abs(totalMeters % 1000);
+    return "K" + km + "+" + String(m).padStart(3, "0");
+  }
+
+  /**
+   * 读取保存的本班巡查路线桩号（出发 / 调头 / 结束）。
+   * @returns {{start: string, turn: string, end: string}} 路线桩号对象
+   */
+  function loadSavedRoute() {
+    try {
+      const raw = global.localStorage.getItem(ROUTE_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          return {
+            start: typeof parsed.start === "string" ? parsed.start : "",
+            turn: typeof parsed.turn === "string" ? parsed.turn : "",
+            end: typeof parsed.end === "string" ? parsed.end : ""
+          };
+        }
+      }
+    } catch (_) {
+      // 忽略异常
+    }
+    return { start: "", turn: "", end: "" };
+  }
+
+  /**
+   * 保存巡查路线桩号到本地 localStorage，方便下次开班直接复用。
+   * @param {{start: string, turn: string, end: string}} route - 路线桩号对象
+   * @returns {void}
+   */
+  function saveRoute(route) {
+    try {
+      global.localStorage.setItem(ROUTE_STORAGE_KEY, JSON.stringify({
+        start: String(route.start || "").trim(),
+        turn: String(route.turn || "").trim(),
+        end: String(route.end || "").trim()
+      }));
+    } catch (_) {
+      // 忽略异常
+    }
+  }
+
+  /**
+   * 根据出发、调头、结束桩号（精确到米）生成去程与返程顺路待办清单。
+   * 广州方向：桩号从小到大（asc）；广西方向：桩号从大到小（desc）。
+   * @param {string} startRaw - 出发桩号（如 广州方向K2610+500）
+   * @param {string} turnRaw - 调头桩号（如 K2685+200）
+   * @param {string} endRaw - 结束桩号（留空默认等于出发桩号）
+   * @param {{includeNormalCz?: boolean}} [opts] - 附加筛选选项
+   * @returns {{legs: Array<object>, totalCount: number, hasValidRoute: boolean, unlocatedCount: number}} 规划结果
+   */
+  function planRouteLegs(startRaw, turnRaw, endRaw, opts) {
+    const startKm = parseExactStake(startRaw);
+    const turnKm = parseExactStake(turnRaw);
+    const endKm = String(endRaw || "").trim() ? parseExactStake(endRaw) : startKm;
+    const incNormalCz = Boolean(opts && opts.includeNormalCz);
+
+    const allPoints = collectRouteWaypoints({
+      order: "asc",
+      direction: "全部",
+      includeNormalCz: incNormalCz
+    }).map(function (wp) {
+      const exact = parseExactStake(wp.stakeLabel) !== null ? parseExactStake(wp.stakeLabel) : parseExactStake(wp.raw);
+      return Object.assign({}, wp, {
+        stakeNum: exact,
+        stakeLabel: exact !== null ? formatExactStake(exact) : wp.stakeLabel
+      });
+    });
+
+    const unlocatedCount = allPoints.filter(function (p) {
+      return p.stakeNum === null;
+    }).length;
+
+    if (startKm === null || turnKm === null || startKm === turnKm) {
+      return {
+        legs: [],
+        totalCount: 0,
+        hasValidRoute: false,
+        unlocatedCount: unlocatedCount
+      };
+    }
+
+    function buildLeg(label, fromKm, toKm) {
+      const isAsc = toKm > fromKm;
+      const direction = isAsc ? "广州方向" : "广西方向";
+      const minKm = Math.min(fromKm, toKm);
+      const maxKm = Math.max(fromKm, toKm);
+      const points = allPoints
+        .filter(function (p) {
+          if (p.stakeNum === null) {
+            return false;
+          }
+          if (p.stakeNum < minKm || p.stakeNum > maxKm) {
+            return false;
+          }
+          return p.direction === direction || p.direction === "双向";
+        })
+        .sort(function (a, b) {
+          return isAsc ? a.stakeNum - b.stakeNum : b.stakeNum - a.stakeNum;
+        });
+
+      return {
+        label: label,
+        direction: direction,
+        fromLabel: formatExactStake(fromKm),
+        toLabel: formatExactStake(toKm),
+        orderSymbol: isAsc ? "↑" : "↓",
+        points: points
+      };
+    }
+
+    const legs = [buildLeg("去程", startKm, turnKm)];
+    if (endKm !== null && endKm !== turnKm) {
+      legs.push(buildLeg("返程", turnKm, endKm));
+    }
+
+    const totalCount = legs.reduce(function (sum, leg) {
+      return sum + leg.points.length;
+    }, 0);
+
+    return {
+      legs: legs,
+      totalCount: totalCount,
+      hasValidRoute: true,
+      unlocatedCount: unlocatedCount
+    };
+  }
+
+  /**
+   * 渲染可嵌入「当班情况 → 班次与交接」的可折叠「本班巡查路线」卡片。
+   * 支持输入精确到米的出发 / 调头 / 结束桩号（如 广州方向K2610+500）。
+   * @param {HTMLElement} wrap - 挂载容器
+   * @returns {void}
+   */
+  function renderShiftRoutePlanner(wrap) {
+    const saved = loadSavedRoute();
+    const initialPlan = planRouteLegs(saved.start, saved.turn, saved.end, {
+      includeNormalCz: routeIncludeNormalCz
+    });
+
+    const details = document.createElement("details");
+    details.className = "card shift-route-details";
+    details.open = routePlannerExpanded;
+    details.addEventListener("toggle", function () {
+      routePlannerExpanded = details.open;
+    });
+
+    const summary = document.createElement("summary");
+    summary.className = "shift-route-summary";
+    const titleWrap = document.createElement("span");
+    titleWrap.className = "shift-route-title";
+    titleWrap.textContent = "本班巡查路线（出发 → 调头 → 结束）";
+    const countBadge = App.UI.createBadge(
+      initialPlan.hasValidRoute ? "顺路 " + initialPlan.totalCount + " 处" : "点击规划",
+      initialPlan.hasValidRoute && initialPlan.totalCount > 0 ? "primary" : "neutral"
+    );
+    summary.appendChild(titleWrap);
+    summary.appendChild(countBadge);
+    details.appendChild(summary);
+
+    const body = document.createElement("div");
+    body.className = "shift-route-body";
+
+    const tip = document.createElement("div");
+    tip.className = "text-muted";
+    tip.style.marginBottom = "8px";
+    tip.textContent =
+      "支持精确到米输入（如 广州方向K2610+500 或 K2685+200）；广州方向自动从小到大排，广西方向从大到小排。";
+    body.appendChild(tip);
+
+    const inputsGrid = document.createElement("div");
+    inputsGrid.className = "shift-route-inputs";
+
+    const startInput = document.createElement("input");
+    startInput.type = "text";
+    startInput.className = "form-control";
+    startInput.placeholder = "出发桩号（如 K2610+500）";
+    startInput.value = saved.start;
+
+    const turnInput = document.createElement("input");
+    turnInput.type = "text";
+    turnInput.className = "form-control";
+    turnInput.placeholder = "调头桩号（如 K2685+200）";
+    turnInput.value = saved.turn;
+
+    const endInput = document.createElement("input");
+    endInput.type = "text";
+    endInput.className = "form-control";
+    endInput.placeholder = "结束（留空同出发）";
+    endInput.value = saved.end;
+
+    inputsGrid.appendChild(App.UI.createFormGroup("出发桩号", startInput));
+    inputsGrid.appendChild(App.UI.createFormGroup("调头桩号", turnInput));
+    inputsGrid.appendChild(App.UI.createFormGroup("结束桩号（选填）", endInput));
+    body.appendChild(inputsGrid);
+
+    const optRow = document.createElement("div");
+    optRow.className = "shift-route-opt-row";
+    const czLabel = document.createElement("label");
+    czLabel.className = "inline-check-row";
+    const czCb = document.createElement("input");
+    czCb.type = "checkbox";
+    czCb.className = "routine-checkbox";
+    czCb.style.marginTop = "0";
+    czCb.checked = routeIncludeNormalCz;
+    const czSpan = document.createElement("span");
+    czSpan.textContent = "含正常监控建控区";
+    czLabel.appendChild(czCb);
+    czLabel.appendChild(czSpan);
+
+    const clearBtn = document.createElement("button");
+    clearBtn.type = "button";
+    clearBtn.className = "btn btn-sm btn-outline";
+    clearBtn.textContent = "清空路线";
+
+    optRow.appendChild(czLabel);
+    optRow.appendChild(clearBtn);
+    body.appendChild(optRow);
+
+    const resultBox = document.createElement("div");
+    resultBox.className = "section-stack";
+    resultBox.style.marginTop = "10px";
+    body.appendChild(resultBox);
+
+    function renderResult() {
+      resultBox.textContent = "";
+      const curRoute = {
+        start: startInput.value,
+        turn: turnInput.value,
+        end: endInput.value
+      };
+      saveRoute(curRoute);
+      const plan = planRouteLegs(curRoute.start, curRoute.turn, curRoute.end, {
+        includeNormalCz: routeIncludeNormalCz
+      });
+
+      if (!plan.hasValidRoute) {
+        countBadge.textContent = "点击规划";
+        countBadge.className = "badge badge-neutral";
+        const hint = document.createElement("div");
+        hint.className = "text-muted";
+        hint.textContent = "请输入有效的「出发桩号」与「调头桩号」（且两者不能相同），即可按行驶顺序列出沿途待处理事项。";
+        resultBox.appendChild(hint);
+        return;
+      }
+
+      countBadge.textContent = "顺路 " + plan.totalCount + " 处";
+      countBadge.className = plan.totalCount > 0 ? "badge badge-primary" : "badge badge-neutral";
+
+      plan.legs.forEach(function (leg) {
+        const legCard = document.createElement("div");
+        legCard.className = "route-leg-block";
+
+        const legHead = document.createElement("div");
+        legHead.className = "route-leg-head";
+        const legTitle = document.createElement("strong");
+        legTitle.textContent =
+          leg.label + " · " + leg.direction + "（" + leg.fromLabel + " " + leg.orderSymbol + " " + leg.toLabel + "）";
+        const legCount = App.UI.createBadge(leg.points.length + " 处", leg.points.length > 0 ? "primary" : "neutral");
+        legHead.appendChild(legTitle);
+        legHead.appendChild(legCount);
+        legCard.appendChild(legHead);
+
+        if (leg.points.length === 0) {
+          const emptyP = document.createElement("div");
+          emptyP.className = "text-muted";
+          emptyP.style.padding = "6px 2px";
+          emptyP.textContent = "本段路线内暂无待处理事件、在施施工或待查建控区。";
+          legCard.appendChild(emptyP);
+        } else {
+          leg.points.forEach(function (wp) {
+            const item = document.createElement("div");
+            item.className = "route-leg-item";
+
+            const topRow = document.createElement("div");
+            topRow.className = "badge-row";
+            const sBadge = App.UI.createBadge(wp.stakeLabel, "primary");
+            sBadge.classList.add("route-stake-pill");
+            topRow.appendChild(sBadge);
+            topRow.appendChild(App.UI.createBadge(wp.kindLabel, wp.tone));
+            item.appendChild(topRow);
+
+            const tEl = document.createElement("div");
+            tEl.className = "route-leg-item-title";
+            tEl.textContent = wp.title;
+            item.appendChild(tEl);
+
+            const actRow = document.createElement("div");
+            actRow.className = "badge-row";
+            actRow.style.marginTop = "6px";
+
+            if (wp.kind === "construction") {
+              const okBtn = document.createElement("button");
+              okBtn.type = "button";
+              okBtn.className = "btn btn-sm btn-primary";
+              okBtn.textContent = "正常已查";
+              okBtn.addEventListener("click", function () {
+                markConstructionNormal(wp.raw);
+              });
+              const rectBtn = document.createElement("button");
+              rectBtn.type = "button";
+              rectBtn.className = "btn btn-sm btn-danger-outline";
+              rectBtn.textContent = "问题整改";
+              rectBtn.addEventListener("click", function () {
+                openConstructionRectifyModal(wp.raw);
+              });
+              actRow.appendChild(okBtn);
+              actRow.appendChild(rectBtn);
+            } else if (wp.kind === "issue") {
+              const doneBtn = document.createElement("button");
+              doneBtn.type = "button";
+              doneBtn.className = "btn btn-sm btn-primary";
+              doneBtn.textContent = "一键闭环";
+              doneBtn.addEventListener("click", function () {
+                const now = Date.now();
+                wp.raw.status = "已闭环";
+                wp.raw.closedAt = now;
+                wp.raw.updatedAt = now;
+                App.commitData();
+                App.UI.showToast("事件已闭环", "success");
+              });
+              const viewBtn = document.createElement("button");
+              viewBtn.type = "button";
+              viewBtn.className = "btn btn-sm btn-outline";
+              viewBtn.textContent = "查看/编辑";
+              viewBtn.addEventListener("click", function () {
+                if (App.Modules && App.Modules.issues && App.Modules.issues.openIssueModal) {
+                  App.Modules.issues.openIssueModal(wp.raw);
+                }
+              });
+              actRow.appendChild(doneBtn);
+              actRow.appendChild(viewBtn);
+            } else if (wp.kind === "controlZone") {
+              const revBtn = document.createElement("button");
+              revBtn.type = "button";
+              revBtn.className = "btn btn-sm btn-primary";
+              revBtn.textContent = "今日已复查";
+              revBtn.addEventListener("click", function () {
+                wp.raw.lastReviewedAt = App.Utils.formatDateOnly(new Date());
+                wp.raw.updatedAt = Date.now();
+                App.commitData();
+                App.UI.showToast("已更新建控区最近复查日期", "success");
+              });
+              actRow.appendChild(revBtn);
+            }
+
+            item.appendChild(actRow);
+            legCard.appendChild(item);
+          });
+        }
+        resultBox.appendChild(legCard);
+      });
+    }
+
+    startInput.addEventListener("input", renderResult);
+    turnInput.addEventListener("input", renderResult);
+    endInput.addEventListener("input", renderResult);
+    czCb.addEventListener("change", function () {
+      routeIncludeNormalCz = czCb.checked;
+      renderResult();
+    });
+    clearBtn.addEventListener("click", function () {
+      startInput.value = "";
+      turnInput.value = "";
+      endInput.value = "";
+      renderResult();
+    });
+
+    renderResult();
+    details.appendChild(body);
+    wrap.appendChild(details);
+  }
+
   App.Modules = App.Modules || {};
   App.Modules["patrol-checks"] = {
     render: render,
@@ -2049,6 +2484,10 @@
     openServiceAreaManagerModal: openServiceAreaManagerModal,
     openServiceAreaRectifyModal: openServiceAreaRectifyModal,
     parseConstructionPlanText: parseConstructionPlanText,
+    parseExactStake: parseExactStake,
+    formatExactStake: formatExactStake,
+    planRouteLegs: planRouteLegs,
+    renderShiftRoutePlanner: renderShiftRoutePlanner,
     normalizeDirection: normalizeDirection,
     collectRouteWaypoints: collectRouteWaypoints,
     renderRouteLineView: renderRouteLineView,

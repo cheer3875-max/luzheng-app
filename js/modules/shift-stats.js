@@ -2683,6 +2683,15 @@
     }
     wrap.appendChild(reminderCard);
 
+    // ==================== 2.5 可折叠「本班巡查路线（出发 → 调头 → 结束）」顺路规划 ====================
+    if (
+      App.Modules &&
+      App.Modules["patrol-checks"] &&
+      typeof App.Modules["patrol-checks"].renderShiftRoutePlanner === "function"
+    ) {
+      App.Modules["patrol-checks"].renderShiftRoutePlanner(wrap);
+    }
+
     // ==================== 3. 统一的「车辆公里数统计」卡片（巡查班 + 机动班合并、车况问题标识与快捷录入） ====================
     const managedVehicles = App.getVehicles ? App.getVehicles() : [];
     const kmCard = document.createElement("section");

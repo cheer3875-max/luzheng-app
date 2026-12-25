@@ -3538,6 +3538,119 @@ body,
   padding: 3px 10px;
 }
 
+/* 当班情况内可折叠「本班巡查路线（出发 → 调头 → 结束）」规划卡片 */
+.shift-route-details {
+  padding: 0;
+  overflow: hidden;
+}
+
+.shift-route-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 13px 14px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.shift-route-summary::-webkit-details-marker {
+  display: none;
+}
+
+.shift-route-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--primary-dark);
+}
+
+.shift-route-title::before {
+  content: "▸ ";
+  font-size: 13px;
+}
+
+.shift-route-details[open] .shift-route-title::before {
+  content: "▾ ";
+}
+
+.shift-route-body {
+  padding: 0 14px 14px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.shift-route-inputs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 520px) {
+  .shift-route-inputs {
+    grid-template-columns: 1fr;
+  }
+}
+
+.shift-route-opt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.route-leg-block {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  padding: 10px 12px;
+}
+
+.route-leg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--primary-dark);
+  margin-bottom: 8px;
+}
+
+.route-leg-item {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--primary);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+}
+
+.route-leg-item + .route-leg-item {
+  margin-top: 8px;
+}
+
+.route-leg-item-title {
+  margin-top: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+[data-theme="dark"] .route-leg-block {
+  background: #0F172A;
+  border-color: #334155;
+}
+
+[data-theme="dark"] .route-leg-item {
+  background: #1E293B;
+  border-color: #334155;
+}
+
+[data-theme="dark"] .shift-route-title,
+[data-theme="dark"] .route-leg-head {
+  color: var(--primary);
+}
+
 [data-theme="dark"] .sa-quick-row,
 [data-theme="dark"] .patrol-rectify-box.is-resolved {
   background: #162032;
