@@ -137,7 +137,9 @@
   }
 
   /**
-   * 打开「粘贴工作安排」一键拆解弹窗，批量导入至「专项/临时」分组。
+   * 打开「导入图片 / 复制文字识别」弹窗，支持：
+   * 1) 一键读取剪贴板文字或手动粘贴全文，自动拆解为「专项/临时」任务；
+   * 2) 导入/拍照图片预览，若浏览器支持原生 TextDetector 则自动本地 OCR 提字并拆解。
    * @returns {void}
    */
   function openPasteSpecialTasksModal() {
@@ -147,14 +149,48 @@
     const tip = document.createElement("p");
     tip.className = "text-muted";
     tip.style.margin = "0";
-    tip.textContent = "直接从微信 / Word 全选复制工作安排通知粘贴到下方，系统自动按编号拆分并提取截止日期、责任班组和桩号，一键导入「专项/临时」清单。";
+    tip.textContent = "可导入通知截图/拍照，或复制微信/Word 文字一键读取。系统会自动按编号拆分并提取截止日期、责任班组和桩号。";
     body.appendChild(tip);
+
+    // 隐藏图片选择器
+    const imgInput = document.createElement("input");
+    imgInput.type = "file";
+    imgInput.accept = "image/*";
+    imgInput.hidden = true;
+    body.appendChild(imgInput);
+
+    // 顶部双快捷按钮：导入图片识别 / 读取剪贴板文字
+    const toolRow = document.createElement("div");
+    toolRow.className = "form-row-2";
+
+    const pickImgBtn = document.createElement("button");
+    pickImgBtn.type = "button";
+    pickImgBtn.className = "btn btn-sm btn-secondary btn-block";
+    pickImgBtn.textContent = "导入图片 / 拍照识别";
+    pickImgBtn.addEventListener("click", function () {
+      imgInput.click();
+    });
+
+    const readClipBtn = document.createElement("button");
+    readClipBtn.type = "button";
+    readClipBtn.className = "btn btn-sm btn-outline btn-block";
+    readClipBtn.textContent = "读取剪贴板文字";
+
+    toolRow.appendChild(pickImgBtn);
+    toolRow.appendChild(readClipBtn);
+    body.appendChild(toolRow);
+
+    // 图片预览与识别状态提示区
+    const imgStatusBox = document.createElement("div");
+    imgStatusBox.className = "section-stack";
+    imgStatusBox.style.display = "none";
+    body.appendChild(imgStatusBox);
 
     const textarea = document.createElement("textarea");
     textarea.className = "form-control";
-    textarea.rows = 7;
-    textarea.placeholder = "在此粘贴工作安排全文...";
-    body.appendChild(App.UI.createFormGroup("工作安排原文", textarea, { required: true }));
+    textarea.rows = 6;
+    textarea.placeholder = "在此粘贴工作安排文字，或点击上方「导入图片 / 读取剪贴板文字」自动填入...";
+    body.appendChild(App.UI.createFormGroup("识别 / 粘贴原文", textarea, { required: true }));
 
     const previewBox = document.createElement("div");
     previewBox.className = "section-stack";
@@ -183,9 +219,96 @@
         previewBox.appendChild(more);
       }
     }
+
     textarea.addEventListener("input", renderPreview);
     textarea.addEventListener("paste", function () {
       global.setTimeout(renderPreview, 50);
+    });
+
+    readClipBtn.addEventListener("click", function () {
+      if (!global.navigator || !global.navigator.clipboard || typeof global.navigator.clipboard.readText !== "function") {
+        App.UI.showToast("当前环境不支持一键读取剪贴板，请长按输入框手动粘贴", "warning");
+        textarea.focus();
+        return;
+      }
+      global.navigator.clipboard
+        .readText()
+        .then(function (clipText) {
+          const text = String(clipText || "").trim();
+          if (!text) {
+            App.UI.showToast("剪贴板暂无文字内容", "info");
+            return;
+          }
+          textarea.value = text;
+          renderPreview();
+          App.UI.showToast("已读取剪贴板文字并完成识别", "success");
+        })
+        .catch(function () {
+          App.UI.showToast("未授权读取剪贴板，请长按输入框手动粘贴", "warning");
+          textarea.focus();
+        });
+    });
+
+    imgInput.addEventListener("change", function () {
+      const file = imgInput.files && imgInput.files[0];
+      imgInput.value = "";
+      if (!file) return;
+
+      imgStatusBox.textContent = "";
+      imgStatusBox.style.display = "";
+
+      const previewImg = document.createElement("img");
+      previewImg.alt = "已导入的通知图片";
+      previewImg.style.maxWidth = "100%";
+      previewImg.style.maxHeight = "200px";
+      previewImg.style.objectFit = "contain";
+      previewImg.style.borderRadius = "8px";
+      previewImg.style.border = "1px solid var(--border-color, #cbd5e1)";
+      const objectUrl = URL.createObjectURL(file);
+      previewImg.src = objectUrl;
+      imgStatusBox.appendChild(previewImg);
+
+      const hint = document.createElement("div");
+      hint.className = "text-muted";
+      hint.style.fontSize = "12px";
+      imgStatusBox.appendChild(hint);
+
+      // 若浏览器原生支持 TextDetector（部分安卓 Chrome 支持），直接本地离线识别文字
+      if (typeof global.TextDetector === "function" && typeof global.createImageBitmap === "function") {
+        hint.textContent = "正在尝试本机离线识别图片文字…";
+        global
+          .createImageBitmap(file)
+          .then(function (bitmap) {
+            const detector = new global.TextDetector();
+            return detector.detect(bitmap).then(function (blocks) {
+              if (bitmap && typeof bitmap.close === "function") {
+                bitmap.close();
+              }
+              return blocks || [];
+            });
+          })
+          .then(function (blocks) {
+            const lines = blocks
+              .map(function (b) {
+                return String((b && b.rawValue) || "").trim();
+              })
+              .filter(Boolean);
+            if (lines.length > 0) {
+              textarea.value = lines.join("\n");
+              renderPreview();
+              hint.textContent = "已识别 " + lines.length + " 行文字，请核对后点击「拆解并导入专项清单」。";
+              App.UI.showToast("已自动识别图片文字", "success");
+            } else {
+              hint.textContent = "未检测到清晰文字；建议用微信/系统相册「提取文字」后点击上方「读取剪贴板文字」。";
+            }
+          })
+          .catch(function () {
+            hint.textContent = "当前环境未能自动识别图片文字；建议用微信/系统相册「提取文字」后点击「读取剪贴板文字」粘贴。";
+          });
+      } else {
+        hint.textContent =
+          "图片已加载（当前浏览器暂不支持内置离线 OCR）。建议在微信/系统相册长按图片「提取文字」，复制后点上方「读取剪贴板文字」一键拆解，也可对照图片直接补充。";
+      }
     });
 
     const footer = document.createDocumentFragment();
@@ -202,7 +325,7 @@
     footer.appendChild(importBtn);
 
     const close = App.UI.openModal({
-      title: "粘贴工作安排 · 一键拆解",
+      title: "导入图片 / 复制文字识别",
       bodyEl: body,
       footerEl: footer
     });
@@ -210,7 +333,7 @@
     importBtn.addEventListener("click", function () {
       const items = parseWorkScheduleText(textarea.value);
       if (items.length === 0) {
-        App.UI.showToast("请先粘贴工作安排文字", "warning");
+        App.UI.showToast("请先粘贴文字或识别图片内容", "warning");
         return;
       }
       const routine = ensureRoutineStore();
@@ -1082,7 +1205,7 @@
       const pasteTaskBtn = document.createElement("button");
       pasteTaskBtn.type = "button";
       pasteTaskBtn.className = "issue-hero-action-btn";
-      pasteTaskBtn.textContent = "粘贴工作安排";
+      pasteTaskBtn.textContent = "导入图片 / 文字";
       pasteTaskBtn.addEventListener("click", openPasteSpecialTasksModal);
 
       const sep3 = document.createElement("span");
