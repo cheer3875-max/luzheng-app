@@ -2619,11 +2619,31 @@
 
       const addSiteBtn = document.createElement("button");
       addSiteBtn.type = "button";
-      addSiteBtn.className = "btn btn-sm btn-primary";
+      addSiteBtn.className = "btn btn-sm btn-secondary";
       addSiteBtn.textContent = "+ 登记在施/明日计划";
       addSiteBtn.addEventListener("click", function () {
         if (App.Modules && App.Modules["patrol-checks"] && App.Modules["patrol-checks"].openConstructionModal) {
           App.Modules["patrol-checks"].openConstructionModal(null, null);
+        }
+      });
+
+      const auditHelperBtn = document.createElement("button");
+      auditHelperBtn.type = "button";
+      auditHelperBtn.className = "btn btn-sm btn-primary";
+      auditHelperBtn.textContent = "施工审核助手（Excel粘贴）";
+      auditHelperBtn.addEventListener("click", function () {
+        if (App.Modules && App.Modules["construction-audit"] && App.Modules["construction-audit"].openAuditModal) {
+          App.Modules["construction-audit"].openAuditModal();
+        }
+      });
+
+      const layoutCalcBtn = document.createElement("button");
+      layoutCalcBtn.type = "button";
+      layoutCalcBtn.className = "btn btn-sm btn-outline";
+      layoutCalcBtn.textContent = "核对布设桩号 / 规范图";
+      layoutCalcBtn.addEventListener("click", function () {
+        if (App.Modules && App.Modules["construction-audit"] && App.Modules["construction-audit"].openLayoutCalculatorModal) {
+          App.Modules["construction-audit"].openLayoutCalculatorModal(null);
         }
       });
 
@@ -2637,6 +2657,8 @@
         }
       });
 
+      auditActions.appendChild(auditHelperBtn);
+      auditActions.appendChild(layoutCalcBtn);
       auditActions.appendChild(addSiteBtn);
       auditActions.appendChild(pasteSiteBtn);
       auditBox.appendChild(auditActions);

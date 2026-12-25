@@ -3726,6 +3726,154 @@ body,
   color: #FFFFFF;
 }
 
+/* ==================== 中班施工审核助手、布设桩号核对表与规范图库 ==================== */
+.audit-item-card.has-error {
+  border-left: 4px solid var(--danger);
+}
+
+.audit-item-card.is-out {
+  opacity: 0.62;
+}
+
+.audit-risk-badge {
+  font-weight: 800;
+}
+
+.audit-core-box {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+  color: var(--text-main);
+}
+
+.audit-core-lbl {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.audit-core-box .is-err-txt {
+  color: var(--danger);
+}
+
+.audit-alert-list {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.audit-err-line {
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.audit-warn-line {
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
+  color: var(--warning);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.audit-more-details {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.audit-more-details summary {
+  cursor: pointer;
+}
+
+.audit-layout-table {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  max-height: 52vh;
+  overflow-y: auto;
+}
+
+.audit-layout-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 11px;
+  font-size: 13px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-main);
+}
+
+.audit-layout-row:last-child {
+  border-bottom: 0;
+}
+
+.audit-layout-row.is-work {
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+  font-weight: 800;
+}
+
+.audit-layout-row strong {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.audit-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.audit-gallery-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-sub);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.audit-gallery-item img {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  border-radius: 6px;
+}
+
+[data-theme="dark"] .audit-layout-row {
+  background: #1E293B;
+  border-color: #334155;
+}
+
+[data-theme="dark"] .audit-layout-row.is-work {
+  background: rgba(56, 189, 248, 0.14);
+  color: #BAE6FD;
+}
+
+[data-theme="dark"] .audit-gallery-item {
+  background: #0F172A;
+  border-color: #334155;
+}
+
 [data-theme="dark"] .sa-quick-row,
 [data-theme="dark"] .patrol-rectify-box.is-resolved {
   background: #162032;

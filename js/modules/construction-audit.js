@@ -1,0 +1,1013 @@
+(function (global) {
+  "use strict";
+
+  const App = (global.LuzhengApp = global.LuzhengApp || {});
+
+  const RANGE_STORAGE_KEY = "luzheng_audit_jurisdiction_v1";
+  const DEFAULT_JURISDICTION = { min: "K2658+639", max: "K2706+000" };
+
+  // 根目录「施工布设图」文件夹中的 18 张标准规范图（按需加载，不拖慢首页启动）
+  const LAYOUT_GALLERY_IMAGES = [
+    "微信图片_20261225095544_58_286.jpg",
+    "微信图片_20261225095544_59_286.jpg",
+    "微信图片_20261225095544_60_286.jpg",
+    "微信图片_20261225095544_61_286.jpg",
+    "微信图片_20261225095544_62_286.jpg",
+    "微信图片_20261225095544_63_286.jpg",
+    "微信图片_20261225095544_64_286.jpg",
+    "微信图片_20261225095544_65_286.jpg",
+    "微信图片_20261225095544_66_286.jpg",
+    "微信图片_20261225095544_67_286.jpg",
+    "微信图片_20261225095544_68_286.jpg",
+    "微信图片_20261225095544_69_286.jpg",
+    "微信图片_20261225095544_70_286.jpg",
+    "微信图片_20261225095544_71_286.jpg",
+    "微信图片_20261225095544_72_286.jpg",
+    "微信图片_20261225095544_73_286.jpg",
+    "微信图片_20261225095544_74_286.jpg",
+    "微信图片_20261225095544_75_286.jpg"
+  ];
+
+  // 标准布设方案偏移量（严格对照《怀集方向封闭超、主车道作业区布设方案》）
+  // upstream: 相对工作区起点向来车方向的米数偏移（怀集/广西方向 +，广州方向 -）
+  // downstream: 相对工作区终点向下游方向的米数偏移（怀集/广西方向 -，广州方向 +）
+  const STANDARD_UPSTREAM_ITEMS = [
+    { name: "2公里施工提示牌", offsetM: 2950 },
+    { name: "1公里施工提示牌", offsetM: 1950 },
+    { name: "车道减少牌（三变二）", offsetM: 1850 },
+    { name: "限速100牌", offsetM: 1450 },
+    { name: "限速80牌", offsetM: 1250 },
+    { name: "人工摇旗", offsetM: 1250 },
+    { name: "应急车道可通行牌（摆应急车道单侧）", offsetM: 1000 },
+    { name: "一级上游过渡区起点（锥头）", offsetM: 950 },
+    { name: "导向牌", offsetM: 850 },
+    { name: "假人摇旗", offsetM: 750 },
+    { name: "一级上游过渡最后一个锥", offsetM: 650 },
+    { name: "车道减少牌（二变一）", offsetM: 650 },
+    { name: "应急车道可通行牌（摆应急车道单侧）", offsetM: 500 },
+    { name: "二级上游过渡区起点（锥头）", offsetM: 450 },
+    { name: "导向牌", offsetM: 350 },
+    { name: "二级上游过渡最后一个锥", offsetM: 150 },
+    { name: "施工长度牌", offsetM: 150 },
+    { name: "限速80牌", offsetM: 100 },
+    { name: "路栏", offsetM: 50 },
+    { name: "工作区起点", offsetM: 0 }
+  ];
+
+  const STANDARD_DOWNSTREAM_ITEMS = [
+    { name: "工作区终点", offsetM: 0 },
+    { name: "下游过渡区", offsetM: 30 },
+    { name: "施工出入口牌", offsetM: 60 },
+    { name: "结束牌", offsetM: 90 },
+    { name: "限速120牌", offsetM: 120 }
+  ];
+
+  /**
+   * 精确到米的桩号解析（如 K2680+300 -> 2680.3）。
+   * @param {string} raw - 原始文本
+   * @returns {number | null} 公里数值或 null
+   */
+  function parseStakeKm(raw) {
+    const pc = App.Modules && App.Modules["patrol-checks"];
+    if (pc && typeof pc.parseExactStake === "function") {
+      return pc.parseExactStake(String(raw || ""));
+    }
+    const str = String(raw || "").trim();
+    const plusM = str.match(/[kK]?\s*(\d{1,5})\s*\+\s*(\d{1,4})/);
+    if (plusM) {
+      return Math.round(Number(plusM[1]) * 1000 + Number(plusM[2])) / 1000;
+    }
+    const kM = str.match(/[kK]\s*(\d{1,5}(?:\.\d{1,3})?)/);
+    if (kM) {
+      return Math.round(Number(kM[1]) * 1000) / 1000;
+    }
+    return null;
+  }
+
+  /**
+   * 格式化公里数值为标准精确桩号（如 2680.3 -> K2680+300）。
+   * @param {number} kmVal - 公里数值
+   * @returns {string} 标准桩号
+   */
+  function formatStakeKm(kmVal) {
+    if (!Number.isFinite(kmVal)) {
+      return "";
+    }
+    const totalM = Math.round(kmVal * 1000);
+    const km = Math.floor(totalM / 1000);
+    const m = Math.abs(totalM % 1000);
+    return "K" + km + "+" + String(m).padStart(3, "0");
+  }
+
+  /**
+   * 从施工区域字符串中解析起止区间 [minKm, maxKm]。
+   * @param {string} areaText - 如 “K2680+300-K2682+050” 或 “K2698+900-K2694+900”
+   * @returns {{minKm: number, maxKm: number, startKm: number, endKm: number} | null} 区间对象
+   */
+  function parseStakeRange(areaText) {
+    const str = String(areaText || "").trim();
+    const matches = str.match(/[kK]?\s*\d{4,5}\s*(?:\+\s*\d{1,4}|\.\d{1,3})?/g);
+    if (!matches || matches.length === 0) {
+      return null;
+    }
+    const nums = matches
+      .map(function (seg) {
+        return parseStakeKm(seg);
+      })
+      .filter(function (v) {
+        return v !== null;
+      });
+    if (nums.length === 0) {
+      return null;
+    }
+    const first = nums[0];
+    const last = nums.length > 1 ? nums[nums.length - 1] : first;
+    return {
+      startKm: first,
+      endKm: last,
+      minKm: Math.min(first, last),
+      maxKm: Math.max(first, last)
+    };
+  }
+
+  /**
+   * 规范化方向（结合用户业务规则：广贺高速自北向南桩号递增，南行=广州方向，北行=广西方向）。
+   * @param {string} raw - 原始方向文本
+   * @returns {"广州方向"|"广西方向"|"双向"} 规范化方向
+   */
+  function normalizeAuditDirection(raw) {
+    const s = String(raw || "").trim();
+    if (/双向|双幅|双方向|两侧/.test(s)) {
+      return "双向";
+    }
+    if (/南行|广州|上行|往广州|肇庆/.test(s)) {
+      return "广州方向";
+    }
+    if (/北行|广西|怀集|下行|往广西|贺州/.test(s)) {
+      return "广西方向";
+    }
+    return "双向";
+  }
+
+  /**
+   * 解析作业时间段为分钟区间 [startMin, endMin] 并检测格式异常（如 14:.00）。
+   * @param {string} raw - 时间段文本，如 “8:00-12:00”“14:.00-18:00”“7：00-24：00”
+   * @returns {{startMin: number | null, endMin: number | null, isNight: boolean, hasFormatError: boolean}} 解析结果
+   */
+  function parseTimeSlot(raw) {
+    const original = String(raw || "").trim();
+    if (!original) {
+      return { startMin: null, endMin: null, isNight: false, hasFormatError: false };
+    }
+    const hasFormatError = /:\.|：\.|[^\d:：\-\s~至到点次日]/i.test(original);
+    const cleaned = original
+      .replace(/：/g, ":")
+      .replace(/:\./g, ":")
+      .replace(/\.:/g, ":")
+      .replace(/次日/g, "");
+    const m = cleaned.match(/(\d{1,2})\s*:\s*(\d{1,2})\s*[-~至到]+\s*(\d{1,2})\s*:\s*(\d{1,2})/);
+    if (!m) {
+      return { startMin: null, endMin: null, isNight: /18|19|20|21|22|23|24|夜|过夜/.test(original), hasFormatError: true };
+    }
+    const sh = Number(m[1]);
+    const sm = Number(m[2]);
+    const eh = Number(m[3]);
+    const em = Number(m[4]);
+    const startMin = sh * 60 + sm;
+    let endMin = eh * 60 + em;
+    if (endMin <= startMin || /次日/.test(original)) {
+      endMin += 24 * 60;
+    }
+    // 结束时间超过 18:00 视为夜间（18点后）作业
+    const isNight = endMin > 18 * 60 || startMin >= 18 * 60;
+    return {
+      startMin: startMin,
+      endMin: endMin,
+      isNight: isNight,
+      hasFormatError: hasFormatError
+    };
+  }
+
+  /**
+   * 检测两个作业时段是否重叠；若任一方未解析出具体时段则按保守原则视为可能重叠。
+   * @param {object} a - 时间解析结果 A
+   * @param {object} b - 时间解析结果 B
+   * @returns {boolean} 是否重叠
+   */
+  function isTimeOverlap(a, b) {
+    if (!a || !b || a.startMin === null || a.endMin === null || b.startMin === null || b.endMin === null) {
+      return true;
+    }
+    return a.startMin < b.endMin && b.startMin < a.endMin;
+  }
+
+  /**
+   * 读取或保存中队辖区起止桩号配置。
+   * @returns {{min: string, max: string}} 起止桩号
+   */
+  function loadJurisdiction() {
+    try {
+      const raw = global.localStorage.getItem(RANGE_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.min && parsed.max) {
+          return { min: String(parsed.min), max: String(parsed.max) };
+        }
+      }
+    } catch (_) {
+      // 忽略异常
+    }
+    return { min: DEFAULT_JURISDICTION.min, max: DEFAULT_JURISDICTION.max };
+  }
+
+  function saveJurisdiction(minStr, maxStr) {
+    try {
+      global.localStorage.setItem(RANGE_STORAGE_KEY, JSON.stringify({ min: minStr, max: maxStr }));
+    } catch (_) {
+      // 忽略异常
+    }
+  }
+
+  /**
+   * 解析从 Excel / WPS 直接复制粘贴的《广贺高速占道施工情况统计表》Tab 分隔行。
+   * 同时处理单元格内换行被双引号包裹的情况。
+   * @param {string} rawText - 粘贴文本
+   * @returns {Array<object>} 施工报备对象数组
+   */
+  function parseExcelRows(rawText) {
+    const text = String(rawText || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+    if (!text) {
+      return [];
+    }
+
+    // 简易 TSV 状态机解析（兼容单元格内包含换行符的引号字段）
+    const rows = [];
+    let curRow = [];
+    let curCell = "";
+    let inQuotes = false;
+
+    for (let i = 0; i < text.length; i += 1) {
+      const ch = text[i];
+      const next = text[i + 1];
+      if (inQuotes) {
+        if (ch === '"' && next === '"') {
+          curCell += '"';
+          i += 1;
+        } else if (ch === '"') {
+          inQuotes = false;
+        } else {
+          curCell += ch;
+        }
+      } else {
+        if (ch === '"' && curCell === "") {
+          inQuotes = true;
+        } else if (ch === "\t") {
+          curRow.push(curCell.trim());
+          curCell = "";
+        } else if (ch === "\n") {
+          curRow.push(curCell.trim());
+          if (curRow.some(function (c) { return c !== ""; })) {
+            rows.push(curRow);
+          }
+          curRow = [];
+          curCell = "";
+        } else {
+          curCell += ch;
+        }
+      }
+    }
+    curRow.push(curCell.trim());
+    if (curRow.some(function (c) { return c !== ""; })) {
+      rows.push(curRow);
+    }
+
+    const items = [];
+    rows.forEach(function (cols, idx) {
+      if (cols.length < 10) {
+        return;
+      }
+      // 自动跳过表头说明行
+      const joined = cols.slice(0, 5).join(" ");
+      if (/广贺高速占道施工|施工作业信息|序号|作业时间段|交警已同意/.test(joined)) {
+        return;
+      }
+      const dateStr = cols[1] || "";
+      const timeRange = cols[2] || "";
+      const termType = cols[3] || "";
+      const unit = cols[4] || "";
+      const major = cols[5] || "";
+      const category = cols[6] || "";
+      const planType = cols[7] || "";
+      const approval = cols[8] || "";
+      const stakeArea = cols[9] || "";
+      const rawDir = cols[10] || "";
+      const lanes = cols[11] || "";
+      const leader = cols[12] || "";
+      const safetyOfficer = cols[13] || "";
+      const workers = cols[14] || "";
+      const vehicles = cols[15] || "";
+      const content = cols[16] || "";
+      const reporter = cols[17] || "";
+      const remark = cols[18] || "";
+
+      // 至少要有施工区域或作业内容才视为有效施工行
+      if (!stakeArea && !content) {
+        return;
+      }
+
+      const direction = normalizeAuditDirection(rawDir);
+      const range = parseStakeRange(stakeArea);
+      const timeInfo = parseTimeSlot(timeRange);
+
+      items.push({
+        id: "audit_" + (idx + 1),
+        seq: cols[0] || String(items.length + 1),
+        date: dateStr,
+        timeRange: timeRange,
+        timeInfo: timeInfo,
+        termType: termType,
+        unit: unit,
+        major: major,
+        category: category,
+        planType: planType,
+        approval: approval,
+        stakeArea: stakeArea,
+        range: range,
+        rawDirection: rawDir,
+        direction: direction,
+        lanes: lanes,
+        leader: leader,
+        safetyOfficer: safetyOfficer,
+        workers: workers,
+        vehicles: vehicles,
+        content: content,
+        reporter: reporter,
+        remark: remark
+      });
+    });
+
+    return items;
+  }
+
+  /**
+   * 审核全部解析出的施工记录：
+   * - 按本中队辖区标记是否在辖区内
+   * - 高风险醒目标签：过夜 / 专项施工 / 超车道/主车道 / 夜间（18点后）
+   * - 重点检查：现场安全员及电话、桩号、施工内容
+   * - 核心硬规则：同一方向前后施工点间距常规 ≥ 5km，抢修类 ≥ 3km
+   * @param {Array<object>} items - parseExcelRows 返回的数组
+   * @param {{minStake?: string, maxStake?: string}} [opts] - 辖区起止桩号
+   * @returns {Array<object>} 附带 riskTags / errors / warnings / inJurisdiction 的审核结果数组
+   */
+  function auditConstructionItems(items, opts) {
+    const jMin = parseStakeKm((opts && opts.minStake) || DEFAULT_JURISDICTION.min);
+    const jMax = parseStakeKm((opts && opts.maxStake) || DEFAULT_JURISDICTION.max);
+    const minBound = jMin !== null && jMax !== null ? Math.min(jMin, jMax) : null;
+    const maxBound = jMin !== null && jMax !== null ? Math.max(jMin, jMax) : null;
+
+    const results = (items || []).map(function (it) {
+      const riskTags = [];
+      const errors = [];
+      const warnings = [];
+      const combined = [it.remark, it.content, it.lanes, it.timeRange].join(" ");
+      const isEmergencyRepair = /抢修/.test(it.content + " " + it.remark);
+
+      // 1. 高风险醒目标签（4 大核心标签）
+      if (/过夜/.test(combined)) {
+        riskTags.push("过夜");
+      }
+      if (/专项/.test(combined)) {
+        riskTags.push("专项施工");
+      }
+      if (/超车道|主车道/.test(it.lanes)) {
+        riskTags.push("超车道/主车道");
+      }
+      if (it.timeInfo && it.timeInfo.isNight) {
+        riskTags.push("夜间（18点后）");
+      }
+      if (isEmergencyRepair) {
+        riskTags.push("抢修类(间距≥3km)");
+      }
+
+      // 2. 重点 3 项完整性审核：现场安全员、桩号、施工内容
+      if (!it.safetyOfficer || !String(it.safetyOfficer).trim()) {
+        errors.push("缺少现场安全员及联系方式");
+      } else if (!/1\d{10}/.test(it.safetyOfficer)) {
+        warnings.push("现场安全员未填写11位联系电话");
+      }
+
+      if (!it.stakeArea || !String(it.stakeArea).trim()) {
+        errors.push("缺少施工桩号/区域");
+      }
+
+      if (!it.content || !String(it.content).trim()) {
+        errors.push("缺少施工内容");
+      }
+
+      // 3. 突发/非计划类审批校验
+      if (/突发|非计划/.test(it.planType) && !/同意/.test(it.approval)) {
+        errors.push("突发/非计划类施工未注明交警已同意");
+      }
+
+      // 4. 常见格式异常提醒
+      if (it.timeInfo && it.timeInfo.hasFormatError) {
+        warnings.push("作业时间格式异常（" + it.timeRange + "）");
+      }
+      if (it.date && /\d{4}\/\d{1,2}\/\d{1,2}-\d{4}\/\d{1,2}(?!\/\d{1,2})/.test(it.date)) {
+        warnings.push("日期疑似漏写月份（" + it.date + "）");
+      }
+
+      // 5. 辖区判定（不占道且无具体桩号区间但含辖区站名也视为本辖区）
+      let inJurisdiction = true;
+      if (it.range && minBound !== null && maxBound !== null) {
+        inJurisdiction = !(it.range.maxKm < minBound || it.range.minKm > maxBound);
+      }
+
+      return Object.assign({}, it, {
+        isEmergencyRepair: isEmergencyRepair,
+        inJurisdiction: inJurisdiction,
+        riskTags: riskTags,
+        errors: errors,
+        warnings: warnings
+      });
+    });
+
+    // 6. 同方向施工间距硬校验（常规 ≥ 5km，抢修类 ≥ 3km；仅对有时段重叠且具明确桩号区间的记录校验）
+    for (let i = 0; i < results.length; i += 1) {
+      const a = results[i];
+      if (!a.range || !a.inJurisdiction) continue;
+      // 跳过移动作业全线保洁/绿化（跨度大于 15km 一般为不占道全线移动作业）
+      if (/移动/.test(a.termType) && a.range.maxKm - a.range.minKm > 15) continue;
+
+      for (let j = i + 1; j < results.length; j += 1) {
+        const b = results[j];
+        if (!b.range || !b.inJurisdiction) continue;
+        if (/移动/.test(b.termType) && b.range.maxKm - b.range.minKm > 15) continue;
+
+        // 判断是否同方向（含双向）
+        const sameDir = a.direction === b.direction || a.direction === "双向" || b.direction === "双向";
+        if (!sameDir) continue;
+
+        // 仅在时段有重叠时才判定间距冲突
+        if (!isTimeOverlap(a.timeInfo, b.timeInfo)) continue;
+
+        // 计算区间边界距离（公里）
+        let gapKm = 0;
+        if (a.range.maxKm < b.range.minKm) {
+          gapKm = b.range.minKm - a.range.maxKm;
+        } else if (b.range.maxKm < a.range.minKm) {
+          gapKm = a.range.minKm - b.range.maxKm;
+        } else {
+          gapKm = 0; // 区间重叠
+        }
+
+        const requiredKm = a.isEmergencyRepair || b.isEmergencyRepair ? 3 : 5;
+        if (gapKm < requiredKm) {
+          const gapText = gapKm === 0 ? "区间重叠" : "仅隔 " + gapKm.toFixed(2) + " km";
+          const ruleText = requiredKm === 3 ? "抢修类要求≥3km" : "常规要求≥5km";
+          a.errors.push("同方向间距不足：与「" + b.stakeArea + "」" + gapText + "（" + ruleText + "）");
+          b.errors.push("同方向间距不足：与「" + a.stakeArea + "」" + gapText + "（" + ruleText + "）");
+        }
+      }
+    }
+
+    return results;
+  }
+
+  /**
+   * 按标准《怀集方向封闭超、主车道作业区布设方案》精确计算整套标志牌与过渡区桩号。
+   * @param {string} workStartRaw - 工作区起点（靠近来车方向，怀集/广西方向示例 k2697+950）
+   * @param {string} workEndRaw - 工作区终点（怀集/广西方向示例 k2694+900）
+   * @param {"广西方向"|"广州方向"} direction - 行驶方向
+   * @returns {Array<{section: string, name: string, stake: string}>} 标准布设桩号核对表
+   */
+  function calcLayoutPlan(workStartRaw, workEndRaw, direction) {
+    const sKm = parseStakeKm(workStartRaw);
+    const eKm = parseStakeKm(workEndRaw);
+    if (sKm === null) {
+      return [];
+    }
+    const endKm = eKm !== null ? eKm : sKm;
+    const isGuangxi = direction !== "广州方向";
+    // 怀集/广西方向车辆从大桩号驶向小桩号（上游+、下游-）；广州方向相反（上游-、下游+）
+    const upStartKm = isGuangxi ? Math.max(sKm, endKm) : Math.min(sKm, endKm);
+    const downEndKm = isGuangxi ? Math.min(sKm, endKm) : Math.max(sKm, endKm);
+    const upSign = isGuangxi ? 1 : -1;
+    const downSign = isGuangxi ? -1 : 1;
+
+    const rows = [];
+    STANDARD_UPSTREAM_ITEMS.forEach(function (it) {
+      rows.push({
+        section: "上游布设",
+        name: it.name,
+        stake: formatStakeKm(upStartKm + (upSign * it.offsetM) / 1000)
+      });
+    });
+    STANDARD_DOWNSTREAM_ITEMS.forEach(function (it) {
+      rows.push({
+        section: "下游收尾",
+        name: it.name,
+        stake: formatStakeKm(downEndKm + (downSign * it.offsetM) / 1000)
+      });
+    });
+    return rows;
+  }
+
+  /**
+   * 打开「标准布设桩号核对器」弹窗（一键算出整套从 2km 提示牌到限速120 牌的精确桩号）。
+   * @param {{stakeArea?: string, direction?: string}} [prefill] - 可选预填施工区间与方向
+   * @returns {void}
+   */
+  function openLayoutCalculatorModal(prefill) {
+    const range = prefill && prefill.stakeArea ? parseStakeRange(prefill.stakeArea) : null;
+    const initDir = prefill && prefill.direction === "广州方向" ? "广州方向" : "广西方向";
+
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    const tip = document.createElement("p");
+    tip.className = "text-muted";
+    tip.style.margin = "0";
+    tip.textContent = "输入工作区起止桩号与方向，自动生成标准封闭超/主车道布设桩号表，直接对照施工负责人发来的布设图逐项核对。";
+    body.appendChild(tip);
+
+    const row = document.createElement("div");
+    row.className = "form-row-2";
+
+    const startInput = document.createElement("input");
+    startInput.type = "text";
+    startInput.className = "form-control";
+    startInput.placeholder = "如：K2697+950";
+    startInput.value = range ? formatStakeKm(range.maxKm) : "";
+
+    const endInput = document.createElement("input");
+    endInput.type = "text";
+    endInput.className = "form-control";
+    endInput.placeholder = "如：K2694+900";
+    endInput.value = range ? formatStakeKm(range.minKm) : "";
+
+    row.appendChild(App.UI.createFormGroup("工作区桩号 1", startInput));
+    row.appendChild(App.UI.createFormGroup("工作区桩号 2", endInput));
+    body.appendChild(row);
+
+    let selectedDir = initDir;
+    const dirRow = document.createElement("div");
+    dirRow.className = "comp-mode-switch";
+    function renderDirBtns() {
+      dirRow.textContent = "";
+      ["广西方向", "广州方向"].forEach(function (d) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "comp-mode-btn" + (selectedDir === d ? " is-active" : "");
+        b.textContent = d + (d === "广西方向" ? "（怀集·递减）" : "（递增）");
+        b.addEventListener("click", function () {
+          selectedDir = d;
+          renderDirBtns();
+          renderTable();
+        });
+        dirRow.appendChild(b);
+      });
+    }
+    renderDirBtns();
+    body.appendChild(dirRow);
+
+    const tableWrap = document.createElement("div");
+    tableWrap.className = "audit-layout-table";
+    body.appendChild(tableWrap);
+
+    function renderTable() {
+      tableWrap.textContent = "";
+      const list = calcLayoutPlan(startInput.value, endInput.value, selectedDir);
+      if (list.length === 0) {
+        tableWrap.appendChild(App.UI.createEmptyState("请输入工作区起止桩号", "例如：K2697+950 和 K2694+900，即可自动算出整套布设桩号。"));
+        return;
+      }
+      list.forEach(function (r) {
+        const tr = document.createElement("div");
+        tr.className = "audit-layout-row" + (r.name.indexOf("工作区") !== -1 ? " is-work" : "");
+        const nameEl = document.createElement("span");
+        nameEl.textContent = r.name;
+        const stakeEl = document.createElement("strong");
+        stakeEl.textContent = r.stake;
+        tr.appendChild(nameEl);
+        tr.appendChild(stakeEl);
+        tableWrap.appendChild(tr);
+      });
+    }
+
+    startInput.addEventListener("input", renderTable);
+    endInput.addEventListener("input", renderTable);
+    renderTable();
+
+    const footer = document.createDocumentFragment();
+    const galleryBtn = document.createElement("button");
+    galleryBtn.type = "button";
+    galleryBtn.className = "btn btn-secondary";
+    galleryBtn.textContent = "看布设规范图(18)";
+    galleryBtn.addEventListener("click", openLayoutGalleryModal);
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "btn btn-primary";
+    copyBtn.textContent = "复制桩号核对表";
+    copyBtn.addEventListener("click", function () {
+      const list = calcLayoutPlan(startInput.value, endInput.value, selectedDir);
+      if (list.length === 0) return;
+      const txt =
+        "【" +
+        selectedDir +
+        " 标准施工布设桩号核对表】\n" +
+        list
+          .map(function (r) {
+            return r.name + "：" + r.stake;
+          })
+          .join("\n");
+      App.Utils.copyText(txt).then(function (ok) {
+        App.UI.showToast(ok ? "已复制布设桩号核对表" : "复制失败", ok ? "success" : "error");
+      });
+    });
+
+    footer.appendChild(galleryBtn);
+    footer.appendChild(copyBtn);
+
+    App.UI.openModal({
+      title: "标准施工布设桩号核对器",
+      bodyEl: body,
+      footerEl: footer
+    });
+  }
+
+  /**
+   * 打开「离线施工布设规范图库」弹窗（18 张规范图按需加载，点击大图新窗口预览）。
+   * @returns {void}
+   */
+  function openLayoutGalleryModal() {
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    const tip = document.createElement("p");
+    tip.className = "text-muted";
+    tip.style.margin = "0";
+    tip.textContent = "共 18 张施工布设规范图（点击任意图片可放大查看高清原图，按需加载不影响首屏速度）。";
+    body.appendChild(tip);
+
+    const grid = document.createElement("div");
+    grid.className = "audit-gallery-grid";
+
+    LAYOUT_GALLERY_IMAGES.forEach(function (fileName, idx) {
+      const src = "./施工布设图/" + encodeURIComponent(fileName);
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "audit-gallery-item";
+
+      const img = document.createElement("img");
+      img.src = src;
+      img.loading = "lazy";
+      img.alt = "施工布设规范图 " + (idx + 1);
+
+      const label = document.createElement("span");
+      label.textContent = "规范图 #" + (idx + 1);
+
+      card.appendChild(img);
+      card.appendChild(label);
+      card.addEventListener("click", function () {
+        const previewBody = document.createElement("div");
+        previewBody.style.textAlign = "center";
+        const bigImg = document.createElement("img");
+        bigImg.src = src;
+        bigImg.style.maxWidth = "100%";
+        bigImg.style.borderRadius = "8px";
+        previewBody.appendChild(bigImg);
+
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "btn btn-primary";
+        closeBtn.textContent = "关闭";
+        const closeP = App.UI.openModal({
+          title: "施工布设规范图 #" + (idx + 1),
+          bodyEl: previewBody,
+          footerEl: closeBtn
+        });
+        closeBtn.addEventListener("click", closeP);
+      });
+      grid.appendChild(card);
+    });
+
+    body.appendChild(grid);
+
+    const footer = document.createElement("button");
+    footer.type = "button";
+    footer.className = "btn btn-primary";
+    footer.textContent = "关闭";
+    const close = App.UI.openModal({
+      title: "施工布设规范图库（18 张）",
+      bodyEl: body,
+      footerEl: footer
+    });
+    footer.addEventListener("click", close);
+  }
+
+  /**
+   * 打开中班「施工审核助手」主弹窗：粘贴 Excel 行 → 自动筛辖区 / 间距校验 / 高风险高亮 / 一键转施工检查。
+   * @returns {void}
+   */
+  function openAuditModal() {
+    const j = loadJurisdiction();
+    let latestResults = [];
+
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    const tip = document.createElement("p");
+    tip.className = "text-muted";
+    tip.style.margin = "0";
+    tip.textContent =
+      "直接从 Excel / WPS 全选复制《广贺高速占道施工情况统计表》的数据行粘贴至下方。系统自动聚焦【安全员 · 桩号 · 施工内容】，并自动校验同方向间距（常规≥5km、抢修≥3km）及 4 类高风险标签。";
+    body.appendChild(tip);
+
+    // 辖区范围微调行
+    const jRow = document.createElement("div");
+    jRow.className = "form-row-2";
+    const jMinInput = document.createElement("input");
+    jMinInput.type = "text";
+    jMinInput.className = "form-control";
+    jMinInput.value = j.min;
+    const jMaxInput = document.createElement("input");
+    jMaxInput.type = "text";
+    jMaxInput.className = "form-control";
+    jMaxInput.value = j.max;
+    jRow.appendChild(App.UI.createFormGroup("本中队起点桩号", jMinInput));
+    jRow.appendChild(App.UI.createFormGroup("本中队终点桩号", jMaxInput));
+    body.appendChild(jRow);
+
+    const textarea = document.createElement("textarea");
+    textarea.className = "form-control";
+    textarea.rows = 4;
+    textarea.placeholder = "在此粘贴从 Excel / WPS 复制的施工报备行...";
+    body.appendChild(App.UI.createFormGroup("粘贴报备表数据（Tab 分隔）", textarea));
+
+    const toolBar = document.createElement("div");
+    toolBar.className = "form-row-2";
+
+    const runBtn = document.createElement("button");
+    runBtn.type = "button";
+    runBtn.className = "btn btn-primary btn-block";
+    runBtn.textContent = "开始智能审核";
+
+    const calcBtn = document.createElement("button");
+    calcBtn.type = "button";
+    calcBtn.className = "btn btn-secondary btn-block";
+    calcBtn.textContent = "布设桩号核对 / 规范图";
+    calcBtn.addEventListener("click", function () {
+      openLayoutCalculatorModal(null);
+    });
+
+    toolBar.appendChild(runBtn);
+    toolBar.appendChild(calcBtn);
+    body.appendChild(toolBar);
+
+    const resultWrap = document.createElement("div");
+    resultWrap.className = "section-stack";
+    body.appendChild(resultWrap);
+
+    function renderResults() {
+      resultWrap.textContent = "";
+      saveJurisdiction(jMinInput.value.trim() || DEFAULT_JURISDICTION.min, jMaxInput.value.trim() || DEFAULT_JURISDICTION.max);
+      const parsed = parseExcelRows(textarea.value);
+      if (parsed.length === 0) {
+        latestResults = [];
+        resultWrap.appendChild(App.UI.createEmptyState("暂未解析到有效施工行", "请确认粘贴的是《广贺高速占道施工情况统计表》的数据行（至少包含桩号与内容）。"));
+        return;
+      }
+
+      latestResults = auditConstructionItems(parsed, {
+        minStake: jMinInput.value,
+        maxStake: jMaxInput.value
+      });
+
+      const inJur = latestResults.filter(function (x) { return x.inJurisdiction; });
+      const errItems = inJur.filter(function (x) { return x.errors.length > 0; });
+      const sumBar = document.createElement("div");
+      sumBar.className = errItems.length > 0 ? "alert-banner" : "backup-status-ok";
+      sumBar.textContent =
+        "共识别 " +
+        latestResults.length +
+        " 条（本辖区 " +
+        inJur.length +
+        " 条）：发现问题 " +
+        errItems.length +
+        " 条";
+      resultWrap.appendChild(sumBar);
+
+      latestResults.forEach(function (item) {
+        const card = document.createElement("div");
+        card.className =
+          "card audit-item-card" +
+          (item.errors.length > 0 ? " has-error" : "") +
+          (!item.inJurisdiction ? " is-out" : "");
+
+        // 顶部高风险标签与方向
+        const badgeRow = document.createElement("div");
+        badgeRow.className = "badge-row";
+        badgeRow.appendChild(App.UI.createBadge(item.inJurisdiction ? item.direction : "辖区外", item.inJurisdiction ? "primary" : "neutral"));
+        if (item.timeRange) {
+          badgeRow.appendChild(App.UI.createBadge(item.timeRange, "neutral"));
+        }
+        item.riskTags.forEach(function (rt) {
+          const b = App.UI.createBadge(rt, "danger");
+          b.classList.add("audit-risk-badge");
+          badgeRow.appendChild(b);
+        });
+        card.appendChild(badgeRow);
+
+        // 重点 3 项：桩号 / 施工内容 / 现场安全员
+        const coreBox = document.createElement("div");
+        coreBox.className = "audit-core-box";
+        coreBox.innerHTML =
+          '<div><span class="audit-core-lbl">桩号：</span><strong>' +
+          escapeHtml(item.stakeArea || "未填") +
+          "</strong></div>" +
+          '<div><span class="audit-core-lbl">施工内容：</span><strong>' +
+          escapeHtml(item.content || "未填") +
+          "</strong></div>" +
+          '<div><span class="audit-core-lbl">现场安全员：</span><strong class="' +
+          (!item.safetyOfficer ? "is-err-txt" : "") +
+          '">' +
+          escapeHtml(item.safetyOfficer || "未填（必填！）") +
+          "</strong></div>";
+        card.appendChild(coreBox);
+
+        // 错误与格式警告
+        if (item.errors.length > 0 || item.warnings.length > 0) {
+          const alertList = document.createElement("div");
+          alertList.className = "audit-alert-list";
+          item.errors.forEach(function (e) {
+            const d = document.createElement("div");
+            d.className = "audit-err-line";
+            d.textContent = "⛔ " + e;
+            alertList.appendChild(d);
+          });
+          item.warnings.forEach(function (w) {
+            const d = document.createElement("div");
+            d.className = "audit-warn-line";
+            d.textContent = "⚠ " + w;
+            alertList.appendChild(d);
+          });
+          card.appendChild(alertList);
+        }
+
+        // 操作栏：核对布设桩号
+        const opsRow = document.createElement("div");
+        opsRow.className = "badge-row";
+        opsRow.style.marginTop = "8px";
+        const layoutBtn = document.createElement("button");
+        layoutBtn.type = "button";
+        layoutBtn.className = "btn btn-sm btn-secondary";
+        layoutBtn.textContent = "核对布设桩号";
+        layoutBtn.addEventListener("click", function () {
+          openLayoutCalculatorModal({ stakeArea: item.stakeArea, direction: item.direction });
+        });
+        opsRow.appendChild(layoutBtn);
+
+        const detailEl = document.createElement("details");
+        detailEl.className = "audit-more-details";
+        const sumEl = document.createElement("summary");
+        sumEl.textContent = "展开其他报备信息";
+        const dBody = document.createElement("div");
+        dBody.className = "text-muted";
+        dBody.style.marginTop = "4px";
+        dBody.textContent = [
+          item.date ? "日期：" + item.date : "",
+          item.termType ? "周期：" + item.termType : "",
+          item.lanes ? "占用车道：" + item.lanes : "",
+          item.unit ? "单位：" + item.unit : "",
+          item.leader ? "负责人：" + item.leader : "",
+          item.remark ? "备注：" + item.remark : ""
+        ]
+          .filter(Boolean)
+          .join(" ｜ ");
+        detailEl.appendChild(sumEl);
+        detailEl.appendChild(dBody);
+        opsRow.appendChild(detailEl);
+        card.appendChild(opsRow);
+
+        resultWrap.appendChild(card);
+      });
+    }
+
+    runBtn.addEventListener("click", renderResults);
+    textarea.addEventListener("paste", function () {
+      global.setTimeout(renderResults, 60);
+    });
+
+    const footer = document.createDocumentFragment();
+    const copyFeedbackBtn = document.createElement("button");
+    copyFeedbackBtn.type = "button";
+    copyFeedbackBtn.className = "btn btn-secondary";
+    copyFeedbackBtn.textContent = "复制审核反馈";
+    copyFeedbackBtn.addEventListener("click", function () {
+      const inJur = latestResults.filter(function (x) { return x.inJurisdiction; });
+      if (inJur.length === 0) {
+        App.UI.showToast("请先粘贴并审核报备数据", "warning");
+        return;
+      }
+      const lines = ["【中班施工计划审核意见】"];
+      const issueLines = [];
+      inJur.forEach(function (it, idx) {
+        const problems = it.errors.concat(it.warnings);
+        if (problems.length > 0) {
+          issueLines.push(idx + 1 + ". " + it.stakeArea + "（" + it.direction + "）：" + problems.join("；"));
+        }
+      });
+      if (issueLines.length > 0) {
+        lines.push("以下 " + issueLines.length + " 处需核实/补充：");
+        issueLines.forEach(function (l) { lines.push(l); });
+      } else {
+        lines.push("本次审核 " + inJur.length + " 处施工点，安全员、桩号、施工内容及同向间距（常规≥5km/抢修≥3km）均符合要求。");
+      }
+      const highRisks = inJur.filter(function (x) { return x.riskTags.length > 0; });
+      if (highRisks.length > 0) {
+        lines.push("重点关注高风险项：");
+        highRisks.forEach(function (hr) {
+          lines.push("• " + hr.stakeArea + "（" + hr.direction + "）[" + hr.riskTags.join(" / ") + "]");
+        });
+      }
+      App.Utils.copyText(lines.join("\n")).then(function (ok) {
+        App.UI.showToast(ok ? "已复制审核意见，可直接发施工群" : "复制失败", ok ? "success" : "error");
+      });
+    });
+
+    const importBtn = document.createElement("button");
+    importBtn.type = "button";
+    importBtn.className = "btn btn-primary";
+    importBtn.textContent = "一键导入施工检查";
+    importBtn.addEventListener("click", function () {
+      const inJur = latestResults.filter(function (x) { return x.inJurisdiction; });
+      if (inJur.length === 0) {
+        App.UI.showToast("暂无本辖区施工点可导入", "warning");
+        return;
+      }
+      const data = App.getData();
+      if (!Array.isArray(data.constructionSites)) {
+        data.constructionSites = [];
+      }
+      const now = Date.now();
+      let added = 0;
+      inJur.forEach(function (it) {
+        const exists = data.constructionSites.some(function (ex) {
+          return ex && ex.status !== "已结束" && ex.stake === it.stakeArea && ex.title === it.content;
+        });
+        if (exists) return;
+        data.constructionSites.unshift({
+          id: App.Utils.generateId("csite"),
+          stake: it.stakeArea,
+          direction: it.direction,
+          title: it.content,
+          schedule: [it.date, it.timeRange].filter(Boolean).join(" "),
+          contractor: [it.unit, it.safetyOfficer ? "安全员:" + it.safetyOfficer : ""].filter(Boolean).join(" "),
+          status: "在施",
+          lastCheckedAt: "",
+          lastCheckShiftDate: "",
+          lastCheckShiftKey: "",
+          lastCheckResult: "",
+          countedShiftTokens: [],
+          rectifyLogs: [],
+          createdAt: now,
+          updatedAt: now
+        });
+        added += 1;
+      });
+      App.commitData();
+      close();
+      App.UI.showToast("已将 " + added + " 处施工点导入「施工检查」待早班核查", "success");
+    });
+
+    footer.appendChild(copyFeedbackBtn);
+    footer.appendChild(importBtn);
+
+    var close = App.UI.openModal({
+      title: "中班施工计划审核助手",
+      bodyEl: body,
+      footerEl: footer
+    });
+  }
+
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  App.Modules = App.Modules || {};
+  App.Modules["construction-audit"] = {
+    parseExcelRows: parseExcelRows,
+    auditConstructionItems: auditConstructionItems,
+    calcLayoutPlan: calcLayoutPlan,
+    openAuditModal: openAuditModal,
+    openLayoutCalculatorModal: openLayoutCalculatorModal,
+    openLayoutGalleryModal: openLayoutGalleryModal,
+    LAYOUT_GALLERY_IMAGES: LAYOUT_GALLERY_IMAGES
+  };
+})(window);
