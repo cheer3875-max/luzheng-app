@@ -1544,15 +1544,19 @@
   }
 
   /**
-   * 按当前小时推测默认班次。
+   * 按当前时间推测默认班次（提前 30 分钟切换，贴合交接班前提前进入工作台习惯）：
+   * - 07:30–15:29：早班
+   * - 15:30–23:29：中班
+   * - 23:30–次日 07:29：晚班
    * @returns {"morning"|"middle"|"night"} 推荐班次键
    */
   function inferDefaultShiftKey() {
-    const hour = new Date().getHours();
-    if (hour >= 8 && hour < 16) {
+    const now = new Date();
+    const totalMin = now.getHours() * 60 + now.getMinutes();
+    if (totalMin >= 7 * 60 + 30 && totalMin < 15 * 60 + 30) {
       return "morning";
     }
-    if (hour >= 16) {
+    if (totalMin >= 15 * 60 + 30 && totalMin < 23 * 60 + 30) {
       return "middle";
     }
     return "night";
@@ -2397,70 +2401,19 @@
     const data = App.getData();
     const current = ensureDraft();
     const activeShift = SHIFT_MAP[current.shiftKey] || SHIFTS[0];
-    const remindersObj = App.getShiftReminders();
-    const activeReminders = remindersObj[current.shiftKey] || [];
     const weekdayInfo = App.Utils.getWeekdayInfo(current.date);
     const fixedDayReminder = getWeekdayFixedReminder(current.date);
     const linkedComp = getLinkedCompensationTotals(current.date, current.shiftKey, current.dailySummary);
     const wrap = outerWrap;
 
-    // ==================== 0. 当天自定义固定日工作提醒卡片（未配置时自动隐藏不占空间） ====================
-    if (fixedDayReminder) {
-      const fixedAlert = document.createElement("section");
-      fixedAlert.className = "alert-banner is-warning shift-fixed-day-alert";
-      fixedAlert.setAttribute("role", "status");
-
-      const fixedHead = document.createElement("div");
-      fixedHead.className = "alert-banner-title";
-      const fixedTitleSpan = document.createElement("span");
-      fixedTitleSpan.textContent = fixedDayReminder.title;
-
-      const fixedCfgBtn = document.createElement("button");
-      fixedCfgBtn.type = "button";
-      fixedCfgBtn.className = "btn btn-sm btn-outline";
-      fixedCfgBtn.textContent = "固定日设置";
-      fixedCfgBtn.addEventListener("click", function () {
-        openWeekdayReminderModal(fixedDayReminder.dayKey);
-      });
-
-      fixedHead.appendChild(fixedTitleSpan);
-      fixedHead.appendChild(fixedCfgBtn);
-      fixedAlert.appendChild(fixedHead);
-
-      const ulFixed = document.createElement("ul");
-      ulFixed.className = "alert-banner-list";
-      fixedDayReminder.items.forEach(function (txt) {
-        const li = document.createElement("li");
-        li.style.fontWeight = "700";
-        li.textContent = txt;
-        ulFixed.appendChild(li);
-      });
-      fixedAlert.appendChild(ulFixed);
-
-      wrap.appendChild(fixedAlert);
-    }
-
-    // ==================== 1. 三班次大号切换区与日期（自动显示星期几） ====================
+    // ==================== 1. 三班次大号切换区、日期（星期几）与内置固定日提醒 ====================
     const shiftCard = document.createElement("section");
     shiftCard.className = "card";
 
     const shiftHead = document.createElement("div");
     shiftHead.className = "card-header shift-card-head";
-    const shiftTitleWrap = document.createElement("div");
-    const shiftTitle = document.createElement("h2");
-    shiftTitle.className = "card-title";
-    shiftTitle.textContent = current.editingId ? "编辑当班情况记录" : "选择当班班次";
-    shiftTitleWrap.appendChild(shiftTitle);
 
-    if (hasDraftContent(current)) {
-      const draftTagRow = document.createElement("div");
-      draftTagRow.style.marginTop = "4px";
-      draftTagRow.appendChild(App.UI.createBadge("草稿已实时暂存 · 防刷新丢失", "primary"));
-      shiftTitleWrap.appendChild(draftTagRow);
-    }
-    shiftHead.appendChild(shiftTitleWrap);
-
-    // 紧凑的当班日期 + 星期几直接放在顶部标题栏中，避免重复占行与重复显示日期
+    // 紧凑的当班日期 + 星期几直接置顶（不再保留冗余的“编辑当班情况记录 / 选择当班班次”标题行）
     const dateRow = document.createElement("div");
     dateRow.className = "shift-date-inline";
 
@@ -2578,34 +2531,56 @@
       shiftGrid.appendChild(btn);
     });
     shiftCard.appendChild(shiftGrid);
+
+    // 固定日提醒合入当班卡片内部（未配置时自动隐藏不占空间）
+    if (fixedDayReminder) {
+      const fixedAlert = document.createElement("div");
+      fixedAlert.className = "alert-banner is-warning shift-fixed-day-alert";
+      fixedAlert.style.marginTop = "10px";
+      fixedAlert.style.marginBottom = "0";
+      fixedAlert.setAttribute("role", "status");
+
+      const fixedHead = document.createElement("div");
+      fixedHead.className = "alert-banner-title";
+      const fixedTitleSpan = document.createElement("span");
+      fixedTitleSpan.textContent = fixedDayReminder.title;
+
+      const fixedCfgBtn = document.createElement("button");
+      fixedCfgBtn.type = "button";
+      fixedCfgBtn.className = "btn btn-sm btn-outline";
+      fixedCfgBtn.textContent = "固定日设置";
+      fixedCfgBtn.addEventListener("click", function () {
+        openWeekdayReminderModal(fixedDayReminder.dayKey);
+      });
+
+      fixedHead.appendChild(fixedTitleSpan);
+      fixedHead.appendChild(fixedCfgBtn);
+      fixedAlert.appendChild(fixedHead);
+
+      const ulFixed = document.createElement("ul");
+      ulFixed.className = "alert-banner-list";
+      fixedDayReminder.items.forEach(function (txt) {
+        const li = document.createElement("li");
+        li.style.fontWeight = "700";
+        li.textContent = txt;
+        ulFixed.appendChild(li);
+      });
+      fixedAlert.appendChild(ulFixed);
+
+      shiftCard.appendChild(fixedAlert);
+    }
+
     wrap.appendChild(shiftCard);
 
-    // ==================== 2. 当班工作侧重点提醒卡片（中班内置“施工计划审核”重点提示） ====================
-    const reminderCard = document.createElement("section");
-    reminderCard.className = "card shift-reminder-card";
-
-    const remHead = document.createElement("div");
-    remHead.className = "card-header";
-    const remTitle = document.createElement("h2");
-    remTitle.className = "card-title";
-    remTitle.textContent = activeShift.name + "工作侧重点提醒（" + activeShift.timeRange + "）";
-    const editRemBtn = document.createElement("button");
-    editRemBtn.type = "button";
-    editRemBtn.className = "btn btn-sm btn-secondary";
-    editRemBtn.textContent = "编辑提醒";
-    editRemBtn.addEventListener("click", function () {
-      openReminderEditor(current.shiftKey);
-    });
-    remHead.appendChild(remTitle);
-    remHead.appendChild(editRemBtn);
-    reminderCard.appendChild(remHead);
-
+    // ==================== 2. 中班专属「施工计划审核」快捷卡片（已移除冗余的早中晚班工作侧重点提醒） ====================
     if (current.shiftKey === "middle") {
+      const auditCard = document.createElement("section");
+      auditCard.className = "card shift-reminder-card";
       const auditBox = document.createElement("div");
       auditBox.className = "shift-audit-box";
       const auditTitle = document.createElement("div");
       auditTitle.className = "shift-audit-title";
-      auditTitle.textContent = "重点核查 · " + MIDDLE_SHIFT_AUDIT_REMINDER.title;
+      auditTitle.textContent = "中班重点 · " + MIDDLE_SHIFT_AUDIT_REMINDER.title;
       const auditDesc = document.createElement("div");
       auditDesc.className = "shift-audit-desc";
       auditDesc.textContent = MIDDLE_SHIFT_AUDIT_REMINDER.detail;
@@ -2662,48 +2637,9 @@
       auditActions.appendChild(addSiteBtn);
       auditActions.appendChild(pasteSiteBtn);
       auditBox.appendChild(auditActions);
-      reminderCard.appendChild(auditBox);
+      auditCard.appendChild(auditBox);
+      wrap.appendChild(auditCard);
     }
-
-    if (activeReminders.length === 0) {
-      const emptyHint = document.createElement("p");
-      emptyHint.className = "text-muted";
-      emptyHint.style.margin = current.shiftKey === "middle" ? "10px 0 10px" : "0 0 10px";
-      emptyHint.textContent =
-        "暂未设置自定义" + activeShift.name + "提醒。可点击右上角“编辑提醒”自由添加，或先一键填入常用建议模板再按需修改。";
-      reminderCard.appendChild(emptyHint);
-
-      const quickSugBtn = document.createElement("button");
-      quickSugBtn.type = "button";
-      quickSugBtn.className = "btn btn-sm btn-primary";
-      quickSugBtn.textContent = "一键填入" + activeShift.name + "常用建议模板";
-      quickSugBtn.addEventListener("click", function () {
-        const cur = App.getShiftReminders();
-        const next = {
-          morning: cur.morning.slice(),
-          middle: cur.middle.slice(),
-          night: cur.night.slice()
-        };
-        next[current.shiftKey] = activeShift.suggestions.slice();
-        App.setShiftReminders(next);
-        App.renderCurrentTab();
-        App.UI.showToast("已填入" + activeShift.name + "常用建议，可随时编辑修改", "success");
-      });
-      reminderCard.appendChild(quickSugBtn);
-    } else {
-      const ul = document.createElement("ul");
-      ul.className = "shift-reminder-list";
-      if (current.shiftKey === "middle") {
-        ul.style.marginTop = "10px";
-      }
-      activeReminders.forEach(function (item) {
-        const li = document.createElement("li");
-        li.textContent = item;
-        ul.appendChild(li);
-      });
-      reminderCard.appendChild(ul);
-    }
-    wrap.appendChild(reminderCard);
 
     // ==================== 2.5 可折叠「本班巡查路线（出发 → 调头 → 结束）」顺路规划 ====================
     if (

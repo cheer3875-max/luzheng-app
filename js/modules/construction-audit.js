@@ -6,26 +6,34 @@
   const RANGE_STORAGE_KEY = "luzheng_audit_jurisdiction_v1";
   const DEFAULT_JURISDICTION = { min: "K2658+639", max: "K2706+000" };
 
-  // 根目录「施工布设图」文件夹中的 18 张标准规范图（按需加载，不拖慢首页启动）
+  // 三中队默认隧道桩号（用于施工涉及隧道识别兜底）
+  const DEFAULT_TUNNEL_STAKES = [
+    { name: "大崛岭2号隧道", stakeKm: 2662.326 },
+    { name: "大崛岭1号隧道", stakeKm: 2663.5 },
+    { name: "马头塘隧道", stakeKm: 2665.59 },
+    { name: "下布隧道", stakeKm: 2668.65 }
+  ];
+
+  // 根目录「施工布设图」文件夹中的 18 张标准规范图（名称严格参照每张图片下方印制标题）
   const LAYOUT_GALLERY_IMAGES = [
-    "微信图片_20261225095544_58_286.jpg",
-    "微信图片_20261225095544_59_286.jpg",
-    "微信图片_20261225095544_60_286.jpg",
-    "微信图片_20261225095544_61_286.jpg",
-    "微信图片_20261225095544_62_286.jpg",
-    "微信图片_20261225095544_63_286.jpg",
-    "微信图片_20261225095544_64_286.jpg",
-    "微信图片_20261225095544_65_286.jpg",
-    "微信图片_20261225095544_66_286.jpg",
-    "微信图片_20261225095544_67_286.jpg",
-    "微信图片_20261225095544_68_286.jpg",
-    "微信图片_20261225095544_69_286.jpg",
-    "微信图片_20261225095544_70_286.jpg",
-    "微信图片_20261225095544_71_286.jpg",
-    "微信图片_20261225095544_72_286.jpg",
-    "微信图片_20261225095544_73_286.jpg",
-    "微信图片_20261225095544_74_286.jpg",
-    "微信图片_20261225095544_75_286.jpg"
+    { file: "微信图片_20261225095544_58_286.jpg", title: "移动式作业布设图" },
+    { file: "微信图片_20261225095544_59_286.jpg", title: "封闭隧道超车道作业区布设图" },
+    { file: "微信图片_20261225095544_60_286.jpg", title: "限速120km/h封闭立交出口减速车道作业区布设图" },
+    { file: "微信图片_20261225095544_61_286.jpg", title: "限速120km/h封闭慢车道作业区布设图（四车道）" },
+    { file: "微信图片_20261225095544_62_286.jpg", title: "限速100km/h封闭超车道作业区布设图" },
+    { file: "微信图片_20261225095544_63_286.jpg", title: "限速120km/h封闭路肩短期作业区布设图" },
+    { file: "微信图片_20261225095544_64_286.jpg", title: "互通立交入口匝道作业区布设图" },
+    { file: "微信图片_20261225095544_65_286.jpg", title: "限速120km/h封闭主、慢车道作业区布设图" },
+    { file: "微信图片_20261225095544_66_286.jpg", title: "限速120km/h封闭主、慢车道作业区布设图（四车道）" },
+    { file: "微信图片_20261225095544_67_286.jpg", title: "隧道封闭超、主车道作业区布设图" },
+    { file: "微信图片_20261225095544_68_286.jpg", title: "限速100km/h封闭立交出口位置慢车道作业区布设图" },
+    { file: "微信图片_20261225095544_69_286.jpg", title: "限速120km/h封闭立交入口位置慢车道作业区布设图" },
+    { file: "微信图片_20261225095544_70_286.jpg", title: "限速100km/h封闭立交入口加速车道作业区布设图" },
+    { file: "微信图片_20261225095544_71_286.jpg", title: "限速100km/h封闭路肩临时作业区布设图（30min<临时作业时间≤4h）" },
+    { file: "微信图片_20261225095544_72_286.jpg", title: "限速120km/h封闭立交入口加速车道作业区布设图" },
+    { file: "微信图片_20261225095544_73_286.jpg", title: "限速100km/h封闭立交出口减速车道作业区布设图" },
+    { file: "微信图片_20261225095544_74_286.jpg", title: "限速120km/h封闭超、主车道作业区布设图" },
+    { file: "微信图片_20261225095544_75_286.jpg", title: "限速120km/h封闭超车道作业区布设图（四车道）" }
   ];
 
   // 标准布设方案偏移量（严格对照《怀集方向封闭超、主车道作业区布设方案》）
@@ -350,9 +358,39 @@
   }
 
   /**
+   * 读取用于隧道施工提醒的隧道桩号列表，优先取「重要桩号」中名称含“隧道”的点位。
+   * @returns {Array<{name: string, stakeKm: number}>} 隧道点位列表
+   */
+  function getTunnelStakes() {
+    const pc = App.Modules && App.Modules["patrol-checks"];
+    if (pc && typeof pc.loadKeyStakes === "function") {
+      try {
+        const list = pc.loadKeyStakes();
+        if (Array.isArray(list)) {
+          const tunnels = list
+            .filter(function (k) {
+              return k && /隧道/.test(String(k.name || ""));
+            })
+            .map(function (k) {
+              const km = Number.isFinite(k.stakeKm) ? k.stakeKm : parseStakeKm(k.stake || k.name);
+              return km !== null ? { name: String(k.name), stakeKm: km } : null;
+            })
+            .filter(Boolean);
+          if (tunnels.length > 0) {
+            return tunnels;
+          }
+        }
+      } catch (_) {
+        // 忽略读取异常，使用默认隧道桩号兜底
+      }
+    }
+    return DEFAULT_TUNNEL_STAKES;
+  }
+
+  /**
    * 审核全部解析出的施工记录：
    * - 按本中队辖区标记是否在辖区内
-   * - 高风险醒目标签：过夜 / 专项施工 / 超车道/主车道 / 夜间（18点后）
+   * - 高风险醒目标签：过夜 / 专项施工 / 超车道（或主车道、超、主车道） / 夜间（18点后） / 涉及隧道
    * - 重点检查：现场安全员及电话、桩号、施工内容
    * - 核心硬规则：同一方向前后施工点间距常规 ≥ 5km，抢修类 ≥ 3km
    * @param {Array<object>} items - parseExcelRows 返回的数组
@@ -371,6 +409,13 @@
       const warnings = [];
       const combined = [it.remark, it.content, it.lanes, it.timeRange].join(" ");
       const isEmergencyRepair = /抢修/.test(it.content + " " + it.remark);
+      // 临时占道施工判定：作业时长 4 小时以内（≤240分钟）或报备周期标注“临时”
+      const durationMin =
+        it.timeInfo && it.timeInfo.startMin !== null && it.timeInfo.endMin !== null
+          ? it.timeInfo.endMin - it.timeInfo.startMin
+          : null;
+      const isTempWork =
+        (durationMin !== null && durationMin > 0 && durationMin <= 240) || /临时/.test(String(it.termType || ""));
 
       // 1. 高风险醒目标签（4 大核心标签）
       if (/过夜/.test(combined)) {
@@ -379,14 +424,43 @@
       if (/专项/.test(combined)) {
         riskTags.push("专项施工");
       }
-      if (/超车道|主车道/.test(it.lanes)) {
-        riskTags.push("超车道/主车道");
+      // 细分车道高风险标签，避免笼统写死为“超车道/主车道”
+      const laneText = String(it.lanes || "");
+      const hasOvertake = /超车道|超主|超、主|超\/主/.test(laneText);
+      const hasMain = /主车道|超主|超、主|超\/主/.test(laneText);
+      if (hasOvertake && hasMain) {
+        riskTags.push("超、主车道");
+      } else if (hasOvertake) {
+        riskTags.push("超车道");
+      } else if (hasMain) {
+        riskTags.push("主车道");
       }
       if (it.timeInfo && it.timeInfo.isNight) {
         riskTags.push("夜间（18点后）");
       }
       if (isEmergencyRepair) {
         riskTags.push("抢修类(间距≥3km)");
+      }
+
+      // 隧道识别：文本关键词或桩号落入隧道洞口 ±500m 范围内均触发提醒
+      const tunnelTextHit = /隧道/.test([it.stakeArea, it.content, it.remark].join(" "));
+      const hitTunnelNames = [];
+      if (it.range) {
+        getTunnelStakes().forEach(function (t) {
+          if (it.range.minKm - 0.5 <= t.stakeKm && it.range.maxKm + 0.5 >= t.stakeKm) {
+            if (hitTunnelNames.indexOf(t.name) === -1) {
+              hitTunnelNames.push(t.name);
+            }
+          }
+        });
+      }
+      if (tunnelTextHit || hitTunnelNames.length > 0) {
+        riskTags.push("涉及隧道");
+        warnings.push(
+          "涉及隧道（" +
+            (hitTunnelNames.length > 0 ? hitTunnelNames.join("、") : "隧道作业段") +
+            "）：请核对隧道封闭规范图及照明、通风、防追尾警示措施"
+        );
       }
 
       // 2. 重点 3 项完整性审核：现场安全员、桩号、施工内容
@@ -404,9 +478,10 @@
         errors.push("缺少施工内容");
       }
 
-      // 3. 突发/非计划类审批校验
-      if (/突发|非计划/.test(it.planType) && !/同意/.test(it.approval)) {
-        errors.push("突发/非计划类施工未注明交警已同意");
+      // 3. 长期过夜施工审批校验（通常仅长期且过夜需交警同意，其他无需提醒）
+      const isLongTermOvernight = /长期/.test(String(it.termType || "")) && /过夜/.test(combined);
+      if (isLongTermOvernight && !/同意/.test(it.approval)) {
+        errors.push("长期过夜施工未注明交警已同意");
       }
 
       // 4. 常见格式异常提醒
@@ -425,6 +500,8 @@
 
       return Object.assign({}, it, {
         isEmergencyRepair: isEmergencyRepair,
+        isTempWork: isTempWork,
+        durationMin: durationMin,
         inJurisdiction: inJurisdiction,
         riskTags: riskTags,
         errors: errors,
@@ -654,8 +731,8 @@
     const grid = document.createElement("div");
     grid.className = "audit-gallery-grid";
 
-    LAYOUT_GALLERY_IMAGES.forEach(function (fileName, idx) {
-      const src = "./施工布设图/" + encodeURIComponent(fileName);
+    LAYOUT_GALLERY_IMAGES.forEach(function (entry) {
+      const src = "./施工布设图/" + encodeURIComponent(entry.file);
       const card = document.createElement("button");
       card.type = "button";
       card.className = "audit-gallery-item";
@@ -663,10 +740,10 @@
       const img = document.createElement("img");
       img.src = src;
       img.loading = "lazy";
-      img.alt = "施工布设规范图 " + (idx + 1);
+      img.alt = entry.title;
 
       const label = document.createElement("span");
-      label.textContent = "规范图 #" + (idx + 1);
+      label.textContent = entry.title;
 
       card.appendChild(img);
       card.appendChild(label);
@@ -684,7 +761,7 @@
         closeBtn.className = "btn btn-primary";
         closeBtn.textContent = "关闭";
         const closeP = App.UI.openModal({
-          title: "施工布设规范图 #" + (idx + 1),
+          title: entry.title,
           bodyEl: previewBody,
           footerEl: closeBtn
         });
@@ -743,28 +820,8 @@
     const textarea = document.createElement("textarea");
     textarea.className = "form-control";
     textarea.rows = 4;
-    textarea.placeholder = "在此粘贴从 Excel / WPS 复制的施工报备行...";
+    textarea.placeholder = "在此粘贴从 Excel / WPS 复制的施工报备行（粘贴后自动审核）...";
     body.appendChild(App.UI.createFormGroup("粘贴报备表数据（Tab 分隔）", textarea));
-
-    const toolBar = document.createElement("div");
-    toolBar.className = "form-row-2";
-
-    const runBtn = document.createElement("button");
-    runBtn.type = "button";
-    runBtn.className = "btn btn-primary btn-block";
-    runBtn.textContent = "开始智能审核";
-
-    const calcBtn = document.createElement("button");
-    calcBtn.type = "button";
-    calcBtn.className = "btn btn-secondary btn-block";
-    calcBtn.textContent = "布设桩号核对 / 规范图";
-    calcBtn.addEventListener("click", function () {
-      openLayoutCalculatorModal(null);
-    });
-
-    toolBar.appendChild(runBtn);
-    toolBar.appendChild(calcBtn);
-    body.appendChild(toolBar);
 
     const resultWrap = document.createElement("div");
     resultWrap.className = "section-stack";
@@ -812,6 +869,13 @@
         badgeRow.appendChild(App.UI.createBadge(item.inJurisdiction ? item.direction : "辖区外", item.inJurisdiction ? "primary" : "neutral"));
         if (item.timeRange) {
           badgeRow.appendChild(App.UI.createBadge(item.timeRange, "neutral"));
+        }
+        if (item.isTempWork) {
+          const hrs =
+            item.durationMin !== null && item.durationMin > 0 && item.durationMin <= 240
+              ? Math.round((item.durationMin / 60) * 10) / 10 + "h"
+              : "≤4h";
+          badgeRow.appendChild(App.UI.createBadge("临时(" + hrs + ")", "primary"));
         }
         item.riskTags.forEach(function (rt) {
           const b = App.UI.createBadge(rt, "danger");
@@ -895,10 +959,17 @@
       });
     }
 
-    runBtn.addEventListener("click", renderResults);
+    // 粘贴或修改输入、辖区桩号时自动实时审核
+    textarea.addEventListener("input", renderResults);
+    textarea.addEventListener("change", renderResults);
     textarea.addEventListener("paste", function () {
       global.setTimeout(renderResults, 60);
     });
+    jMinInput.addEventListener("input", renderResults);
+    jMinInput.addEventListener("change", renderResults);
+    jMaxInput.addEventListener("input", renderResults);
+    jMaxInput.addEventListener("change", renderResults);
+    renderResults();
 
     const footer = document.createDocumentFragment();
     const copyFeedbackBtn = document.createElement("button");
@@ -966,11 +1037,14 @@
           schedule: [it.date, it.timeRange].filter(Boolean).join(" "),
           contractor: [it.unit, it.safetyOfficer ? "安全员:" + it.safetyOfficer : ""].filter(Boolean).join(" "),
           status: "在施",
+          entryStatus: "未进场",
+          exitStatus: "未撤场",
           lastCheckedAt: "",
           lastCheckShiftDate: "",
           lastCheckShiftKey: "",
           lastCheckResult: "",
           countedShiftTokens: [],
+          countedExitShiftTokens: [],
           rectifyLogs: [],
           createdAt: now,
           updatedAt: now

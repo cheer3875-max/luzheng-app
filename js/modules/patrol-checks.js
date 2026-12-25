@@ -4,6 +4,387 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
 
   const DIRECTIONS = ["广州方向", "广西方向", "双向"];
+  // 全局小设置：撤场核查是否计入当班「检查施工点」次数（默认开启，贴合三中队；其他中队可关闭）
+  const EXIT_COUNT_STORAGE_KEY = "luzheng_construction_exit_counts_v1";
+
+  function loadExitCountsAsCheck() {
+    try {
+      const val = global.localStorage.getItem(EXIT_COUNT_STORAGE_KEY);
+      if (val === "false") {
+        return false;
+      }
+    } catch (_) {
+      // 忽略异常
+    }
+    return true;
+  }
+
+  function saveExitCountsAsCheck(enabled) {
+    try {
+      global.localStorage.setItem(EXIT_COUNT_STORAGE_KEY, enabled ? "true" : "false");
+    } catch (_) {
+      // 忽略异常
+    }
+  }
+
+  function getEntryStatus(site) {
+    return site && site.entryStatus === "未进场" ? "未进场" : "已进场";
+  }
+
+  function getExitStatus(site) {
+    if (!site) return "未撤场";
+    if (site.status === "已结束" || site.exitStatus === "已撤场") return "已撤场";
+    if (site.exitStatus === "正在撤场") return "正在撤场";
+    return "未撤场";
+  }
+
+  /**
+   * 计算施工点的唯一主状态徽章，避免“未进场”和“在施”同时出现造成混淆。
+   * 只有点击确认已进场后，才会显示为「在施」。
+   * @param {object} site - 施工点对象
+   * @returns {{label: string, tone: string}} 主状态标签与样式色调
+   */
+  function getDisplayStatusBadge(site) {
+    const entry = getEntryStatus(site);
+    const exit = getExitStatus(site);
+    if (exit === "已撤场") {
+      return { label: "已撤场", tone: "neutral" };
+    }
+    if (site && site.status === "待整改") {
+      return { label: "待整改", tone: "danger" };
+    }
+    if (exit === "正在撤场") {
+      return { label: "正在撤场", tone: "warning" };
+    }
+    if (entry !== "已进场") {
+      return { label: "未进场", tone: "neutral" };
+    }
+    return { label: "在施", tone: "primary" };
+  }
+
+  /**
+   * 提取施工点“YYYY-MM-DD”日期字符串（用于当日/月度汇总归类）。
+   * @param {number | string | undefined} tsOrText - 时间戳或文本
+   * @returns {string} 日期字符串或空串
+   */
+  function toDateOnlyStr(tsOrText) {
+    if (!tsOrText) return "";
+    if (typeof tsOrText === "number" && Number.isFinite(tsOrText)) {
+      return App.Utils.formatDateOnly(new Date(tsOrText));
+    }
+    const m = String(tsOrText).match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (m) {
+      return m[1] + "-" + String(m[2]).padStart(2, "0") + "-" + String(m[3]).padStart(2, "0");
+    }
+    return "";
+  }
+
+  /**
+   * 计算指定日期的施工汇总（当日检查、当日未进场、正在撤场、已撤场）。
+   * @param {string} dateStr - 目标日期 YYYY-MM-DD
+   * @returns {object} 统计结果对象
+   */
+  function computeDailyConstructionSummary(dateStr) {
+    const sites = getConstructionSites();
+    const prefix = dateStr + "_";
+    let checkedSitesCount = 0;
+    let totalCheckCount = 0;
+    let exitCheckCount = 0;
+    const checkedItems = [];
+    const notEnteredItems = [];
+    const exitingItems = [];
+    const exitedTodayItems = [];
+
+    sites.forEach(function (s) {
+      if (!s) return;
+      const entry = getEntryStatus(s);
+      const exit = getExitStatus(s);
+      const entryHits = (Array.isArray(s.countedShiftTokens) ? s.countedShiftTokens : []).filter(function (t) {
+        return typeof t === "string" && t.indexOf(prefix) === 0;
+      });
+      const exitHits = (Array.isArray(s.countedExitShiftTokens) ? s.countedExitShiftTokens : []).filter(function (t) {
+        return typeof t === "string" && t.indexOf(prefix) === 0;
+      });
+      const lastCheckedToday = s.lastCheckShiftDate === dateStr;
+      if (entryHits.length > 0 || exitHits.length > 0 || lastCheckedToday) {
+        checkedSitesCount += 1;
+        totalCheckCount += entryHits.length + exitHits.length;
+        exitCheckCount += exitHits.length;
+        checkedItems.push(s);
+      }
+      if (exit !== "已撤场" && entry !== "已进场") {
+        notEnteredItems.push(s);
+      }
+      if (exit === "正在撤场") {
+        exitingItems.push(s);
+      }
+      if (exit === "已撤场" && (toDateOnlyStr(s.exitedAt) === dateStr || exitHits.length > 0 || toDateOnlyStr(s.updatedAt) === dateStr)) {
+        exitedTodayItems.push(s);
+      }
+    });
+
+    return {
+      date: dateStr,
+      checkedSitesCount: checkedSitesCount,
+      totalCheckCount: totalCheckCount,
+      exitCheckCount: exitCheckCount,
+      notEnteredCount: notEnteredItems.length,
+      exitingCount: exitingItems.length,
+      exitedTodayCount: exitedTodayItems.length,
+      checkedItems: checkedItems,
+      notEnteredItems: notEnteredItems,
+      exitingItems: exitingItems,
+      exitedTodayItems: exitedTodayItems
+    };
+  }
+
+  /**
+   * 计算指定月份的施工月度汇总。
+   * @param {string} monthStr - 目标月份 YYYY-MM
+   * @returns {object} 月度统计结果对象
+   */
+  function computeMonthlyConstructionSummary(monthStr) {
+    const sites = getConstructionSites();
+    const prefix = monthStr + "-";
+    let totalSites = 0;
+    let checkedSitesCount = 0;
+    let totalCheckCount = 0;
+    let notEnteredCount = 0;
+    let exitedCount = 0;
+    let rectifyTotal = 0;
+    let rectifyPending = 0;
+
+    sites.forEach(function (s) {
+      if (!s) return;
+      const entryHits = (Array.isArray(s.countedShiftTokens) ? s.countedShiftTokens : []).filter(function (t) {
+        return typeof t === "string" && t.indexOf(prefix) === 0;
+      });
+      const exitHits = (Array.isArray(s.countedExitShiftTokens) ? s.countedExitShiftTokens : []).filter(function (t) {
+        return typeof t === "string" && t.indexOf(prefix) === 0;
+      });
+      const createdInMonth = toDateOnlyStr(s.createdAt).indexOf(prefix) === 0;
+      const updatedInMonth = toDateOnlyStr(s.updatedAt).indexOf(prefix) === 0;
+      const checkedInMonth =
+        entryHits.length > 0 || exitHits.length > 0 || String(s.lastCheckShiftDate || "").indexOf(prefix) === 0;
+      const related = createdInMonth || updatedInMonth || checkedInMonth;
+
+      if (related) {
+        totalSites += 1;
+      }
+      if (checkedInMonth) {
+        checkedSitesCount += 1;
+        totalCheckCount += entryHits.length + exitHits.length;
+      }
+      if (getExitStatus(s) !== "已撤场" && getEntryStatus(s) !== "已进场" && related) {
+        notEnteredCount += 1;
+      }
+      if (getExitStatus(s) === "已撤场" && related) {
+        exitedCount += 1;
+      }
+      (Array.isArray(s.rectifyLogs) ? s.rectifyLogs : []).forEach(function (r) {
+        if (r && String(r.shiftDate || "").indexOf(prefix) === 0) {
+          rectifyTotal += 1;
+          if (!r.resolved) rectifyPending += 1;
+        }
+      });
+    });
+
+    return {
+      month: monthStr,
+      totalSites: totalSites,
+      checkedSitesCount: checkedSitesCount,
+      totalCheckCount: totalCheckCount,
+      notEnteredCount: notEnteredCount,
+      exitedCount: exitedCount,
+      rectifyTotal: rectifyTotal,
+      rectifyPending: rectifyPending
+    };
+  }
+
+  /**
+   * 打开「施工检查汇总（当日 / 月度）」弹窗。
+   * @returns {void}
+   */
+  function openConstructionSummaryModal() {
+    const ctx = getShiftCtx();
+    let mode = "daily";
+    let selectedDate = ctx.date;
+    let selectedMonth = String(ctx.date || App.Utils.formatDateOnly(new Date())).slice(0, 7);
+
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    const modeSwitch = document.createElement("div");
+    modeSwitch.className = "comp-mode-switch";
+
+    const pickerWrap = document.createElement("div");
+    const contentWrap = document.createElement("div");
+    contentWrap.className = "section-stack";
+
+    function buildSummaryText() {
+      if (mode === "daily") {
+        const d = computeDailyConstructionSummary(selectedDate);
+        const lines = [
+          "【当日施工检查汇总 · " + d.date + "】",
+          "当日已检查施工：" + d.checkedSitesCount + " 处（计 " + d.totalCheckCount + " 次，含已撤场 " + d.exitCheckCount + " 次）",
+          "当日未进场施工：" + d.notEnteredCount + " 处",
+          "正在撤场：" + d.exitingCount + " 处 ｜ 当日已撤场：" + d.exitedTodayCount + " 处"
+        ];
+        if (d.notEnteredItems.length > 0) {
+          lines.push("未进场明细：" + d.notEnteredItems.map(function (s) { return (s.stake || "") + (s.title || ""); }).join("；"));
+        }
+        return lines.join("\n");
+      }
+      const m = computeMonthlyConstructionSummary(selectedMonth);
+      return [
+        "【月度施工检查汇总 · " + m.month + "】",
+        "本月涉及施工点：" + m.totalSites + " 处",
+        "本月已检查施工：" + m.checkedSitesCount + " 处（累计检查 " + m.totalCheckCount + " 次）",
+        "当前未进场施工：" + m.notEnteredCount + " 处",
+        "本月已撤场：" + m.exitedCount + " 处",
+        "本月施工整改：" + m.rectifyTotal + " 条（待整改 " + m.rectifyPending + " 条）"
+      ].join("\n");
+    }
+
+    function renderStatGrid(cards) {
+      const grid = document.createElement("div");
+      grid.className = "stats-grid";
+      cards.forEach(function (c) {
+        const box = document.createElement("div");
+        box.className = "stat-card";
+        const lbl = document.createElement("div");
+        lbl.className = "stat-label";
+        lbl.textContent = c.label;
+        const val = document.createElement("div");
+        val.className = "stat-value";
+        if (c.color) val.style.color = c.color;
+        val.textContent = c.value;
+        box.appendChild(lbl);
+        box.appendChild(val);
+        grid.appendChild(box);
+      });
+      return grid;
+    }
+
+    function renderContent() {
+      modeSwitch.textContent = "";
+      [
+        { key: "daily", label: "当日汇总" },
+        { key: "monthly", label: "月度汇总" }
+      ].forEach(function (t) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "comp-mode-btn" + (mode === t.key ? " is-active" : "");
+        b.textContent = t.label;
+        b.addEventListener("click", function () {
+          mode = t.key;
+          renderContent();
+        });
+        modeSwitch.appendChild(b);
+      });
+
+      pickerWrap.textContent = "";
+      contentWrap.textContent = "";
+
+      if (mode === "daily") {
+        const di = document.createElement("input");
+        di.type = "date";
+        di.className = "form-control";
+        di.value = selectedDate;
+        di.addEventListener("change", function () {
+          selectedDate = di.value || ctx.date;
+          renderContent();
+        });
+        pickerWrap.appendChild(App.UI.createFormGroup("选择汇总日期", di));
+
+        const d = computeDailyConstructionSummary(selectedDate);
+        contentWrap.appendChild(
+          renderStatGrid([
+            { label: "当日已检查", value: d.checkedSitesCount + " 处" },
+            { label: "检查总次(含撤场)", value: d.totalCheckCount + " 次" },
+            { label: "当日未进场", value: d.notEnteredCount + " 处", color: d.notEnteredCount > 0 ? "var(--danger)" : "" },
+            { label: "正在撤场 / 已撤场", value: d.exitingCount + " / " + d.exitedTodayCount }
+          ])
+        );
+
+        const listTitle = document.createElement("div");
+        listTitle.className = "text-muted";
+        listTitle.style.fontWeight = "600";
+        listTitle.textContent = "未进场施工清单（" + d.notEnteredItems.length + " 处）";
+        contentWrap.appendChild(listTitle);
+
+        if (d.notEnteredItems.length === 0) {
+          const okDiv = document.createElement("div");
+          okDiv.className = "backup-status-ok";
+          okDiv.textContent = "当日无未进场施工点。";
+          contentWrap.appendChild(okDiv);
+        } else {
+          d.notEnteredItems.forEach(function (s) {
+            const row = document.createElement("div");
+            row.className = "card";
+            row.style.padding = "10px 12px";
+            row.textContent = (s.stake ? s.stake + " " : "") + normalizeDirection(s.direction) + " · " + (s.title || "涉路施工");
+            contentWrap.appendChild(row);
+          });
+        }
+      } else {
+        const mi = document.createElement("input");
+        mi.type = "month";
+        mi.className = "form-control";
+        mi.value = selectedMonth;
+        mi.addEventListener("change", function () {
+          selectedMonth = mi.value || selectedMonth;
+          renderContent();
+        });
+        pickerWrap.appendChild(App.UI.createFormGroup("选择汇总月份", mi));
+
+        const m = computeMonthlyConstructionSummary(selectedMonth);
+        contentWrap.appendChild(
+          renderStatGrid([
+            { label: "本月涉及施工", value: m.totalSites + " 处" },
+            { label: "本月已检查", value: m.checkedSitesCount + " 处 / " + m.totalCheckCount + " 次" },
+            { label: "当前未进场", value: m.notEnteredCount + " 处", color: m.notEnteredCount > 0 ? "var(--danger)" : "" },
+            { label: "本月已撤场", value: m.exitedCount + " 处" }
+          ])
+        );
+
+        const rectInfo = document.createElement("div");
+        rectInfo.className = "card";
+        rectInfo.style.padding = "10px 12px";
+        rectInfo.textContent = "本月施工问题整改记录：共 " + m.rectifyTotal + " 条（待整改 " + m.rectifyPending + " 条）";
+        contentWrap.appendChild(rectInfo);
+      }
+    }
+
+    body.appendChild(modeSwitch);
+    body.appendChild(pickerWrap);
+    body.appendChild(contentWrap);
+    renderContent();
+
+    const footer = document.createDocumentFragment();
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "btn btn-primary";
+    copyBtn.textContent = "复制汇总文本";
+    copyBtn.addEventListener("click", function () {
+      App.Utils.copyText(buildSummaryText()).then(function (ok) {
+        App.UI.showToast(ok ? "已复制施工汇总文本" : "复制失败", ok ? "success" : "error");
+      });
+    });
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "btn btn-outline";
+    closeBtn.textContent = "关闭";
+    footer.appendChild(copyBtn);
+    footer.appendChild(closeBtn);
+
+    const close = App.UI.openModal({
+      title: "施工检查汇总（当日 / 月度）",
+      bodyEl: body,
+      footerEl: footer
+    });
+    closeBtn.addEventListener("click", close);
+  }
 
   // 内部两视图：construction（施工检查） / serviceArea（服务区检查）；沿线顺路已移至「事件跟踪」
   let activeView = "construction";
@@ -204,7 +585,8 @@
       site.countedShiftTokens = [];
     }
     let checkedAdd = 0;
-    if (site.countedShiftTokens.indexOf(ctx.token) === -1) {
+    // 仅在施工点已进场时才自动计入当班「检查施工点」次数
+    if (getEntryStatus(site) === "已进场" && site.countedShiftTokens.indexOf(ctx.token) === -1) {
       site.countedShiftTokens.push(ctx.token);
       checkedAdd = 1;
     }
@@ -215,6 +597,71 @@
       sm.adjustConstructionStats(ctx.date, ctx.shiftKey, checkedAdd, corrAdd);
     }
     return { checkedAdded: checkedAdd, correctedAdded: corrAdd };
+  }
+
+  /**
+   * 撤场检查独立计次：开启「撤场计入检查次数」时，同一班次内查了进场又查了撤场共算 2 次。
+   * 使用独立令牌 `${date}_${shift}_exit` 去重，防止连点重复累加。
+   * @param {object} site - 施工点对象
+   * @returns {number} 本次实际新增的检查次数（0 或 1）
+   */
+  function syncConstructionExitToShift(site) {
+    if (!loadExitCountsAsCheck()) {
+      return 0;
+    }
+    const ctx = getShiftCtx();
+    if (!Array.isArray(site.countedExitShiftTokens)) {
+      site.countedExitShiftTokens = [];
+    }
+    const exitToken = ctx.token + "_exit";
+    if (site.countedExitShiftTokens.indexOf(exitToken) !== -1) {
+      return 0;
+    }
+    site.countedExitShiftTokens.push(exitToken);
+    const sm = App.Modules && App.Modules["shift-stats"];
+    if (sm && typeof sm.adjustConstructionStats === "function") {
+      sm.adjustConstructionStats(ctx.date, ctx.shiftKey, 1, 0);
+    }
+    return 1;
+  }
+
+  function confirmConstructionEntry(site) {
+    site.entryStatus = "已进场";
+    site.enteredAt = shortNow();
+    site.updatedAt = Date.now();
+    App.commitData();
+    App.UI.showToast("已确认进场，检查后将自动计入当班「检查施工点」", "success");
+  }
+
+  function setConstructionExitStatus(site, nextExit) {
+    site.exitStatus = nextExit;
+    const nowText = shortNow();
+    let added = 0;
+    if (nextExit === "正在撤场") {
+      site.exitingAt = nowText;
+      if (site.status === "已结束") {
+        site.status = "在施";
+      }
+      // 仅「已撤场」计入撤场检查次数，“正在撤场”只做状态标记并结转下一班跟进
+      site.updatedAt = Date.now();
+      App.commitData();
+      App.UI.showToast("已标记「正在撤场」（不计次），将自动带入下一班跟进", "info");
+      return;
+    }
+    if (nextExit === "已撤场") {
+      site.exitedAt = nowText;
+      site.status = "已结束";
+      added = syncConstructionExitToShift(site);
+      site.updatedAt = Date.now();
+      App.commitData();
+      App.UI.showToast(
+        added > 0 ? "已标记「已撤场」（当班检查 +1 个）并归档" : "已归档为撤场结束",
+        "success"
+      );
+      return;
+    }
+    site.updatedAt = Date.now();
+    App.commitData();
   }
 
   /**
@@ -338,11 +785,14 @@
           schedule: scheduleInput.value.trim(),
           contractor: contractorInput.value.trim(),
           status: "在施",
+          entryStatus: "未进场",
+          exitStatus: "未撤场",
           lastCheckedAt: "",
           lastCheckShiftDate: "",
           lastCheckShiftKey: "",
           lastCheckResult: "",
           countedShiftTokens: [],
+          countedExitShiftTokens: [],
           rectifyLogs: [],
           createdAt: now,
           updatedAt: now
@@ -351,7 +801,7 @@
 
       App.commitData();
       close();
-      App.UI.showToast(isEdit ? "施工点已更新" : "已登记施工点，可沿线按桩号核查", "success");
+      App.UI.showToast(isEdit ? "施工点已更新" : "已登记施工点（默认未进场，确认进场后可计入检查）", "success");
     });
 
     global.requestAnimationFrame(function () {
@@ -430,11 +880,14 @@
           schedule: p.schedule,
           contractor: p.contractor,
           status: "在施",
+          entryStatus: "未进场",
+          exitStatus: "未撤场",
           lastCheckedAt: "",
           lastCheckShiftDate: "",
           lastCheckShiftKey: "",
           lastCheckResult: "",
           countedShiftTokens: [],
+          countedExitShiftTokens: [],
           rectifyLogs: [],
           createdAt: now,
           updatedAt: now
@@ -456,6 +909,10 @@
    * @returns {void}
    */
   function markConstructionNormal(site) {
+    if (getEntryStatus(site) !== "已进场") {
+      App.UI.showToast("请先点击「确认已进场」，进场后再检查才计入统计", "warning");
+      return;
+    }
     const ctx = getShiftCtx();
     site.lastCheckedAt = shortNow();
     site.lastCheckShiftDate = ctx.date;
@@ -1109,9 +1566,19 @@
     if (active.length === 0) {
       return "";
     }
-    const lines = ["【在施/待查施工点（共 " + active.length + " 处）】"];
+    const lines = ["【在施/未撤场施工点（共 " + active.length + " 处）】"];
     active.forEach(function (s, idx) {
-      const tag = "[" + (s.status === "待整改" ? "施工待整改" : "在施") + "]";
+      const entry = getEntryStatus(s);
+      const exit = getExitStatus(s);
+      let tagText = "未进场";
+      if (s.status === "待整改") {
+        tagText = "施工待整改";
+      } else if (exit === "正在撤场") {
+        tagText = "正在撤场";
+      } else if (entry === "已进场") {
+        tagText = "已进场·未撤场";
+      }
+      const tag = "[" + tagText + "]";
       const extras = [];
       if (s.schedule) {
         extras.push("时段：" + s.schedule);
@@ -1178,6 +1645,20 @@
     topBtnRow.appendChild(pasteBtn);
     ctrlCard.appendChild(topBtnRow);
 
+    const summaryBtn = document.createElement("button");
+    summaryBtn.type = "button";
+    summaryBtn.className = "btn btn-sm btn-outline btn-block";
+    summaryBtn.style.marginTop = "8px";
+    const todaySum = computeDailyConstructionSummary(ctx.date);
+    summaryBtn.textContent =
+      "施工汇总（今日已查 " +
+      todaySum.checkedSitesCount +
+      " 处 / 未进场 " +
+      todaySum.notEnteredCount +
+      " 处 · 月度统计）";
+    summaryBtn.addEventListener("click", openConstructionSummaryModal);
+    ctrlCard.appendChild(summaryBtn);
+
     const filterRow = document.createElement("div");
     filterRow.className = "chip-scroll-x issue-filter-row";
     [
@@ -1211,6 +1692,24 @@
       });
       filterRow.appendChild(btn);
     });
+
+    const exitCountOn = loadExitCountsAsCheck();
+    const exitToggleBtn = document.createElement("button");
+    exitToggleBtn.type = "button";
+    exitToggleBtn.className = "chip-btn" + (exitCountOn ? " is-active" : "");
+    exitToggleBtn.textContent = "撤场计次：" + (exitCountOn ? "开" : "关");
+    exitToggleBtn.title = "开启后，标记「已撤场」会再计入当班「检查施工点」+1（同班查进场+已撤场共算2次；正在撤场不计次）";
+    exitToggleBtn.addEventListener("click", function () {
+      const next = !loadExitCountsAsCheck();
+      saveExitCountsAsCheck(next);
+      App.renderCurrentTab();
+      App.UI.showToast(
+        next ? "已开启：撤场核查计入当班检查次数（同班进场+撤场算2次）" : "已关闭：仅进场检查计入当班检查次数",
+        "info"
+      );
+    });
+    filterRow.appendChild(exitToggleBtn);
+
     ctrlCard.appendChild(filterRow);
     wrap.appendChild(ctrlCard);
 
@@ -1260,9 +1759,8 @@
 
       const badgeRow = document.createElement("div");
       badgeRow.className = "badge-row";
-      badgeRow.appendChild(
-        App.UI.createBadge(site.status, isPendingRect ? "danger" : isEnded ? "neutral" : "primary")
-      );
+      const mainStatus = getDisplayStatusBadge(site);
+      badgeRow.appendChild(App.UI.createBadge(mainStatus.label, mainStatus.tone));
       badgeRow.appendChild(App.UI.createBadge(normalizeDirection(site.direction), "neutral"));
       if (checkedThisShift) {
         badgeRow.appendChild(
@@ -1366,13 +1864,27 @@
       actions.className = "card-actions";
 
       if (!isEnded) {
-        const okBtn = document.createElement("button");
-        okBtn.type = "button";
-        okBtn.className = "btn btn-sm btn-primary";
-        okBtn.textContent = checkedThisShift && site.lastCheckResult === "正常" ? "本班已查 ✓" : "正常已查";
-        okBtn.addEventListener("click", function () {
-          markConstructionNormal(site);
-        });
+        const entryStatus = getEntryStatus(site);
+        const exitStatus = getExitStatus(site);
+        if (entryStatus !== "已进场") {
+          const enterBtn = document.createElement("button");
+          enterBtn.type = "button";
+          enterBtn.className = "btn btn-sm btn-primary";
+          enterBtn.textContent = "确认已进场";
+          enterBtn.addEventListener("click", function () {
+            confirmConstructionEntry(site);
+          });
+          actions.appendChild(enterBtn);
+        } else {
+          const okBtn = document.createElement("button");
+          okBtn.type = "button";
+          okBtn.className = "btn btn-sm btn-primary";
+          okBtn.textContent = checkedThisShift && site.lastCheckResult === "正常" ? "本班已查 ✓" : "正常已查";
+          okBtn.addEventListener("click", function () {
+            markConstructionNormal(site);
+          });
+          actions.appendChild(okBtn);
+        }
 
         const rectBtn = document.createElement("button");
         rectBtn.type = "button";
@@ -1381,20 +1893,26 @@
         rectBtn.addEventListener("click", function () {
           openConstructionRectifyModal(site);
         });
+        actions.appendChild(rectBtn);
+
+        if (entryStatus === "已进场" && exitStatus !== "正在撤场") {
+          const exitingBtn = document.createElement("button");
+          exitingBtn.type = "button";
+          exitingBtn.className = "btn btn-sm btn-outline";
+          exitingBtn.textContent = "正在撤场";
+          exitingBtn.addEventListener("click", function () {
+            setConstructionExitStatus(site, "正在撤场");
+          });
+          actions.appendChild(exitingBtn);
+        }
 
         const finishBtn = document.createElement("button");
         finishBtn.type = "button";
         finishBtn.className = "btn btn-sm btn-secondary";
         finishBtn.textContent = "已撤场";
         finishBtn.addEventListener("click", function () {
-          site.status = "已结束";
-          site.updatedAt = Date.now();
-          App.commitData();
-          App.UI.showToast("已归档为撤场结束", "info");
+          setConstructionExitStatus(site, "已撤场");
         });
-
-        actions.appendChild(okBtn);
-        actions.appendChild(rectBtn);
         actions.appendChild(finishBtn);
       } else {
         const reopenBtn = document.createElement("button");
@@ -1403,9 +1921,10 @@
         reopenBtn.textContent = "恢复在施";
         reopenBtn.addEventListener("click", function () {
           site.status = "在施";
+          site.exitStatus = "未撤场";
           site.updatedAt = Date.now();
           App.commitData();
-          App.UI.showToast("已恢复为在施状态", "info");
+          App.UI.showToast("已恢复为在施未撤场状态", "info");
         });
         actions.appendChild(reopenBtn);
       }
@@ -2043,6 +2562,7 @@
   const PRESET_ROUTES_STORAGE_KEY = "luzheng_preset_routes_v1";
   const KEY_STAKES_STORAGE_KEY = "luzheng_key_stakes_v1";
   let routePlannerExpanded = false;
+  let routePlannerTab = "construction"; // "construction"（施工） | "events"（事件跟踪与其他）
   let activeRouteId = "";
 
   // 三中队参考固定路线（仅在用户点击「一键导入参考路线」时写入，支持自由改名与调整节点）
@@ -3024,6 +3544,21 @@
       includeNormalCz: routeIncludeNormalCz
     });
 
+    // 分别统计「施工」与「事件跟踪（含建控区）」两类数量，方便早班巡查分模块聚焦查看
+    let totalConstruction = 0;
+    let totalEvents = 0;
+    if (initialPlan.hasValidRoute) {
+      initialPlan.legs.forEach(function (leg) {
+        leg.points.forEach(function (wp) {
+          if (wp.kind === "construction") {
+            totalConstruction += 1;
+          } else {
+            totalEvents += 1;
+          }
+        });
+      });
+    }
+
     const details = document.createElement("details");
     details.className = "card shift-route-details";
     details.open = routePlannerExpanded;
@@ -3039,8 +3574,8 @@
       ? "本班路线：" + activeRoute.name
       : "本班巡查路线（固定路线切换）";
     const countBadge = App.UI.createBadge(
-      initialPlan.hasValidRoute ? "顺路 " + initialPlan.totalCount + " 处" : "点击选择",
-      initialPlan.hasValidRoute && initialPlan.totalCount > 0 ? "primary" : "neutral"
+      initialPlan.hasValidRoute ? "施工 " + totalConstruction + " · 事件 " + totalEvents : "点击选择",
+      initialPlan.hasValidRoute && totalConstruction + totalEvents > 0 ? "primary" : "neutral"
     );
     summary.appendChild(titleWrap);
     summary.appendChild(countBadge);
@@ -3078,13 +3613,16 @@
       body.appendChild(emptyTip);
     }
 
-    // 2. 操作栏：含正常监控建控区 + 重要桩号 + 路线设置 + 复制本趟重点
+    // 2. 操作栏：重要桩号 + 路线设置 + 复制本趟重点（含正常监控建控区仅在“事件跟踪”模块显示）
     const optRow = document.createElement("div");
     optRow.className = "shift-route-opt-row";
     optRow.style.flexWrap = "wrap";
 
     const czLabel = document.createElement("label");
     czLabel.className = "inline-check-row";
+    if (routePlannerTab !== "events") {
+      czLabel.style.display = "none";
+    }
     const czCb = document.createElement("input");
     czCb.type = "checkbox";
     czCb.className = "routine-checkbox";
@@ -3143,7 +3681,7 @@
       App.renderCurrentTab();
     });
 
-    // 3. 分段顺路待办列表
+    // 3. 分模块切换（「施工」 / 「事件跟踪」）与分段顺路列表，避免报修过多造成页面臃肿
     const resultBox = document.createElement("div");
     resultBox.className = "section-stack";
     resultBox.style.marginTop = "10px";
@@ -3158,8 +3696,32 @@
       });
       resultBox.appendChild(quickDemoBtn);
     } else {
+      const modSwitch = document.createElement("div");
+      modSwitch.className = "comp-mode-switch";
+      [
+        { key: "construction", label: "施工 (" + totalConstruction + ")" },
+        { key: "events", label: "事件跟踪 (" + totalEvents + ")" }
+      ].forEach(function (tab) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "comp-mode-btn" + (routePlannerTab === tab.key ? " is-active" : "");
+        b.textContent = tab.label;
+        b.addEventListener("click", function () {
+          if (routePlannerTab !== tab.key) {
+            routePlannerTab = tab.key;
+            App.renderCurrentTab();
+          }
+        });
+        modSwitch.appendChild(b);
+      });
+      resultBox.appendChild(modSwitch);
+
       const keyStakes = loadKeyStakes();
       initialPlan.legs.forEach(function (leg) {
+        const filteredPoints = leg.points.filter(function (wp) {
+          return routePlannerTab === "construction" ? wp.kind === "construction" : wp.kind !== "construction";
+        });
+
         const legCard = document.createElement("div");
         legCard.className = "route-leg-block";
 
@@ -3168,19 +3730,22 @@
         const legTitle = document.createElement("strong");
         legTitle.textContent =
           leg.label + " · " + leg.direction + "（" + leg.fromLabel + " " + leg.orderSymbol + " " + leg.toLabel + "）";
-        const legCount = App.UI.createBadge(leg.points.length + " 处", leg.points.length > 0 ? "primary" : "neutral");
+        const legCount = App.UI.createBadge(filteredPoints.length + " 处", filteredPoints.length > 0 ? "primary" : "neutral");
         legHead.appendChild(legTitle);
         legHead.appendChild(legCount);
         legCard.appendChild(legHead);
 
-        if (leg.points.length === 0) {
+        if (filteredPoints.length === 0) {
           const emptyP = document.createElement("div");
           emptyP.className = "text-muted";
           emptyP.style.padding = "6px 2px";
-          emptyP.textContent = "本段路线内暂无待处理事件、在施施工或待查建控区。";
+          emptyP.textContent =
+            routePlannerTab === "construction"
+              ? "本段路线内暂无在施/待查施工点。"
+              : "本段路线内暂无待处理事件或待查建控区。";
           legCard.appendChild(emptyP);
         } else {
-          leg.points.forEach(function (wp) {
+          filteredPoints.forEach(function (wp) {
             const item = document.createElement("div");
             item.className = "route-leg-item";
 
@@ -3193,7 +3758,12 @@
             if (locInfo && locInfo.badgeLabel) {
               topRow.appendChild(App.UI.createBadge(locInfo.badgeLabel, "neutral"));
             }
-            topRow.appendChild(App.UI.createBadge(wp.kindLabel, wp.tone));
+            if (wp.kind === "construction") {
+              const stBadge = getDisplayStatusBadge(wp.raw);
+              topRow.appendChild(App.UI.createBadge(stBadge.label, stBadge.tone));
+            } else {
+              topRow.appendChild(App.UI.createBadge(wp.kindLabel, wp.tone));
+            }
             item.appendChild(topRow);
 
             const tEl = document.createElement("div");
@@ -3206,13 +3776,27 @@
             actRow.style.marginTop = "6px";
 
             if (wp.kind === "construction") {
-              const okBtn = document.createElement("button");
-              okBtn.type = "button";
-              okBtn.className = "btn btn-sm btn-primary";
-              okBtn.textContent = "正常已查";
-              okBtn.addEventListener("click", function () {
-                markConstructionNormal(wp.raw);
-              });
+              const entryStatus = getEntryStatus(wp.raw);
+              const exitStatus = getExitStatus(wp.raw);
+              if (entryStatus !== "已进场") {
+                const enterBtn = document.createElement("button");
+                enterBtn.type = "button";
+                enterBtn.className = "btn btn-sm btn-primary";
+                enterBtn.textContent = "确认已进场";
+                enterBtn.addEventListener("click", function () {
+                  confirmConstructionEntry(wp.raw);
+                });
+                actRow.appendChild(enterBtn);
+              } else {
+                const okBtn = document.createElement("button");
+                okBtn.type = "button";
+                okBtn.className = "btn btn-sm btn-primary";
+                okBtn.textContent = "正常已查";
+                okBtn.addEventListener("click", function () {
+                  markConstructionNormal(wp.raw);
+                });
+                actRow.appendChild(okBtn);
+              }
               const rectBtn = document.createElement("button");
               rectBtn.type = "button";
               rectBtn.className = "btn btn-sm btn-danger-outline";
@@ -3220,8 +3804,25 @@
               rectBtn.addEventListener("click", function () {
                 openConstructionRectifyModal(wp.raw);
               });
-              actRow.appendChild(okBtn);
               actRow.appendChild(rectBtn);
+              if (entryStatus === "已进场" && exitStatus !== "正在撤场") {
+                const exitingBtn = document.createElement("button");
+                exitingBtn.type = "button";
+                exitingBtn.className = "btn btn-sm btn-outline";
+                exitingBtn.textContent = "正在撤场";
+                exitingBtn.addEventListener("click", function () {
+                  setConstructionExitStatus(wp.raw, "正在撤场");
+                });
+                actRow.appendChild(exitingBtn);
+              }
+              const finishBtn = document.createElement("button");
+              finishBtn.type = "button";
+              finishBtn.className = "btn btn-sm btn-secondary";
+              finishBtn.textContent = "已撤场";
+              finishBtn.addEventListener("click", function () {
+                setConstructionExitStatus(wp.raw, "已撤场");
+              });
+              actRow.appendChild(finishBtn);
             } else if (wp.kind === "issue") {
               const doneBtn = document.createElement("button");
               doneBtn.type = "button";
