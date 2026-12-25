@@ -903,6 +903,66 @@
       themeBtn.addEventListener("click", cycleThemeMode);
     }
 
+    // 点击顶部「路政工作台」标题返回首页（事件跟踪），已在首页时平滑回顶
+    const brandHomeBtn = document.getElementById("brand-home-btn");
+    if (brandHomeBtn) {
+      brandHomeBtn.addEventListener("click", function () {
+        if (state.activeTab !== "issues") {
+          App.navigateTo("issues");
+        } else if (typeof global.scrollTo === "function") {
+          global.scrollTo({ top: 0, behavior: "smooth" });
+        }
+      });
+    }
+
+    // 页面滑动时自动隐藏顶部栏和底部栏，静止 450ms 后平滑重新出现
+    const topBarEl = document.querySelector(".top-bar");
+    const bottomNavEl = document.querySelector(".bottom-nav");
+    let scrollIdleTimer = null;
+    let lastScrollY = global.scrollY || global.pageYOffset || 0;
+
+    function setChromeHidden(hidden) {
+      if (topBarEl) {
+        topBarEl.classList.toggle("is-scroll-hidden", hidden);
+      }
+      if (bottomNavEl) {
+        bottomNavEl.classList.toggle("is-scroll-hidden", hidden);
+      }
+    }
+
+    global.addEventListener(
+      "scroll",
+      function () {
+        const modalRoot = document.getElementById("modal-root");
+        const hasOpenModal = modalRoot && modalRoot.children.length > 0;
+        const currentY = Math.max(0, global.scrollY || global.pageYOffset || 0);
+        const delta = Math.abs(currentY - lastScrollY);
+        lastScrollY = currentY;
+
+        if (hasOpenModal || currentY <= 40) {
+          if (scrollIdleTimer) {
+            global.clearTimeout(scrollIdleTimer);
+            scrollIdleTimer = null;
+          }
+          setChromeHidden(false);
+          return;
+        }
+
+        if (delta >= 4) {
+          setChromeHidden(true);
+        }
+
+        if (scrollIdleTimer) {
+          global.clearTimeout(scrollIdleTimer);
+        }
+        scrollIdleTimer = global.setTimeout(function () {
+          scrollIdleTimer = null;
+          setChromeHidden(false);
+        }, 450);
+      },
+      { passive: true }
+    );
+
     const backupBtn = document.getElementById("data-backup-btn");
     if (backupBtn) {
       backupBtn.addEventListener("click", openDataBackupModal);
