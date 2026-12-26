@@ -4,8 +4,11 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
 
   const DB_NAME = "luzheng-workbench-images";
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
   const STORE_NAME = "images";
+  const CASE_DOCS_STORE_NAME = "case_docs";
+  const CASE_DOC_MAX_EDGE = 1600;
+  const CASE_DOC_JPEG_QUALITY = 0.78;
   const MAX_EDGE = 1280;
   const JPEG_QUALITY = 0.7;
   const MAX_IMAGES_PER_RECORD = 6;
@@ -47,8 +50,15 @@
 
       req.onupgradeneeded = function (event) {
         const db = event.target.result;
+        // 保留原有 images 对象仓库与既有照片数据不丢失
         if (!db.objectStoreNames.contains(STORE_NAME)) {
           db.createObjectStore(STORE_NAME, { keyPath: "id" });
+        }
+        // v2 新增：赔补偿案件证件照片仓库（身份证 / 驾驶证 / 行驶证）
+        if (!db.objectStoreNames.contains(CASE_DOCS_STORE_NAME)) {
+          const docStore = db.createObjectStore(CASE_DOCS_STORE_NAME, { keyPath: "id" });
+          docStore.createIndex("by_caseId", "caseId", { unique: false });
+          docStore.createIndex("by_category", "category", { unique: false });
         }
       };
 
@@ -459,9 +469,172 @@
     return out;
   }
 
+  /**
+   * 压缩并保存一张赔补偿案件证件照到 IndexedDB（case_docs），绝不写入 localStorage。
+   * 压缩规格：长边不超过 1600px，JPEG 质量 0.78。
+   * @param {string} caseId - 关联赔补偿记录 ID
+   * @param {"id_card"|"license"} category - 证件分类
+   * @param {File|Blob} file - 原始图片文件
+   * @returns {Promise<{id: string, caseId: string, category: string, size: number, createdAt: number}>}
+   */
+  function saveCaseDocImage(caseId, category, file) {
+    const cleanCaseId = String(caseId || "").trim();
+    const cleanCat = category === "license" ? "license" : "id_card";
+    if (!cleanCaseId) {
+      return Promise.reject(new Error("缺少案件关联 ID"));
+    }
+    return compressImageFile(file, {
+      maxEdge: CASE_DOC_MAX_EDGE,
+      quality: CASE_DOC_JPEG_QUALITY
+    }).then(function (blob) {
+      const id =
+        "cdoc_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
+      const record = {
+        id: id,
+        caseId: cleanCaseId,
+        category: cleanCat,
+        blob: blob,
+        size: blob.size || 0,
+        mimeType: "image/jpeg",
+        createdAt: Date.now()
+      };
+      return openDb().then(function (db) {
+        return new Promise(function (resolve, reject) {
+          const tx = db.transaction(CASE_DOCS_STORE_NAME, "readwrite");
+          tx.objectStore(CASE_DOCS_STORE_NAME).put(record);
+          tx.oncomplete = function () {
+            resolve({
+              id: id,
+              caseId: cleanCaseId,
+              category: cleanCat,
+              size: record.size,
+              createdAt: record.createdAt
+            });
+          };
+          tx.onerror = function () {
+            reject(tx.error || new Error("保存证件照片失败"));
+          };
+        });
+      });
+    });
+  }
+
+  /**
+   * 获取指定证件照 ID 的 Blob。
+   * @param {string} docId - 证件照 ID
+   * @returns {Promise<Blob | null>}
+   */
+  function getCaseDocBlob(docId) {
+    if (!docId) {
+      return Promise.resolve(null);
+    }
+    return openDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        const tx = db.transaction(CASE_DOCS_STORE_NAME, "readonly");
+        const req = tx.objectStore(CASE_DOCS_STORE_NAME).get(docId);
+        req.onsuccess = function () {
+          resolve(req.result && req.result.blob ? req.result.blob : null);
+        };
+        req.onerror = function () {
+          reject(req.error || new Error("读取证件照片失败"));
+        };
+      });
+    });
+  }
+
+  /**
+   * 获取可展示的证件照 ObjectURL（带内存缓存）。
+   * @param {string} docId - 证件照 ID
+   * @returns {Promise<string>}
+   */
+  function getCaseDocUrl(docId) {
+    const cacheKey = "cdoc:" + docId;
+    if (urlCache.has(cacheKey)) {
+      return Promise.resolve(urlCache.get(cacheKey));
+    }
+    return getCaseDocBlob(docId).then(function (blob) {
+      if (!blob) {
+        return "";
+      }
+      const url = URL.createObjectURL(blob);
+      urlCache.set(cacheKey, url);
+      return url;
+    });
+  }
+
+  /**
+   * 删除单张证件照并释放内存 ObjectURL。
+   * @param {string} docId - 证件照 ID
+   * @returns {Promise<void>}
+   */
+  function deleteCaseDocImage(docId) {
+    if (!docId) {
+      return Promise.resolve();
+    }
+    const cacheKey = "cdoc:" + docId;
+    if (urlCache.has(cacheKey)) {
+      try {
+        URL.revokeObjectURL(urlCache.get(cacheKey));
+      } catch (_err) {}
+      urlCache.delete(cacheKey);
+    }
+    return openDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        const tx = db.transaction(CASE_DOCS_STORE_NAME, "readwrite");
+        tx.objectStore(CASE_DOCS_STORE_NAME).delete(docId);
+        tx.oncomplete = function () {
+          resolve();
+        };
+        tx.onerror = function () {
+          reject(tx.error || new Error("删除证件照片失败"));
+        };
+      });
+    });
+  }
+
+  /**
+   * 级联删除指定赔补偿记录 ID 下的全部证件照。
+   * @param {string} caseId - 案件 ID
+   * @returns {Promise<void>}
+   */
+  function deleteCaseDocImagesByCase(caseId) {
+    if (!caseId) {
+      return Promise.resolve();
+    }
+    return openDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        const tx = db.transaction(CASE_DOCS_STORE_NAME, "readwrite");
+        const store = tx.objectStore(CASE_DOCS_STORE_NAME);
+        const idx = store.index("by_caseId");
+        const req = idx.getAllKeys(caseId);
+        req.onsuccess = function () {
+          const keys = req.result || [];
+          keys.forEach(function (k) {
+            const cacheKey = "cdoc:" + k;
+            if (urlCache.has(cacheKey)) {
+              try {
+                URL.revokeObjectURL(urlCache.get(cacheKey));
+              } catch (_err) {}
+              urlCache.delete(cacheKey);
+            }
+            store.delete(k);
+          });
+        };
+        tx.oncomplete = function () {
+          resolve();
+        };
+        tx.onerror = function () {
+          reject(tx.error || new Error("清理案件证件照失败"));
+        };
+      });
+    });
+  }
+
   App.ImageStore = {
     DB_NAME: DB_NAME,
+    DB_VERSION: DB_VERSION,
     STORE_NAME: STORE_NAME,
+    CASE_DOCS_STORE_NAME: CASE_DOCS_STORE_NAME,
     MAX_EDGE: MAX_EDGE,
     JPEG_QUALITY: JPEG_QUALITY,
     MAX_IMAGES_PER_RECORD: MAX_IMAGES_PER_RECORD,
@@ -476,6 +649,11 @@
     getImageUrl: getImageUrl,
     deleteImage: deleteImage,
     deleteImages: deleteImages,
+    saveCaseDocImage: saveCaseDocImage,
+    getCaseDocBlob: getCaseDocBlob,
+    getCaseDocUrl: getCaseDocUrl,
+    deleteCaseDocImage: deleteCaseDocImage,
+    deleteCaseDocImagesByCase: deleteCaseDocImagesByCase,
     getImageStats: getImageStats,
     requestPersistence: requestPersistence,
     getStorageEstimate: getStorageEstimate

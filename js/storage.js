@@ -6,12 +6,22 @@
   // 主业务数据、快捷标签、班次侧重点提醒、当班草稿、常用车辆与固定日提醒按独立键名存储，均保持初始为空表
   const DATA_KEY = "luzheng_workbench_data_v1";
   const QUICK_TAGS_KEY = "luzheng_issue_quick_tags_v1";
+  const COMP_QUICK_TAGS_KEY = "luzheng_comp_quick_tags";
+  const DEFAULT_COMP_QUICK_TAGS = [
+    "单面波形钢板",
+    "防阻块",
+    "立柱",
+    "Gr-SB-2E",
+    "水马",
+    "预制块砌体"
+  ];
   const SHIFT_REMINDERS_KEY = "luzheng_shift_reminders_v1";
   const SHIFT_DRAFT_KEY = "luzheng_shift_draft";
   const VEHICLES_KEY = "luzheng_vehicles";
   const SERVICE_AREAS_KEY = "luzheng_service_areas";
   const WEEKDAY_REMINDERS_KEY = "luzheng_weekday_reminders";
   const LAST_BACKUP_KEY = "luzheng_last_backup_at";
+  const SQUAD_SETTINGS_KEY = "luzheng_squad_settings_v1";
   const SCHEMA_VERSION = 1;
 
   /** @type {Function | null} */
@@ -581,6 +591,47 @@
   }
 
   /**
+   * 读取赔补偿查找收费项目的高频快捷标签（未设置时返回默认 6 项）。
+   * @returns {string[]} 标签列表
+   */
+  function loadCompQuickTags() {
+    let rawText = null;
+    try {
+      rawText = global.localStorage.getItem(COMP_QUICK_TAGS_KEY);
+    } catch (error) {
+      reportError("无法读取赔补偿快捷标签。", error);
+      return DEFAULT_COMP_QUICK_TAGS.slice();
+    }
+    if (!rawText) {
+      return DEFAULT_COMP_QUICK_TAGS.slice();
+    }
+    try {
+      const parsed = JSON.parse(rawText);
+      if (Array.isArray(parsed)) {
+        return normalizeStringArray(parsed);
+      }
+      return DEFAULT_COMP_QUICK_TAGS.slice();
+    } catch (_error) {
+      return DEFAULT_COMP_QUICK_TAGS.slice();
+    }
+  }
+
+  /**
+   * 保存赔补偿快捷标签列表到 localStorage。
+   * @param {string[]} tags - 标签数组
+   * @returns {boolean} 是否保存成功
+   */
+  function saveCompQuickTags(tags) {
+    try {
+      global.localStorage.setItem(COMP_QUICK_TAGS_KEY, JSON.stringify(normalizeStringArray(tags)));
+      return true;
+    } catch (error) {
+      reportError("保存赔补偿快捷标签失败，请检查存储空间。", error);
+      return false;
+    }
+  }
+
+  /**
    * 保存问题录入的自定义快捷标签。
    * @param {string[]} tags - 标签列表
    * @returns {boolean} 是否保存成功
@@ -641,6 +692,42 @@
    * @param {unknown} rawList - 原始车辆列表
    * @returns {Array<{id: string, name: string, status: "正常"|"存在问题", faultDesc: string, faultTime: string}>} 清洗后的车辆列表
    */
+  function normalizeVehicleFaultsArray(rawFaults, legacyDesc, legacyTime, legacyStatus, vehId) {
+    const out = [];
+    if (Array.isArray(rawFaults)) {
+      rawFaults.forEach(function (f, fi) {
+        if (!f || typeof f !== "object") {
+          return;
+        }
+        const desc = typeof f.desc === "string" ? f.desc.trim() : "";
+        if (!desc) {
+          return;
+        }
+        const fStatus = f.status === "resolved" ? "resolved" : "open";
+        out.push({
+          id: typeof f.id === "string" && f.id.trim() ? f.id.trim() : vehId + "_vf_" + (fi + 1),
+          desc: desc,
+          time: typeof f.time === "string" ? f.time.trim() : "",
+          status: fStatus,
+          resolvedAt: fStatus === "resolved" && typeof f.resolvedAt === "string" ? f.resolvedAt.trim() : "",
+          solution: typeof f.solution === "string" ? f.solution.trim() : ""
+        });
+      });
+      return out;
+    }
+    if ((legacyStatus === "存在问题" || legacyStatus === "待维修") && legacyDesc) {
+      out.push({
+        id: vehId + "_vf_1",
+        desc: legacyDesc,
+        time: legacyTime || "",
+        status: "open",
+        resolvedAt: "",
+        solution: ""
+      });
+    }
+    return out;
+  }
+
   function normalizeVehiclesList(rawList) {
     if (!Array.isArray(rawList)) {
       return [];
@@ -653,6 +740,7 @@
       let status = "正常";
       let faultDesc = "";
       let faultTime = "";
+      let rawFaults = null;
       if (typeof item === "string") {
         name = item.trim();
       } else if (item && typeof item === "object") {
@@ -661,17 +749,25 @@
         status = item.status === "存在问题" || item.status === "待维修" ? "存在问题" : "正常";
         faultDesc = typeof item.faultDesc === "string" ? item.faultDesc.trim() : "";
         faultTime = typeof item.faultTime === "string" ? item.faultTime.trim() : "";
+        rawFaults = Array.isArray(item.faults) ? item.faults : null;
       }
       if (!name || seen.has(name)) {
         return;
       }
       seen.add(name);
+      const finalId = id || "veh_" + (idx + 1) + "_" + name.length;
+      const faults = normalizeVehicleFaultsArray(rawFaults, faultDesc, faultTime, status, finalId);
+      const openFaults = faults.filter(function (f) {
+        return f.status !== "resolved";
+      });
+      const finalStatus = openFaults.length > 0 ? "存在问题" : rawFaults ? "正常" : status;
       result.push({
-        id: id || "veh_" + (idx + 1) + "_" + name.length,
+        id: finalId,
         name: name,
-        status: status,
-        faultDesc: status === "存在问题" ? faultDesc : "",
-        faultTime: status === "存在问题" ? faultTime : ""
+        status: finalStatus,
+        faults: faults,
+        faultDesc: openFaults[0] ? openFaults[0].desc : finalStatus === "存在问题" ? faultDesc : "",
+        faultTime: openFaults[0] ? openFaults[0].time : finalStatus === "存在问题" ? faultTime : ""
       });
     });
     return result;
@@ -891,7 +987,8 @@
       shiftReminders: normalizeShiftReminders(currentShiftReminders || loadShiftReminders()),
       vehicles: normalizeVehiclesList(currentVehicles || loadVehicles()),
       weekdayReminders: normalizeWeekdayReminders(currentWeekdayReminders || loadWeekdayReminders()),
-      serviceAreas: normalizeServiceAreasList(currentServiceAreas || loadServiceAreas())
+      serviceAreas: normalizeServiceAreasList(currentServiceAreas || loadServiceAreas()),
+      compQuickTags: loadCompQuickTags()
     };
   }
 
@@ -929,6 +1026,9 @@
     const normalizedServiceAreas = Array.isArray(parsed.serviceAreas)
       ? normalizeServiceAreasList(parsed.serviceAreas)
       : loadServiceAreas();
+    const normalizedCompQuickTags = Array.isArray(parsed.compQuickTags)
+      ? normalizeStringArray(parsed.compQuickTags)
+      : loadCompQuickTags();
 
     return {
       data: normalizedData,
@@ -936,7 +1036,8 @@
       shiftReminders: normalizedReminders,
       vehicles: normalizedVehicles,
       weekdayReminders: normalizedWeekdayReminders,
-      serviceAreas: normalizedServiceAreas
+      serviceAreas: normalizedServiceAreas,
+      compQuickTags: normalizedCompQuickTags
     };
   }
 
@@ -1020,16 +1121,133 @@
     }
   }
 
+  /**
+   * 创建默认中队与路段配置（空表启动友好，数值使用广贺高速常用默认值）。
+   * @returns {object} 默认配置对象
+   */
+  const DEFAULT_RECORD_TEMPLATES = {
+    onSite:
+      "当事人{姓名}于{事发时间}驾驶{车牌}{车型}行至{高速名称}{方向}{桩号}，因{事故原因}发生交通事故导致损坏公路路产，事故发生后车辆{车辆位置}，{伤亡车损}，经与当事人现场勘查，损坏路产如下：{损坏清单}。",
+    offSite:
+      "当事人{姓名}于{事发时间}驾驶{车牌}{车型}行至{高速名称}{方向}{桩号}，因{事故原因}发生交通事故导致损坏公路路产，事故发生后车辆自行离开现场，{伤亡车损}，经现场勘查，损坏路产如下：{损坏清单}。",
+    defaultDamageDesc: "现场无人员伤亡，车辆一般损坏"
+  };
+
+  function createDefaultSquadSettings() {
+    return {
+      squadName: "",
+      myTeam: "",
+      highwayName: "二广高速公路(G55)",
+      jurisdictionMin: "K2658+639",
+      jurisdictionMax: "K2706+000",
+      speedLimit: 120,
+      tunnelSpeedLimit: 80,
+      gapNormalKm: 5,
+      gapEmergencyKm: 3,
+      exitCountsAsCheck: true,
+      recordTemplates: {
+        onSite: DEFAULT_RECORD_TEMPLATES.onSite,
+        offSite: DEFAULT_RECORD_TEMPLATES.offSite,
+        defaultDamageDesc: DEFAULT_RECORD_TEMPLATES.defaultDamageDesc
+      }
+    };
+  }
+
+  /**
+   * 规范化中队与路段配置对象，兼容缺省或非法数值。
+   * @param {unknown} raw - 原始配置对象
+   * @returns {object} 规范化配置
+   */
+  function normalizeSquadSettings(raw) {
+    const def = createDefaultSquadSettings();
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return def;
+    }
+    const sl = Number(raw.speedLimit);
+    const tsl = Number(raw.tunnelSpeedLimit);
+    const gn = Number(raw.gapNormalKm);
+    const ge = Number(raw.gapEmergencyKm);
+    const rt = raw.recordTemplates && typeof raw.recordTemplates === "object" ? raw.recordTemplates : {};
+    return {
+      squadName: typeof raw.squadName === "string" ? raw.squadName.trim() : def.squadName,
+      myTeam: typeof raw.myTeam === "string" ? raw.myTeam.trim() : def.myTeam,
+      highwayName:
+        typeof raw.highwayName === "string" && raw.highwayName.trim()
+          ? raw.highwayName.trim()
+          : def.highwayName,
+      jurisdictionMin: typeof raw.jurisdictionMin === "string" && raw.jurisdictionMin.trim() ? raw.jurisdictionMin.trim() : def.jurisdictionMin,
+      jurisdictionMax: typeof raw.jurisdictionMax === "string" && raw.jurisdictionMax.trim() ? raw.jurisdictionMax.trim() : def.jurisdictionMax,
+      speedLimit: sl === 80 || sl === 100 || sl === 120 ? sl : def.speedLimit,
+      tunnelSpeedLimit: tsl === 60 || tsl === 80 || tsl === 100 ? tsl : def.tunnelSpeedLimit,
+      gapNormalKm: Number.isFinite(gn) && gn >= 0 && gn <= 50 ? gn : def.gapNormalKm,
+      gapEmergencyKm: Number.isFinite(ge) && ge >= 0 && ge <= 50 ? ge : def.gapEmergencyKm,
+      exitCountsAsCheck: raw.exitCountsAsCheck === undefined ? def.exitCountsAsCheck : Boolean(raw.exitCountsAsCheck),
+      recordTemplates: {
+        onSite:
+          typeof rt.onSite === "string" && rt.onSite.trim()
+            ? rt.onSite.trim()
+            : def.recordTemplates.onSite,
+        offSite:
+          typeof rt.offSite === "string" && rt.offSite.trim()
+            ? rt.offSite.trim()
+            : def.recordTemplates.offSite,
+        defaultDamageDesc:
+          typeof rt.defaultDamageDesc === "string" && rt.defaultDamageDesc.trim()
+            ? rt.defaultDamageDesc.trim()
+            : def.recordTemplates.defaultDamageDesc
+      }
+    };
+  }
+
+  /**
+   * 读取本地保存的中队与路段配置。
+   * @returns {object} 中队配置
+   */
+  function loadSquadSettings() {
+    try {
+      const raw = global.localStorage.getItem(SQUAD_SETTINGS_KEY);
+      if (!raw) {
+        return createDefaultSquadSettings();
+      }
+      return normalizeSquadSettings(JSON.parse(raw));
+    } catch (_) {
+      return createDefaultSquadSettings();
+    }
+  }
+
+  /**
+   * 保存中队与路段配置至 localStorage。
+   * @param {object} nextSettings - 配置对象
+   * @returns {boolean} 是否写入成功
+   */
+  function saveSquadSettings(nextSettings) {
+    try {
+      global.localStorage.setItem(SQUAD_SETTINGS_KEY, JSON.stringify(normalizeSquadSettings(nextSettings)));
+      return true;
+    } catch (error) {
+      reportError("保存中队与路段配置失败，请检查存储空间。", error);
+      return false;
+    }
+  }
+
   App.Storage = {
     DATA_KEY: DATA_KEY,
     QUICK_TAGS_KEY: QUICK_TAGS_KEY,
+    COMP_QUICK_TAGS_KEY: COMP_QUICK_TAGS_KEY,
+    DEFAULT_COMP_QUICK_TAGS: DEFAULT_COMP_QUICK_TAGS,
     SHIFT_REMINDERS_KEY: SHIFT_REMINDERS_KEY,
     SHIFT_DRAFT_KEY: SHIFT_DRAFT_KEY,
     VEHICLES_KEY: VEHICLES_KEY,
     SERVICE_AREAS_KEY: SERVICE_AREAS_KEY,
     WEEKDAY_REMINDERS_KEY: WEEKDAY_REMINDERS_KEY,
     LAST_BACKUP_KEY: LAST_BACKUP_KEY,
+    SQUAD_SETTINGS_KEY: SQUAD_SETTINGS_KEY,
     createEmptyData: createEmptyData,
+    DEFAULT_RECORD_TEMPLATES: DEFAULT_RECORD_TEMPLATES,
+    createDefaultSquadSettings: createDefaultSquadSettings,
+    normalizeSquadSettings: normalizeSquadSettings,
+    loadSquadSettings: loadSquadSettings,
+    saveSquadSettings: saveSquadSettings,
     createEmptyShiftReminders: createEmptyShiftReminders,
     createEmptyWeekdayReminders: createEmptyWeekdayReminders,
     setErrorListener: setErrorListener,
@@ -1037,6 +1255,8 @@
     saveData: saveData,
     loadQuickTags: loadQuickTags,
     saveQuickTags: saveQuickTags,
+    loadCompQuickTags: loadCompQuickTags,
+    saveCompQuickTags: saveCompQuickTags,
     loadShiftReminders: loadShiftReminders,
     saveShiftReminders: saveShiftReminders,
     loadVehicles: loadVehicles,

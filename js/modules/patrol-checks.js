@@ -1650,6 +1650,448 @@
 
   // ==================== 三大子视图渲染 ====================
 
+  // 记录哪些施工点卡片已展开「已归档整改通知书 PDF」列表
+  const expandedArchiveSiteIds = new Set();
+
+  /**
+   * 规范化单个施工点关联的整改通知书 PDF 元数据列表。
+   * @param {object} site - 施工点对象
+   * @returns {Array<object>} 规范化后的归档列表
+   */
+  function getSiteRectifyPdfs(site) {
+    if (!site || !Array.isArray(site.rectifyPdfs)) {
+      return [];
+    }
+    return site.rectifyPdfs.filter(function (x) {
+      return x && typeof x === "object" && x.fileId;
+    });
+  }
+
+  /**
+   * 直接导入已经扫描好的整改通知书 PDF 文件并归档到当前施工点（存入 IndexedDB）。
+   * @param {object} site - 施工点对象
+   * @param {Function} [onDone] - 导入成功后的回调
+   * @returns {void}
+   */
+  function triggerImportExistingRectifyPdf(site, onDone) {
+    if (!App.FileStore) {
+      App.UI.showToast("本地文件存储模块未加载", "error");
+      return;
+    }
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "application/pdf,.pdf";
+    input.multiple = true;
+    input.hidden = true;
+    document.body.appendChild(input);
+
+    input.addEventListener("change", function () {
+      const files = Array.prototype.slice.call(input.files || []);
+      if (input.parentNode) {
+        input.parentNode.removeChild(input);
+      }
+      if (files.length === 0) return;
+
+      const validPdfs = files.filter(function (f) {
+        return App.FileStore.isPdfFile ? App.FileStore.isPdfFile(f) : /\.pdf$/i.test(f.name);
+      });
+      if (validPdfs.length === 0) {
+        App.UI.showToast("请选择 PDF 格式的整改通知书文件", "warning");
+        return;
+      }
+
+      let okCount = 0;
+      let failCount = 0;
+      validPdfs
+        .reduce(function (chain, file) {
+          return chain.then(function () {
+            return App.FileStore.saveFile(file)
+              .then(function (savedMeta) {
+                if (!Array.isArray(site.rectifyPdfs)) {
+                  site.rectifyPdfs = [];
+                }
+                site.rectifyPdfs.unshift({
+                  id: App.Utils.generateId("rpdf"),
+                  fileId: savedMeta.id,
+                  fileName: savedMeta.name || file.name || "整改通知书.pdf",
+                  siteId: site.id,
+                  stake: site.stake || "",
+                  contractor: site.contractor || "",
+                  pageCount: 0,
+                  imported: true,
+                  size: savedMeta.size,
+                  createdAt: shortNow()
+                });
+                okCount += 1;
+              })
+              .catch(function (err) {
+                console.error("[luzheng-scan] 导入整改通知书 PDF 失败:", err);
+                failCount += 1;
+              });
+          });
+        }, Promise.resolve())
+        .then(function () {
+          if (okCount > 0) {
+            site.updatedAt = Date.now();
+            expandedArchiveSiteIds.add(site.id);
+            App.commitData();
+            App.UI.showToast(
+              "已导入 " + okCount + " 份整改通知书 PDF" + (failCount > 0 ? "（另有 " + failCount + " 份失败）" : ""),
+              failCount > 0 ? "warning" : "success"
+            );
+            if (typeof onDone === "function") onDone();
+          } else {
+            App.UI.showToast("导入 PDF 失败，请检查文件大小（≤50MB）", "error");
+          }
+        });
+    });
+
+    input.click();
+  }
+
+  /**
+   * 预览或下载已归档的整改通知书 PDF（新窗口打开，若被拦截则自动触发下载）。
+   * @param {object} pdfMeta - 归档元数据
+   * @returns {void}
+   */
+  function previewOrDownloadRectifyPdf(pdfMeta) {
+    if (!pdfMeta || !pdfMeta.fileId || !App.FileStore) {
+      App.UI.showToast("未找到本地 PDF 文件", "warning");
+      return;
+    }
+    App.FileStore.getFileObjectUrl(pdfMeta.fileId).then(function (res) {
+      if (!res || !res.url) {
+        App.UI.showToast("本机离线库中未找到该 PDF（可能已清理或来自其他设备的文字备份）", "warning");
+        return;
+      }
+      const win = global.open(res.url, "_blank");
+      if (!win) {
+        App.FileStore.downloadFile(pdfMeta.fileId, pdfMeta.fileName || "整改通知书.pdf");
+        App.UI.showToast("已触发 PDF 下载保存", "success");
+      }
+    });
+  }
+
+  /**
+   * 打开「扫描整改通知书 (PDF) 归档」弹窗：
+   * 支持后置摄像头连拍 / 相册多选（1~10页）、删页、排序、旋转90°、文档增强滤镜与合成 A4 PDF。
+   * @param {object} site - 关联的施工检查点
+   * @returns {void}
+   */
+  function openScanRectifyPdfModal(site) {
+    if (!App.PdfScanner || !App.FileStore) {
+      App.UI.showToast("扫描模块未加载，请刷新页面重试", "error");
+      return;
+    }
+    const maxPages = App.PdfScanner.MAX_PAGES || 10;
+    /** @type {Array<{id: string, file: File, previewUrl: string, rotation: number}>} */
+    const pages = [];
+    let enhanceEnabled = false;
+    let generating = false;
+
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    // 1. 采集按钮栏（后置摄像头连拍 + 相册多选）
+    const cameraInput = document.createElement("input");
+    cameraInput.type = "file";
+    cameraInput.accept = "image/*";
+    cameraInput.setAttribute("capture", "environment");
+    cameraInput.multiple = true;
+    cameraInput.hidden = true;
+
+    const albumInput = document.createElement("input");
+    albumInput.type = "file";
+    albumInput.accept = "image/*";
+    albumInput.multiple = true;
+    albumInput.hidden = true;
+
+    const captureRow = document.createElement("div");
+    captureRow.className = "form-row-2";
+
+    const cameraBtn = document.createElement("button");
+    cameraBtn.type = "button";
+    cameraBtn.className = "btn btn-sm btn-primary btn-block";
+    cameraBtn.textContent = "拍照连拍（后置）";
+    cameraBtn.addEventListener("click", function () {
+      cameraInput.value = "";
+      cameraInput.click();
+    });
+
+    const albumBtn = document.createElement("button");
+    albumBtn.type = "button";
+    albumBtn.className = "btn btn-sm btn-secondary btn-block";
+    albumBtn.textContent = "从相册多选";
+    albumBtn.addEventListener("click", function () {
+      albumInput.value = "";
+      albumInput.click();
+    });
+
+    captureRow.appendChild(cameraBtn);
+    captureRow.appendChild(albumBtn);
+    body.appendChild(cameraInput);
+    body.appendChild(albumInput);
+    body.appendChild(captureRow);
+
+    // 2. 文档增强开关（默认关闭）
+    const enhanceLabel = document.createElement("label");
+    enhanceLabel.className = "inline-check-row";
+    const enhanceCb = document.createElement("input");
+    enhanceCb.type = "checkbox";
+    enhanceCb.className = "routine-checkbox";
+    enhanceCb.style.marginTop = "0";
+    enhanceCb.checked = false;
+    const enhanceTxt = document.createElement("span");
+    enhanceTxt.textContent = "开启文档增强（白底黑字高对比度，保留红色公章）";
+    enhanceLabel.appendChild(enhanceCb);
+    enhanceLabel.appendChild(enhanceTxt);
+    body.appendChild(enhanceLabel);
+
+    // 3. 默认归档文件名
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.className = "form-control";
+    nameInput.value = App.PdfScanner.buildDefaultRectifyFileName(site);
+    body.appendChild(App.UI.createFormGroup("归档 PDF 文件名", nameInput, { required: true }));
+
+    // 4. 缩略图网格预览区
+    const countTip = document.createElement("div");
+    countTip.className = "text-muted";
+    body.appendChild(countTip);
+
+    const grid = document.createElement("div");
+    grid.className = "scan-pages-grid";
+    body.appendChild(grid);
+
+    function cleanupUrls() {
+      pages.forEach(function (p) {
+        if (p.previewUrl) {
+          try {
+            URL.revokeObjectURL(p.previewUrl);
+          } catch (_) {
+            // 忽略释放异常
+          }
+        }
+      });
+    }
+
+    function renderPages() {
+      countTip.textContent =
+        "已选 " + pages.length + " / " + maxPages + " 页（可旋转 90°、调整页序或删除单页）";
+      grid.textContent = "";
+      if (pages.length === 0) {
+        grid.style.display = "block";
+        grid.appendChild(
+          App.UI.createEmptyState("暂无扫描页面", "点击上方「拍照连拍」或「从相册多选」添加整改通知书照片。")
+        );
+        return;
+      }
+      grid.style.display = "grid";
+      pages.forEach(function (p, idx) {
+        const card = document.createElement("div");
+        card.className = "scan-page-card";
+
+        const preview = document.createElement("div");
+        preview.className = "scan-page-preview" + (enhanceEnabled ? " is-enhanced" : "");
+        const img = document.createElement("img");
+        img.src = p.previewUrl;
+        img.alt = "第 " + (idx + 1) + " 页";
+        img.style.transform = "rotate(" + p.rotation + "deg)";
+        preview.appendChild(img);
+        card.appendChild(preview);
+
+        const controls = document.createElement("div");
+        controls.className = "scan-page-controls";
+
+        const pageNo = document.createElement("span");
+        pageNo.className = "text-muted";
+        pageNo.style.fontWeight = "700";
+        pageNo.textContent = "第" + (idx + 1) + "页";
+
+        const btnGroup = document.createElement("div");
+        btnGroup.className = "badge-row";
+
+        const leftBtn = document.createElement("button");
+        leftBtn.type = "button";
+        leftBtn.className = "btn btn-sm btn-outline";
+        leftBtn.textContent = "←";
+        leftBtn.disabled = idx === 0;
+        leftBtn.setAttribute("aria-label", "前移一页");
+        leftBtn.addEventListener("click", function () {
+          const tmp = pages[idx - 1];
+          pages[idx - 1] = pages[idx];
+          pages[idx] = tmp;
+          renderPages();
+        });
+
+        const rightBtn = document.createElement("button");
+        rightBtn.type = "button";
+        rightBtn.className = "btn btn-sm btn-outline";
+        rightBtn.textContent = "→";
+        rightBtn.disabled = idx === pages.length - 1;
+        rightBtn.setAttribute("aria-label", "后移一页");
+        rightBtn.addEventListener("click", function () {
+          const tmp = pages[idx + 1];
+          pages[idx + 1] = pages[idx];
+          pages[idx] = tmp;
+          renderPages();
+        });
+
+        const rotBtn = document.createElement("button");
+        rotBtn.type = "button";
+        rotBtn.className = "btn btn-sm btn-secondary";
+        rotBtn.textContent = "旋转90°";
+        rotBtn.addEventListener("click", function () {
+          p.rotation = (p.rotation + 90) % 360;
+          renderPages();
+        });
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-sm btn-danger-outline";
+        delBtn.textContent = "删";
+        delBtn.setAttribute("aria-label", "删除这一页");
+        delBtn.addEventListener("click", function () {
+          try {
+            URL.revokeObjectURL(p.previewUrl);
+          } catch (_) {
+            // 忽略异常
+          }
+          pages.splice(idx, 1);
+          renderPages();
+        });
+
+        btnGroup.appendChild(leftBtn);
+        btnGroup.appendChild(rightBtn);
+        btnGroup.appendChild(rotBtn);
+        btnGroup.appendChild(delBtn);
+        controls.appendChild(pageNo);
+        controls.appendChild(btnGroup);
+        card.appendChild(controls);
+        grid.appendChild(card);
+      });
+    }
+
+    function handleFilesSelected(fileList) {
+      const files = Array.prototype.slice.call(fileList || []);
+      if (files.length === 0) return;
+      const remain = maxPages - pages.length;
+      if (remain <= 0) {
+        App.UI.showToast("每份整改通知书最多 " + maxPages + " 页", "warning");
+        return;
+      }
+      const chosen = files.slice(0, remain);
+      let added = 0;
+      chosen.forEach(function (file) {
+        if (file.type && file.type.indexOf("image/") !== 0) {
+          return;
+        }
+        pages.push({
+          id: App.Utils.generateId("pg"),
+          file: file,
+          previewUrl: URL.createObjectURL(file),
+          rotation: 0
+        });
+        added += 1;
+      });
+      if (files.length > remain) {
+        App.UI.showToast("已达 " + maxPages + " 页上限，仅添加前 " + remain + " 张", "warning");
+      } else if (added > 0) {
+        App.UI.showToast("已添加 " + added + " 页照片", "success");
+      }
+      renderPages();
+    }
+
+    cameraInput.addEventListener("change", function () {
+      handleFilesSelected(cameraInput.files);
+    });
+    albumInput.addEventListener("change", function () {
+      handleFilesSelected(albumInput.files);
+    });
+    enhanceCb.addEventListener("change", function () {
+      enhanceEnabled = enhanceCb.checked;
+      renderPages();
+    });
+
+    renderPages();
+
+    const footer = document.createDocumentFragment();
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-outline";
+    cancelBtn.textContent = "取消";
+
+    const genBtn = document.createElement("button");
+    genBtn.type = "button";
+    genBtn.className = "btn btn-primary";
+    genBtn.textContent = "生成并归档 PDF";
+
+    footer.appendChild(cancelBtn);
+    footer.appendChild(genBtn);
+
+    const close = App.UI.openModal({
+      title: "扫描整改通知书 (PDF) 归档",
+      bodyEl: body,
+      footerEl: footer,
+      onClose: cleanupUrls
+    });
+
+    cancelBtn.addEventListener("click", close);
+    genBtn.addEventListener("click", function () {
+      if (generating) return;
+      if (pages.length === 0) {
+        App.UI.showToast("请先拍照或从相册添加至少 1 页照片", "warning");
+        return;
+      }
+      const finalName = App.PdfScanner.sanitizePdfFileName(nameInput.value.trim());
+      generating = true;
+      genBtn.disabled = true;
+      cancelBtn.disabled = true;
+
+      App.PdfScanner.buildA4PdfBlob(pages, {
+        enhance: enhanceEnabled,
+        onProgress: function (_cur, _total, msg) {
+          genBtn.textContent = msg;
+        }
+      })
+        .then(function (pdfBlob) {
+          const pdfFile = new File([pdfBlob], finalName, { type: "application/pdf" });
+          return App.FileStore.saveFile(pdfFile).then(function (savedMeta) {
+            if (!Array.isArray(site.rectifyPdfs)) {
+              site.rectifyPdfs = [];
+            }
+            site.rectifyPdfs.unshift({
+              id: App.Utils.generateId("rpdf"),
+              fileId: savedMeta.id,
+              fileName: finalName,
+              siteId: site.id,
+              stake: site.stake || "",
+              contractor: site.contractor || "",
+              pageCount: pages.length,
+              size: savedMeta.size,
+              createdAt: shortNow()
+            });
+            site.updatedAt = Date.now();
+            expandedArchiveSiteIds.add(site.id);
+            App.commitData();
+            close();
+            App.UI.showToast(
+              "已生成并归档「" + finalName + "」（" + pages.length + " 页，" + App.FileStore.formatBytes(savedMeta.size) + "）",
+              "success"
+            );
+          });
+        })
+        .catch(function (err) {
+          generating = false;
+          genBtn.disabled = false;
+          cancelBtn.disabled = false;
+          genBtn.textContent = "生成并归档 PDF";
+          console.error("[luzheng-scan] 生成整改通知书 PDF 失败:", err);
+          App.UI.showToast((err && err.message) || "生成 PDF 失败，请重试", "error");
+        });
+    });
+  }
+
   /**
    * 渲染「施工检查」子视图。
    * @param {HTMLElement} wrap - 挂载容器
@@ -1817,6 +2259,21 @@
           )
         );
       }
+      const sitePdfs = getSiteRectifyPdfs(site);
+      if (sitePdfs.length > 0) {
+        const archBadge = App.UI.createBadge("已归档 " + sitePdfs.length + " 份", "primary");
+        archBadge.classList.add("scan-archive-badge");
+        archBadge.title = "点击展开/收起已归档的整改通知书 PDF";
+        archBadge.addEventListener("click", function () {
+          if (expandedArchiveSiteIds.has(site.id)) {
+            expandedArchiveSiteIds.delete(site.id);
+          } else {
+            expandedArchiveSiteIds.add(site.id);
+          }
+          App.renderCurrentTab();
+        });
+        badgeRow.appendChild(archBadge);
+      }
 
       head.appendChild(badgeRow);
       if (site.lastCheckedAt) {
@@ -1908,6 +2365,70 @@
         card.appendChild(rectWrap);
       }
 
+      // 展示已归档的整改通知书 PDF 列表（点击「已归档 N 份」角标展开/收起）
+      if (sitePdfs.length > 0 && expandedArchiveSiteIds.has(site.id)) {
+        const pdfWrap = document.createElement("div");
+        pdfWrap.className = "scan-archive-list";
+        sitePdfs.forEach(function (pm) {
+          const row = document.createElement("div");
+          row.className = "scan-archive-item";
+
+          const info = document.createElement("div");
+          const fn = document.createElement("strong");
+          fn.style.fontSize = "13px";
+          fn.textContent = pm.fileName || "整改通知书.pdf";
+          const metaSub = document.createElement("div");
+          metaSub.className = "text-muted";
+          metaSub.textContent =
+            (pm.imported ? "已导入 PDF" : (pm.pageCount || 1) + " 页") +
+            " · " +
+            (App.FileStore ? App.FileStore.formatBytes(pm.size) : "") +
+            (pm.createdAt ? " · " + pm.createdAt : "");
+          info.appendChild(fn);
+          info.appendChild(metaSub);
+
+          const ops = document.createElement("div");
+          ops.className = "badge-row";
+
+          const viewPdfBtn = document.createElement("button");
+          viewPdfBtn.type = "button";
+          viewPdfBtn.className = "btn btn-sm btn-primary";
+          viewPdfBtn.textContent = "预览/下载";
+          viewPdfBtn.addEventListener("click", function () {
+            previewOrDownloadRectifyPdf(pm);
+          });
+
+          const delPdfBtn = document.createElement("button");
+          delPdfBtn.type = "button";
+          delPdfBtn.className = "btn btn-sm btn-danger-outline";
+          delPdfBtn.textContent = "删除";
+          delPdfBtn.addEventListener("click", function () {
+            App.UI.confirmDialog("删除归档 PDF", "确认删除「" + (pm.fileName || "整改通知书.pdf") + "」吗？", {
+              confirmText: "删除",
+              danger: true
+            }).then(function (ok) {
+              if (!ok) return;
+              if (App.FileStore && pm.fileId) {
+                App.FileStore.deleteFile(pm.fileId);
+              }
+              site.rectifyPdfs = getSiteRectifyPdfs(site).filter(function (x) {
+                return x.id !== pm.id;
+              });
+              site.updatedAt = Date.now();
+              App.commitData();
+              App.UI.showToast("已删除该份整改通知书 PDF", "info");
+            });
+          });
+
+          ops.appendChild(viewPdfBtn);
+          ops.appendChild(delPdfBtn);
+          row.appendChild(info);
+          row.appendChild(ops);
+          pdfWrap.appendChild(row);
+        });
+        card.appendChild(pdfWrap);
+      }
+
       const actions = document.createElement("div");
       actions.className = "card-actions";
 
@@ -1977,6 +2498,28 @@
         actions.appendChild(reopenBtn);
       }
 
+      // 只有存在问题整改记录（待整改 / 有整改历史 / 已有归档PDF）时，才显示整改通知书归档按钮
+      const hasRectifyRecord = rectLogs.length > 0 || isPendingRect || sitePdfs.length > 0;
+      let scanPdfBtn = null;
+      let importPdfBtn = null;
+      if (hasRectifyRecord) {
+        scanPdfBtn = document.createElement("button");
+        scanPdfBtn.type = "button";
+        scanPdfBtn.className = "btn btn-sm btn-secondary";
+        scanPdfBtn.textContent = "扫描整改通知书";
+        scanPdfBtn.addEventListener("click", function () {
+          openScanRectifyPdfModal(site);
+        });
+
+        importPdfBtn = document.createElement("button");
+        importPdfBtn.type = "button";
+        importPdfBtn.className = "btn btn-sm btn-outline";
+        importPdfBtn.textContent = "导入整改通知书 (PDF)";
+        importPdfBtn.addEventListener("click", function () {
+          triggerImportExistingRectifyPdf(site);
+        });
+      }
+
       const editBtn = document.createElement("button");
       editBtn.type = "button";
       editBtn.className = "btn btn-sm btn-outline";
@@ -2004,6 +2547,13 @@
           if (App.ImageStore && imgToDel.length > 0) {
             App.ImageStore.deleteImages(imgToDel);
           }
+          if (App.FileStore) {
+            getSiteRectifyPdfs(site).forEach(function (pm) {
+              if (pm.fileId) {
+                App.FileStore.deleteFile(pm.fileId);
+              }
+            });
+          }
           App.getData().constructionSites = getConstructionSites().filter(function (x) {
             return x.id !== site.id;
           });
@@ -2012,6 +2562,12 @@
         });
       });
 
+      if (scanPdfBtn) {
+        actions.appendChild(scanPdfBtn);
+      }
+      if (importPdfBtn) {
+        actions.appendChild(importPdfBtn);
+      }
       actions.appendChild(editBtn);
       actions.appendChild(delBtn);
       card.appendChild(actions);
@@ -2689,10 +3245,15 @@
         })
         .map(function (x, i) {
           const exact = parseExactStake(x.stake);
+          const riskTags = Array.isArray(x.riskTags)
+            ? x.riskTags.map(function (t) { return String(t || "").trim(); }).filter(Boolean)
+            : [];
           return {
             id: typeof x.id === "string" && x.id ? x.id : "ks_" + (i + 1) + "_" + Date.now(),
             name: String(x.name || "").trim(),
             stake: exact !== null ? formatExactStake(exact) : String(x.stake || "").trim(),
+            riskTags: riskTags,
+            customRisk: typeof x.customRisk === "string" ? x.customRisk.trim() : "",
             note: typeof x.note === "string" ? x.note.trim() : ""
           };
         })
@@ -2778,9 +3339,61 @@
    * @param {Function} [onChanged] - 数据变更回调
    * @returns {void}
    */
+  // 重点管控桩号段预设风险分类标签
+  const KEY_STAKE_RISK_TAGS = [
+    "隧道",
+    "桥梁",
+    "高边坡",
+    "燃气管道交叉段",
+    "建筑控制区易违建段",
+    "其他重点段"
+  ];
+
+  /**
+   * 获取重点桩号的风险分类标签（完全向后兼容旧记录：未填 riskTags 时按名称自动识别隧道/桥梁）。
+   * @param {object} item - 重要桩号对象
+   * @returns {string[]} 风险标签数组
+   */
+  function getKeyStakeRiskTags(item) {
+    if (!item || typeof item !== "object") {
+      return [];
+    }
+    const tags = [];
+    if (Array.isArray(item.riskTags) && item.riskTags.length > 0) {
+      item.riskTags.forEach(function (t) {
+        const clean = String(t || "").trim();
+        if (clean && tags.indexOf(clean) === -1) {
+          tags.push(clean);
+        }
+      });
+    } else {
+      const name = String(item.name || "");
+      if (/隧道/.test(name)) tags.push("隧道");
+      else if (/大桥|高架|桥/.test(name)) tags.push("桥梁");
+    }
+    if (item.customRisk && String(item.customRisk).trim()) {
+      const cr = String(item.customRisk).trim();
+      if (tags.indexOf(cr) === -1) {
+        tags.push(cr);
+      }
+    }
+    return tags;
+  }
+
+  /**
+   * 打开「重点管控桩号段（原重要桩号/隧道）」管理弹窗：
+   * 支持风险分类多选标签、管控提示/备注、编辑、按风险筛选与桩号升/降序排列。
+   * @param {Function} [onChanged] - 变更回调
+   * @returns {void}
+   */
   function openKeyStakesModal(onChanged) {
     const body = document.createElement("div");
     body.className = "section-stack";
+
+    let editingId = null;
+    let selectedRisks = new Set();
+    let filterRisk = "全部";
+    let sortOrder = "asc"; // "asc" | "desc"
 
     const addCard = document.createElement("div");
     addCard.className = "card";
@@ -2788,22 +3401,60 @@
     const nameInput = document.createElement("input");
     nameInput.type = "text";
     nameInput.className = "form-control";
-    nameInput.placeholder = "名称（如：龙甫服务区、黄田站、云东海）";
+    nameInput.placeholder = "名称（如：大崛岭1号隧道、某燃气交叉段）";
 
     const stakeInput = document.createElement("input");
     stakeInput.type = "text";
     stakeInput.className = "form-control";
-    stakeInput.placeholder = "精确桩号（如：K2677+790）";
-
-    const noteInput = document.createElement("input");
-    noteInput.type = "text";
-    noteInput.className = "form-control";
-    noteInput.placeholder = "备注（选填）";
+    stakeInput.placeholder = "精确桩号（如：K2663+500）";
 
     const row1 = document.createElement("div");
     row1.className = "form-row-2";
     row1.appendChild(App.UI.createFormGroup("点位名称", nameInput));
     row1.appendChild(App.UI.createFormGroup("精确桩号", stakeInput));
+    addCard.appendChild(row1);
+
+    // 风险类型标签多选胶囊
+    const riskBox = document.createElement("div");
+    riskBox.className = "chip-scroll-x";
+    riskBox.style.marginBottom = "8px";
+
+    const customRiskInput = document.createElement("input");
+    customRiskInput.type = "text";
+    customRiskInput.className = "form-control";
+    customRiskInput.placeholder = "输入自定义风险类型（如：易积水段、团雾多发段）";
+    const customRiskGroup = App.UI.createFormGroup("自定义风险说明（选填）", customRiskInput);
+    customRiskGroup.hidden = true;
+
+    function renderRiskChips() {
+      riskBox.textContent = "";
+      KEY_STAKE_RISK_TAGS.forEach(function (tag) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "chip-btn" + (selectedRisks.has(tag) ? " is-active" : "");
+        btn.textContent = tag;
+        btn.addEventListener("click", function () {
+          if (selectedRisks.has(tag)) {
+            selectedRisks.delete(tag);
+          } else {
+            selectedRisks.add(tag);
+          }
+          renderRiskChips();
+        });
+        riskBox.appendChild(btn);
+      });
+      customRiskGroup.hidden = !selectedRisks.has("其他重点段");
+    }
+    renderRiskChips();
+
+    addCard.appendChild(App.UI.createFormGroup("风险类型标签（可多选）", riskBox));
+    addCard.appendChild(customRiskGroup);
+
+    const noteInput = document.createElement("input");
+    noteInput.type = "text";
+    noteInput.className = "form-control";
+    noteInput.placeholder = "如：驾车降速观察隔离栅、留意动土反光物";
+    addCard.appendChild(App.UI.createFormGroup("管控提示 / 备注（选填）", noteInput));
 
     const btnRow = document.createElement("div");
     btnRow.className = "form-row-2";
@@ -2812,20 +3463,53 @@
     const addBtn = document.createElement("button");
     addBtn.type = "button";
     addBtn.className = "btn btn-primary btn-block";
-    addBtn.textContent = "+ 添加桩号";
+    addBtn.textContent = "+ 添加重点桩号";
+
+    const cancelEditBtn = document.createElement("button");
+    cancelEditBtn.type = "button";
+    cancelEditBtn.className = "btn btn-outline btn-block";
+    cancelEditBtn.textContent = "取消编辑";
+    cancelEditBtn.hidden = true;
 
     const importBtn = document.createElement("button");
     importBtn.type = "button";
     importBtn.className = "btn btn-secondary btn-block";
-    importBtn.textContent = "导入三中队默认(13个)";
+    importBtn.textContent = "导入三中队默认(14个)";
 
     btnRow.appendChild(addBtn);
     btnRow.appendChild(importBtn);
-
-    addCard.appendChild(row1);
-    addCard.appendChild(App.UI.createFormGroup("备注（选填）", noteInput));
+    btnRow.appendChild(cancelEditBtn);
     addCard.appendChild(btnRow);
     body.appendChild(addCard);
+
+    function resetForm() {
+      editingId = null;
+      nameInput.value = "";
+      stakeInput.value = "";
+      noteInput.value = "";
+      customRiskInput.value = "";
+      selectedRisks = new Set();
+      renderRiskChips();
+      addBtn.textContent = "+ 添加重点桩号";
+      importBtn.hidden = false;
+      cancelEditBtn.hidden = true;
+    }
+    cancelEditBtn.addEventListener("click", resetForm);
+
+    // 筛选与排序条
+    const filterBar = document.createElement("div");
+    filterBar.className = "card";
+    filterBar.style.padding = "8px 10px";
+
+    const riskFilterRow = document.createElement("div");
+    riskFilterRow.className = "chip-scroll-x";
+    filterBar.appendChild(riskFilterRow);
+
+    const sortRow = document.createElement("div");
+    sortRow.className = "badge-row";
+    sortRow.style.marginTop = "8px";
+    filterBar.appendChild(sortRow);
+    body.appendChild(filterBar);
 
     const listBox = document.createElement("div");
     listBox.className = "section-stack";
@@ -2838,19 +3522,75 @@
       App.renderCurrentTab();
     }
 
+    function renderFilterBar() {
+      riskFilterRow.textContent = "";
+      ["全部"].concat(KEY_STAKE_RISK_TAGS).forEach(function (tg) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "chip-btn" + (filterRisk === tg ? " is-active" : "");
+        b.textContent = tg === "全部" ? "全部类型" : tg;
+        b.addEventListener("click", function () {
+          filterRisk = tg;
+          renderFilterBar();
+          renderList();
+        });
+        riskFilterRow.appendChild(b);
+      });
+
+      sortRow.textContent = "";
+      [
+        { key: "asc", label: "按桩号升序 ↑" },
+        { key: "desc", label: "按桩号降序 ↓" }
+      ].forEach(function (s) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn btn-sm " + (sortOrder === s.key ? "btn-primary" : "btn-outline");
+        b.textContent = s.label;
+        b.addEventListener("click", function () {
+          sortOrder = s.key;
+          renderFilterBar();
+          renderList();
+        });
+        sortRow.appendChild(b);
+      });
+    }
+
     function renderList() {
       listBox.textContent = "";
-      const list = loadKeyStakes();
-      if (list.length === 0) {
+      const rawList = loadKeyStakes();
+      if (rawList.length === 0) {
         listBox.appendChild(
           App.UI.createEmptyState(
-            "暂无重要桩号",
-            "可手动添加辖区关键收费站、服务区、互通、隧道桩号，或点击「导入三中队默认(13个)」。"
+            "暂无重点管控桩号段",
+            "可手动添加辖区隧道、高边坡、燃气交叉段等重点点位，或点击「导入三中队默认(14个)」。"
           )
         );
         return;
       }
-      list.forEach(function (item) {
+
+      const filtered = rawList
+        .filter(function (item) {
+          if (filterRisk === "全部") return true;
+          return getKeyStakeRiskTags(item).indexOf(filterRisk) !== -1;
+        })
+        .slice()
+        .sort(function (a, b) {
+          const ka = parseExactStake(a.stake);
+          const kb = parseExactStake(b.stake);
+          if (ka !== null && kb !== null && ka !== kb) {
+            return sortOrder === "asc" ? ka - kb : kb - ka;
+          }
+          return 0;
+        });
+
+      if (filtered.length === 0) {
+        listBox.appendChild(
+          App.UI.createEmptyState("该风险标签下暂无点位", "可切换筛选标签或新增对应类型的重点管控桩号段。")
+        );
+        return;
+      }
+
+      filtered.forEach(function (item) {
         const card = document.createElement("div");
         card.className = "card";
         card.style.padding = "10px 12px";
@@ -2868,11 +3608,25 @@
         meta.textContent = item.stake;
         info.appendChild(title);
         info.appendChild(meta);
+
+        // 展示风险分类标签
+        const rTags = getKeyStakeRiskTags(item);
+        if (rTags.length > 0) {
+          const rRow = document.createElement("div");
+          rRow.className = "badge-row";
+          rRow.style.marginTop = "6px";
+          rTags.forEach(function (rt) {
+            const tone = rt === "隧道" || rt === "燃气管道交叉段" || rt === "高边坡" ? "warning" : "primary";
+            rRow.appendChild(App.UI.createBadge(rt, tone));
+          });
+          info.appendChild(rRow);
+        }
+
         if (item.note) {
           const noteDiv = document.createElement("div");
           noteDiv.className = "text-muted";
           noteDiv.style.marginTop = "4px";
-          noteDiv.textContent = item.note;
+          noteDiv.textContent = "管控提示：" + item.note;
           info.appendChild(noteDiv);
         }
 
@@ -2905,6 +3659,27 @@
           ops.appendChild(viewEventsBtn);
         }
 
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "btn btn-sm btn-outline";
+        editBtn.textContent = "编辑";
+        editBtn.addEventListener("click", function () {
+          editingId = item.id;
+          nameInput.value = item.name || "";
+          stakeInput.value = item.stake || "";
+          noteInput.value = item.note || "";
+          customRiskInput.value = item.customRisk || "";
+          selectedRisks = new Set(Array.isArray(item.riskTags) ? item.riskTags : getKeyStakeRiskTags(item).filter(function (t) {
+            return KEY_STAKE_RISK_TAGS.indexOf(t) !== -1;
+          }));
+          renderRiskChips();
+          addBtn.textContent = "保存修改";
+          importBtn.hidden = true;
+          cancelEditBtn.hidden = false;
+          nameInput.focus();
+        });
+        ops.appendChild(editBtn);
+
         const delBtn = document.createElement("button");
         delBtn.type = "button";
         delBtn.className = "btn btn-sm btn-danger-outline";
@@ -2914,9 +3689,12 @@
             return x.id !== item.id;
           });
           saveKeyStakes(next);
+          if (editingId === item.id) {
+            resetForm();
+          }
           renderList();
           notify();
-          App.UI.showToast("已删除该重要桩号", "info");
+          App.UI.showToast("已删除该重点桩号", "info");
         });
         ops.appendChild(delBtn);
 
@@ -2943,27 +3721,44 @@
       }
       const list = loadKeyStakes();
       const formatted = formatExactStake(km);
-      const existsIdx = list.findIndex(function (x) {
-        return x.name === name;
-      });
-      if (existsIdx !== -1) {
-        list[existsIdx].stake = formatted;
-        list[existsIdx].note = noteInput.value.trim();
+      const riskTags = Array.from(selectedRisks);
+      const customRisk = selectedRisks.has("其他重点段") ? customRiskInput.value.trim() : "";
+      const note = noteInput.value.trim();
+
+      if (editingId) {
+        const idx = list.findIndex(function (x) { return x.id === editingId; });
+        if (idx !== -1) {
+          list[idx] = Object.assign({}, list[idx], {
+            name: name,
+            stake: formatted,
+            riskTags: riskTags,
+            customRisk: customRisk,
+            note: note
+          });
+        }
       } else {
-        list.push({
-          id: App.Utils.generateId("ks"),
-          name: name,
-          stake: formatted,
-          note: noteInput.value.trim()
-        });
+        const existsIdx = list.findIndex(function (x) { return x.name === name; });
+        if (existsIdx !== -1) {
+          list[existsIdx].stake = formatted;
+          list[existsIdx].riskTags = riskTags;
+          list[existsIdx].customRisk = customRisk;
+          list[existsIdx].note = note;
+        } else {
+          list.push({
+            id: App.Utils.generateId("ks"),
+            name: name,
+            stake: formatted,
+            riskTags: riskTags,
+            customRisk: customRisk,
+            note: note
+          });
+        }
       }
       saveKeyStakes(list);
-      nameInput.value = "";
-      stakeInput.value = "";
-      noteInput.value = "";
+      resetForm();
       renderList();
       notify();
-      App.UI.showToast("已保存重要桩号：" + name + " " + formatted, "success");
+      App.UI.showToast("已保存重点桩号：" + name + " " + formatted, "success");
     });
 
     importBtn.addEventListener("click", function () {
@@ -2971,25 +3766,29 @@
       let added = 0;
       DEFAULT_KEY_STAKES.forEach(function (def, i) {
         if (!list.some(function (x) { return x.name === def.name; })) {
+          const autoTags = getKeyStakeRiskTags(def);
           list.push({
             id: App.Utils.generateId("ks" + i),
             name: def.name,
             stake: def.stake,
+            riskTags: autoTags,
+            customRisk: "",
             note: def.note
           });
           added += 1;
         }
       });
       if (added === 0) {
-        App.UI.showToast("三中队默认 13 个桩号已全部在列表中", "info");
+        App.UI.showToast("三中队默认桩号已全部在列表中", "info");
         return;
       }
       saveKeyStakes(list);
       renderList();
       notify();
-      App.UI.showToast("已导入 " + added + " 个三中队重要桩号", "success");
+      App.UI.showToast("已导入 " + added + " 个三中队重点管控桩号", "success");
     });
 
+    renderFilterBar();
     renderList();
 
     const footer = document.createElement("button");
@@ -2997,7 +3796,7 @@
     footer.className = "btn btn-primary";
     footer.textContent = "完成";
     const close = App.UI.openModal({
-      title: "重要桩号管理",
+      title: "重点管控桩号段管理",
       bodyEl: body,
       footerEl: footer
     });
@@ -3702,6 +4501,7 @@
     const cfg = opts || {};
     const isLocked = Boolean(cfg.locked);
     const isEmbedded = Boolean(cfg.embedded);
+    const hideSummary = Boolean(cfg.hideSummary);
     const routes = loadPresetRoutes();
     if (!routes.some(function (r) { return r.id === activeRouteId; })) {
       activeRouteId = routes[0] ? routes[0].id : "";
@@ -3732,27 +4532,31 @@
       });
     }
 
-    const details = document.createElement("details");
+    const details = document.createElement(hideSummary ? "div" : "details");
     details.className = isEmbedded ? "shift-route-details is-embedded" : "card shift-route-details";
-    details.open = isLocked ? false : isEmbedded ? true : routePlannerExpanded;
-    details.addEventListener("toggle", function () {
-      routePlannerExpanded = details.open;
-    });
+    if (!hideSummary) {
+      details.open = isLocked ? false : isEmbedded ? true : routePlannerExpanded;
+      details.addEventListener("toggle", function () {
+        routePlannerExpanded = details.open;
+      });
+    }
 
-    const summary = document.createElement("summary");
-    summary.className = "shift-route-summary";
-    const titleWrap = document.createElement("span");
-    titleWrap.className = "shift-route-title";
-    titleWrap.textContent = activeRoute
-      ? "本班路线：" + activeRoute.name
-      : "本班巡查路线（固定路线切换）";
-    const countBadge = App.UI.createBadge(
-      initialPlan.hasValidRoute ? "施工 " + totalConstruction + " · 事件 " + totalEvents : "点击选择",
-      initialPlan.hasValidRoute && totalConstruction + totalEvents > 0 ? "primary" : "neutral"
-    );
-    summary.appendChild(titleWrap);
-    summary.appendChild(countBadge);
-    details.appendChild(summary);
+    if (!hideSummary) {
+      const summary = document.createElement("summary");
+      summary.className = "shift-route-summary";
+      const titleWrap = document.createElement("span");
+      titleWrap.className = "shift-route-title";
+      titleWrap.textContent = activeRoute
+        ? "本班路线：" + activeRoute.name
+        : "本班巡查路线（固定路线切换）";
+      const countBadge = App.UI.createBadge(
+        initialPlan.hasValidRoute ? "施工 " + totalConstruction + " · 事件 " + totalEvents : "点击选择",
+        initialPlan.hasValidRoute && totalConstruction + totalEvents > 0 ? "primary" : "neutral"
+      );
+      summary.appendChild(titleWrap);
+      summary.appendChild(countBadge);
+      details.appendChild(summary);
+    }
 
     const body = document.createElement("div");
     body.className = "shift-route-body";
@@ -4076,6 +4880,8 @@
     formatExactStake: formatExactStake,
     loadKeyStakes: loadKeyStakes,
     saveKeyStakes: saveKeyStakes,
+    KEY_STAKE_RISK_TAGS: KEY_STAKE_RISK_TAGS,
+    getKeyStakeRiskTags: getKeyStakeRiskTags,
     resolveRouteNode: resolveRouteNode,
     openKeyStakesModal: openKeyStakesModal,
     DEFAULT_KEY_STAKES: DEFAULT_KEY_STAKES,

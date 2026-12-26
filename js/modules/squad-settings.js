@@ -1,0 +1,533 @@
+(function (global) {
+  "use strict";
+
+  const App = (global.LuzhengApp = global.LuzhengApp || {});
+
+  /**
+   * 获取当前中队与路段自定义配置（带安全默认值）。
+   * @returns {object} 中队配置对象
+   */
+  function getConfig() {
+    if (App.Storage && typeof App.Storage.loadSquadSettings === "function") {
+      return App.Storage.loadSquadSettings();
+    }
+    return {
+      squadName: "",
+      myTeam: "",
+      jurisdictionMin: "K2658+639",
+      jurisdictionMax: "K2706+000",
+      speedLimit: 120,
+      tunnelSpeedLimit: 80,
+      gapNormalKm: 5,
+      gapEmergencyKm: 3,
+      exitCountsAsCheck: true
+    };
+  }
+
+  /**
+   * 构建仅包含中队配置与基础资源（车辆、路线、服务区、重要桩号）的轻量共享包 JSON，
+   * 不包含个人业务记录，方便一/二/三中队各自配好后群内一键同步。
+   * @returns {object} 可导出配置包
+   */
+  function countWeekdayReminders() {
+    const map = App.getWeekdayReminders ? App.getWeekdayReminders() : {};
+    let total = 0;
+    Object.keys(map || {}).forEach(function (k) {
+      if (Array.isArray(map[k])) {
+        total += map[k].length;
+      }
+    });
+    return total;
+  }
+
+  function buildSquadPackagePayload() {
+    const pc = App.Modules && App.Modules["patrol-checks"];
+    return {
+      app: "luzheng-squad-config",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      squadSettings: getConfig(),
+      vehicles: App.getVehicles ? App.getVehicles() : [],
+      serviceAreas: App.getServiceAreas ? App.getServiceAreas() : [],
+      presetRoutes: pc && typeof pc.loadPresetRoutes === "function" ? pc.loadPresetRoutes() : [],
+      keyStakes: pc && typeof pc.loadKeyStakes === "function" ? pc.loadKeyStakes() : [],
+      weekdayReminders: App.getWeekdayReminders ? App.getWeekdayReminders() : {}
+    };
+  }
+
+  /**
+   * 导入中队配置包 JSON（不会覆盖用户已有的事件、施工检查、当班记录等业务数据）。
+   * @param {string} jsonText - 配置包 JSON 文本
+   * @returns {{settingsUpdated: boolean, vehiclesCount: number, areasCount: number, routesCount: number, stakesCount: number}} 导入摘要
+   */
+  function applySquadPackageJson(jsonText) {
+    if (!jsonText || !jsonText.trim()) {
+      throw new Error("配置包文件内容为空");
+    }
+    const parsed = JSON.parse(jsonText);
+    if (!parsed || typeof parsed !== "object") {
+      throw new Error("配置包格式无效");
+    }
+    const pc = App.Modules && App.Modules["patrol-checks"];
+    let settingsUpdated = false;
+    if (parsed.squadSettings && App.Storage && App.Storage.saveSquadSettings) {
+      App.Storage.saveSquadSettings(parsed.squadSettings);
+      settingsUpdated = true;
+    }
+    let vehiclesCount = 0;
+    if (Array.isArray(parsed.vehicles) && App.setVehicles) {
+      App.setVehicles(parsed.vehicles);
+      vehiclesCount = parsed.vehicles.length;
+    }
+    let areasCount = 0;
+    if (Array.isArray(parsed.serviceAreas) && App.setServiceAreas) {
+      App.setServiceAreas(parsed.serviceAreas);
+      areasCount = parsed.serviceAreas.length;
+    }
+    let routesCount = 0;
+    if (Array.isArray(parsed.presetRoutes) && pc && typeof pc.savePresetRoutes === "function") {
+      pc.savePresetRoutes(parsed.presetRoutes);
+      routesCount = parsed.presetRoutes.length;
+    }
+    let stakesCount = 0;
+    if (Array.isArray(parsed.keyStakes) && pc && typeof pc.saveKeyStakes === "function") {
+      pc.saveKeyStakes(parsed.keyStakes);
+      stakesCount = parsed.keyStakes.length;
+    }
+    let remindersCount = 0;
+    if (parsed.weekdayReminders && typeof parsed.weekdayReminders === "object" && App.setWeekdayReminders) {
+      const normalized = {};
+      ["0", "1", "2", "3", "4", "5", "6"].forEach(function (k) {
+        const arr = Array.isArray(parsed.weekdayReminders[k])
+          ? parsed.weekdayReminders[k].map(function (s) { return String(s || "").trim(); }).filter(Boolean)
+          : [];
+        normalized[k] = arr;
+        remindersCount += arr.length;
+      });
+      App.setWeekdayReminders(normalized);
+    }
+    return {
+      settingsUpdated: settingsUpdated,
+      vehiclesCount: vehiclesCount,
+      areasCount: areasCount,
+      routesCount: routesCount,
+      stakesCount: stakesCount,
+      remindersCount: remindersCount
+    };
+  }
+
+  /**
+   * 打开「中队与路段自定义设置」弹窗（从「备份/恢复」进入）。
+   * 集中管理：中队名称、辖区起止桩号、路段限速、施工间距规则、车辆/路线/服务区/重要桩号快捷入口与中队配置包导出导入。
+   * @returns {void}
+   */
+  function openSquadSettingsModal() {
+    const cfg = getConfig();
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    const intro = document.createElement("p");
+    intro.className = "text-muted";
+    intro.style.margin = "0";
+    intro.textContent = "三个中队可分别设置各自的路段属性与基础资源；保存后自动联动「施工审核助手」「标准布设桩号核对器」等模块。";
+    body.appendChild(intro);
+
+    // 1. 中队基础信息 & 路段限速
+    const baseCard = document.createElement("div");
+    baseCard.className = "card";
+    const baseTitle = document.createElement("h3");
+    baseTitle.className = "card-title";
+    baseTitle.style.marginBottom = "8px";
+    baseTitle.textContent = "路段基础属性";
+    baseCard.appendChild(baseTitle);
+
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.className = "form-control";
+    nameInput.placeholder = "如：一中队 / 二中队 / 三中队";
+    nameInput.value = cfg.squadName || "";
+
+    const teamInput = document.createElement("input");
+    teamInput.type = "text";
+    teamInput.className = "form-control";
+    teamInput.placeholder = "如：钱大勋班组 / 潘晓东班组";
+    teamInput.value = cfg.myTeam || "";
+
+    const nameTeamRow = document.createElement("div");
+    nameTeamRow.className = "form-row-2";
+    nameTeamRow.appendChild(App.UI.createFormGroup("中队名称", nameInput));
+    nameTeamRow.appendChild(App.UI.createFormGroup("我的班组（筛选固定工作）", teamInput));
+    baseCard.appendChild(nameTeamRow);
+
+    const rangeRow = document.createElement("div");
+    rangeRow.className = "form-row-2";
+    const minInput = document.createElement("input");
+    minInput.type = "text";
+    minInput.className = "form-control";
+    minInput.placeholder = "如：K2658+639";
+    minInput.value = cfg.jurisdictionMin || "";
+    const maxInput = document.createElement("input");
+    maxInput.type = "text";
+    maxInput.className = "form-control";
+    maxInput.placeholder = "如：K2706+000";
+    maxInput.value = cfg.jurisdictionMax || "";
+    rangeRow.appendChild(App.UI.createFormGroup("辖区起点桩号", minInput));
+    rangeRow.appendChild(App.UI.createFormGroup("辖区终点桩号", maxInput));
+    baseCard.appendChild(rangeRow);
+
+    const speedRow = document.createElement("div");
+    speedRow.className = "form-row-2";
+    const speedSelect = document.createElement("select");
+    speedSelect.className = "form-control";
+    [120, 100, 80].forEach(function (v) {
+      const opt = document.createElement("option");
+      opt.value = String(v);
+      opt.textContent = v + " km/h";
+      speedSelect.appendChild(opt);
+    });
+    speedSelect.value = String(cfg.speedLimit || 120);
+
+    const tunnelSpeedSelect = document.createElement("select");
+    tunnelSpeedSelect.className = "form-control";
+    [100, 80, 60].forEach(function (v) {
+      const opt = document.createElement("option");
+      opt.value = String(v);
+      opt.textContent = v + " km/h";
+      tunnelSpeedSelect.appendChild(opt);
+    });
+    tunnelSpeedSelect.value = String(cfg.tunnelSpeedLimit || 80);
+
+    speedRow.appendChild(App.UI.createFormGroup("常规路段限速（联动布设牌）", speedSelect));
+    speedRow.appendChild(App.UI.createFormGroup("隧道限速", tunnelSpeedSelect));
+    baseCard.appendChild(speedRow);
+
+    const gapRow = document.createElement("div");
+    gapRow.className = "form-row-2";
+    const gapNormalInput = document.createElement("input");
+    gapNormalInput.type = "number";
+    gapNormalInput.min = "0";
+    gapNormalInput.step = "0.5";
+    gapNormalInput.className = "form-control";
+    gapNormalInput.value = String(cfg.gapNormalKm);
+
+    const gapEmergencyInput = document.createElement("input");
+    gapEmergencyInput.type = "number";
+    gapEmergencyInput.min = "0";
+    gapEmergencyInput.step = "0.5";
+    gapEmergencyInput.className = "form-control";
+    gapEmergencyInput.value = String(cfg.gapEmergencyKm);
+
+    gapRow.appendChild(App.UI.createFormGroup("常规施工间距 ≥ (km)", gapNormalInput));
+    gapRow.appendChild(App.UI.createFormGroup("抢修施工间距 ≥ (km)", gapEmergencyInput));
+    baseCard.appendChild(gapRow);
+
+    const exitCountLabel = document.createElement("label");
+    exitCountLabel.className = "inline-check-row";
+    const exitCountCb = document.createElement("input");
+    exitCountCb.type = "checkbox";
+    exitCountCb.className = "routine-checkbox";
+    exitCountCb.style.marginTop = "0";
+    exitCountCb.checked = Boolean(cfg.exitCountsAsCheck);
+    const exitCountTxt = document.createElement("span");
+    exitCountTxt.textContent = "撤场核查计入当班「检查施工点」次数";
+    exitCountLabel.appendChild(exitCountCb);
+    exitCountLabel.appendChild(exitCountTxt);
+    baseCard.appendChild(exitCountLabel);
+
+    body.appendChild(baseCard);
+
+    // 1.5 勘验笔录模板自定义（车辆在现场 / 不在现场）
+    const defTpl =
+      (App.Storage && App.Storage.DEFAULT_RECORD_TEMPLATES) || {
+        onSite:
+          "当事人{姓名}于{事发时间}驾驶{车牌}{车型}行至{高速名称}{方向}{桩号}，因{事故原因}发生交通事故导致损坏公路路产，事故发生后车辆{车辆位置}，{伤亡车损}，经与当事人现场勘查，损坏路产如下：{损坏清单}。",
+        offSite:
+          "当事人{姓名}于{事发时间}驾驶{车牌}{车型}行至{高速名称}{方向}{桩号}，因{事故原因}发生交通事故导致损坏公路路产，事故发生后车辆自行离开现场，{伤亡车损}，经现场勘查，损坏路产如下：{损坏清单}。",
+        defaultDamageDesc: "现场无人员伤亡，车辆一般损坏"
+      };
+    const curTpl = cfg.recordTemplates || defTpl;
+
+    const tplCard = document.createElement("div");
+    tplCard.className = "card";
+    const tplHead = document.createElement("div");
+    tplHead.className = "card-header";
+    tplHead.style.marginBottom = "8px";
+    const tplTitle = document.createElement("h3");
+    tplTitle.className = "card-title";
+    tplTitle.textContent = "勘验笔录模板";
+    const resetTplBtn = document.createElement("button");
+    resetTplBtn.type = "button";
+    resetTplBtn.className = "btn btn-sm btn-outline";
+    resetTplBtn.textContent = "恢复默认模板";
+    tplHead.appendChild(tplTitle);
+    tplHead.appendChild(resetTplBtn);
+    tplCard.appendChild(tplHead);
+
+    const highwayInput = document.createElement("input");
+    highwayInput.type = "text";
+    highwayInput.className = "form-control";
+    highwayInput.placeholder = "如：二广高速公路(G55)";
+    highwayInput.value = cfg.highwayName || "二广高速公路(G55)";
+
+    const damageDescInput = document.createElement("input");
+    damageDescInput.type = "text";
+    damageDescInput.className = "form-control";
+    damageDescInput.placeholder = "如：现场无人员伤亡，车辆一般损坏";
+    damageDescInput.value = curTpl.defaultDamageDesc || defTpl.defaultDamageDesc;
+
+    const tplMetaRow = document.createElement("div");
+    tplMetaRow.className = "form-row-2";
+    tplMetaRow.appendChild(App.UI.createFormGroup("高速名称（{高速名称}）", highwayInput));
+    tplMetaRow.appendChild(App.UI.createFormGroup("默认伤亡车损（{伤亡车损}）", damageDescInput));
+    tplCard.appendChild(tplMetaRow);
+
+    const onSiteTplInput = document.createElement("textarea");
+    onSiteTplInput.className = "form-control";
+    onSiteTplInput.rows = 3;
+    onSiteTplInput.value = curTpl.onSite || defTpl.onSite;
+    tplCard.appendChild(App.UI.createFormGroup("车辆在现场模板", onSiteTplInput));
+
+    const offSiteTplInput = document.createElement("textarea");
+    offSiteTplInput.className = "form-control";
+    offSiteTplInput.rows = 3;
+    offSiteTplInput.value = curTpl.offSite || defTpl.offSite;
+    tplCard.appendChild(App.UI.createFormGroup("车辆不在现场模板", offSiteTplInput));
+
+    const phHint = document.createElement("div");
+    phHint.className = "text-muted";
+    phHint.style.fontSize = "12px";
+    phHint.style.marginTop = "4px";
+    phHint.textContent =
+      "可用占位符：{姓名} {事发时间} {车牌} {车型} {高速名称} {方向} {桩号} {事故原因} {车辆位置} {伤亡车损} {损坏清单}";
+    tplCard.appendChild(phHint);
+
+    resetTplBtn.addEventListener("click", function () {
+      highwayInput.value = "二广高速公路(G55)";
+      damageDescInput.value = defTpl.defaultDamageDesc;
+      onSiteTplInput.value = defTpl.onSite;
+      offSiteTplInput.value = defTpl.offSite;
+      App.UI.showToast("已填入默认笔录模板，请点击底部「保存中队设置」生效", "info");
+    });
+
+    body.appendChild(tplCard);
+
+    // 2. 中队作业资源快捷入口（车辆 / 巡查路线 / 服务区 / 重要桩号）
+    const resCard = document.createElement("div");
+    resCard.className = "card";
+    const resTitle = document.createElement("h3");
+    resTitle.className = "card-title";
+    resTitle.style.marginBottom = "8px";
+    resTitle.textContent = "中队作业资源管理";
+    resCard.appendChild(resTitle);
+
+    const resGrid = document.createElement("div");
+    resGrid.className = "form-row-2";
+
+    const vehBtn = document.createElement("button");
+    vehBtn.type = "button";
+    vehBtn.className = "btn btn-sm btn-secondary btn-block";
+    vehBtn.textContent = "车辆设置（" + (App.getVehicles ? App.getVehicles().length : 0) + "）";
+    vehBtn.addEventListener("click", function () {
+      const sm = App.Modules && App.Modules["shift-stats"];
+      if (sm && typeof sm.openVehicleManagerModal === "function") {
+        sm.openVehicleManagerModal();
+      } else {
+        App.UI.showToast("请先切换至「当班情况」管理车辆", "info");
+      }
+    });
+
+    const routeBtn = document.createElement("button");
+    routeBtn.type = "button";
+    routeBtn.className = "btn btn-sm btn-secondary btn-block";
+    const pc = App.Modules && App.Modules["patrol-checks"];
+    routeBtn.textContent = "固定巡查路线（" + (pc && pc.loadPresetRoutes ? pc.loadPresetRoutes().length : 0) + "）";
+    routeBtn.addEventListener("click", function () {
+      if (pc && typeof pc.openPresetRoutesModal === "function") {
+        pc.openPresetRoutesModal();
+      }
+    });
+
+    const areaBtn = document.createElement("button");
+    areaBtn.type = "button";
+    areaBtn.className = "btn btn-sm btn-secondary btn-block";
+    areaBtn.textContent = "服务区管理（" + (App.getServiceAreas ? App.getServiceAreas().length : 0) + "）";
+    areaBtn.addEventListener("click", function () {
+      if (pc && typeof pc.openServiceAreaManagerModal === "function") {
+        pc.openServiceAreaManagerModal();
+      }
+    });
+
+    const stakeBtn = document.createElement("button");
+    stakeBtn.type = "button";
+    stakeBtn.className = "btn btn-sm btn-secondary btn-block";
+    stakeBtn.textContent = "重点管控桩号段（" + (pc && pc.loadKeyStakes ? pc.loadKeyStakes().length : 0) + "）";
+    stakeBtn.addEventListener("click", function () {
+      if (pc && typeof pc.openKeyStakesModal === "function") {
+        pc.openKeyStakesModal(function () {
+          stakeBtn.textContent = "重点管控桩号段（" + (pc && pc.loadKeyStakes ? pc.loadKeyStakes().length : 0) + "）";
+        });
+      }
+    });
+
+    const weekdayBtn = document.createElement("button");
+    weekdayBtn.type = "button";
+    weekdayBtn.className = "btn btn-sm btn-secondary btn-block";
+    weekdayBtn.style.gridColumn = "1 / -1";
+    weekdayBtn.textContent = "固定日工作提醒（" + countWeekdayReminders() + "）";
+    weekdayBtn.addEventListener("click", function () {
+      const sm = App.Modules && App.Modules["shift-stats"];
+      if (sm && typeof sm.openWeekdayReminderModal === "function") {
+        sm.openWeekdayReminderModal();
+      } else {
+        App.UI.showToast("固定日提醒模块暂不可用", "warning");
+      }
+    });
+
+    resGrid.appendChild(vehBtn);
+    resGrid.appendChild(routeBtn);
+    resGrid.appendChild(areaBtn);
+    resGrid.appendChild(stakeBtn);
+    resGrid.appendChild(weekdayBtn);
+    resCard.appendChild(resGrid);
+    body.appendChild(resCard);
+
+    // 3. 中队配置包导出 / 导入（仅同步配置与资源，不动个人业务数据）
+    const pkgCard = document.createElement("div");
+    pkgCard.className = "card";
+    const pkgTitle = document.createElement("h3");
+    pkgTitle.className = "card-title";
+    pkgTitle.style.marginBottom = "6px";
+    pkgTitle.textContent = "中队配置包共享（不覆盖业务记录）";
+    pkgCard.appendChild(pkgTitle);
+
+    const pkgRow = document.createElement("div");
+    pkgRow.className = "form-row-2";
+
+    const exportPkgBtn = document.createElement("button");
+    exportPkgBtn.type = "button";
+    exportPkgBtn.className = "btn btn-sm btn-outline btn-block";
+    exportPkgBtn.textContent = "导出中队配置包";
+    exportPkgBtn.addEventListener("click", function () {
+      const payload = buildSquadPackagePayload();
+      const sName = payload.squadSettings.squadName || "未命名中队";
+      const fileName = "中队配置-" + sName + "-" + App.Utils.formatDateOnly(new Date()) + ".json";
+      App.Utils.triggerBlobDownload(JSON.stringify(payload, null, 2), fileName, "application/json;charset=utf-8");
+      App.UI.showToast("已导出中队配置包，可发群供同事一键导入", "success");
+    });
+
+    const importPkgInput = document.createElement("input");
+    importPkgInput.type = "file";
+    importPkgInput.accept = "application/json,.json";
+    importPkgInput.hidden = true;
+
+    const importPkgBtn = document.createElement("button");
+    importPkgBtn.type = "button";
+    importPkgBtn.className = "btn btn-sm btn-outline btn-block";
+    importPkgBtn.textContent = "导入中队配置包";
+    importPkgBtn.addEventListener("click", function () {
+      importPkgInput.value = "";
+      importPkgInput.click();
+    });
+
+    importPkgInput.addEventListener("change", function () {
+      const f = importPkgInput.files && importPkgInput.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = function () {
+        try {
+          const res = applySquadPackageJson(String(reader.result || ""));
+          App.renderCurrentTab();
+          close();
+          App.UI.showToast(
+            "配置导入成功：车辆 " +
+              res.vehiclesCount +
+              " / 路线 " +
+              res.routesCount +
+              " / 服务区 " +
+              res.areasCount +
+              " / 重点桩号 " +
+              res.stakesCount +
+              " / 固定日提醒 " +
+              res.remindersCount,
+            "success"
+          );
+        } catch (err) {
+          App.UI.showToast((err && err.message) || "配置包格式无效", "error");
+        }
+      };
+      reader.readAsText(f, "utf-8");
+    });
+
+    pkgRow.appendChild(exportPkgBtn);
+    pkgRow.appendChild(importPkgBtn);
+    pkgCard.appendChild(importPkgInput);
+    pkgCard.appendChild(pkgRow);
+    body.appendChild(pkgCard);
+
+    // 底部保存/取消
+    const footer = document.createDocumentFragment();
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-outline";
+    cancelBtn.textContent = "关闭";
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn btn-primary";
+    saveBtn.textContent = "保存中队设置";
+
+    footer.appendChild(cancelBtn);
+    footer.appendChild(saveBtn);
+
+    const close = App.UI.openModal({
+      title: "中队与路段自定义设置",
+      bodyEl: body,
+      footerEl: footer
+    });
+
+    cancelBtn.addEventListener("click", close);
+    saveBtn.addEventListener("click", function () {
+      const next = {
+        squadName: nameInput.value.trim(),
+        myTeam: teamInput.value.trim(),
+        highwayName: highwayInput.value.trim() || "二广高速公路(G55)",
+        jurisdictionMin: minInput.value.trim() || "K2658+639",
+        jurisdictionMax: maxInput.value.trim() || "K2706+000",
+        speedLimit: Number(speedSelect.value) || 120,
+        tunnelSpeedLimit: Number(tunnelSpeedSelect.value) || 80,
+        gapNormalKm: Number(gapNormalInput.value),
+        gapEmergencyKm: Number(gapEmergencyInput.value),
+        exitCountsAsCheck: Boolean(exitCountCb.checked),
+        recordTemplates: {
+          onSite: onSiteTplInput.value.trim() || defTpl.onSite,
+          offSite: offSiteTplInput.value.trim() || defTpl.offSite,
+          defaultDamageDesc: damageDescInput.value.trim() || defTpl.defaultDamageDesc
+        }
+      };
+      if (App.Storage && App.Storage.saveSquadSettings) {
+        App.Storage.saveSquadSettings(next);
+      }
+      // 同步兼容旧的「撤场计次」与「辖区范围」键，确保全局一致
+      try {
+        global.localStorage.setItem("luzheng_construction_exit_counts_v1", next.exitCountsAsCheck ? "true" : "false");
+        global.localStorage.setItem(
+          "luzheng_audit_jurisdiction_v1",
+          JSON.stringify({ min: next.jurisdictionMin, max: next.jurisdictionMax })
+        );
+      } catch (_) {
+        // 忽略异常
+      }
+      close();
+      App.renderCurrentTab();
+      App.UI.showToast("中队与路段设置已保存", "success");
+    });
+  }
+
+  App.Modules = App.Modules || {};
+  App.Modules["squad-settings"] = {
+    getConfig: getConfig,
+    buildSquadPackagePayload: buildSquadPackagePayload,
+    applySquadPackageJson: applySquadPackageJson,
+    openSquadSettingsModal: openSquadSettingsModal
+  };
+})(window);

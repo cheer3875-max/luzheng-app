@@ -3,14 +3,15 @@
 
   const App = (global.LuzhengApp = global.LuzhengApp || {});
 
-  const TAB_ORDER = ["issues", "shift-stats", "routine", "contacts"];
+  const TAB_ORDER = ["issues", "routine", "shift-stats", "study", "contacts"];
   const THEME_MODE_KEY = "luzheng_theme_mode";
   const THEME_CYCLE = ["auto", "light", "dark"];
 
   const TAB_SUBTITLES = {
     issues: "事件跟踪 · 进展闭环与交接导入",
+    routine: "固定工作 · 外业清单与建控区",
     "shift-stats": "当班情况 · 班次交接、施工/服务区与赔补偿",
-    routine: "固定工作 · 外业清单、建控区与文件学习",
+    study: "文件通知 · 政策文件与 PDF 全文检索",
     contacts: "联系人 · 协作单位与村委负责人"
   };
 
@@ -18,7 +19,7 @@
   const BACKUP_REMINDER_DAYS = 14;
 
   let state = {
-    activeTab: "issues",
+    activeTab: "shift-stats",
     data: null,
     quickTags: [],
     shiftReminders: null,
@@ -508,6 +509,43 @@
     infoCard.appendChild(p);
     body.appendChild(infoCard);
 
+    // 中队与路段自定义设置入口（让一/二/三中队各自设置路段限速、辖区、车辆、路线、服务区等）
+    const squadCard = document.createElement("div");
+    squadCard.className = "card";
+    const sCfg =
+      App.Storage && typeof App.Storage.loadSquadSettings === "function"
+        ? App.Storage.loadSquadSettings()
+        : { squadName: "", speedLimit: 120, jurisdictionMin: "K2658+639", jurisdictionMax: "K2706+000" };
+    const squadTitle = document.createElement("h3");
+    squadTitle.className = "card-title";
+    squadTitle.style.marginBottom = "4px";
+    squadTitle.textContent = "中队与路段自定义设置";
+    const squadSub = document.createElement("p");
+    squadSub.className = "text-muted";
+    squadSub.style.margin = "0 0 10px";
+    squadSub.textContent =
+      (sCfg.squadName ? sCfg.squadName + " · " : "") +
+      "限速 " +
+      (sCfg.speedLimit || 120) +
+      " km/h · " +
+      sCfg.jurisdictionMin +
+      " ～ " +
+      sCfg.jurisdictionMax;
+    const squadBtn = document.createElement("button");
+    squadBtn.type = "button";
+    squadBtn.className = "btn btn-secondary btn-block";
+    squadBtn.textContent = "打开中队与路段设置";
+    squadBtn.addEventListener("click", function () {
+      const ss = App.Modules && App.Modules["squad-settings"];
+      if (ss && typeof ss.openSquadSettingsModal === "function") {
+        ss.openSquadSettingsModal();
+      }
+    });
+    squadCard.appendChild(squadTitle);
+    squadCard.appendChild(squadSub);
+    squadCard.appendChild(squadBtn);
+    body.appendChild(squadCard);
+
     // 定期备份状态提示条（超过 14 天或从未备份时高亮提示）
     const backupStatus = getBackupReminderStatus();
     const backupNotice = document.createElement("div");
@@ -794,6 +832,9 @@
               if (App.Storage.saveServiceAreas) {
                 App.Storage.saveServiceAreas(state.serviceAreas);
               }
+              if (App.Storage.saveCompQuickTags && Array.isArray(parsed.compQuickTags)) {
+                App.Storage.saveCompQuickTags(parsed.compQuickTags);
+              }
               App.Storage.saveWeekdayReminders(state.weekdayReminders);
               updateUrgentBadge();
               updateBackupReminderDot();
@@ -903,16 +944,43 @@
       themeBtn.addEventListener("click", cycleThemeMode);
     }
 
-    // 点击顶部「路政工作台」标题返回首页（事件跟踪），已在首页时平滑回顶
+    // 点击顶部「路政工作台」标题返回默认首页（当班情况），已在首页时平滑回顶
     const brandHomeBtn = document.getElementById("brand-home-btn");
     if (brandHomeBtn) {
       brandHomeBtn.addEventListener("click", function () {
-        if (state.activeTab !== "issues") {
-          App.navigateTo("issues");
+        if (state.activeTab !== "shift-stats") {
+          App.navigateTo("shift-stats");
         } else if (typeof global.scrollTo === "function") {
           global.scrollTo({ top: 0, behavior: "smooth" });
         }
       });
+    }
+
+    // 桌面端鼠标悬停实现 macOS Dock 磁吸放大效果；手机/触屏端不挂载悬停监听，防误触
+    const bottomNavForDock = document.querySelector(".bottom-nav");
+    const isFineHoverDevice =
+      typeof global.matchMedia === "function" &&
+      global.matchMedia("(hover: hover) and (pointer: fine)").matches;
+    if (bottomNavForDock && isFineHoverDevice) {
+      const dockTabs = Array.from(bottomNavForDock.querySelectorAll(".nav-tab"));
+      function clearDockClasses() {
+        dockTabs.forEach(function (t) {
+          t.classList.remove("is-dock-hover", "is-dock-neighbor");
+        });
+      }
+      dockTabs.forEach(function (tab, idx) {
+        tab.addEventListener("mouseenter", function () {
+          clearDockClasses();
+          tab.classList.add("is-dock-hover");
+          if (dockTabs[idx - 1]) {
+            dockTabs[idx - 1].classList.add("is-dock-neighbor");
+          }
+          if (dockTabs[idx + 1]) {
+            dockTabs[idx + 1].classList.add("is-dock-neighbor");
+          }
+        });
+      });
+      bottomNavForDock.addEventListener("mouseleave", clearDockClasses);
     }
 
     // 页面滑动时自动隐藏顶部栏和底部栏，静止 450ms 后平滑重新出现

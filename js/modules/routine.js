@@ -29,6 +29,44 @@
     { title: "辖区全线排查：构造物（桥涵、边坡、排水沟、中分带超高排水路段等）", note: "1月20日前" }
   ];
 
+  let teamFilterMode = "auto"; // "auto"（有我的班组时默认筛选） | "mine" | "all"
+
+  /**
+   * 读取「中队与路段自定义设置」中的「我的班组」。
+   * @returns {string} 班组名称或空串
+   */
+  function getMyTeamName() {
+    if (App.Storage && typeof App.Storage.loadSquadSettings === "function") {
+      const cfg = App.Storage.loadSquadSettings();
+      return cfg && typeof cfg.myTeam === "string" ? cfg.myTeam.trim() : "";
+    }
+    return "";
+  }
+
+  /**
+   * 判断一条固定/专项工作是否属于「我的班组 + 全线通用项」：
+   * - 若未标注任何「XX班组」，视为全线通用项，保留；
+   * - 若标注了班组，仅当包含当前「我的班组」时保留。
+   * @param {{title?: string, note?: string}} item - 工作条目
+   * @param {string} myTeam - 用户设置的班组名
+   * @returns {boolean} 是否保留
+   */
+  function matchesMyTeamOrGeneral(item, myTeam) {
+    const cleanMy = String(myTeam || "").trim();
+    if (!cleanMy) {
+      return true;
+    }
+    const text = [item && item.title, item && item.note].filter(Boolean).join(" ");
+    const teamMatches = text.match(/[\u4e00-\u9fa5]{2,6}班组/g);
+    if (!teamMatches || teamMatches.length === 0) {
+      return true; // 无班组标签 -> 全线通用项，保留
+    }
+    const myCore = cleanMy.replace(/班组$/, "");
+    return teamMatches.some(function (t) {
+      return t === cleanMy || (myCore && t.indexOf(myCore) !== -1);
+    });
+  }
+
   function ensureBuiltinSpecialItems() {
     try {
       if (global.localStorage.getItem(BUILTIN_SPECIAL_FLAG) === "1") {
@@ -192,18 +230,52 @@
     textarea.placeholder = "在此粘贴工作安排文字，或点击上方「导入图片 / 读取剪贴板文字」自动填入...";
     body.appendChild(App.UI.createFormGroup("识别 / 粘贴原文", textarea, { required: true }));
 
+    const myTeam = getMyTeamName();
+    let filterOnlyMyTeam = Boolean(myTeam);
+
     const previewBox = document.createElement("div");
     previewBox.className = "section-stack";
+
+    if (myTeam) {
+      const teamCheckLabel = document.createElement("label");
+      teamCheckLabel.className = "inline-check-row";
+      const teamCb = document.createElement("input");
+      teamCb.type = "checkbox";
+      teamCb.className = "routine-checkbox";
+      teamCb.style.marginTop = "0";
+      teamCb.checked = true;
+      teamCb.addEventListener("change", function () {
+        filterOnlyMyTeam = teamCb.checked;
+        renderPreview();
+      });
+      const teamTxt = document.createElement("span");
+      teamTxt.textContent = "仅保留我的班组（" + myTeam + "）及全线通用项";
+      teamCheckLabel.appendChild(teamCb);
+      teamCheckLabel.appendChild(teamTxt);
+      body.appendChild(teamCheckLabel);
+    }
+
     body.appendChild(previewBox);
 
     function renderPreview() {
       previewBox.textContent = "";
-      const items = parseWorkScheduleText(textarea.value);
-      if (items.length === 0) return;
+      const rawItems = parseWorkScheduleText(textarea.value);
+      if (rawItems.length === 0) return;
+      const items = filterOnlyMyTeam && myTeam
+        ? rawItems.filter(function (it) { return matchesMyTeamOrGeneral(it, myTeam); })
+        : rawItems;
+      const skippedCount = rawItems.length - items.length;
       const head = document.createElement("div");
       head.className = "text-muted";
       head.style.fontWeight = "600";
-      head.textContent = "已识别 " + items.length + " 条专项任务：";
+      head.textContent =
+        "已识别 " +
+        rawItems.length +
+        " 条，将导入 " +
+        items.length +
+        " 条" +
+        (skippedCount > 0 ? "（已自动过滤其他班组 " + skippedCount + " 条）" : "") +
+        "：";
       previewBox.appendChild(head);
       items.slice(0, 8).forEach(function (it, idx) {
         const row = document.createElement("div");
@@ -331,9 +403,17 @@
     });
     cancelBtn.addEventListener("click", close);
     importBtn.addEventListener("click", function () {
-      const items = parseWorkScheduleText(textarea.value);
-      if (items.length === 0) {
+      const rawItems = parseWorkScheduleText(textarea.value);
+      if (rawItems.length === 0) {
         App.UI.showToast("请先粘贴文字或识别图片内容", "warning");
+        return;
+      }
+      const items = filterOnlyMyTeam && myTeam
+        ? rawItems.filter(function (it) { return matchesMyTeamOrGeneral(it, myTeam); })
+        : rawItems;
+      const skippedCount = rawItems.length - items.length;
+      if (items.length === 0) {
+        App.UI.showToast("筛选后无匹配任务（可取消勾选「仅保留我的班组」后导入全部）", "warning");
         return;
       }
       const routine = ensureRoutineStore();
@@ -356,7 +436,13 @@
       activeCycle = "special";
       App.commitData();
       close();
-      App.UI.showToast("已拆解并导入 " + items.length + " 条专项/临时任务", "success");
+      App.UI.showToast(
+        "已拆解并导入 " +
+          items.length +
+          " 条专项/临时任务" +
+          (skippedCount > 0 ? "（已过滤其他班组 " + skippedCount + " 条）" : ""),
+        "success"
+      );
     });
   }
 
@@ -1273,9 +1359,47 @@
       return;
     }
 
+    const myTeam = getMyTeamName();
+    const effectiveFilterMode = myTeam
+      ? teamFilterMode === "auto"
+        ? "mine"
+        : teamFilterMode
+      : "all";
+    const visibleItems =
+      myTeam && effectiveFilterMode === "mine"
+        ? currentItems.filter(function (it) { return matchesMyTeamOrGeneral(it, myTeam); })
+        : currentItems;
+
+    if (myTeam && currentItems.length > 0) {
+      const teamFilterRow = document.createElement("div");
+      teamFilterRow.className = "chip-scroll-x";
+      teamFilterRow.style.marginBottom = "8px";
+      [
+        { key: "mine", label: "我的班组 + 通用（" + currentItems.filter(function (it) { return matchesMyTeamOrGeneral(it, myTeam); }).length + "）" },
+        { key: "all", label: "全部（" + currentItems.length + "）" }
+      ].forEach(function (opt) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "chip-btn" + (effectiveFilterMode === opt.key ? " is-active" : "");
+        b.textContent = opt.label;
+        b.addEventListener("click", function () {
+          teamFilterMode = opt.key;
+          App.renderCurrentTab();
+        });
+        teamFilterRow.appendChild(b);
+      });
+      wrap.appendChild(teamFilterRow);
+    }
+
     const listStack = document.createElement("div");
     listStack.className = "section-stack";
-    currentItems.forEach(function (item) {
+    if (visibleItems.length === 0) {
+      wrap.appendChild(
+        App.UI.createEmptyState("当前筛选下暂无属于「" + myTeam + "」或通用的任务", "可点击上方「全部」查看其他班组任务。")
+      );
+      return;
+    }
+    visibleItems.forEach(function (item) {
       listStack.appendChild(buildRoutineCard(item));
     });
     wrap.appendChild(listStack);
@@ -1377,6 +1501,7 @@
     openRoutineItemModal: openRoutineItemModal,
     importDefaultFieldWorkList: importDefaultFieldWorkList,
     completeAllInCurrentCycle: completeAllInCurrentCycle,
+    matchesMyTeamOrGeneral: matchesMyTeamOrGeneral,
     DEFAULT_FIELD_WORK_TEMPLATE: DEFAULT_FIELD_WORK_TEMPLATE
   };
 })(window);

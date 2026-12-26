@@ -77,29 +77,21 @@
   ];
 
   // 方案 B：短期/长期 占单车道（超车道 / 主车道 / 慢车道）—— 一级过渡区
+  // 方案 A：短期/长期占一条车道（含2公里牌、1公里牌及一级过渡区）
   const SHORT_SINGLE_UPSTREAM = [
-    { name: "1.6公里施工提示牌", offsetM: 1600 },
-    { name: "1公里施工提示牌", offsetM: 1000 },
-    { name: "车道减少牌（三变二/二变一）", offsetM: 900 },
-    { name: "限速100牌", offsetM: 700 },
-    { name: "限速80牌", offsetM: 500 },
-    { name: "人工摇旗", offsetM: 500 },
-    { name: "上游过渡区起点（锥头）", offsetM: 400 },
-    { name: "导向牌", offsetM: 300 },
-    { name: "假人摇旗", offsetM: 220 },
-    { name: "上游过渡区最后一个锥", offsetM: 120 },
-    { name: "施工长度牌", offsetM: 100 },
+    { name: "2公里施工提示牌", offsetM: 2500 },
+    { name: "1公里施工提示牌", offsetM: 1500 },
+    { name: "车道减少牌（三变二/二变一）", offsetM: 1400 },
+    { name: "限速100牌", offsetM: 1000 },
+    { name: "限速80牌", offsetM: 800 },
+    { name: "人工摇旗", offsetM: 800 },
+    { name: "上游过渡区起点（锥头）", offsetM: 500 },
+    { name: "导向牌", offsetM: 400 },
+    { name: "假人摇旗", offsetM: 300 },
+    { name: "上游过渡区最后一个锥", offsetM: 200 },
+    { name: "施工长度牌", offsetM: 150 },
+    { name: "限速80牌", offsetM: 100 },
     { name: "路栏", offsetM: 50 },
-    { name: "工作区起点", offsetM: 0 }
-  ];
-
-  // 方案 C：应急车道 / 路肩作业区
-  const SHOULDER_UPSTREAM = [
-    { name: "前方路肩施工提示牌", offsetM: 500 },
-    { name: "注意右侧施工警告牌", offsetM: 300 },
-    { name: "上游渐变段起点（锥头）", offsetM: 150 },
-    { name: "导向牌/警示灯", offsetM: 80 },
-    { name: "路栏", offsetM: 30 },
     { name: "工作区起点", offsetM: 0 }
   ];
 
@@ -111,44 +103,24 @@
     { name: "限速120牌", offsetM: 120 }
   ];
 
-  const TEMP_DOWNSTREAM_ITEMS = [
-    { name: "工作区终点", offsetM: 0 },
-    { name: "下游过渡区", offsetM: 30 },
-    { name: "结束牌", offsetM: 60 }
-  ];
-
+  // 仅保留短期布设图（长期施工同按此标准布设）：占一条车道 / 占两条车道
   const LAYOUT_SCHEMES = [
-    { key: "temp_single", label: "临时占单车道（≤4h）", upstream: TEMP_SINGLE_UPSTREAM, downstream: TEMP_DOWNSTREAM_ITEMS },
-    { key: "temp_double", label: "临时占双车道（≤4h）", upstream: SHORT_SINGLE_UPSTREAM, downstream: TEMP_DOWNSTREAM_ITEMS },
-    { key: "short_single", label: "短期/长期占单车道", upstream: SHORT_SINGLE_UPSTREAM, downstream: STANDARD_DOWNSTREAM_ITEMS },
-    { key: "short_double", label: "短期/长期占双车道（超/主、主/慢）", upstream: STANDARD_UPSTREAM_ITEMS, downstream: STANDARD_DOWNSTREAM_ITEMS },
-    { key: "shoulder", label: "仅占应急车道/路肩", upstream: SHOULDER_UPSTREAM, downstream: TEMP_DOWNSTREAM_ITEMS }
+    { key: "short_single", label: "短期占一条车道", upstream: SHORT_SINGLE_UPSTREAM, downstream: STANDARD_DOWNSTREAM_ITEMS },
+    { key: "short_double", label: "短期占两条车道", upstream: STANDARD_UPSTREAM_ITEMS, downstream: STANDARD_DOWNSTREAM_ITEMS }
   ];
 
   /**
-   * 根据报备周期与占用车道文字智能推断匹配的布设方案 key。
+   * 根据占用车道文字自动选择「短期占一条车道」或「短期占两条车道」。
    * @param {string} [lanesText=""] - 占用车道文本
-   * @param {string} [termType=""] - 周期文本（临时/短期/长期）
-   * @returns {string} LAYOUT_SCHEMES 的 key
+   * @returns {"short_single"|"short_double"} LAYOUT_SCHEMES 的 key
    */
-  function detectLayoutSchemeKey(lanesText, termType) {
+  function detectLayoutSchemeKey(lanesText) {
     const lane = String(lanesText || "");
-    const term = String(termType || "");
-    const isTemp = /临时/.test(term);
     const hasOvertake = /超车道|超主|超、主|超\/主/.test(lane);
     const hasMain = /主车道|超主|超、主|超\/主|主、慢|主\/慢/.test(lane);
     const hasSlow = /慢车道|主、慢|主\/慢/.test(lane);
-    const hasShoulder = /应急车道|路肩/.test(lane);
-
-    // 仅占应急车道或路肩
-    if (hasShoulder && !hasOvertake && !hasMain && !hasSlow) {
-      return "shoulder";
-    }
     const driveLaneCount = (hasOvertake ? 1 : 0) + (hasMain ? 1 : 0) + (hasSlow ? 1 : 0);
-    if (driveLaneCount >= 2) {
-      return isTemp ? "temp_double" : "short_double";
-    }
-    return isTemp ? "temp_single" : "short_single";
+    return driveLaneCount >= 2 ? "short_double" : "short_single";
   }
 
   /**
@@ -291,10 +263,37 @@
   }
 
   /**
-   * 读取或保存中队辖区起止桩号配置。
+   * 获取当前中队与路段设置（未加载模块时返回安全默认）。
+   * @returns {object} 配置对象
+   */
+  function getSquadCfg() {
+    const ss = App.Modules && App.Modules["squad-settings"];
+    if (ss && typeof ss.getConfig === "function") {
+      return ss.getConfig();
+    }
+    if (App.Storage && typeof App.Storage.loadSquadSettings === "function") {
+      return App.Storage.loadSquadSettings();
+    }
+    return {
+      squadName: "",
+      jurisdictionMin: DEFAULT_JURISDICTION.min,
+      jurisdictionMax: DEFAULT_JURISDICTION.max,
+      speedLimit: 120,
+      tunnelSpeedLimit: 80,
+      gapNormalKm: 5,
+      gapEmergencyKm: 3
+    };
+  }
+
+  /**
+   * 读取或保存中队辖区起止桩号配置（优先读「中队与路段设置」）。
    * @returns {{min: string, max: string}} 起止桩号
    */
   function loadJurisdiction() {
+    const cfg = getSquadCfg();
+    if (cfg && cfg.jurisdictionMin && cfg.jurisdictionMax) {
+      return { min: String(cfg.jurisdictionMin), max: String(cfg.jurisdictionMax) };
+    }
     try {
       const raw = global.localStorage.getItem(RANGE_STORAGE_KEY);
       if (raw) {
@@ -626,10 +625,15 @@
           gapKm = 0; // 区间重叠
         }
 
-        const requiredKm = a.isEmergencyRepair || b.isEmergencyRepair ? 3 : 5;
+        const squadCfg = getSquadCfg();
+        const normalGap = Number.isFinite(Number(squadCfg.gapNormalKm)) ? Number(squadCfg.gapNormalKm) : 5;
+        const emergencyGap = Number.isFinite(Number(squadCfg.gapEmergencyKm)) ? Number(squadCfg.gapEmergencyKm) : 3;
+        const requiredKm = a.isEmergencyRepair || b.isEmergencyRepair ? emergencyGap : normalGap;
         if (gapKm < requiredKm) {
           const gapText = gapKm === 0 ? "区间重叠" : "仅隔 " + gapKm.toFixed(2) + " km";
-          const ruleText = requiredKm === 3 ? "抢修类要求≥3km" : "常规要求≥5km";
+          const ruleText = requiredKm === emergencyGap && (a.isEmergencyRepair || b.isEmergencyRepair)
+            ? "抢修类要求≥" + emergencyGap + "km"
+            : "常规要求≥" + normalGap + "km";
           a.errors.push("同方向间距不足：与「" + b.stakeArea + "」" + gapText + "（" + ruleText + "）");
           b.errors.push("同方向间距不足：与「" + a.stakeArea + "」" + gapText + "（" + ruleText + "）");
         }
@@ -656,7 +660,7 @@
     const scheme =
       LAYOUT_SCHEMES.find(function (s) {
         return s.key === schemeKey;
-      }) || LAYOUT_SCHEMES[3];
+      }) || LAYOUT_SCHEMES[1];
 
     const endKm = eKm !== null ? eKm : sKm;
     const isGuangxi = direction !== "广州方向";
@@ -667,17 +671,29 @@
     const downSign = isGuangxi ? -1 : 1;
 
     const rows = [];
+    const squadSpeedLimit = Number(getSquadCfg().speedLimit) || 120;
+    function adaptSpeedSignName(name) {
+      if (squadSpeedLimit === 100) {
+        if (name === "限速120牌") return "限速100牌";
+        if (name === "限速100牌") return "限速80牌";
+      } else if (squadSpeedLimit === 80) {
+        if (name === "限速120牌") return "限速80牌";
+        if (name === "限速100牌") return "限速60牌";
+        if (name === "限速80牌") return "限速60牌";
+      }
+      return name;
+    }
     scheme.upstream.forEach(function (it) {
       rows.push({
         section: "上游布设",
-        name: it.name,
+        name: adaptSpeedSignName(it.name),
         stake: formatStakeKm(upStartKm + (upSign * it.offsetM) / 1000)
       });
     });
     scheme.downstream.forEach(function (it) {
       rows.push({
         section: "下游收尾",
-        name: it.name,
+        name: adaptSpeedSignName(it.name),
         stake: formatStakeKm(downEndKm + (downSign * it.offsetM) / 1000)
       });
     });
@@ -703,7 +719,7 @@
     const tip = document.createElement("p");
     tip.className = "text-muted";
     tip.style.margin = "0";
-    tip.textContent = "按实际施工周期（临时/短期/长期）和占用车道（单车道/双车道/应急车道）选择对应规范方案，自动生成精确布设桩号表。";
+    tip.textContent = "选择「短期占一条车道」或「短期占两条车道」（长期施工同样按此标准布设），自动生成从 2 公里牌开始的精确布设桩号表。";
     body.appendChild(tip);
 
     // 占用车道与周期方案选择
@@ -916,8 +932,34 @@
     tip.className = "text-muted";
     tip.style.margin = "0";
     tip.textContent =
-      "直接从 Excel / WPS 全选复制《广贺高速占道施工情况统计表》的数据行粘贴至下方。系统自动聚焦【安全员 · 桩号 · 施工内容】，并自动校验同方向间距（常规≥5km、抢修≥3km）及 4 类高风险标签。";
+      "直接从 Excel / WPS 全选复制《广贺高速占道施工情况统计表》的数据行粘贴至下方。系统自动聚焦【安全员 · 桩号 · 施工单位 · 占用车道 · 施工内容】，并自动校验同方向间距（常规≥5km、抢修≥3km）及高风险标签。";
     body.appendChild(tip);
+
+    // 快捷工具栏：把「核对布设桩号 / 规范图」和「粘贴施工报备识别」收纳进审核助手弹窗内
+    const toolRow = document.createElement("div");
+    toolRow.className = "form-row-2";
+
+    const layoutToolBtn = document.createElement("button");
+    layoutToolBtn.type = "button";
+    layoutToolBtn.className = "btn btn-sm btn-outline btn-block";
+    layoutToolBtn.textContent = "核对布设桩号 / 规范图";
+    layoutToolBtn.addEventListener("click", function () {
+      openLayoutCalculatorModal(null);
+    });
+
+    const pasteTextBtn = document.createElement("button");
+    pasteTextBtn.type = "button";
+    pasteTextBtn.className = "btn btn-sm btn-secondary btn-block";
+    pasteTextBtn.textContent = "粘贴施工报备识别";
+    pasteTextBtn.addEventListener("click", function () {
+      if (App.Modules && App.Modules["patrol-checks"] && App.Modules["patrol-checks"].openPasteConstructionModal) {
+        App.Modules["patrol-checks"].openPasteConstructionModal();
+      }
+    });
+
+    toolRow.appendChild(layoutToolBtn);
+    toolRow.appendChild(pasteTextBtn);
+    body.appendChild(toolRow);
 
     // 辖区范围微调行
     const jRow = document.createElement("div");
