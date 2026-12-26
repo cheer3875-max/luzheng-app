@@ -71,6 +71,26 @@
   let filterCategory = "全部";
   let filterStatus = "全部"; // "全部" | "未学" | "已学" | "收藏"
   let searchKeyword = "";
+  /** @type {Record<string, string>} 内存缓存：fileId -> PDF 全文索引文本 */
+  let pdfTextCache = {};
+  let pdfTextLoaded = false;
+
+  /**
+   * 异步加载全部已缓存的 PDF 全文索引到内存，便于搜索框实时全文检索。
+   * @param {Function} [onLoaded] - 加载完成回调
+   * @returns {void}
+   */
+  function ensurePdfTextCache(onLoaded) {
+    if (pdfTextLoaded || !App.FileStore || typeof App.FileStore.getAllFileTexts !== "function") {
+      if (typeof onLoaded === "function") onLoaded();
+      return;
+    }
+    App.FileStore.getAllFileTexts().then(function (map) {
+      pdfTextCache = map || {};
+      pdfTextLoaded = true;
+      if (typeof onLoaded === "function") onLoaded();
+    });
+  }
 
   /**
    * 兜底并获取路政学习文件数组。
@@ -171,7 +191,8 @@
           return false;
         }
         if (terms.length > 0) {
-          const hay = [doc.title, doc.docNo, doc.category, doc.summary, doc.note, doc.fileName]
+          const fullText = doc.fileId && pdfTextCache[doc.fileId] ? pdfTextCache[doc.fileId] : "";
+          const hay = [doc.title, doc.docNo, doc.category, doc.summary, doc.note, doc.fileName, fullText]
             .filter(Boolean)
             .join(" ")
             .toLowerCase();
@@ -653,12 +674,33 @@
 
       if (pendingPdfFile && App.FileStore) {
         fileTask = App.FileStore.saveFile(pendingPdfFile).then(function (savedMeta) {
-          return {
-            fileId: savedMeta.id,
-            fileName: savedMeta.name,
-            fileSize: savedMeta.size,
-            shouldDeleteOld: Boolean(oldFileId)
-          };
+          const extractTask =
+            typeof App.FileStore.extractPdfText === "function"
+              ? App.FileStore.extractPdfText(pendingPdfFile)
+              : Promise.resolve("");
+          return extractTask.then(function (extracted) {
+            if (extracted && typeof App.FileStore.saveFileText === "function") {
+              pdfTextCache[savedMeta.id] = extracted;
+              return App.FileStore.saveFileText(savedMeta.id, extracted).then(function () {
+                return {
+                  fileId: savedMeta.id,
+                  fileName: savedMeta.name,
+                  fileSize: savedMeta.size,
+                  hasFullText: true,
+                  textLength: extracted.length,
+                  shouldDeleteOld: Boolean(oldFileId)
+                };
+              });
+            }
+            return {
+              fileId: savedMeta.id,
+              fileName: savedMeta.name,
+              fileSize: savedMeta.size,
+              hasFullText: false,
+              textLength: 0,
+              shouldDeleteOld: Boolean(oldFileId)
+            };
+          });
         });
       }
 
@@ -802,6 +844,22 @@
           return chain.then(function () {
             return App.FileStore.saveFile(f)
               .then(function (meta) {
+                const extTask =
+                  typeof App.FileStore.extractPdfText === "function"
+                    ? App.FileStore.extractPdfText(f)
+                    : Promise.resolve("");
+                return extTask.then(function (txt) {
+                  if (txt && typeof App.FileStore.saveFileText === "function") {
+                    pdfTextCache[meta.id] = txt;
+                    return App.FileStore.saveFileText(meta.id, txt).then(function () {
+                      return { meta: meta, textLen: txt.length };
+                    });
+                  }
+                  return { meta: meta, textLen: 0 };
+                });
+              })
+              .then(function (res) {
+                const meta = res.meta;
                 const now = Date.now();
                 docs.unshift({
                   id: App.Utils.generateId("doc"),
@@ -813,6 +871,8 @@
                   fileId: meta.id,
                   fileName: meta.name,
                   fileSize: meta.size,
+                  hasFullText: res.textLen > 0,
+                  textLength: res.textLen,
                   starred: false,
                   studied: false,
                   studiedAt: "",
@@ -994,11 +1054,16 @@
     const searchInput = document.createElement("input");
     searchInput.type = "search";
     searchInput.className = "form-control";
-    searchInput.placeholder = "搜索标题、文号、关键条款或实操笔记（支持高亮）...";
+    searchInput.placeholder = "全文检索 PDF 正文、标题、文号、条款或笔记（支持高亮）...";
     searchInput.value = searchKeyword;
     searchInput.addEventListener("input", function () {
       searchKeyword = searchInput.value;
       renderList();
+    });
+    ensurePdfTextCache(function () {
+      if (searchKeyword.trim()) {
+        renderList();
+      }
     });
     searchRow.appendChild(searchInput);
     filterCard.appendChild(searchRow);
@@ -1164,6 +1229,21 @@
           noteEl.className = "study-note-box";
           noteEl.appendChild(buildHighlightedFragment("实操笔记：" + doc.note, searchKeyword));
           card.appendChild(noteEl);
+        }
+
+        // PDF 全文检索命中片段预览
+        const kwTrimmed = searchKeyword.trim();
+        if (kwTrimmed && doc.fileId && pdfTextCache[doc.fileId] && App.FileStore && App.FileStore.findTextSnippet) {
+          const snippet = App.FileStore.findTextSnippet(pdfTextCache[doc.fileId], kwTrimmed);
+          if (snippet) {
+            const hitBox = document.createElement("div");
+            hitBox.className = "study-note-box study-fulltext-hit";
+            const hitTag = App.UI.createBadge("PDF 正文命中", "primary");
+            hitTag.style.marginRight = "6px";
+            hitBox.appendChild(hitTag);
+            hitBox.appendChild(buildHighlightedFragment(snippet, kwTrimmed));
+            card.appendChild(hitBox);
+          }
         }
 
         const actions = document.createElement("div");

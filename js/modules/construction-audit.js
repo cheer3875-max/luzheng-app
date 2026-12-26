@@ -62,6 +62,47 @@
     { name: "工作区起点", offsetM: 0 }
   ];
 
+  // 方案 A：临时作业（≤4h）精简快速布设（无需2km提示牌与二级过渡区）
+  const TEMP_SINGLE_UPSTREAM = [
+    { name: "1公里施工提示牌", offsetM: 1000 },
+    { name: "前方施工/车道减少牌", offsetM: 600 },
+    { name: "限速100牌", offsetM: 500 },
+    { name: "限速80牌", offsetM: 350 },
+    { name: "警告标志/导向牌", offsetM: 250 },
+    { name: "上游过渡区起点（锥头）", offsetM: 200 },
+    { name: "假人摇旗/警示灯", offsetM: 150 },
+    { name: "上游过渡区最后一个锥", offsetM: 80 },
+    { name: "施工路栏", offsetM: 50 },
+    { name: "工作区起点", offsetM: 0 }
+  ];
+
+  // 方案 B：短期/长期 占单车道（超车道 / 主车道 / 慢车道）—— 一级过渡区
+  const SHORT_SINGLE_UPSTREAM = [
+    { name: "1.6公里施工提示牌", offsetM: 1600 },
+    { name: "1公里施工提示牌", offsetM: 1000 },
+    { name: "车道减少牌（三变二/二变一）", offsetM: 900 },
+    { name: "限速100牌", offsetM: 700 },
+    { name: "限速80牌", offsetM: 500 },
+    { name: "人工摇旗", offsetM: 500 },
+    { name: "上游过渡区起点（锥头）", offsetM: 400 },
+    { name: "导向牌", offsetM: 300 },
+    { name: "假人摇旗", offsetM: 220 },
+    { name: "上游过渡区最后一个锥", offsetM: 120 },
+    { name: "施工长度牌", offsetM: 100 },
+    { name: "路栏", offsetM: 50 },
+    { name: "工作区起点", offsetM: 0 }
+  ];
+
+  // 方案 C：应急车道 / 路肩作业区
+  const SHOULDER_UPSTREAM = [
+    { name: "前方路肩施工提示牌", offsetM: 500 },
+    { name: "注意右侧施工警告牌", offsetM: 300 },
+    { name: "上游渐变段起点（锥头）", offsetM: 150 },
+    { name: "导向牌/警示灯", offsetM: 80 },
+    { name: "路栏", offsetM: 30 },
+    { name: "工作区起点", offsetM: 0 }
+  ];
+
   const STANDARD_DOWNSTREAM_ITEMS = [
     { name: "工作区终点", offsetM: 0 },
     { name: "下游过渡区", offsetM: 30 },
@@ -69,6 +110,46 @@
     { name: "结束牌", offsetM: 90 },
     { name: "限速120牌", offsetM: 120 }
   ];
+
+  const TEMP_DOWNSTREAM_ITEMS = [
+    { name: "工作区终点", offsetM: 0 },
+    { name: "下游过渡区", offsetM: 30 },
+    { name: "结束牌", offsetM: 60 }
+  ];
+
+  const LAYOUT_SCHEMES = [
+    { key: "temp_single", label: "临时占单车道（≤4h）", upstream: TEMP_SINGLE_UPSTREAM, downstream: TEMP_DOWNSTREAM_ITEMS },
+    { key: "temp_double", label: "临时占双车道（≤4h）", upstream: SHORT_SINGLE_UPSTREAM, downstream: TEMP_DOWNSTREAM_ITEMS },
+    { key: "short_single", label: "短期/长期占单车道", upstream: SHORT_SINGLE_UPSTREAM, downstream: STANDARD_DOWNSTREAM_ITEMS },
+    { key: "short_double", label: "短期/长期占双车道（超/主、主/慢）", upstream: STANDARD_UPSTREAM_ITEMS, downstream: STANDARD_DOWNSTREAM_ITEMS },
+    { key: "shoulder", label: "仅占应急车道/路肩", upstream: SHOULDER_UPSTREAM, downstream: TEMP_DOWNSTREAM_ITEMS }
+  ];
+
+  /**
+   * 根据报备周期与占用车道文字智能推断匹配的布设方案 key。
+   * @param {string} [lanesText=""] - 占用车道文本
+   * @param {string} [termType=""] - 周期文本（临时/短期/长期）
+   * @returns {string} LAYOUT_SCHEMES 的 key
+   */
+  function detectLayoutSchemeKey(lanesText, termType) {
+    const lane = String(lanesText || "");
+    const term = String(termType || "");
+    const isTemp = /临时/.test(term);
+    const hasOvertake = /超车道|超主|超、主|超\/主/.test(lane);
+    const hasMain = /主车道|超主|超、主|超\/主|主、慢|主\/慢/.test(lane);
+    const hasSlow = /慢车道|主、慢|主\/慢/.test(lane);
+    const hasShoulder = /应急车道|路肩/.test(lane);
+
+    // 仅占应急车道或路肩
+    if (hasShoulder && !hasOvertake && !hasMain && !hasSlow) {
+      return "shoulder";
+    }
+    const driveLaneCount = (hasOvertake ? 1 : 0) + (hasMain ? 1 : 0) + (hasSlow ? 1 : 0);
+    if (driveLaneCount >= 2) {
+      return isTemp ? "temp_double" : "short_double";
+    }
+    return isTemp ? "temp_single" : "short_single";
+  }
 
   /**
    * 精确到米的桩号解析（如 K2680+300 -> 2680.3）。
@@ -478,8 +559,14 @@
         errors.push("缺少施工内容");
       }
 
+      const isLongTerm = /长期/.test(String(it.termType || "")) || /长期施工|长期/.test(combined);
+      if (isLongTerm) {
+        riskTags.push("长期施工");
+        warnings.push("长期施工：导入后将长期挂起直至撤场，请提醒中班询问施工进度及是否转场");
+      }
+
       // 3. 长期过夜施工审批校验（通常仅长期且过夜需交警同意，其他无需提醒）
-      const isLongTermOvernight = /长期/.test(String(it.termType || "")) && /过夜/.test(combined);
+      const isLongTermOvernight = isLongTerm && /过夜/.test(combined);
       if (isLongTermOvernight && !/同意/.test(it.approval)) {
         errors.push("长期过夜施工未注明交警已同意");
       }
@@ -501,6 +588,7 @@
       return Object.assign({}, it, {
         isEmergencyRepair: isEmergencyRepair,
         isTempWork: isTempWork,
+        isLongTerm: isLongTerm,
         durationMin: durationMin,
         inJurisdiction: inJurisdiction,
         riskTags: riskTags,
@@ -552,18 +640,24 @@
   }
 
   /**
-   * 按标准《怀集方向封闭超、主车道作业区布设方案》精确计算整套标志牌与过渡区桩号。
+   * 根据施工周期与占用车道方案精确计算整套标志牌与过渡区桩号。
    * @param {string} workStartRaw - 工作区起点（靠近来车方向，怀集/广西方向示例 k2697+950）
    * @param {string} workEndRaw - 工作区终点（怀集/广西方向示例 k2694+900）
    * @param {"广西方向"|"广州方向"} direction - 行驶方向
+   * @param {string} [schemeKey="short_double"] - 布设方案 key
    * @returns {Array<{section: string, name: string, stake: string}>} 标准布设桩号核对表
    */
-  function calcLayoutPlan(workStartRaw, workEndRaw, direction) {
+  function calcLayoutPlan(workStartRaw, workEndRaw, direction, schemeKey) {
     const sKm = parseStakeKm(workStartRaw);
     const eKm = parseStakeKm(workEndRaw);
     if (sKm === null) {
       return [];
     }
+    const scheme =
+      LAYOUT_SCHEMES.find(function (s) {
+        return s.key === schemeKey;
+      }) || LAYOUT_SCHEMES[3];
+
     const endKm = eKm !== null ? eKm : sKm;
     const isGuangxi = direction !== "广州方向";
     // 怀集/广西方向车辆从大桩号驶向小桩号（上游+、下游-）；广州方向相反（上游-、下游+）
@@ -573,14 +667,14 @@
     const downSign = isGuangxi ? -1 : 1;
 
     const rows = [];
-    STANDARD_UPSTREAM_ITEMS.forEach(function (it) {
+    scheme.upstream.forEach(function (it) {
       rows.push({
         section: "上游布设",
         name: it.name,
         stake: formatStakeKm(upStartKm + (upSign * it.offsetM) / 1000)
       });
     });
-    STANDARD_DOWNSTREAM_ITEMS.forEach(function (it) {
+    scheme.downstream.forEach(function (it) {
       rows.push({
         section: "下游收尾",
         name: it.name,
@@ -591,13 +685,17 @@
   }
 
   /**
-   * 打开「标准布设桩号核对器」弹窗（一键算出整套从 2km 提示牌到限速120 牌的精确桩号）。
-   * @param {{stakeArea?: string, direction?: string}} [prefill] - 可选预填施工区间与方向
+   * 打开「标准布设桩号核对器」弹窗（支持按临时/短期/长期与占用车道切换不同布设方案）。
+   * @param {{stakeArea?: string, direction?: string, lanes?: string, termType?: string}} [prefill] - 可选预填施工区间、方向、车道与周期
    * @returns {void}
    */
   function openLayoutCalculatorModal(prefill) {
     const range = prefill && prefill.stakeArea ? parseStakeRange(prefill.stakeArea) : null;
     const initDir = prefill && prefill.direction === "广州方向" ? "广州方向" : "广西方向";
+    let selectedScheme =
+      prefill && (prefill.lanes || prefill.termType)
+        ? detectLayoutSchemeKey(prefill.lanes, prefill.termType)
+        : "short_double";
 
     const body = document.createElement("div");
     body.className = "section-stack";
@@ -605,8 +703,20 @@
     const tip = document.createElement("p");
     tip.className = "text-muted";
     tip.style.margin = "0";
-    tip.textContent = "输入工作区起止桩号与方向，自动生成标准封闭超/主车道布设桩号表，直接对照施工负责人发来的布设图逐项核对。";
+    tip.textContent = "按实际施工周期（临时/短期/长期）和占用车道（单车道/双车道/应急车道）选择对应规范方案，自动生成精确布设桩号表。";
     body.appendChild(tip);
+
+    // 占用车道与周期方案选择
+    const schemeSelect = document.createElement("select");
+    schemeSelect.className = "form-control";
+    LAYOUT_SCHEMES.forEach(function (s) {
+      const opt = document.createElement("option");
+      opt.value = s.key;
+      opt.textContent = s.label;
+      schemeSelect.appendChild(opt);
+    });
+    schemeSelect.value = selectedScheme;
+    body.appendChild(App.UI.createFormGroup("布设规范方案（按周期与占用车道）", schemeSelect));
 
     const row = document.createElement("div");
     row.className = "form-row-2";
@@ -654,7 +764,7 @@
 
     function renderTable() {
       tableWrap.textContent = "";
-      const list = calcLayoutPlan(startInput.value, endInput.value, selectedDir);
+      const list = calcLayoutPlan(startInput.value, endInput.value, selectedDir, selectedScheme);
       if (list.length === 0) {
         tableWrap.appendChild(App.UI.createEmptyState("请输入工作区起止桩号", "例如：K2697+950 和 K2694+900，即可自动算出整套布设桩号。"));
         return;
@@ -672,6 +782,10 @@
       });
     }
 
+    schemeSelect.addEventListener("change", function () {
+      selectedScheme = schemeSelect.value;
+      renderTable();
+    });
     startInput.addEventListener("input", renderTable);
     endInput.addEventListener("input", renderTable);
     renderTable();
@@ -688,12 +802,15 @@
     copyBtn.className = "btn btn-primary";
     copyBtn.textContent = "复制桩号核对表";
     copyBtn.addEventListener("click", function () {
-      const list = calcLayoutPlan(startInput.value, endInput.value, selectedDir);
+      const list = calcLayoutPlan(startInput.value, endInput.value, selectedDir, selectedScheme);
       if (list.length === 0) return;
+      const schemeObj = LAYOUT_SCHEMES.find(function (s) { return s.key === selectedScheme; });
       const txt =
         "【" +
         selectedDir +
-        " 标准施工布设桩号核对表】\n" +
+        " · " +
+        (schemeObj ? schemeObj.label : "施工布设") +
+        "桩号核对表】\n" +
         list
           .map(function (r) {
             return r.name + "：" + r.stake;
@@ -884,12 +1001,19 @@
         });
         card.appendChild(badgeRow);
 
-        // 重点 3 项：桩号 / 施工内容 / 现场安全员
+        // 核心审核信息：桩号 / 施工单位 / 占用车道 / 施工内容 / 现场安全员
         const coreBox = document.createElement("div");
         coreBox.className = "audit-core-box";
         coreBox.innerHTML =
           '<div><span class="audit-core-lbl">桩号：</span><strong>' +
           escapeHtml(item.stakeArea || "未填") +
+          "</strong></div>" +
+          '<div><span class="audit-core-lbl">施工单位：</span><strong>' +
+          escapeHtml(item.unit || "未填") +
+          "</strong></div>" +
+          '<div><span class="audit-core-lbl">占用车道：</span><strong>' +
+          escapeHtml(item.lanes || "未填") +
+          (item.termType ? "（" + escapeHtml(item.termType) + "）" : "") +
           "</strong></div>" +
           '<div><span class="audit-core-lbl">施工内容：</span><strong>' +
           escapeHtml(item.content || "未填") +
@@ -929,7 +1053,12 @@
         layoutBtn.className = "btn btn-sm btn-secondary";
         layoutBtn.textContent = "核对布设桩号";
         layoutBtn.addEventListener("click", function () {
-          openLayoutCalculatorModal({ stakeArea: item.stakeArea, direction: item.direction });
+          openLayoutCalculatorModal({
+            stakeArea: item.stakeArea,
+            direction: item.direction,
+            lanes: item.lanes,
+            termType: item.termType
+          });
         });
         opsRow.appendChild(layoutBtn);
 
@@ -1036,6 +1165,9 @@
           title: it.content,
           schedule: [it.date, it.timeRange].filter(Boolean).join(" "),
           contractor: [it.unit, it.safetyOfficer ? "安全员:" + it.safetyOfficer : ""].filter(Boolean).join(" "),
+          lanes: it.lanes || "",
+          termType: it.termType || "",
+          isLongTerm: Boolean(it.isLongTerm),
           status: "在施",
           entryStatus: "未进场",
           exitStatus: "未撤场",
@@ -1079,6 +1211,8 @@
     parseExcelRows: parseExcelRows,
     auditConstructionItems: auditConstructionItems,
     calcLayoutPlan: calcLayoutPlan,
+    detectLayoutSchemeKey: detectLayoutSchemeKey,
+    LAYOUT_SCHEMES: LAYOUT_SCHEMES,
     openAuditModal: openAuditModal,
     openLayoutCalculatorModal: openLayoutCalculatorModal,
     openLayoutGalleryModal: openLayoutGalleryModal,

@@ -55,6 +55,7 @@
   let includeOpenIssuesOnCopy = false;
   let includeActiveConstructionOnCopy = false;
   let moreStatsExpanded = false;
+  let kmManualOverride = null; // null=自动（有车+接班收起、下班前45分钟展开），true=手动展开，false=手动收起
 
   /**
    * 创建当班数据统计初始结构（全 0）：
@@ -678,12 +679,75 @@
   };
 
   /**
-   * 判断车辆是否处于“存在问题”状态（兼容旧版“待维修”字段值）。
+   * 规范化车辆的逐条问题列表，完全向后兼容旧版单字段 faultDesc / faultTime。
+   * @param {object | null} veh - 车辆对象
+   * @returns {Array<{id: string, desc: string, time: string}>} 问题数组
+   */
+  function getVehicleFaults(veh) {
+    if (!veh || typeof veh !== "object") {
+      return [];
+    }
+    if (Array.isArray(veh.faults)) {
+      return veh.faults
+        .filter(function (f) {
+          return f && typeof f === "object" && String(f.desc || "").trim();
+        })
+        .map(function (f) {
+          return {
+            id: typeof f.id === "string" && f.id ? f.id : App.Utils.generateId("vf"),
+            desc: String(f.desc || "").trim(),
+            time: String(f.time || "").trim()
+          };
+        });
+    }
+    if (String(veh.faultDesc || "").trim()) {
+      return [
+        {
+          id: App.Utils.generateId("vf"),
+          desc: String(veh.faultDesc).trim(),
+          time: String(veh.faultTime || "").trim()
+        }
+      ];
+    }
+    return [];
+  }
+
+  /**
+   * 判断车辆是否处于“存在问题”状态（兼容新版 faults 数组与旧版 faultDesc / 待维修）。
    * @param {object | null} veh - 车辆对象
    * @returns {boolean} 是否存在问题
    */
   function isVehicleFaulty(veh) {
-    return Boolean(veh) && (veh.status === VEHICLE_ISSUE_STATUS || veh.status === "待维修");
+    if (!veh) {
+      return false;
+    }
+    const faults = getVehicleFaults(veh);
+    if (faults.length > 0) {
+      return true;
+    }
+    return veh.status === VEHICLE_ISSUE_STATUS || veh.status === "待维修";
+  }
+
+  /**
+   * 判断当前时间是否已进入所选班次的“下班前 45 分钟”窗口（自动展开车辆公里数卡片便于填写交班数）。
+   * 早班：15:15–16:00；中班：23:15–24:00；晚班：07:15–08:00。
+   * @param {string} shiftKey - 班次键
+   * @param {Date} [nowDate=new Date()] - 当前时间
+   * @returns {boolean} 是否处于下班前 45 分钟
+   */
+  function isBeforeShiftEnd45Min(shiftKey, nowDate) {
+    const now = nowDate instanceof Date ? nowDate : new Date();
+    const min = now.getHours() * 60 + now.getMinutes();
+    if (shiftKey === "morning") {
+      return min >= 15 * 60 + 15 && min <= 16 * 60 + 15;
+    }
+    if (shiftKey === "middle") {
+      return min >= 23 * 60 + 15 || min <= 15;
+    }
+    if (shiftKey === "night") {
+      return min >= 7 * 60 + 15 && min <= 8 * 60 + 15;
+    }
+    return false;
   }
 
   /**
@@ -718,11 +782,12 @@
   }
 
   /**
-   * 快捷解除指定车辆的“存在问题”状态，恢复为“正常”并持久化。
+   * 快捷解除指定车辆的单条问题或全部“存在问题”状态并持久化。
    * @param {string} vehicleName - 车辆名称
+   * @param {string} [faultId] - 若传入则仅解除该条问题，否则解除全部
    * @returns {boolean} 是否更新成功
    */
-  function markVehicleRepaired(vehicleName) {
+  function markVehicleRepaired(vehicleName, faultId) {
     if (!App.getVehicles || !App.setVehicles) {
       return false;
     }
@@ -730,12 +795,19 @@
     const nextList = App.getVehicles().map(function (v) {
       if (v && v.name === vehicleName) {
         updated = true;
+        const curFaults = getVehicleFaults(v);
+        const remain = faultId
+          ? curFaults.filter(function (f) {
+              return f.id !== faultId;
+            })
+          : [];
         return {
           id: v.id,
           name: v.name,
-          status: "正常",
-          faultDesc: "",
-          faultTime: ""
+          status: remain.length > 0 ? VEHICLE_ISSUE_STATUS : "正常",
+          faults: remain,
+          faultDesc: remain[0] ? remain[0].desc : "",
+          faultTime: remain[0] ? remain[0].time : ""
         };
       }
       return v;
@@ -743,7 +815,10 @@
     if (updated) {
       App.setVehicles(nextList);
       App.renderCurrentTab();
-      App.UI.showToast("已解除「" + vehicleName + "」车辆问题状态", "success");
+      App.UI.showToast(
+        faultId ? "已标记该条车辆问题已解决" : "已解除「" + vehicleName + "」全部车辆问题",
+        "success"
+      );
     }
     return updated;
   }
@@ -761,21 +836,23 @@
       return "";
     }
     const parts = faulty.map(function (v) {
-      const detail = [];
-      if (v.faultDesc) {
-        detail.push(v.faultDesc);
+      const faults = getVehicleFaults(v);
+      if (faults.length === 0) {
+        return v.name + "（存在问题）";
       }
-      if (v.faultTime) {
-        detail.push("发现时间 " + v.faultTime);
-      }
-      return v.name + (detail.length > 0 ? "（" + detail.join("，") + "）" : "（存在问题）");
+      const detail = faults.map(function (f) {
+        return f.desc + (f.time ? "，" + f.time : "");
+      });
+      return v.name + "（" + detail.join("；") + "）";
     });
-    return "存在问题车辆：" + parts.join("；");
+    return "存在问题车辆：" + parts.join(" ｜ ");
   }
 
   /**
-   * 打开「记录车辆问题」快捷弹窗（无需切换页面，选车 + 填问题描述即可保存）。
-   * @param {string} [defaultVehicleName=""] - 可选默认选中车辆
+   * 打开「车辆问题记录」弹窗：
+   * - 默认自动锁定当前已选定的巡查车辆（无需再手动挑车）
+   * - 每发现一个问题独立新增一条，不再混写在同一个文本框中
+   * @param {string} [defaultVehicleName=""] - 可选默认选中车辆（留空时自动取当班巡查车）
    * @returns {void}
    */
   function openReportVehicleFaultModal(defaultVehicleName) {
@@ -786,94 +863,176 @@
       return;
     }
 
+    const currentPatrolName =
+      draft && Array.isArray(draft.vehicles) && draft.vehicles[0] && draft.vehicles[0].name
+        ? draft.vehicles[0].name
+        : "";
+    const autoBoundName =
+      defaultVehicleName && list.some(function (v) { return v.name === defaultVehicleName; })
+        ? defaultVehicleName
+        : currentPatrolName && list.some(function (v) { return v.name === currentPatrolName; })
+          ? currentPatrolName
+          : list[0].name;
+
+    const lockedToPatrol = Boolean(currentPatrolName && autoBoundName === currentPatrolName);
+    let selectedName = autoBoundName;
+
     const body = document.createElement("div");
     body.className = "section-stack";
 
-    const vehSelect = document.createElement("select");
-    vehSelect.className = "form-control";
-    list.forEach(function (v) {
-      const opt = document.createElement("option");
-      opt.value = v.name;
-      opt.textContent = isVehicleFaulty(v) ? "[存在问题] " + v.name : v.name;
-      vehSelect.appendChild(opt);
-    });
-    if (defaultVehicleName && list.some(function (v) { return v.name === defaultVehicleName; })) {
-      vehSelect.value = defaultVehicleName;
+    // 若当班已选定巡查车，直接锁定显示该车辆；仅在未选巡查车时提供下拉选择
+    if (lockedToPatrol) {
+      const boundBar = document.createElement("div");
+      boundBar.className = "backup-status-ok";
+      boundBar.textContent = "已自动关联当班巡查车辆：" + selectedName;
+      body.appendChild(boundBar);
+    } else {
+      const vehSelect = document.createElement("select");
+      vehSelect.className = "form-control";
+      list.forEach(function (v) {
+        const opt = document.createElement("option");
+        opt.value = v.name;
+        opt.textContent = isVehicleFaulty(v) ? "[存在问题] " + v.name : v.name;
+        vehSelect.appendChild(opt);
+      });
+      vehSelect.value = selectedName;
+      vehSelect.addEventListener("change", function () {
+        selectedName = vehSelect.value;
+        renderExistingFaults();
+      });
+      body.appendChild(App.UI.createFormGroup("选择车辆", vehSelect, { required: true }));
     }
 
-    const faultInput = document.createElement("textarea");
+    // 新增单条问题表单卡片
+    const addBox = document.createElement("div");
+    addBox.className = "card";
+    addBox.style.padding = "12px";
+
+    const faultInput = document.createElement("input");
+    faultInput.type = "text";
     faultInput.className = "form-control";
-    faultInput.placeholder = "请描述车辆存在的问题（如：左前轮异响、警灯不亮、刹车偏软）...";
+    faultInput.placeholder = "输入新发现的一个问题（如：左前轮异响、警灯不亮）";
 
     const timeInput = document.createElement("input");
     timeInput.type = "text";
     timeInput.className = "form-control";
     timeInput.value = App.Utils.formatDateTime(new Date());
 
-    function syncSelectedFault() {
-      const target = list.find(function (v) { return v.name === vehSelect.value; });
-      if (isVehicleFaulty(target)) {
-        faultInput.value = target.faultDesc || "";
-        timeInput.value = target.faultTime || App.Utils.formatDateTime(new Date());
-      } else {
-        faultInput.value = "";
-        timeInput.value = App.Utils.formatDateTime(new Date());
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "btn btn-danger btn-block";
+    addBtn.style.marginTop = "8px";
+    addBtn.textContent = "+ 新增一条车辆问题";
+
+    addBox.appendChild(App.UI.createFormGroup("新增问题描述", faultInput, { required: true }));
+    addBox.appendChild(App.UI.createFormGroup("发现时间", timeInput));
+    addBox.appendChild(addBtn);
+    body.appendChild(addBox);
+
+    // 已有问题逐条列表
+    const listTitle = document.createElement("div");
+    listTitle.className = "text-muted";
+    listTitle.style.fontWeight = "700";
+    body.appendChild(listTitle);
+
+    const listBox = document.createElement("div");
+    listBox.className = "section-stack";
+    body.appendChild(listBox);
+
+    function renderExistingFaults() {
+      listBox.textContent = "";
+      const target = findManagedVehicleByName(selectedName);
+      const faults = getVehicleFaults(target);
+      listTitle.textContent = "「" + selectedName + "」当前未解决问题（" + faults.length + " 条）";
+      if (faults.length === 0) {
+        const emptyTip = document.createElement("div");
+        emptyTip.className = "backup-status-ok";
+        emptyTip.textContent = "当前无未解决车辆问题，状态正常。";
+        listBox.appendChild(emptyTip);
+        return;
       }
+      faults.forEach(function (f, idx) {
+        const row = document.createElement("div");
+        row.className = "vehicle-fault-bar";
+        row.style.alignItems = "flex-start";
+
+        const txt = document.createElement("div");
+        txt.className = "vehicle-fault-text";
+        txt.textContent = idx + 1 + ". " + f.desc + (f.time ? "（" + f.time + "）" : "");
+
+        const ops = document.createElement("div");
+        ops.className = "badge-row";
+        const okBtn = document.createElement("button");
+        okBtn.type = "button";
+        okBtn.className = "btn btn-sm btn-outline vehicle-fixed-btn";
+        okBtn.textContent = "已解决";
+        okBtn.addEventListener("click", function () {
+          markVehicleRepaired(selectedName, f.id);
+          renderExistingFaults();
+        });
+        ops.appendChild(okBtn);
+        row.appendChild(txt);
+        row.appendChild(ops);
+        listBox.appendChild(row);
+      });
     }
-    vehSelect.addEventListener("change", syncSelectedFault);
-    syncSelectedFault();
 
-    body.appendChild(App.UI.createFormGroup("选择车辆", vehSelect, { required: true }));
-    body.appendChild(App.UI.createFormGroup("问题描述", faultInput, { required: true }));
-    body.appendChild(App.UI.createFormGroup("发现时间", timeInput));
-
-    const footer = document.createDocumentFragment();
-    const cancelBtn = document.createElement("button");
-    cancelBtn.type = "button";
-    cancelBtn.className = "btn btn-outline";
-    cancelBtn.textContent = "取消";
-
-    const saveBtn = document.createElement("button");
-    saveBtn.type = "button";
-    saveBtn.className = "btn btn-danger";
-    saveBtn.textContent = "标记为存在问题";
-
-    footer.appendChild(cancelBtn);
-    footer.appendChild(saveBtn);
-
-    const close = App.UI.openModal({
-      title: "记录车辆问题",
-      bodyEl: body,
-      footerEl: footer
-    });
-
-    cancelBtn.addEventListener("click", close);
-    saveBtn.addEventListener("click", function () {
+    function handleAddFault() {
       const desc = faultInput.value.trim();
       if (!desc) {
         App.UI.showToast("请填写问题描述", "warning");
         faultInput.focus();
         return;
       }
-      const targetName = vehSelect.value;
       const foundTime = timeInput.value.trim() || App.Utils.formatDateTime(new Date());
       const nextList = App.getVehicles().map(function (v) {
-        if (v.name === targetName) {
+        if (v.name === selectedName) {
+          const curFaults = getVehicleFaults(v);
+          curFaults.push({
+            id: App.Utils.generateId("vf"),
+            desc: desc,
+            time: foundTime
+          });
           return {
             id: v.id,
             name: v.name,
             status: VEHICLE_ISSUE_STATUS,
-            faultDesc: desc,
-            faultTime: foundTime
+            faults: curFaults,
+            faultDesc: curFaults[0].desc,
+            faultTime: curFaults[0].time
           };
         }
         return v;
       });
       App.setVehicles(nextList);
+      faultInput.value = "";
+      timeInput.value = App.Utils.formatDateTime(new Date());
+      renderExistingFaults();
       App.renderCurrentTab();
-      close();
-      App.UI.showToast("已标记「" + targetName + "」为存在问题", "warning");
+      App.UI.showToast("已新增 1 条车辆问题", "warning");
+    }
+
+    addBtn.addEventListener("click", handleAddFault);
+    faultInput.addEventListener("keydown", function (event) {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        handleAddFault();
+      }
     });
+
+    renderExistingFaults();
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "btn btn-primary";
+    closeBtn.textContent = "完成";
+
+    const close = App.UI.openModal({
+      title: "车辆问题记录（逐条登记）",
+      bodyEl: body,
+      footerEl: closeBtn
+    });
+    closeBtn.addEventListener("click", close);
 
     global.requestAnimationFrame(function () {
       faultInput.focus();
@@ -1634,6 +1793,7 @@
       editingId: null,
       date: App.Utils.formatDateOnly(new Date()),
       shiftKey: preferredShift || inferDefaultShiftKey(),
+      shiftLocked: false,
       vehicles: [createVehicleEntry("", "patrol")],
       mobilePeople: 0,
       dailySummary: createEmptyDailySummary(),
@@ -1681,6 +1841,7 @@
       editingId: typeof raw.editingId === "string" && raw.editingId ? raw.editingId : null,
       date: typeof raw.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.date) ? raw.date : base.date,
       shiftKey: SHIFT_MAP[raw.shiftKey] ? raw.shiftKey : base.shiftKey,
+      shiftLocked: Boolean(raw.shiftLocked),
       vehicles: vehicles,
       mobilePeople: sanitizeCount(raw.mobilePeople, false),
       dailySummary: normalizeDailySummary(raw),
@@ -2522,15 +2683,77 @@
       btn.appendChild(nameSpan);
       btn.appendChild(timeSpan);
       btn.addEventListener("click", function () {
-        if (current.shiftKey !== shift.key) {
-          current.shiftKey = shift.key;
-          persistDraft();
-          App.renderCurrentTab();
+        if (current.shiftLocked && current.shiftKey !== shift.key) {
+          App.UI.confirmDialog(
+            "修改已选定班次",
+            "当前已锁定为「" + activeShift.name + "」，确定要切换为「" + shift.name + "」吗？",
+            { confirmText: "确认修改" }
+          ).then(function (ok) {
+            if (!ok) return;
+            current.shiftKey = shift.key;
+            current.shiftLocked = true;
+            kmManualOverride = null;
+            persistDraft();
+            App.renderCurrentTab();
+          });
+          return;
         }
+        current.shiftKey = shift.key;
+        current.shiftLocked = true;
+        kmManualOverride = null;
+        persistDraft();
+        App.renderCurrentTab();
+        App.UI.showToast("已选定「" + shift.name + "」并锁定收起", "success");
       });
       shiftGrid.appendChild(btn);
     });
-    shiftCard.appendChild(shiftGrid);
+
+    const isShiftLocked = Boolean(current.shiftLocked);
+    if (isShiftLocked) {
+      // 选定班次后自动收起班次与路线合并卡片，防止误点修改
+      const lockedBar = document.createElement("div");
+      lockedBar.className = "shift-locked-bar";
+
+      const pcMod = App.Modules && App.Modules["patrol-checks"];
+      const activeRouteInfo =
+        pcMod && typeof pcMod.getActiveRouteSummary === "function" ? pcMod.getActiveRouteSummary() : null;
+
+      const lockText = document.createElement("div");
+      lockText.className = "shift-locked-text";
+      const mainStrong = document.createElement("strong");
+      mainStrong.textContent = activeShift.name + "（" + activeShift.timeRange + "）";
+      lockText.appendChild(mainStrong);
+
+      const subSpan = document.createElement("span");
+      subSpan.className = "text-muted";
+      subSpan.textContent = activeRouteInfo
+        ? " · 路线：" + activeRouteInfo.name + "（施工 " + activeRouteInfo.constructionCount + " · 事件 " + activeRouteInfo.eventCount + "）"
+        : " · 暂未选固定路线";
+      lockText.appendChild(subSpan);
+
+      const unlockBtn = document.createElement("button");
+      unlockBtn.type = "button";
+      unlockBtn.className = "btn btn-sm btn-outline";
+      unlockBtn.textContent = "修改班次/路线";
+      unlockBtn.addEventListener("click", function () {
+        App.UI.confirmDialog(
+          "确认修改班次与路线",
+          "当班班次与巡查路线选定后已锁定，确定要解锁重新修改吗？",
+          { confirmText: "确认解锁" }
+        ).then(function (ok) {
+          if (!ok) return;
+          current.shiftLocked = false;
+          persistDraft();
+          App.renderCurrentTab();
+        });
+      });
+
+      lockedBar.appendChild(lockText);
+      lockedBar.appendChild(unlockBtn);
+      shiftCard.appendChild(lockedBar);
+    } else {
+      shiftCard.appendChild(shiftGrid);
+    }
 
     // 固定日提醒合入当班卡片内部（未配置时自动隐藏不占空间）
     if (fixedDayReminder) {
@@ -2570,9 +2793,24 @@
       shiftCard.appendChild(fixedAlert);
     }
 
+    // ==================== 1.2 班次与巡查路线合并到同一个卡片内 ====================
+    if (
+      App.Modules &&
+      App.Modules["patrol-checks"] &&
+      typeof App.Modules["patrol-checks"].renderShiftRoutePlanner === "function"
+    ) {
+      const routeHost = document.createElement("div");
+      routeHost.className = "shift-route-embedded";
+      App.Modules["patrol-checks"].renderShiftRoutePlanner(routeHost, {
+        locked: isShiftLocked,
+        embedded: true
+      });
+      shiftCard.appendChild(routeHost);
+    }
+
     wrap.appendChild(shiftCard);
 
-    // ==================== 2. 中班专属「施工计划审核」快捷卡片（已移除冗余的早中晚班工作侧重点提醒） ====================
+    // ==================== 2. 中班专属「施工计划审核」+ 长期施工进度询问提醒 ====================
     if (current.shiftKey === "middle") {
       const auditCard = document.createElement("section");
       auditCard.className = "card shift-reminder-card";
@@ -2586,6 +2824,52 @@
       auditDesc.textContent = MIDDLE_SHIFT_AUDIT_REMINDER.detail;
       auditBox.appendChild(auditTitle);
       auditBox.appendChild(auditDesc);
+
+      // 长期施工挂起提醒：中班需询问施工进度、是否转场或调整围蔽
+      const longTermSites = (data.constructionSites || []).filter(function (s) {
+        return s && s.status !== "已结束" && (s.isLongTerm || /长期/.test(String(s.termType || "")));
+      });
+      if (longTermSites.length > 0) {
+        const ltAlert = document.createElement("div");
+        ltAlert.className = "alert-banner is-warning";
+        ltAlert.style.marginTop = "8px";
+        ltAlert.style.marginBottom = "4px";
+        const ltTitle = document.createElement("div");
+        ltTitle.className = "alert-banner-title";
+        ltTitle.textContent = "长期施工挂起提醒（" + longTermSites.length + " 处 · 需询问进度/是否转场）";
+        ltAlert.appendChild(ltTitle);
+        const ltUl = document.createElement("ul");
+        ltUl.className = "alert-banner-list";
+        longTermSites.forEach(function (s) {
+          const li = document.createElement("li");
+          li.textContent =
+            (s.stake ? s.stake + " " : "") +
+            (s.title || "涉路施工") +
+            (s.contractor ? "（" + s.contractor + "）" : "");
+          ltUl.appendChild(li);
+        });
+        ltAlert.appendChild(ltUl);
+
+        const copyAskBtn = document.createElement("button");
+        copyAskBtn.type = "button";
+        copyAskBtn.className = "btn btn-sm btn-secondary";
+        copyAskBtn.style.marginTop = "6px";
+        copyAskBtn.textContent = "复制询问进度/转场提示";
+        copyAskBtn.addEventListener("click", function () {
+          const msg =
+            "【中班长期施工进度询问】请各长期施工单位回复今日施工进度、明日是否转场及围蔽调整情况：\n" +
+            longTermSites
+              .map(function (s, idx) {
+                return idx + 1 + ". " + (s.stake || "") + " " + (s.title || "") + (s.contractor ? "（" + s.contractor + "）" : "");
+              })
+              .join("\n");
+          App.Utils.copyText(msg).then(function (ok) {
+            App.UI.showToast(ok ? "已复制长期施工询问文案" : "复制失败", ok ? "success" : "error");
+          });
+        });
+        ltAlert.appendChild(copyAskBtn);
+        auditBox.appendChild(ltAlert);
+      }
 
       // 中班审核施工计划快捷入口：审完随手录进在施清单，交班传给次日早班沿线核查
       const auditActions = document.createElement("div");
@@ -2641,17 +2925,18 @@
       wrap.appendChild(auditCard);
     }
 
-    // ==================== 2.5 可折叠「本班巡查路线（出发 → 调头 → 结束）」顺路规划 ====================
-    if (
-      App.Modules &&
-      App.Modules["patrol-checks"] &&
-      typeof App.Modules["patrol-checks"].renderShiftRoutePlanner === "function"
-    ) {
-      App.Modules["patrol-checks"].renderShiftRoutePlanner(wrap);
-    }
-
-    // ==================== 3. 统一的「车辆公里数统计」卡片（巡查班 + 机动班合并、车况问题标识与快捷录入） ====================
+    // ==================== 3. 统一的「车辆公里数统计」卡片（选车+接班后自动收起，下班前45分钟展开） ====================
     const managedVehicles = App.getVehicles ? App.getVehicles() : [];
+    const primaryPatrol = current.vehicles[0] || {};
+    const hasPrimaryReady = Boolean(primaryPatrol.name && String(primaryPatrol.startKm || "").trim() !== "");
+    const inEndWindow = isBeforeShiftEnd45Min(current.shiftKey);
+    const shouldCollapseKm =
+      kmManualOverride === false
+        ? true
+        : kmManualOverride === true
+          ? false
+          : hasPrimaryReady && !inEndWindow;
+
     const kmCard = document.createElement("section");
     kmCard.className = "card";
 
@@ -2659,7 +2944,7 @@
     kmHead.className = "card-header";
     const kmTitle = document.createElement("h2");
     kmTitle.className = "card-title";
-    kmTitle.textContent = "车辆公里数统计";
+    kmTitle.textContent = inEndWindow && hasPrimaryReady ? "车辆公里数统计（已到交班前45分钟）" : "车辆公里数统计";
 
     const kmHeadBtns = document.createElement("div");
     kmHeadBtns.className = "badge-row";
@@ -2669,7 +2954,16 @@
     faultReportBtn.className = "btn btn-sm btn-danger-outline";
     faultReportBtn.textContent = "记录车辆问题";
     faultReportBtn.addEventListener("click", function () {
-      openReportVehicleFaultModal("");
+      openReportVehicleFaultModal(primaryPatrol.name || "");
+    });
+
+    const toggleKmBtn = document.createElement("button");
+    toggleKmBtn.type = "button";
+    toggleKmBtn.className = "btn btn-sm btn-outline";
+    toggleKmBtn.textContent = shouldCollapseKm ? "展开" : "收起";
+    toggleKmBtn.addEventListener("click", function () {
+      kmManualOverride = shouldCollapseKm ? true : false;
+      App.renderCurrentTab();
     });
 
     const vehSettingBtn = document.createElement("button");
@@ -2686,16 +2980,61 @@
     addVehicleBtn.textContent = "+ 新增机动班车辆";
     addVehicleBtn.addEventListener("click", function () {
       current.vehicles.push(createVehicleEntry("", "mobile"));
+      kmManualOverride = true;
       persistDraft();
       App.renderCurrentTab();
     });
 
     kmHeadBtns.appendChild(faultReportBtn);
-    kmHeadBtns.appendChild(vehSettingBtn);
-    kmHeadBtns.appendChild(addVehicleBtn);
+    kmHeadBtns.appendChild(toggleKmBtn);
+    if (!shouldCollapseKm) {
+      kmHeadBtns.appendChild(vehSettingBtn);
+      kmHeadBtns.appendChild(addVehicleBtn);
+    }
     kmHead.appendChild(kmTitle);
     kmHead.appendChild(kmHeadBtns);
     kmCard.appendChild(kmHead);
+
+    if (shouldCollapseKm) {
+      const compactKm = document.createElement("div");
+      compactKm.className = "shift-locked-bar";
+      const infoSum = calculateMileageSummary(current);
+      const compactTxt = document.createElement("div");
+      compactTxt.className = "shift-locked-text";
+      compactTxt.textContent =
+        "巡查车：" +
+        primaryPatrol.name +
+        "（接班 " +
+        primaryPatrol.startKm +
+        (primaryPatrol.endKm ? " → 交班 " + primaryPatrol.endKm : "") +
+        "） · 合计 " +
+        formatKm(infoSum.total) +
+        " km" +
+        (current.mobilePeople > 0 ? " · 机动班 " + current.mobilePeople + "人" : "");
+      compactKm.appendChild(compactTxt);
+      const tipSpan = document.createElement("span");
+      tipSpan.className = "text-muted";
+      tipSpan.style.fontSize = "12px";
+      tipSpan.textContent = "下班前45分钟自动展开";
+      compactKm.appendChild(tipSpan);
+      kmCard.appendChild(compactKm);
+
+      // 若该车辆存在未解决问题，收起状态下仍保留醒目提醒条
+      const pInfo = findManagedVehicleByName(primaryPatrol.name);
+      const pFaults = getVehicleFaults(pInfo);
+      if (pFaults.length > 0) {
+        const fBar = document.createElement("div");
+        fBar.className = "vehicle-fault-bar";
+        fBar.style.marginTop = "8px";
+        const fTxt = document.createElement("span");
+        fTxt.className = "vehicle-fault-text";
+        fTxt.textContent = "车辆有 " + pFaults.length + " 条未解决问题：" + pFaults.map(function (f) { return f.desc; }).join("；");
+        fBar.appendChild(fTxt);
+        kmCard.appendChild(fBar);
+      }
+
+      wrap.appendChild(kmCard);
+    } else {
 
     // 卡片顶部保留「机动班人数」输入项
     const mobilePeopleRow = createCounterRow("机动班人数（人）", current.mobilePeople, function (val) {
@@ -2821,34 +3160,54 @@
 
       vCard.appendChild(App.UI.createFormGroup("选择车辆", selectRow));
 
-      // 若所选车辆处于「存在问题」状态，展示简洁红色问题提示及「已解决」快捷解除按钮
+      // 若所选车辆处于「存在问题」状态，逐条展示红色问题提示及独立「已解决」按钮
       const faultAlertBox = document.createElement("div");
-      faultAlertBox.className = "vehicle-fault-bar";
+      faultAlertBox.className = "section-stack";
       function renderFaultNotice() {
         faultAlertBox.textContent = "";
         const info = findManagedVehicleByName(veh.name);
+        const faults = getVehicleFaults(info);
         if (!isVehicleFaulty(info)) {
           faultAlertBox.hidden = true;
           return;
         }
         faultAlertBox.hidden = false;
-        const msg = document.createElement("span");
-        msg.className = "vehicle-fault-text";
-        msg.textContent =
-          "存在问题：" +
-          (info.faultDesc || "车辆存在异常") +
-          (info.faultTime ? "（" + info.faultTime + "）" : "");
-
-        const fixedBtn = document.createElement("button");
-        fixedBtn.type = "button";
-        fixedBtn.className = "btn btn-sm btn-outline vehicle-fixed-btn";
-        fixedBtn.textContent = "已解决";
-        fixedBtn.addEventListener("click", function () {
-          markVehicleRepaired(info.name);
+        if (faults.length === 0) {
+          const bar = document.createElement("div");
+          bar.className = "vehicle-fault-bar";
+          const msg = document.createElement("span");
+          msg.className = "vehicle-fault-text";
+          msg.textContent = "存在问题：车辆存在异常";
+          const fixedBtn = document.createElement("button");
+          fixedBtn.type = "button";
+          fixedBtn.className = "btn btn-sm btn-outline vehicle-fixed-btn";
+          fixedBtn.textContent = "已解决";
+          fixedBtn.addEventListener("click", function () {
+            markVehicleRepaired(info.name);
+          });
+          bar.appendChild(msg);
+          bar.appendChild(fixedBtn);
+          faultAlertBox.appendChild(bar);
+          return;
+        }
+        faults.forEach(function (f, fIdx) {
+          const bar = document.createElement("div");
+          bar.className = "vehicle-fault-bar";
+          const msg = document.createElement("span");
+          msg.className = "vehicle-fault-text";
+          msg.textContent =
+            "问题" + (fIdx + 1) + "：" + f.desc + (f.time ? "（" + f.time + "）" : "");
+          const fixedBtn = document.createElement("button");
+          fixedBtn.type = "button";
+          fixedBtn.className = "btn btn-sm btn-outline vehicle-fixed-btn";
+          fixedBtn.textContent = "已解决";
+          fixedBtn.addEventListener("click", function () {
+            markVehicleRepaired(info.name, f.id);
+          });
+          bar.appendChild(msg);
+          bar.appendChild(fixedBtn);
+          faultAlertBox.appendChild(bar);
         });
-
-        faultAlertBox.appendChild(msg);
-        faultAlertBox.appendChild(fixedBtn);
       }
       renderFaultNotice();
       vCard.appendChild(faultAlertBox);
@@ -3012,6 +3371,7 @@
     kmCard.appendChild(summaryStrip);
     refreshTotalMileageDisplay();
     wrap.appendChild(kmCard);
+    }
 
     // ==================== 4. 当班数据统计（4项核心 + 可折叠其余10项） ====================
     const counterCard = document.createElement("section");

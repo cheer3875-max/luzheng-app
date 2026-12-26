@@ -372,6 +372,8 @@
         matchStatus = !isClosedStatus(item.status) && !Number.isNaN(ts) && ts < now;
       } else if (status === "今日到期") {
         matchStatus = isDueToday(item, now);
+      } else if (status === "已归档待修") {
+        matchStatus = !isClosedStatus(item.status) && Boolean(item.archivedInRoute);
       } else if (status !== "全部") {
         matchStatus = item.status === status;
       }
@@ -1432,6 +1434,8 @@
               countAsDefectReport: wantDefectReport,
               reportedShiftDate: nextShiftDate,
               reportedShiftKey: nextShiftKey,
+              archivedInRoute: Boolean(item.archivedInRoute),
+              repairPlanDate: item.repairPlanDate || "",
               closedAt: nextClosedAt,
               createdAt: item.createdAt,
               updatedAt: now
@@ -1553,6 +1557,110 @@
     }
 
     openManualPasteFallback("请在下方粘贴微信群或监控中心发来的隐患文字，系统将自动识别桩号与标签。");
+  }
+
+  /**
+   * 打开「咨询养护已定时间 · 归档待修」弹窗：
+   * 归档后从「沿线顺路」中隐藏避免臃肿，到达截止时间后自动重新出现在沿线顺路并提醒核查。
+   * @param {object} item - 事件对象
+   * @returns {void}
+   */
+  function openArchiveRepairModal(item) {
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    const tip = document.createElement("p");
+    tip.className = "text-muted";
+    tip.style.margin = "0";
+    tip.textContent = "设置与养护单位沟通确定的修复截止时间后，该条报修将在「沿线顺路」中自动归档隐藏；到达截止时间时会自动恢复显示并提醒。";
+    body.appendChild(tip);
+
+    const dateInput = document.createElement("input");
+    dateInput.type = "datetime-local";
+    dateInput.className = "form-control";
+    const defaultDate = item.repairPlanDate
+      ? new Date(item.repairPlanDate)
+      : item.remindAt
+        ? new Date(item.remindAt)
+        : getOffsetDaysDate(3);
+    dateInput.value = App.Utils.toDateTimeLocalValue(defaultDate);
+
+    const quickRow = document.createElement("div");
+    quickRow.className = "preset-row";
+    [
+      { label: "3天后", days: 3 },
+      { label: "7天后", days: 7 },
+      { label: "15天后", days: 15 },
+      { label: "30天后", days: 30 }
+    ].forEach(function (q) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-sm btn-secondary";
+      btn.textContent = q.label;
+      btn.addEventListener("click", function () {
+        const target = getOffsetDaysDate(q.days);
+        target.setHours(18, 0, 0, 0);
+        dateInput.value = App.Utils.toDateTimeLocalValue(target);
+      });
+      quickRow.appendChild(btn);
+    });
+
+    const dateGroup = App.UI.createFormGroup("养护约定修复截止时间", dateInput, { required: true });
+    dateGroup.insertBefore(quickRow, dateInput);
+    body.appendChild(dateGroup);
+
+    const replyInput = document.createElement("textarea");
+    replyInput.className = "form-control";
+    replyInput.placeholder = "选填：记录养护回复（如：计划本周五统一进场更换护栏）";
+    body.appendChild(App.UI.createFormGroup("养护沟通备注（选填）", replyInput));
+
+    const footer = document.createDocumentFragment();
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-outline";
+    cancelBtn.textContent = "取消";
+
+    const confirmBtn = document.createElement("button");
+    confirmBtn.type = "button";
+    confirmBtn.className = "btn btn-primary";
+    confirmBtn.textContent = "确认归档待修";
+
+    footer.appendChild(cancelBtn);
+    footer.appendChild(confirmBtn);
+
+    const close = App.UI.openModal({
+      title: "养护已定时间 · 归档待修",
+      bodyEl: body,
+      footerEl: footer
+    });
+
+    cancelBtn.addEventListener("click", close);
+    confirmBtn.addEventListener("click", function () {
+      const iso = App.Utils.toSafeIsoString(dateInput.value);
+      if (!iso) {
+        App.UI.showToast("请选择有效的修复截止时间", "warning");
+        return;
+      }
+      const now = Date.now();
+      item.archivedInRoute = true;
+      item.repairPlanDate = iso;
+      item.remindAt = iso;
+      item.status = "跟进中";
+      item.updatedAt = now;
+
+      const replyText = replyInput.value.trim();
+      const logs = normalizeProgressLogs(item.progressLogs);
+      logs.push({
+        id: App.Utils.generateId("prg"),
+        time: getShortTimestamp(new Date(now)),
+        text: "已咨询养护并归档待修，约定截止：" + App.Utils.formatDateTime(iso) + (replyText ? "（" + replyText + "）" : "")
+      });
+      item.progressLogs = logs;
+
+      App.commitData();
+      close();
+      App.UI.showToast("已归档待修，到期后将自动恢复提醒", "success");
+    });
   }
 
   /**
@@ -1770,9 +1878,12 @@
     searchRow.appendChild(clipQuickBtn);
     filterCard.appendChild(searchRow);
 
+    const archivedCount = (data.issues || []).filter(function (it) {
+      return it && !isClosedStatus(it.status) && Boolean(it.archivedInRoute);
+    }).length;
     const statusChips = document.createElement("div");
     statusChips.className = "chip-scroll-x issue-filter-row";
-    const statusOptions = ["未闭环", "已逾期", "待处理", "跟进中", "已闭环", "全部"];
+    const statusOptions = ["未闭环", "已逾期", "待处理", "跟进中", "已归档待修", "已闭环", "全部"];
     if (filterStatus === "今日到期") {
       statusOptions.splice(2, 0, "今日到期");
     }
@@ -1786,7 +1897,7 @@
         extraCls = " chip-btn-warning";
       }
       btn.className = "chip-btn" + extraCls + (filterStatus === st ? " is-active" : "");
-      btn.textContent = st;
+      btn.textContent = st === "已归档待修" && archivedCount > 0 ? "已归档待修 (" + archivedCount + ")" : st;
       btn.addEventListener("click", function () {
         filterStatus = st;
         App.renderCurrentTab();
@@ -2163,6 +2274,22 @@
       actions.appendChild(reopenBtn);
     }
 
+    if (item.archivedInRoute && !closed) {
+      const dueTs = item.repairPlanDate ? new Date(item.repairPlanDate).getTime() : NaN;
+      const isDue = !Number.isNaN(dueTs) && Date.now() >= dueTs;
+      const archWrap = document.createElement("div");
+      archWrap.style.marginTop = "6px";
+      archWrap.appendChild(
+        App.UI.createBadge(
+          isDue
+            ? "已到修复期限"
+            : "已归档待修" + (item.repairPlanDate ? " · 截止 " + App.Utils.formatDateTime(item.repairPlanDate) : ""),
+          isDue ? "danger" : "neutral"
+        )
+      );
+      card.appendChild(archWrap);
+    }
+
     if (item.remindAt && !closed) {
       const postponeBtn = document.createElement("button");
       postponeBtn.type = "button";
@@ -2172,6 +2299,24 @@
         openPostponeModal(item);
       });
       actions.appendChild(postponeBtn);
+    }
+
+    if (!closed) {
+      const archBtn = document.createElement("button");
+      archBtn.type = "button";
+      archBtn.className = "btn btn-sm btn-outline";
+      archBtn.textContent = item.archivedInRoute ? "取消归档" : "归档待修";
+      archBtn.addEventListener("click", function () {
+        if (item.archivedInRoute) {
+          item.archivedInRoute = false;
+          item.updatedAt = Date.now();
+          App.commitData();
+          App.UI.showToast("已取消归档，将重新显示在沿线顺路中", "info");
+        } else {
+          openArchiveRepairModal(item);
+        }
+      });
+      actions.appendChild(archBtn);
     }
 
     const copyBtn = document.createElement("button");
