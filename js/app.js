@@ -19,8 +19,15 @@
   const BACKUP_REMINDER_DAYS = 14;
 
   // 应用统一版本号（与 sw.js CACHE_NAME 尾号保持同步，每次迭代仅需同步递增并向 CHANGELOG 顶部追加）
-  const APP_VERSION = "v1.104.0";
+  const APP_VERSION = "v1.105.0";
   const CHANGELOG = [
+    {
+      version: "v1.105.0",
+      date: "2026-12-26",
+      items: [
+        "「赔补偿计算」现场车辆位置标签新增「第四车道」「紧急停车带」"
+      ]
+    },
     {
       version: "v1.104.0",
       date: "2026-12-26",
