@@ -71,24 +71,101 @@
   let filterCategory = "全部";
   let filterStatus = "全部"; // "全部" | "未学" | "已学" | "收藏"
   let searchKeyword = "";
-  /** @type {Record<string, string>} 内存缓存：fileId -> PDF 全文索引文本 */
-  let pdfTextCache = {};
+  /** @type {Record<string, object>} 内存缓存：fileId -> { fileId, fileName, pageCount, pages } */
+  let pdfIndexCache = {};
   let pdfTextLoaded = false;
 
   /**
-   * 异步加载全部已缓存的 PDF 全文索引到内存，便于搜索框实时全文检索。
+   * 异步加载全部已缓存的 pdf_text_index 分页全文索引到内存，供搜索框实时全文检索。
    * @param {Function} [onLoaded] - 加载完成回调
    * @returns {void}
    */
   function ensurePdfTextCache(onLoaded) {
-    if (pdfTextLoaded || !App.FileStore || typeof App.FileStore.getAllFileTexts !== "function") {
+    if (pdfTextLoaded || !App.FileStore) {
       if (typeof onLoaded === "function") onLoaded();
       return;
     }
-    App.FileStore.getAllFileTexts().then(function (map) {
-      pdfTextCache = map || {};
+    const loader =
+      typeof App.FileStore.getAllPdfTextIndexes === "function"
+        ? App.FileStore.getAllPdfTextIndexes()
+        : Promise.resolve({});
+    loader.then(function (map) {
+      pdfIndexCache = map || {};
       pdfTextLoaded = true;
       if (typeof onLoaded === "function") onLoaded();
+    });
+  }
+
+  /**
+   * 将分页索引对象合并为单一小写全文字符串用于关键词匹配。
+   * @param {object | null} indexRec - pdf_text_index 记录
+   * @returns {string} 合并文本
+   */
+  function getIndexFlatText(indexRec) {
+    if (!indexRec || !Array.isArray(indexRec.pages)) {
+      return "";
+    }
+    return indexRec.pages
+      .map(function (p) {
+        return p && p.text ? String(p.text) : "";
+      })
+      .join(" ");
+  }
+
+  /**
+   * 解析 PDF 并将分页索引写入 IndexedDB 的 pdf_text_index 仓库（优先使用 PDF.js，离线加载失败时降级内置提取器）。
+   * @param {File|Blob} file - PDF 文件对象
+   * @param {string} fileId - 已保存的 fileId
+   * @param {string} fileName - 文件名
+   * @param {(msg: string) => void} [onStatus] - 进度文案回调
+   * @returns {Promise<{pageCount: number, totalChars: number, isLikelyScanned: boolean}>} 解析统计
+   */
+  function buildAndSavePdfIndex(file, fileId, fileName, onStatus) {
+    const parseTask =
+      App.PdfParser && typeof App.PdfParser.parsePdfPages === "function"
+        ? App.PdfParser.parsePdfPages(file, {
+            onProgress: function (_cur, _total, msg) {
+              if (typeof onStatus === "function") onStatus(msg);
+            }
+          }).catch(function () {
+            // 离线首次未缓存 CDN 时优雅降级到内置零依赖文本提取器
+            if (typeof onStatus === "function") onStatus("正在使用离线模式提取文本…");
+            const fallback =
+              App.FileStore && typeof App.FileStore.extractPdfText === "function"
+                ? App.FileStore.extractPdfText(file)
+                : Promise.resolve("");
+            return fallback.then(function (txt) {
+              const clean = String(txt || "").trim();
+              const chars = clean.replace(/\s+/g, "").length;
+              return {
+                pageCount: 1,
+                pages: clean ? [{ pageNum: 1, text: clean }] : [],
+                totalChars: chars,
+                isLikelyScanned: chars < 10
+              };
+            });
+          })
+        : Promise.resolve({ pageCount: 0, pages: [], totalChars: 0, isLikelyScanned: true });
+
+    return parseTask.then(function (parsed) {
+      const record = {
+        fileId: fileId,
+        fileName: fileName || "",
+        pageCount: parsed.pageCount || 0,
+        pages: Array.isArray(parsed.pages) ? parsed.pages : []
+      };
+      pdfIndexCache[fileId] = record;
+      const saveTask =
+        App.FileStore && typeof App.FileStore.savePdfTextIndex === "function"
+          ? App.FileStore.savePdfTextIndex(record)
+          : Promise.resolve(false);
+      return saveTask.then(function () {
+        return {
+          pageCount: record.pageCount,
+          totalChars: parsed.totalChars || 0,
+          isLikelyScanned: Boolean(parsed.isLikelyScanned)
+        };
+      });
     });
   }
 
@@ -191,7 +268,7 @@
           return false;
         }
         if (terms.length > 0) {
-          const fullText = doc.fileId && pdfTextCache[doc.fileId] ? pdfTextCache[doc.fileId] : "";
+          const fullText = doc.fileId && pdfIndexCache[doc.fileId] ? getIndexFlatText(pdfIndexCache[doc.fileId]) : "";
           const hay = [doc.title, doc.docNo, doc.category, doc.summary, doc.note, doc.fileName, fullText]
             .filter(Boolean)
             .join(" ")
@@ -674,30 +751,22 @@
 
       if (pendingPdfFile && App.FileStore) {
         fileTask = App.FileStore.saveFile(pendingPdfFile).then(function (savedMeta) {
-          const extractTask =
-            typeof App.FileStore.extractPdfText === "function"
-              ? App.FileStore.extractPdfText(pendingPdfFile)
-              : Promise.resolve("");
-          return extractTask.then(function (extracted) {
-            if (extracted && typeof App.FileStore.saveFileText === "function") {
-              pdfTextCache[savedMeta.id] = extracted;
-              return App.FileStore.saveFileText(savedMeta.id, extracted).then(function () {
-                return {
-                  fileId: savedMeta.id,
-                  fileName: savedMeta.name,
-                  fileSize: savedMeta.size,
-                  hasFullText: true,
-                  textLength: extracted.length,
-                  shouldDeleteOld: Boolean(oldFileId)
-                };
-              });
+          return buildAndSavePdfIndex(pendingPdfFile, savedMeta.id, savedMeta.name, function (progressMsg) {
+            saveBtn.textContent = progressMsg;
+          }).then(function (stat) {
+            if (stat.isLikelyScanned) {
+              App.UI.showToast(
+                "该 PDF 疑似扫描版/图片版，无法自动提取文字，建议手动在卡片中填写核心要点",
+                "warning"
+              );
             }
             return {
               fileId: savedMeta.id,
               fileName: savedMeta.name,
               fileSize: savedMeta.size,
-              hasFullText: false,
-              textLength: 0,
+              pageCount: stat.pageCount,
+              hasFullText: !stat.isLikelyScanned,
+              textLength: stat.totalChars,
               shouldDeleteOld: Boolean(oldFileId)
             };
           });
@@ -838,28 +907,25 @@
       const docs = getDocs();
       let okCount = 0;
       let failCount = 0;
+      let scannedCount = 0;
 
       pdfList
         .reduce(function (chain, f) {
           return chain.then(function () {
-            return App.FileStore.saveFile(f)
+              return App.FileStore.saveFile(f)
               .then(function (meta) {
-                const extTask =
-                  typeof App.FileStore.extractPdfText === "function"
-                    ? App.FileStore.extractPdfText(f)
-                    : Promise.resolve("");
-                return extTask.then(function (txt) {
-                  if (txt && typeof App.FileStore.saveFileText === "function") {
-                    pdfTextCache[meta.id] = txt;
-                    return App.FileStore.saveFileText(meta.id, txt).then(function () {
-                      return { meta: meta, textLen: txt.length };
-                    });
-                  }
-                  return { meta: meta, textLen: 0 };
+                return buildAndSavePdfIndex(f, meta.id, meta.name, function (progressMsg) {
+                  importBtn.textContent = f.name.slice(0, 8) + " · " + progressMsg;
+                }).then(function (stat) {
+                  return { meta: meta, stat: stat };
                 });
               })
               .then(function (res) {
                 const meta = res.meta;
+                const stat = res.stat || { pageCount: 0, totalChars: 0, isLikelyScanned: false };
+                if (stat.isLikelyScanned) {
+                  scannedCount += 1;
+                }
                 const now = Date.now();
                 docs.unshift({
                   id: App.Utils.generateId("doc"),
@@ -871,8 +937,9 @@
                   fileId: meta.id,
                   fileName: meta.name,
                   fileSize: meta.size,
-                  hasFullText: res.textLen > 0,
-                  textLength: res.textLen,
+                  pageCount: stat.pageCount,
+                  hasFullText: !stat.isLikelyScanned,
+                  textLength: stat.totalChars,
                   starred: false,
                   studied: false,
                   studiedAt: "",
@@ -890,8 +957,12 @@
           App.commitData();
           close();
           App.UI.showToast(
-            "批量导入完成：成功 " + okCount + " 份" + (failCount > 0 ? "，失败 " + failCount + " 份（可能超 50MB）" : ""),
-            okCount > 0 ? "success" : "error"
+            "批量导入完成：成功 " +
+              okCount +
+              " 份" +
+              (failCount > 0 ? "，失败 " + failCount + " 份（可能超 50MB）" : "") +
+              (scannedCount > 0 ? "；其中 " + scannedCount + " 份疑似扫描版，建议手动填写核心要点" : ""),
+            okCount > 0 ? (scannedCount > 0 ? "warning" : "success") : "error"
           );
         });
     });
@@ -1231,18 +1302,70 @@
           card.appendChild(noteEl);
         }
 
-        // PDF 全文检索命中片段预览
+        // PDF 全文检索命中结果预览区（显示命中页码、命中次数、前后约30字高亮摘要；默认展示前3条可展开）
         const kwTrimmed = searchKeyword.trim();
-        if (kwTrimmed && doc.fileId && pdfTextCache[doc.fileId] && App.FileStore && App.FileStore.findTextSnippet) {
-          const snippet = App.FileStore.findTextSnippet(pdfTextCache[doc.fileId], kwTrimmed);
-          if (snippet) {
-            const hitBox = document.createElement("div");
-            hitBox.className = "study-note-box study-fulltext-hit";
-            const hitTag = App.UI.createBadge("PDF 正文命中", "primary");
-            hitTag.style.marginRight = "6px";
-            hitBox.appendChild(hitTag);
-            hitBox.appendChild(buildHighlightedFragment(snippet, kwTrimmed));
-            card.appendChild(hitBox);
+        if (
+          kwTrimmed &&
+          doc.fileId &&
+          pdfIndexCache[doc.fileId] &&
+          App.PdfParser &&
+          typeof App.PdfParser.searchIndexedDoc === "function"
+        ) {
+          const hitRes = App.PdfParser.searchIndexedDoc(pdfIndexCache[doc.fileId], kwTrimmed, { radius: 30 });
+          if (hitRes && hitRes.totalHits > 0 && hitRes.matches.length > 0) {
+            const panel = document.createElement("div");
+            panel.className = "study-hit-panel";
+
+            const hitHead = document.createElement("div");
+            hitHead.className = "study-hit-head";
+            const hitSummary = document.createElement("span");
+            hitSummary.textContent = "PDF 全文命中（共 " + hitRes.totalHits + " 处）";
+            hitHead.appendChild(hitSummary);
+            panel.appendChild(hitHead);
+
+            const hitList = document.createElement("div");
+            hitList.className = "section-stack";
+            hitList.style.gap = "6px";
+            panel.appendChild(hitList);
+
+            let expandedHits = false;
+            const DEFAULT_VISIBLE = 3;
+            const moreBtn = document.createElement("button");
+            moreBtn.type = "button";
+            moreBtn.className = "btn btn-sm btn-outline";
+
+            function renderHits() {
+              hitList.textContent = "";
+              const visible = expandedHits ? hitRes.matches : hitRes.matches.slice(0, DEFAULT_VISIBLE);
+              visible.forEach(function (m) {
+                const row = document.createElement("div");
+                row.className = "study-hit-item";
+                const pagePill = document.createElement("span");
+                pagePill.className = "study-hit-page";
+                pagePill.textContent = "第 " + m.pageNum + " 页";
+                row.appendChild(pagePill);
+                row.appendChild(buildHighlightedFragment(m.snippet, kwTrimmed));
+                hitList.appendChild(row);
+              });
+              if (hitRes.matches.length > DEFAULT_VISIBLE) {
+                moreBtn.hidden = false;
+                moreBtn.textContent = expandedHits
+                  ? "收起命中结果"
+                  : "展开更多（还有 " + (hitRes.matches.length - DEFAULT_VISIBLE) + " 条）";
+              } else {
+                moreBtn.hidden = true;
+              }
+            }
+
+            moreBtn.addEventListener("click", function () {
+              expandedHits = !expandedHits;
+              renderHits();
+            });
+            renderHits();
+            if (hitRes.matches.length > DEFAULT_VISIBLE) {
+              panel.appendChild(moreBtn);
+            }
+            card.appendChild(panel);
           }
         }
 
@@ -1314,8 +1437,11 @@
             App.getData().studyDocs = getDocs().filter(function (x) {
               return x.id !== doc.id;
             });
-            if (fileId && App.FileStore) {
-              App.FileStore.deleteFile(fileId);
+            if (fileId) {
+              delete pdfIndexCache[fileId];
+              if (App.FileStore) {
+                App.FileStore.deleteFile(fileId);
+              }
             }
             App.commitData();
             App.UI.showToast("已删除学习文件", "info");

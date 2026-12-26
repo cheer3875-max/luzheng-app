@@ -4,8 +4,9 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
 
   const DB_NAME = "luzheng-workbench-files";
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
   const STORE_NAME = "files";
+  const TEXT_INDEX_STORE_NAME = "pdf_text_index";
   // 单份 PDF 限制 50MB，避免低配手机浏览器内存溢出
   const MAX_FILE_BYTES = 50 * 1024 * 1024;
 
@@ -65,8 +66,13 @@
 
       req.onupgradeneeded = function (event) {
         const db = event.target.result;
+        // 保留原有 files 仓库及其旧数据不丢失
         if (!db.objectStoreNames.contains(STORE_NAME)) {
           db.createObjectStore(STORE_NAME, { keyPath: "id" });
+        }
+        // v2 新增：专门存储 PDF.js 逐页提取的全文索引（不塞进 localStorage）
+        if (!db.objectStoreNames.contains(TEXT_INDEX_STORE_NAME)) {
+          db.createObjectStore(TEXT_INDEX_STORE_NAME, { keyPath: "fileId" });
         }
       };
 
@@ -248,10 +254,17 @@
     return openDb()
       .then(function (db) {
         return new Promise(function (resolve) {
-          const tx = db.transaction(STORE_NAME, "readwrite");
+          const storeNames = [STORE_NAME];
+          if (db.objectStoreNames.contains(TEXT_INDEX_STORE_NAME)) {
+            storeNames.push(TEXT_INDEX_STORE_NAME);
+          }
+          const tx = db.transaction(storeNames, "readwrite");
           const store = tx.objectStore(STORE_NAME);
           store.delete(id);
           store.delete(id + "::text");
+          if (db.objectStoreNames.contains(TEXT_INDEX_STORE_NAME)) {
+            tx.objectStore(TEXT_INDEX_STORE_NAME).delete(id);
+          }
           tx.oncomplete = function () {
             resolve();
           };
@@ -611,7 +624,186 @@
     return (start > 0 ? "…" : "") + text.slice(start, end) + (end < text.length ? "…" : "");
   }
 
+  /**
+   * 保存 PDF.js 逐页提取的全文索引记录到 pdf_text_index 对象仓库。
+   * @param {{fileId: string, fileName: string, pageCount: number, pages: Array<{pageNum: number, text: string}>}} indexRec - 索引对象
+   * @returns {Promise<boolean>} 是否保存成功
+   */
+  function savePdfTextIndex(indexRec) {
+    if (!indexRec || !indexRec.fileId || !isSupported()) {
+      return Promise.resolve(false);
+    }
+    const cleanPages = Array.isArray(indexRec.pages)
+      ? indexRec.pages.map(function (p, i) {
+          return {
+            pageNum: Number(p && p.pageNum) || i + 1,
+            text: String((p && p.text) || "")
+          };
+        })
+      : [];
+    const record = {
+      fileId: String(indexRec.fileId),
+      fileName: String(indexRec.fileName || ""),
+      pageCount: Number(indexRec.pageCount) || cleanPages.length,
+      pages: cleanPages,
+      updatedAt: Date.now()
+    };
+
+    return openDb()
+      .then(function (db) {
+        return new Promise(function (resolve) {
+          const tx = db.transaction(TEXT_INDEX_STORE_NAME, "readwrite");
+          tx.objectStore(TEXT_INDEX_STORE_NAME).put(record);
+          tx.oncomplete = function () {
+            resolve(true);
+          };
+          tx.onerror = function () {
+            resolve(false);
+          };
+        });
+      })
+      .catch(function (err) {
+        console.warn("[luzheng-filestore] 保存 pdf_text_index 失败:", err);
+        return false;
+      });
+  }
+
+  /**
+   * 按 fileId 读取 pdf_text_index 中的分页全文索引记录。
+   * @param {string} fileId - 文件 ID
+   * @returns {Promise<object | null>} 索引对象或 null
+   */
+  function getPdfTextIndex(fileId) {
+    if (!fileId || !isSupported()) {
+      return Promise.resolve(null);
+    }
+    return openDb()
+      .then(function (db) {
+        return new Promise(function (resolve) {
+          if (!db.objectStoreNames.contains(TEXT_INDEX_STORE_NAME)) {
+            resolve(null);
+            return;
+          }
+          const tx = db.transaction(TEXT_INDEX_STORE_NAME, "readonly");
+          const req = tx.objectStore(TEXT_INDEX_STORE_NAME).get(fileId);
+          req.onsuccess = function () {
+            resolve(req.result || null);
+          };
+          req.onerror = function () {
+            resolve(null);
+          };
+        });
+      })
+      .catch(function () {
+        return null;
+      });
+  }
+
+  /**
+   * 批量读取 pdf_text_index 全部记录（fileId -> indexRec），兼容读取旧版 ::text 条目。
+   * @returns {Promise<Record<string, object>>} 映射对象
+   */
+  function getAllPdfTextIndexes() {
+    if (!isSupported()) {
+      return Promise.resolve({});
+    }
+    return openDb()
+      .then(function (db) {
+        return new Promise(function (resolve) {
+          const map = {};
+          const readLegacy = function () {
+            if (!db.objectStoreNames.contains(STORE_NAME)) {
+              resolve(map);
+              return;
+            }
+            const txL = db.transaction(STORE_NAME, "readonly");
+            const reqL = txL.objectStore(STORE_NAME).openCursor();
+            reqL.onsuccess = function (event) {
+              const cursor = event.target.result;
+              if (cursor) {
+                const val = cursor.value;
+                if (val && val.kind === "text-index" && val.parentId && !map[val.parentId] && val.text) {
+                  map[val.parentId] = {
+                    fileId: val.parentId,
+                    fileName: "",
+                    pageCount: 1,
+                    pages: [{ pageNum: 1, text: val.text }]
+                  };
+                }
+                cursor.continue();
+              } else {
+                resolve(map);
+              }
+            };
+            reqL.onerror = function () {
+              resolve(map);
+            };
+          };
+
+          if (!db.objectStoreNames.contains(TEXT_INDEX_STORE_NAME)) {
+            readLegacy();
+            return;
+          }
+          const tx = db.transaction(TEXT_INDEX_STORE_NAME, "readonly");
+          const req = tx.objectStore(TEXT_INDEX_STORE_NAME).openCursor();
+          req.onsuccess = function (event) {
+            const cursor = event.target.result;
+            if (cursor) {
+              const val = cursor.value;
+              if (val && val.fileId && Array.isArray(val.pages)) {
+                map[val.fileId] = val;
+              }
+              cursor.continue();
+            } else {
+              readLegacy();
+            }
+          };
+          req.onerror = function () {
+            readLegacy();
+          };
+        });
+      })
+      .catch(function () {
+        return {};
+      });
+  }
+
+  /**
+   * 删除 pdf_text_index 中指定 fileId 的索引记录。
+   * @param {string} fileId - 文件 ID
+   * @returns {Promise<void>}
+   */
+  function deletePdfTextIndex(fileId) {
+    if (!fileId || !isSupported()) {
+      return Promise.resolve();
+    }
+    return openDb()
+      .then(function (db) {
+        return new Promise(function (resolve) {
+          if (!db.objectStoreNames.contains(TEXT_INDEX_STORE_NAME)) {
+            resolve();
+            return;
+          }
+          const tx = db.transaction(TEXT_INDEX_STORE_NAME, "readwrite");
+          tx.objectStore(TEXT_INDEX_STORE_NAME).delete(fileId);
+          tx.oncomplete = function () {
+            resolve();
+          };
+          tx.onerror = function () {
+            resolve();
+          };
+        });
+      })
+      .catch(function () {
+        // 删除失败不阻断上层流程
+      });
+  }
+
   App.FileStore = {
+    DB_NAME: DB_NAME,
+    DB_VERSION: DB_VERSION,
+    STORE_NAME: STORE_NAME,
+    TEXT_INDEX_STORE_NAME: TEXT_INDEX_STORE_NAME,
     MAX_FILE_BYTES: MAX_FILE_BYTES,
     isSupported: isSupported,
     isPdfFile: isPdfFile,
@@ -625,6 +817,10 @@
     saveFileText: saveFileText,
     getFileText: getFileText,
     getAllFileTexts: getAllFileTexts,
+    savePdfTextIndex: savePdfTextIndex,
+    getPdfTextIndex: getPdfTextIndex,
+    getAllPdfTextIndexes: getAllPdfTextIndexes,
+    deletePdfTextIndex: deletePdfTextIndex,
     extractPdfText: extractPdfText,
     findTextSnippet: findTextSnippet
   };
