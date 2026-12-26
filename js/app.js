@@ -19,8 +19,22 @@
   const BACKUP_REMINDER_DAYS = 14;
 
   // 应用统一版本号（与 sw.js CACHE_NAME 尾号保持同步，每次迭代仅需同步递增并向 CHANGELOG 顶部追加）
-  const APP_VERSION = "v1.102.0";
+  const APP_VERSION = "v1.104.0";
   const CHANGELOG = [
+    {
+      version: "v1.104.0",
+      date: "2026-12-26",
+      items: [
+        "「备份/恢复」导入默认为「增量合并恢复（非全量覆盖）」，支持按 id / 业务键去重、保留较新修改与结果统计提示，保留「全量覆盖恢复」为可选兜底"
+      ]
+    },
+    {
+      version: "v1.103.0",
+      date: "2026-12-26",
+      items: [
+        "统一对齐「车辆撞障碍物记录」「冲卡车处置记录」「交接班备注」左右边缘与标题栏 Flex 排版"
+      ]
+    },
     {
       version: "v1.102.0",
       date: "2026-12-26",
@@ -746,6 +760,45 @@
       App.UI.showToast("已导出全部数据备份文件", "success");
     });
 
+    const importModeGroup = document.createElement("div");
+    importModeGroup.className = "backup-mode-group";
+    importModeGroup.setAttribute("role", "radiogroup");
+    importModeGroup.setAttribute("aria-label", "导入恢复模式");
+
+    let importMode = "merge"; // 默认增量合并恢复
+    const modeOptions = [
+      { value: "merge", label: "增量合并恢复（推荐，默认）", hint: "仅新增缺失项、保留较新修改，不删除本地多出的记录" },
+      { value: "overwrite", label: "全量覆盖恢复", hint: "清空并替换当前全部本地数据（需二次确认）" }
+    ];
+    modeOptions.forEach(function (opt) {
+      const lbl = document.createElement("label");
+      lbl.className = "backup-mode-option" + (opt.value === importMode ? " is-selected" : "");
+      const radio = document.createElement("input");
+      radio.type = "radio";
+      radio.name = "backup-import-mode";
+      radio.value = opt.value;
+      radio.checked = opt.value === importMode;
+      const textWrap = document.createElement("div");
+      textWrap.className = "backup-mode-text";
+      const mainLine = document.createElement("strong");
+      mainLine.textContent = opt.label;
+      const subLine = document.createElement("span");
+      subLine.textContent = opt.hint;
+      textWrap.appendChild(mainLine);
+      textWrap.appendChild(subLine);
+      lbl.appendChild(radio);
+      lbl.appendChild(textWrap);
+      radio.addEventListener("change", function () {
+        if (!radio.checked) return;
+        importMode = opt.value;
+        Array.from(importModeGroup.querySelectorAll(".backup-mode-option")).forEach(function (el) {
+          el.classList.remove("is-selected");
+        });
+        lbl.classList.add("is-selected");
+      });
+      importModeGroup.appendChild(lbl);
+    });
+
     const importBtn = document.createElement("button");
     importBtn.type = "button";
     importBtn.className = "btn btn-secondary btn-block";
@@ -757,6 +810,7 @@
     tip.textContent = "说明：JSON 备份仅导出纯文字数据（体积小、秒导出），建议定期备份至手机或电脑。";
 
     body.appendChild(exportBtn);
+    body.appendChild(importModeGroup);
     body.appendChild(importBtn);
     body.appendChild(tip);
 
@@ -979,9 +1033,54 @@
         reader.onload = function () {
           try {
             const parsed = App.Storage.parseBackupPayload(String(reader.result || ""));
+            if (importMode === "merge" && typeof App.Storage.mergeBackupPayload === "function") {
+              const merged = App.Storage.mergeBackupPayload(
+                {
+                  data: state.data,
+                  quickTags: state.quickTags,
+                  shiftReminders: state.shiftReminders,
+                  vehicles: state.vehicles,
+                  serviceAreas: state.serviceAreas,
+                  weekdayReminders: state.weekdayReminders,
+                  compQuickTags: App.Storage.loadCompQuickTags ? App.Storage.loadCompQuickTags() : [],
+                  squadSettings: App.Storage.loadSquadSettings ? App.Storage.loadSquadSettings() : null
+                },
+                parsed
+              );
+              state.data = merged.data;
+              state.quickTags = merged.quickTags;
+              state.shiftReminders = merged.shiftReminders;
+              state.vehicles = merged.vehicles || [];
+              state.serviceAreas = merged.serviceAreas || [];
+              state.weekdayReminders = merged.weekdayReminders || App.Storage.createEmptyWeekdayReminders();
+              App.Storage.saveData(state.data);
+              App.Storage.saveQuickTags(state.quickTags);
+              App.Storage.saveShiftReminders(state.shiftReminders);
+              App.Storage.saveVehicles(state.vehicles);
+              if (App.Storage.saveServiceAreas) {
+                App.Storage.saveServiceAreas(state.serviceAreas);
+              }
+              if (App.Storage.saveCompQuickTags && Array.isArray(merged.compQuickTags)) {
+                App.Storage.saveCompQuickTags(merged.compQuickTags);
+              }
+              if (App.Storage.saveSquadSettings && merged.squadSettings) {
+                App.Storage.saveSquadSettings(merged.squadSettings);
+              }
+              App.Storage.saveWeekdayReminders(state.weekdayReminders);
+              updateUrgentBadge();
+              updateBackupReminderDot();
+              App.renderCurrentTab();
+              close();
+              const st = merged.stats || { added: 0, updated: 0, skipped: 0 };
+              App.UI.showToast(
+                "增量恢复完成：新增 " + st.added + " 条、跳过重复 " + st.skipped + " 条、更新 " + st.updated + " 条",
+                "success"
+              );
+              return;
+            }
             App.UI.confirmDialog(
-              "确认导入恢复",
-              "导入将使用所选 JSON 文件覆盖当前全部本地数据，是否继续？",
+              "确认全量覆盖恢复",
+              "全量覆盖将清空当前全部本地数据并替换为所选 JSON 文件内容，是否继续？",
               { confirmText: "确认覆盖恢复", danger: true }
             ).then(function (confirmed) {
               if (!confirmed) {
@@ -1003,12 +1102,15 @@
               if (App.Storage.saveCompQuickTags && Array.isArray(parsed.compQuickTags)) {
                 App.Storage.saveCompQuickTags(parsed.compQuickTags);
               }
+              if (App.Storage.saveSquadSettings && parsed.squadSettings) {
+                App.Storage.saveSquadSettings(parsed.squadSettings);
+              }
               App.Storage.saveWeekdayReminders(state.weekdayReminders);
               updateUrgentBadge();
               updateBackupReminderDot();
               App.renderCurrentTab();
               close();
-              App.UI.showToast("已成功从 JSON 恢复全部数据", "success");
+              App.UI.showToast("已成功从 JSON 全量覆盖恢复全部数据", "success");
             });
           } catch (error) {
             console.error("[luzheng-import] 解析备份文件失败:", error);

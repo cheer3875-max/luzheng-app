@@ -988,7 +988,8 @@
       vehicles: normalizeVehiclesList(currentVehicles || loadVehicles()),
       weekdayReminders: normalizeWeekdayReminders(currentWeekdayReminders || loadWeekdayReminders()),
       serviceAreas: normalizeServiceAreasList(currentServiceAreas || loadServiceAreas()),
-      compQuickTags: loadCompQuickTags()
+      compQuickTags: loadCompQuickTags(),
+      squadSettings: loadSquadSettings()
     };
   }
 
@@ -1029,6 +1030,10 @@
     const normalizedCompQuickTags = Array.isArray(parsed.compQuickTags)
       ? normalizeStringArray(parsed.compQuickTags)
       : loadCompQuickTags();
+    const hasSquadSettings = Boolean(parsed.squadSettings && typeof parsed.squadSettings === "object");
+    const normalizedSquadSettings = hasSquadSettings
+      ? normalizeSquadSettings(parsed.squadSettings)
+      : null;
 
     return {
       data: normalizedData,
@@ -1037,7 +1042,321 @@
       vehicles: normalizedVehicles,
       weekdayReminders: normalizedWeekdayReminders,
       serviceAreas: normalizedServiceAreas,
-      compQuickTags: normalizedCompQuickTags
+      compQuickTags: normalizedCompQuickTags,
+      squadSettings: normalizedSquadSettings
+    };
+  }
+
+  function getRecordTimestamp(item) {
+    if (!item || typeof item !== "object") {
+      return 0;
+    }
+    const u = Number(item.updatedAt);
+    if (Number.isFinite(u) && u > 0) return u;
+    const c = Number(item.createdAt);
+    if (Number.isFinite(c) && c > 0) return c;
+    return 0;
+  }
+
+  /**
+   * 通用对象数组增量合并：
+   * - 优先按 id 去重；无 id 时使用业务键 fallbackKeyFn 去重
+   * - 本地有、备份无：原样保留
+   * - 备份有、本地无：追加新增
+   * - 两边都有：仅当备份 updatedAt 严格更新时覆盖，否则保留本地
+   */
+  function mergeRecordArrays(localArr, incomingArr, fallbackKeyFn, stats, onBothHook) {
+    const locList = Array.isArray(localArr) ? localArr : [];
+    const inList = Array.isArray(incomingArr) ? incomingArr : [];
+    const result = locList.slice();
+    const idIndex = new Map();
+    const bizIndex = new Map();
+
+    function safeBizKey(item) {
+      if (typeof fallbackKeyFn !== "function" || !item || typeof item !== "object") {
+        return "";
+      }
+      const k = String(fallbackKeyFn(item) || "").trim().toLowerCase();
+      return k.replace(/\|+/g, "|") === "|" ? "" : k;
+    }
+
+    result.forEach(function (item, idx) {
+      if (!item || typeof item !== "object") return;
+      if (item.id) idIndex.set(String(item.id), idx);
+      const bk = safeBizKey(item);
+      if (bk) bizIndex.set(bk, idx);
+    });
+
+    inList.forEach(function (inItem) {
+      if (!inItem || typeof inItem !== "object") return;
+      const inId = inItem.id ? String(inItem.id) : "";
+      const bk = safeBizKey(inItem);
+      let hitIdx = -1;
+      if (inId && idIndex.has(inId)) {
+        hitIdx = idIndex.get(inId);
+      } else if (bk && bizIndex.has(bk)) {
+        hitIdx = bizIndex.get(bk);
+      }
+
+      if (hitIdx === -1) {
+        const nextIdx = result.length;
+        result.push(inItem);
+        if (inId) idIndex.set(inId, nextIdx);
+        if (bk) bizIndex.set(bk, nextIdx);
+        if (stats) stats.added += 1;
+      } else {
+        const locItem = result[hitIdx];
+        const inTs = getRecordTimestamp(inItem);
+        const locTs = getRecordTimestamp(locItem);
+        if (inTs > 0 && inTs > locTs) {
+          const updatedItem = typeof onBothHook === "function" ? onBothHook(inItem, locItem) : inItem;
+          result[hitIdx] = updatedItem;
+          if (stats) stats.updated += 1;
+        } else {
+          if (typeof onBothHook === "function") {
+            const merged = onBothHook(locItem, inItem);
+            if (merged !== locItem) {
+              result[hitIdx] = merged;
+              if (stats) stats.updated += 1;
+              return;
+            }
+          }
+          if (stats) stats.skipped += 1;
+        }
+      }
+    });
+
+    return result;
+  }
+
+  function mergeStringArrays(localArr, incomingArr, stats) {
+    const loc = Array.isArray(localArr) ? localArr.slice() : [];
+    const seen = new Set(loc.map(function (s) { return String(s || "").trim(); }).filter(Boolean));
+    (Array.isArray(incomingArr) ? incomingArr : []).forEach(function (raw) {
+      const t = String(raw || "").trim();
+      if (!t || seen.has(t)) return;
+      seen.add(t);
+      loc.push(t);
+      if (stats) stats.added += 1;
+    });
+    return loc;
+  }
+
+  function mergeSquadSettingsObjects(localCfg, backupCfg) {
+    const loc = normalizeSquadSettings(localCfg);
+    if (!backupCfg || typeof backupCfg !== "object") {
+      return loc;
+    }
+    const bak = normalizeSquadSettings(backupCfg);
+    return {
+      squadName: loc.squadName || bak.squadName,
+      myTeam: loc.myTeam || bak.myTeam,
+      highwayName: loc.highwayName || bak.highwayName,
+      jurisdictionMin: loc.jurisdictionMin || bak.jurisdictionMin,
+      jurisdictionMax: loc.jurisdictionMax || bak.jurisdictionMax,
+      speedLimit: loc.speedLimit || bak.speedLimit,
+      tunnelSpeedLimit: loc.tunnelSpeedLimit || bak.tunnelSpeedLimit,
+      gapNormalKm: loc.gapNormalKm !== undefined ? loc.gapNormalKm : bak.gapNormalKm,
+      gapEmergencyKm: loc.gapEmergencyKm !== undefined ? loc.gapEmergencyKm : bak.gapEmergencyKm,
+      exitCountsAsCheck: loc.exitCountsAsCheck !== undefined ? loc.exitCountsAsCheck : bak.exitCountsAsCheck,
+      directionMapping: Object.assign({}, bak.directionMapping, loc.directionMapping),
+      recordTemplates: Object.assign({}, bak.recordTemplates, loc.recordTemplates)
+    };
+  }
+
+  /**
+   * 增量合并备份数据与当前本地状态，并返回合并结果及统计计数。
+   * @param {object} localState - { data, quickTags, shiftReminders, vehicles, weekdayReminders, serviceAreas, compQuickTags, squadSettings }
+   * @param {object} incomingParsed - parseBackupPayload 返回对象
+   * @returns {object} 合并后的全量状态与 stats: { added, updated, skipped }
+   */
+  function mergeBackupPayload(localState, incomingParsed) {
+    const loc = localState || {};
+    const bak = incomingParsed || {};
+    const locData = normalizeData(loc.data);
+    const bakData = normalizeData(bak.data);
+    const stats = { added: 0, updated: 0, skipped: 0 };
+
+    const mergedShiftLogs = mergeRecordArrays(
+      locData.shiftLogs,
+      bakData.shiftLogs,
+      function (s) { return [s.date, s.shiftKey].join("|"); },
+      stats,
+      function (primary, secondary) {
+        const subHits = mergeRecordArrays(
+          primary.obstacleHits,
+          secondary.obstacleHits,
+          function (h) { return [h.plate, h.time, h.stake, h.obstacle].join("|"); },
+          null
+        );
+        const subRushes = mergeRecordArrays(
+          primary.rushGateLogs,
+          secondary.rushGateLogs,
+          function (r) { return [r.tollStation, r.reportTime, r.vehicleDesc, r.lane].join("|"); },
+          null
+        );
+        const changed =
+          subHits.length !== (Array.isArray(primary.obstacleHits) ? primary.obstacleHits.length : 0) ||
+          subRushes.length !== (Array.isArray(primary.rushGateLogs) ? primary.rushGateLogs.length : 0);
+        if (!changed) return primary;
+        return Object.assign({}, primary, { obstacleHits: subHits, rushGateLogs: subRushes });
+      }
+    );
+
+    const mergedData = {
+      version: SCHEMA_VERSION,
+      issues: mergeRecordArrays(
+        locData.issues,
+        bakData.issues,
+        function (x) { return [x.title, x.desc, x.stake, x.createdAt].join("|"); },
+        stats
+      ),
+      compensations: mergeRecordArrays(
+        locData.compensations,
+        bakData.compensations,
+        function (x) { return [x.date, x.plateNo, x.direction, x.stake, x.totalAmount].join("|"); },
+        stats
+      ),
+      priceMemory: mergeRecordArrays(
+        locData.priceMemory,
+        bakData.priceMemory,
+        function (x) { return [x.name, x.unit, x.price].join("|"); },
+        stats
+      ),
+      lastCompensationPlate: locData.lastCompensationPlate || bakData.lastCompensationPlate || "",
+      controlZone: {
+        records: mergeRecordArrays(
+          locData.controlZone.records,
+          bakData.controlZone.records,
+          function (x) { return [x.stake, x.location, x.owner, x.content].join("|"); },
+          stats
+        ),
+        projects: mergeRecordArrays(
+          locData.controlZone.projects,
+          bakData.controlZone.projects,
+          function (x) { return [x.name, x.stake].join("|"); },
+          stats
+        ),
+        villages: mergeRecordArrays(
+          locData.controlZone.villages,
+          bakData.controlZone.villages,
+          function (x) { return [x.name, x.phone].join("|"); },
+          stats
+        ),
+        focusAreas: mergeRecordArrays(
+          locData.controlZone.focusAreas,
+          bakData.controlZone.focusAreas,
+          function (x) { return [x.name, x.stake].join("|"); },
+          stats
+        )
+      },
+      routine: {
+        templates: mergeRecordArrays(
+          locData.routine.templates,
+          bakData.routine.templates,
+          function (x) { return [x.title, x.cycle].join("|"); },
+          stats
+        ),
+        months: Object.assign({}, bakData.routine.months, locData.routine.months),
+        items: mergeRecordArrays(
+          locData.routine.items,
+          bakData.routine.items,
+          function (x) { return [x.title, x.cycle, x.weekday].join("|"); },
+          stats
+        ),
+        resetKeys: Object.assign({}, bakData.routine.resetKeys, locData.routine.resetKeys)
+      },
+      contacts: mergeRecordArrays(
+        locData.contacts,
+        bakData.contacts,
+        function (x) { return [x.name, x.phone].join("|"); },
+        stats
+      ),
+      contactCategories: mergeStringArrays(locData.contactCategories, bakData.contactCategories, null),
+      riskTypes: mergeStringArrays(locData.riskTypes, bakData.riskTypes, null),
+      shiftLogs: mergedShiftLogs,
+      vehicleMemory: mergeStringArrays(locData.vehicleMemory, bakData.vehicleMemory, null),
+      newsIdeas: mergeRecordArrays(
+        locData.newsIdeas,
+        bakData.newsIdeas,
+        function (x) { return [x.title, x.time, x.location].join("|"); },
+        stats
+      ),
+      studyDocs: mergeRecordArrays(
+        locData.studyDocs,
+        bakData.studyDocs,
+        function (x) { return [x.title, x.docNo].join("|"); },
+        stats
+      ),
+      constructionSites: mergeRecordArrays(
+        locData.constructionSites,
+        bakData.constructionSites,
+        function (x) { return [x.schedule, x.direction, x.stake, x.title].join("|"); },
+        stats
+      ),
+      serviceAreaLogs: mergeRecordArrays(
+        locData.serviceAreaLogs,
+        bakData.serviceAreaLogs,
+        function (x) { return [x.areaName, x.shiftDate, x.shiftKey, x.problem].join("|"); },
+        stats
+      )
+    };
+
+    const locRem = normalizeShiftReminders(loc.shiftReminders);
+    const bakRem = normalizeShiftReminders(bak.shiftReminders);
+    const mergedShiftReminders = {
+      morning: mergeStringArrays(locRem.morning, bakRem.morning, null),
+      middle: mergeStringArrays(locRem.middle, bakRem.middle, null),
+      night: mergeStringArrays(locRem.night, bakRem.night, null)
+    };
+
+    const locWk = normalizeWeekdayReminders(loc.weekdayReminders);
+    const bakWk = normalizeWeekdayReminders(bak.weekdayReminders);
+    const mergedWeekdayReminders = {};
+    Object.keys(locWk).forEach(function (k) {
+      mergedWeekdayReminders[k] = mergeStringArrays(locWk[k], bakWk[k], null);
+    });
+
+    const mergedVehicles = mergeRecordArrays(
+      normalizeVehiclesList(loc.vehicles),
+      normalizeVehiclesList(bak.vehicles),
+      function (v) { return v.name; },
+      stats,
+      function (primary, secondary) {
+        const faults = mergeRecordArrays(
+          primary.faults,
+          secondary.faults,
+          function (f) { return [f.desc, f.reportedAt].join("|"); },
+          null
+        );
+        if (faults.length === (Array.isArray(primary.faults) ? primary.faults.length : 0)) {
+          return primary;
+        }
+        return Object.assign({}, primary, { faults: faults });
+      }
+    );
+
+    const mergedServiceAreas = mergeRecordArrays(
+      normalizeServiceAreasList(loc.serviceAreas),
+      normalizeServiceAreasList(bak.serviceAreas),
+      function (sa) { return sa.name; },
+      stats
+    );
+
+    const mergedQuickTags = mergeStringArrays(loc.quickTags, bak.quickTags, null);
+    const mergedCompQuickTags = mergeStringArrays(loc.compQuickTags, bak.compQuickTags, null);
+    const mergedSquadSettings = mergeSquadSettingsObjects(loc.squadSettings, bak.squadSettings);
+
+    return {
+      data: mergedData,
+      quickTags: mergedQuickTags,
+      shiftReminders: mergedShiftReminders,
+      vehicles: mergedVehicles,
+      weekdayReminders: mergedWeekdayReminders,
+      serviceAreas: mergedServiceAreas,
+      compQuickTags: mergedCompQuickTags,
+      squadSettings: mergedSquadSettings,
+      stats: stats
     };
   }
 
@@ -1304,6 +1623,7 @@
     loadLastBackupAt: loadLastBackupAt,
     saveLastBackupAt: saveLastBackupAt,
     buildBackupPayload: buildBackupPayload,
-    parseBackupPayload: parseBackupPayload
+    parseBackupPayload: parseBackupPayload,
+    mergeBackupPayload: mergeBackupPayload
   };
 })(window);
