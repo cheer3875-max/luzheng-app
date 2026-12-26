@@ -422,6 +422,106 @@
     }
   }
 
+  /**
+   * 读取当前中队配置的「方向称谓统一映射」，缺失时回退默认配置。
+   * @returns {{ascLabel: string, ascAliases: string, descLabel: string, descAliases: string}}
+   */
+  function getDirectionMapping() {
+    const fallback = {
+      ascLabel: "广州方向",
+      ascAliases: "上行,南行,广向,往广州,广州",
+      descLabel: "广西方向",
+      descAliases: "下行,北行,怀集方向,怀集,桂向,往广西,往怀集,广西"
+    };
+    const cfg =
+      App.Storage && typeof App.Storage.loadSquadSettings === "function"
+        ? App.Storage.loadSquadSettings()
+        : null;
+    const dm = cfg && cfg.directionMapping && typeof cfg.directionMapping === "object"
+      ? cfg.directionMapping
+      : null;
+    if (!dm) {
+      return fallback;
+    }
+    return {
+      ascLabel: typeof dm.ascLabel === "string" && dm.ascLabel.trim() ? dm.ascLabel.trim() : fallback.ascLabel,
+      ascAliases: typeof dm.ascAliases === "string" ? dm.ascAliases.trim() : fallback.ascAliases,
+      descLabel: typeof dm.descLabel === "string" && dm.descLabel.trim() ? dm.descLabel.trim() : fallback.descLabel,
+      descAliases: typeof dm.descAliases === "string" ? dm.descAliases.trim() : fallback.descAliases
+    };
+  }
+
+  function parseAliasList(aliasText) {
+    return String(aliasText || "")
+      .split(/[,，、;\s]+/)
+      .map(function (item) {
+        return item.trim();
+      })
+      .filter(Boolean);
+  }
+
+  /**
+   * 将任意方向称谓（南行/北行/上行/下行/怀集方向/桂向等）统一转换为中队配置的显示名称。
+   * 无法匹配时保留原值（如「双向」原样保留）。
+   * @param {string} rawDir - 原始方向字符串
+   * @returns {string} 统一后的方向名称
+   */
+  function normalizeDirection(rawDir) {
+    const s = String(rawDir || "").trim();
+    if (!s) {
+      return "";
+    }
+    const dm = getDirectionMapping();
+    const ascAliases = [dm.ascLabel].concat(parseAliasList(dm.ascAliases));
+    const descAliases = [dm.descLabel].concat(parseAliasList(dm.descAliases));
+
+    // 先做精确匹配
+    if (ascAliases.indexOf(s) !== -1) {
+      return dm.ascLabel;
+    }
+    if (descAliases.indexOf(s) !== -1) {
+      return dm.descLabel;
+    }
+    // 双向/双幅/两侧保持原意
+    if (s === "双向" || s === "双幅" || s === "两侧") {
+      return "双向";
+    }
+    // 再按别名长度降序做包含匹配（如「往怀集方向」命中「怀集方向」）
+    const pairs = [];
+    ascAliases.forEach(function (a) {
+      if (a) pairs.push({ alias: a, label: dm.ascLabel });
+    });
+    descAliases.forEach(function (a) {
+      if (a) pairs.push({ alias: a, label: dm.descLabel });
+    });
+    pairs.sort(function (a, b) {
+      return b.alias.length - a.alias.length;
+    });
+    for (let i = 0; i < pairs.length; i += 1) {
+      if (s.indexOf(pairs[i].alias) !== -1) {
+        return pairs[i].label;
+      }
+    }
+    return s;
+  }
+
+  /**
+   * 获取指定方向对应的汇总排序规则：asc（从小到大）/ desc（从大到小）/ other。
+   * @param {string} rawDir - 原始方向字符串
+   * @returns {"asc"|"desc"|"other"}
+   */
+  function getDirectionSortOrder(rawDir) {
+    const dm = getDirectionMapping();
+    const normalized = normalizeDirection(rawDir);
+    if (normalized === dm.ascLabel) {
+      return "asc";
+    }
+    if (normalized === dm.descLabel) {
+      return "desc";
+    }
+    return "other";
+  }
+
   App.Utils = {
     generateId: generateId,
     formatDateTime: formatDateTime,
@@ -439,6 +539,9 @@
     sanitizePhone: sanitizePhone,
     downloadIssueIcs: downloadIssueIcs,
     triggerBlobDownload: triggerBlobDownload,
-    copyText: copyText
+    copyText: copyText,
+    getDirectionMapping: getDirectionMapping,
+    normalizeDirection: normalizeDirection,
+    getDirectionSortOrder: getDirectionSortOrder
   };
 })(window);

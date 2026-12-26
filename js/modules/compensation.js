@@ -201,6 +201,12 @@
   }
 
   function getDefaultDirections() {
+    if (App.Utils && typeof App.Utils.getDirectionMapping === "function") {
+      const dm = App.Utils.getDirectionMapping();
+      if (dm && dm.descLabel && dm.ascLabel) {
+        return [dm.descLabel, dm.ascLabel];
+      }
+    }
     if (App.Storage && typeof App.Storage.loadSquadSettings === "function") {
       const cfg = App.Storage.loadSquadSettings();
       if (cfg && cfg.directions) {
@@ -517,7 +523,10 @@
       "{车牌}": String(r.plateNo || "").trim() || "___",
       "{车型}": String(r.vehicleType || "").trim() || "",
       "{高速名称}": String(cfg.highwayName || "二广高速公路(G55)").trim(),
-      "{方向}": String(r.direction || "").trim(),
+      "{方向}":
+        App.Utils && typeof App.Utils.normalizeDirection === "function"
+          ? App.Utils.normalizeDirection(String(r.direction || "").trim())
+          : String(r.direction || "").trim(),
       "{桩号}": String(r.stake || "").trim() || "___",
       "{事故原因}": String(r.accidentCause || "").trim() || "___",
       "{车辆位置}": String(r.vehicleScenePos || "").trim() || "停在应急车道",

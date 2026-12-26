@@ -236,7 +236,70 @@
 
     body.appendChild(baseCard);
 
-    // 1.5 勘验笔录模板自定义（车辆在现场 / 不在现场）
+    // 1.2 方向称谓统一映射
+    const defDm =
+      (App.Storage && App.Storage.DEFAULT_DIRECTION_MAPPING) || {
+        ascLabel: "广州方向",
+        ascAliases: "上行,南行,广向,往广州,广州",
+        descLabel: "广西方向",
+        descAliases: "下行,北行,怀集方向,怀集,桂向,往广西,往怀集,广西"
+      };
+    const curDm = cfg.directionMapping || defDm;
+
+    const dirCard = document.createElement("div");
+    dirCard.className = "card";
+    const dirTitle = document.createElement("h3");
+    dirTitle.className = "card-title";
+    dirTitle.style.marginBottom = "8px";
+    dirTitle.textContent = "方向称谓统一映射";
+    dirCard.appendChild(dirTitle);
+
+    const ascRow = document.createElement("div");
+    ascRow.className = "form-row-2";
+    const ascLabelInput = document.createElement("input");
+    ascLabelInput.type = "text";
+    ascLabelInput.className = "form-control";
+    ascLabelInput.placeholder = "如：广州方向";
+    ascLabelInput.value = curDm.ascLabel || defDm.ascLabel;
+
+    const ascAliasesInput = document.createElement("input");
+    ascAliasesInput.type = "text";
+    ascAliasesInput.className = "form-control";
+    ascAliasesInput.placeholder = "逗号分隔，如：上行,南行,广向,往广州,广州";
+    ascAliasesInput.value = curDm.ascAliases !== undefined ? curDm.ascAliases : defDm.ascAliases;
+
+    ascRow.appendChild(App.UI.createFormGroup("升序方向（桩号从小到大）", ascLabelInput));
+    ascRow.appendChild(App.UI.createFormGroup("对应别名（逗号分隔）", ascAliasesInput));
+    dirCard.appendChild(ascRow);
+
+    const descRow = document.createElement("div");
+    descRow.className = "form-row-2";
+    const descLabelInput = document.createElement("input");
+    descLabelInput.type = "text";
+    descLabelInput.className = "form-control";
+    descLabelInput.placeholder = "如：广西方向";
+    descLabelInput.value = curDm.descLabel || defDm.descLabel;
+
+    const descAliasesInput = document.createElement("input");
+    descAliasesInput.type = "text";
+    descAliasesInput.className = "form-control";
+    descAliasesInput.placeholder = "逗号分隔，如：下行,北行,怀集方向,桂向";
+    descAliasesInput.value = curDm.descAliases !== undefined ? curDm.descAliases : defDm.descAliases;
+
+    descRow.appendChild(App.UI.createFormGroup("降序方向（桩号从大到小）", descLabelInput));
+    descRow.appendChild(App.UI.createFormGroup("对应别名（逗号分隔）", descAliasesInput));
+    dirCard.appendChild(descRow);
+
+    const dirTip = document.createElement("p");
+    dirTip.className = "text-muted";
+    dirTip.style.margin = "4px 0 0 0";
+    dirTip.style.fontSize = "12px";
+    dirTip.textContent =
+      "导入 WPS 表格、登记施工及生成报告时，将自动把上述别名统一转换为对应的显示名称，并用于汇总排序（升序从小到大 / 降序从大到小）。";
+    dirCard.appendChild(dirTip);
+    body.appendChild(dirCard);
+
+    // 1.5 勘验笔录模板自定义（默认折叠，展开后支持双模板 Tab 切换与点击插入占位符）
     const defTpl =
       (App.Storage && App.Storage.DEFAULT_RECORD_TEMPLATES) || {
         onSite:
@@ -246,28 +309,67 @@
         defaultDamageDesc: "现场无人员伤亡，车辆一般损坏"
       };
     const curTpl = cfg.recordTemplates || defTpl;
+    let tplExpanded = false;
+    let activeTplTab = "onSite"; // "onSite" | "offSite"
 
     const tplCard = document.createElement("div");
     tplCard.className = "card";
     const tplHead = document.createElement("div");
     tplHead.className = "card-header";
-    tplHead.style.marginBottom = "8px";
+    tplHead.style.marginBottom = "0";
+    tplHead.style.gap = "8px";
+
+    const tplTitleWrap = document.createElement("div");
+    tplTitleWrap.style.minWidth = "0";
     const tplTitle = document.createElement("h3");
     tplTitle.className = "card-title";
     tplTitle.textContent = "勘验笔录模板";
+    const tplSub = document.createElement("div");
+    tplSub.className = "text-muted";
+    tplSub.style.fontSize = "12px";
+    tplSub.style.marginTop = "2px";
+    tplSub.textContent = (cfg.highwayName || "二广高速公路(G55)") + " · 2套模板";
+    tplTitleWrap.appendChild(tplTitle);
+    tplTitleWrap.appendChild(tplSub);
+
+    const tplHeadOps = document.createElement("div");
+    tplHeadOps.style.display = "flex";
+    tplHeadOps.style.alignItems = "center";
+    tplHeadOps.style.gap = "6px";
+    tplHeadOps.style.flexShrink = "0";
+
     const resetTplBtn = document.createElement("button");
     resetTplBtn.type = "button";
     resetTplBtn.className = "btn btn-sm btn-outline";
     resetTplBtn.textContent = "恢复默认模板";
-    tplHead.appendChild(tplTitle);
-    tplHead.appendChild(resetTplBtn);
+    resetTplBtn.hidden = true;
+    resetTplBtn.style.display = "none";
+
+    const toggleTplBtn = document.createElement("button");
+    toggleTplBtn.type = "button";
+    toggleTplBtn.className = "btn btn-sm btn-secondary";
+    toggleTplBtn.textContent = "展开编辑 ▼";
+
+    tplHeadOps.appendChild(resetTplBtn);
+    tplHeadOps.appendChild(toggleTplBtn);
+    tplHead.appendChild(tplTitleWrap);
+    tplHead.appendChild(tplHeadOps);
     tplCard.appendChild(tplHead);
+
+    const tplBody = document.createElement("div");
+    tplBody.className = "section-stack";
+    tplBody.style.marginTop = "10px";
+    tplBody.hidden = true;
+    tplBody.style.display = "none";
 
     const highwayInput = document.createElement("input");
     highwayInput.type = "text";
     highwayInput.className = "form-control";
     highwayInput.placeholder = "如：二广高速公路(G55)";
     highwayInput.value = cfg.highwayName || "二广高速公路(G55)";
+    highwayInput.addEventListener("input", function () {
+      tplSub.textContent = (highwayInput.value.trim() || "二广高速公路(G55)") + " · 2套模板";
+    });
 
     const damageDescInput = document.createElement("input");
     damageDescInput.type = "text";
@@ -275,40 +377,124 @@
     damageDescInput.placeholder = "如：现场无人员伤亡，车辆一般损坏";
     damageDescInput.value = curTpl.defaultDamageDesc || defTpl.defaultDamageDesc;
 
-    const tplMetaRow = document.createElement("div");
-    tplMetaRow.className = "form-row-2";
-    tplMetaRow.appendChild(App.UI.createFormGroup("高速名称（{高速名称}）", highwayInput));
-    tplMetaRow.appendChild(App.UI.createFormGroup("默认伤亡车损（{伤亡车损}）", damageDescInput));
-    tplCard.appendChild(tplMetaRow);
+    // 窄屏单列上下排列，避免文字被截断
+    const tplMetaStack = document.createElement("div");
+    tplMetaStack.style.display = "flex";
+    tplMetaStack.style.flexDirection = "column";
+    tplMetaStack.style.gap = "8px";
+    tplMetaStack.appendChild(App.UI.createFormGroup("高速名称（{高速名称}）", highwayInput));
+    tplMetaStack.appendChild(App.UI.createFormGroup("默认伤亡车损（{伤亡车损}）", damageDescInput));
+    tplBody.appendChild(tplMetaStack);
+
+    // 顶部切换胶囊（一次仅显示 1 个模板编辑框）
+    const tplTabBar = document.createElement("div");
+    tplTabBar.style.display = "flex";
+    tplTabBar.style.gap = "8px";
+    tplTabBar.style.flexWrap = "wrap";
+    const onSiteTabBtn = document.createElement("button");
+    onSiteTabBtn.type = "button";
+    onSiteTabBtn.textContent = "车辆在现场模板";
+    const offSiteTabBtn = document.createElement("button");
+    offSiteTabBtn.type = "button";
+    offSiteTabBtn.textContent = "车辆不在现场模板";
+    tplTabBar.appendChild(onSiteTabBtn);
+    tplTabBar.appendChild(offSiteTabBtn);
+    tplBody.appendChild(tplTabBar);
 
     const onSiteTplInput = document.createElement("textarea");
     onSiteTplInput.className = "form-control";
-    onSiteTplInput.rows = 3;
+    onSiteTplInput.rows = 5;
+    onSiteTplInput.style.minHeight = "120px";
+    onSiteTplInput.style.lineHeight = "1.55";
     onSiteTplInput.value = curTpl.onSite || defTpl.onSite;
-    tplCard.appendChild(App.UI.createFormGroup("车辆在现场模板", onSiteTplInput));
 
     const offSiteTplInput = document.createElement("textarea");
     offSiteTplInput.className = "form-control";
-    offSiteTplInput.rows = 3;
+    offSiteTplInput.rows = 5;
+    offSiteTplInput.style.minHeight = "120px";
+    offSiteTplInput.style.lineHeight = "1.55";
     offSiteTplInput.value = curTpl.offSite || defTpl.offSite;
-    tplCard.appendChild(App.UI.createFormGroup("车辆不在现场模板", offSiteTplInput));
 
-    const phHint = document.createElement("div");
-    phHint.className = "text-muted";
-    phHint.style.fontSize = "12px";
-    phHint.style.marginTop = "4px";
-    phHint.textContent =
-      "可用占位符：{姓名} {事发时间} {车牌} {车型} {高速名称} {方向} {桩号} {事故原因} {车辆位置} {伤亡车损} {损坏清单}";
-    tplCard.appendChild(phHint);
+    function syncTplTabs() {
+      onSiteTabBtn.className = "chip-btn" + (activeTplTab === "onSite" ? " is-active" : "");
+      offSiteTabBtn.className = "chip-btn" + (activeTplTab === "offSite" ? " is-active" : "");
+      const showOn = activeTplTab === "onSite";
+      onSiteTplInput.hidden = !showOn;
+      onSiteTplInput.style.display = showOn ? "" : "none";
+      offSiteTplInput.hidden = showOn;
+      offSiteTplInput.style.display = showOn ? "none" : "";
+    }
+    onSiteTabBtn.addEventListener("click", function () {
+      activeTplTab = "onSite";
+      syncTplTabs();
+    });
+    offSiteTabBtn.addEventListener("click", function () {
+      activeTplTab = "offSite";
+      syncTplTabs();
+    });
+    syncTplTabs();
+
+    tplBody.appendChild(onSiteTplInput);
+    tplBody.appendChild(offSiteTplInput);
+
+    // 可点击占位符小标签，点击直接插入当前编辑框光标处
+    const phLabel = document.createElement("div");
+    phLabel.className = "text-muted";
+    phLabel.style.fontSize = "12px";
+    phLabel.textContent = "点击下方占位符即可插入到当前模板光标处：";
+    tplBody.appendChild(phLabel);
+
+    const phChipsWrap = document.createElement("div");
+    phChipsWrap.style.display = "flex";
+    phChipsWrap.style.flexWrap = "wrap";
+    phChipsWrap.style.gap = "6px";
+
+    [
+      "{姓名}", "{事发时间}", "{车牌}", "{车型}", "{高速名称}",
+      "{方向}", "{桩号}", "{事故原因}", "{车辆位置}", "{伤亡车损}", "{损坏清单}"
+    ].forEach(function (ph) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chip-btn";
+      chip.style.fontSize = "12px";
+      chip.style.padding = "3px 8px";
+      chip.textContent = ph;
+      chip.addEventListener("click", function () {
+        const target = activeTplTab === "offSite" ? offSiteTplInput : onSiteTplInput;
+        const val = target.value || "";
+        const start = typeof target.selectionStart === "number" ? target.selectionStart : val.length;
+        const end = typeof target.selectionEnd === "number" ? target.selectionEnd : val.length;
+        target.value = val.slice(0, start) + ph + val.slice(end);
+        const nextPos = start + ph.length;
+        target.focus();
+        if (typeof target.setSelectionRange === "function") {
+          target.setSelectionRange(nextPos, nextPos);
+        }
+      });
+      phChipsWrap.appendChild(chip);
+    });
+    tplBody.appendChild(phChipsWrap);
+
+    toggleTplBtn.addEventListener("click", function () {
+      tplExpanded = !tplExpanded;
+      tplBody.hidden = !tplExpanded;
+      tplBody.style.display = tplExpanded ? "flex" : "none";
+      resetTplBtn.hidden = !tplExpanded;
+      resetTplBtn.style.display = tplExpanded ? "" : "none";
+      toggleTplBtn.textContent = tplExpanded ? "收起 ▲" : "展开编辑 ▼";
+      tplHead.style.marginBottom = tplExpanded ? "4px" : "0";
+    });
 
     resetTplBtn.addEventListener("click", function () {
       highwayInput.value = "二广高速公路(G55)";
       damageDescInput.value = defTpl.defaultDamageDesc;
       onSiteTplInput.value = defTpl.onSite;
       offSiteTplInput.value = defTpl.offSite;
+      tplSub.textContent = "二广高速公路(G55) · 2套模板";
       App.UI.showToast("已填入默认笔录模板，请点击底部「保存中队设置」生效", "info");
     });
 
+    tplCard.appendChild(tplBody);
     body.appendChild(tplCard);
 
     // 2. 中队作业资源快捷入口（车辆 / 巡查路线 / 服务区 / 重要桩号）
@@ -498,6 +684,12 @@
         gapNormalKm: Number(gapNormalInput.value),
         gapEmergencyKm: Number(gapEmergencyInput.value),
         exitCountsAsCheck: Boolean(exitCountCb.checked),
+        directionMapping: {
+          ascLabel: ascLabelInput.value.trim() || defDm.ascLabel,
+          ascAliases: ascAliasesInput.value.trim(),
+          descLabel: descLabelInput.value.trim() || defDm.descLabel,
+          descAliases: descAliasesInput.value.trim()
+        },
         recordTemplates: {
           onSite: onSiteTplInput.value.trim() || defTpl.onSite,
           offSite: offSiteTplInput.value.trim() || defTpl.offSite,

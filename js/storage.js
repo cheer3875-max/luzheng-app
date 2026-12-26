@@ -1133,6 +1133,13 @@
     defaultDamageDesc: "现场无人员伤亡，车辆一般损坏"
   };
 
+  const DEFAULT_DIRECTION_MAPPING = {
+    ascLabel: "广州方向",
+    ascAliases: "上行,南行,广向,往广州,广州",
+    descLabel: "广西方向",
+    descAliases: "下行,北行,怀集方向,怀集,桂向,往广西,往怀集,广西"
+  };
+
   function createDefaultSquadSettings() {
     return {
       squadName: "",
@@ -1145,6 +1152,12 @@
       gapNormalKm: 5,
       gapEmergencyKm: 3,
       exitCountsAsCheck: true,
+      directionMapping: {
+        ascLabel: DEFAULT_DIRECTION_MAPPING.ascLabel,
+        ascAliases: DEFAULT_DIRECTION_MAPPING.ascAliases,
+        descLabel: DEFAULT_DIRECTION_MAPPING.descLabel,
+        descAliases: DEFAULT_DIRECTION_MAPPING.descAliases
+      },
       recordTemplates: {
         onSite: DEFAULT_RECORD_TEMPLATES.onSite,
         offSite: DEFAULT_RECORD_TEMPLATES.offSite,
@@ -1168,6 +1181,7 @@
     const gn = Number(raw.gapNormalKm);
     const ge = Number(raw.gapEmergencyKm);
     const rt = raw.recordTemplates && typeof raw.recordTemplates === "object" ? raw.recordTemplates : {};
+    const dm = raw.directionMapping && typeof raw.directionMapping === "object" ? raw.directionMapping : {};
     return {
       squadName: typeof raw.squadName === "string" ? raw.squadName.trim() : def.squadName,
       myTeam: typeof raw.myTeam === "string" ? raw.myTeam.trim() : def.myTeam,
@@ -1182,6 +1196,24 @@
       gapNormalKm: Number.isFinite(gn) && gn >= 0 && gn <= 50 ? gn : def.gapNormalKm,
       gapEmergencyKm: Number.isFinite(ge) && ge >= 0 && ge <= 50 ? ge : def.gapEmergencyKm,
       exitCountsAsCheck: raw.exitCountsAsCheck === undefined ? def.exitCountsAsCheck : Boolean(raw.exitCountsAsCheck),
+      directionMapping: {
+        ascLabel:
+          typeof dm.ascLabel === "string" && dm.ascLabel.trim()
+            ? dm.ascLabel.trim()
+            : def.directionMapping.ascLabel,
+        ascAliases:
+          typeof dm.ascAliases === "string"
+            ? dm.ascAliases.trim()
+            : def.directionMapping.ascAliases,
+        descLabel:
+          typeof dm.descLabel === "string" && dm.descLabel.trim()
+            ? dm.descLabel.trim()
+            : def.directionMapping.descLabel,
+        descAliases:
+          typeof dm.descAliases === "string"
+            ? dm.descAliases.trim()
+            : def.directionMapping.descAliases
+      },
       recordTemplates: {
         onSite:
           typeof rt.onSite === "string" && rt.onSite.trim()
@@ -1244,6 +1276,7 @@
     SQUAD_SETTINGS_KEY: SQUAD_SETTINGS_KEY,
     createEmptyData: createEmptyData,
     DEFAULT_RECORD_TEMPLATES: DEFAULT_RECORD_TEMPLATES,
+    DEFAULT_DIRECTION_MAPPING: DEFAULT_DIRECTION_MAPPING,
     createDefaultSquadSettings: createDefaultSquadSettings,
     normalizeSquadSettings: normalizeSquadSettings,
     loadSquadSettings: loadSquadSettings,

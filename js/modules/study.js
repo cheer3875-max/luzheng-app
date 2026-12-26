@@ -436,6 +436,180 @@
   }
 
   /**
+   * 取得文件用于打印归档的发布/录入日期文本。
+   * @param {object} doc - 学习文件对象
+   * @returns {string} 日期文本
+   */
+  function formatDocDateLabel(doc) {
+    if (!doc || typeof doc !== "object") {
+      return "";
+    }
+    const ts = doc.createdAt || doc.updatedAt;
+    if (ts && App.Utils && typeof App.Utils.formatDateOnly === "function") {
+      return App.Utils.formatDateOnly(new Date(ts));
+    }
+    return doc.studiedAt || "";
+  }
+
+  /**
+   * 构造单条文件通知的打印专用 DOM 块（纯白底黑字、A4 友好排版）。
+   * @param {object} doc - 学习文件对象
+   * @param {number} index - 序号（0 起）
+   * @param {number} total - 本次导出总份数
+   * @returns {HTMLElement} 打印条目元素
+   */
+  function buildStudyPrintArticle(doc, index, total) {
+    const article = document.createElement("article");
+    article.className = "study-print-doc";
+
+    const header = document.createElement("div");
+    header.className = "study-print-doc-head";
+
+    const tagRow = document.createElement("div");
+    tagRow.className = "study-print-tags";
+    if (total > 1) {
+      const idxEl = document.createElement("span");
+      idxEl.className = "study-print-index";
+      idxEl.textContent = "第 " + (index + 1) + " / " + total + " 份";
+      tagRow.appendChild(idxEl);
+    }
+    const catEl = document.createElement("span");
+    catEl.className = "study-print-cat";
+    catEl.textContent = doc.category || CATEGORIES[0];
+    tagRow.appendChild(catEl);
+
+    if (doc.studied) {
+      const stEl = document.createElement("span");
+      stEl.className = "study-print-status";
+      stEl.textContent = "已学" + (doc.studiedAt ? " · " + doc.studiedAt : "");
+      tagRow.appendChild(stEl);
+    }
+    header.appendChild(tagRow);
+
+    const titleEl = document.createElement("h2");
+    titleEl.className = "study-print-doc-title";
+    titleEl.textContent = doc.title || "未命名文件";
+    header.appendChild(titleEl);
+
+    const metaParts = [];
+    if (doc.docNo) {
+      metaParts.push("文号/日期：" + doc.docNo);
+    }
+    const createdStr = formatDocDateLabel(doc);
+    if (createdStr && createdStr !== doc.docNo) {
+      metaParts.push("录入日期：" + createdStr);
+    }
+    if (doc.fileName) {
+      metaParts.push("附件：" + doc.fileName);
+    }
+    if (metaParts.length > 0) {
+      const metaEl = document.createElement("div");
+      metaEl.className = "study-print-meta";
+      metaEl.textContent = metaParts.join("  ｜  ");
+      header.appendChild(metaEl);
+    }
+    article.appendChild(header);
+
+    const summaryText = String(doc.summary || "").trim();
+    const noteText = String(doc.note || "").trim();
+
+    if (summaryText) {
+      const sumBlock = document.createElement("section");
+      sumBlock.className = "study-print-section";
+      const sumTitle = document.createElement("h3");
+      sumTitle.className = "study-print-section-title";
+      sumTitle.textContent = "正文内容 / 核心要点";
+      const sumBody = document.createElement("div");
+      sumBody.className = "study-print-body";
+      sumBody.textContent = summaryText;
+      sumBlock.appendChild(sumTitle);
+      sumBlock.appendChild(sumBody);
+      article.appendChild(sumBlock);
+    }
+
+    if (noteText) {
+      const noteBlock = document.createElement("section");
+      noteBlock.className = "study-print-note";
+      const noteTitle = document.createElement("h3");
+      noteTitle.className = "study-print-section-title";
+      noteTitle.textContent = "重点 / 数值红线与实操摘录";
+      const noteBody = document.createElement("div");
+      noteBody.className = "study-print-body";
+      noteBody.textContent = noteText;
+      noteBlock.appendChild(noteTitle);
+      noteBlock.appendChild(noteBody);
+      article.appendChild(noteBlock);
+    }
+
+    if (!summaryText && !noteText) {
+      const emptyEl = document.createElement("p");
+      emptyEl.className = "study-print-empty";
+      emptyEl.textContent = "（暂无文字摘要或重点摘录）";
+      article.appendChild(emptyEl);
+    }
+
+    return article;
+  }
+
+  /**
+   * 调用浏览器原生打印导出为干净的 A4 PDF（零外部依赖、零体积增加）。
+   * @param {Array<object>} docsToExport - 要导出的文件数组
+   * @param {string} [headingTitle] - 汇总页顶部标题
+   * @returns {void}
+   */
+  function exportDocsToPrintPdf(docsToExport, headingTitle) {
+    const list = Array.isArray(docsToExport) ? docsToExport.filter(Boolean) : [];
+    if (list.length === 0) {
+      App.UI.showToast("当前暂无可导出的文件通知", "warning");
+      return;
+    }
+
+    let printRoot = document.getElementById("study-print-root");
+    if (!printRoot) {
+      printRoot = document.createElement("div");
+      printRoot.id = "study-print-root";
+      printRoot.className = "study-print-root";
+      printRoot.setAttribute("aria-hidden", "true");
+      document.body.appendChild(printRoot);
+    }
+    printRoot.textContent = "";
+
+    const pageHeader = document.createElement("header");
+    pageHeader.className = "study-print-header";
+    const h1 = document.createElement("h1");
+    h1.className = "study-print-title";
+    h1.textContent = headingTitle || (list.length === 1 ? "路政工作台 · 文件通知" : "路政工作台 · 文件通知汇总");
+    const sub = document.createElement("div");
+    sub.className = "study-print-subtitle";
+    const todayStr = App.Utils && App.Utils.formatDateOnly ? App.Utils.formatDateOnly(new Date()) : "";
+    sub.textContent = "导出日期：" + todayStr + (list.length > 1 ? "  ｜  共 " + list.length + " 份" : "");
+    pageHeader.appendChild(h1);
+    pageHeader.appendChild(sub);
+    printRoot.appendChild(pageHeader);
+
+    list.forEach(function (doc, idx) {
+      printRoot.appendChild(buildStudyPrintArticle(doc, idx, list.length));
+    });
+
+    document.body.classList.add("is-printing-study");
+
+    function cleanupPrint() {
+      document.body.classList.remove("is-printing-study");
+      global.removeEventListener("afterprint", cleanupPrint);
+    }
+    global.addEventListener("afterprint", cleanupPrint);
+
+    App.UI.showToast("请在打印窗口中选择「另存为 PDF」", "info");
+    global.setTimeout(function () {
+      if (typeof global.print === "function") {
+        global.print();
+      } else {
+        cleanupPrint();
+      }
+    }, 120);
+  }
+
+  /**
    * 打开 PDF 阅读弹窗：兼顾桌面端内嵌阅读与手机端新标签页/系统查看器打开及下载。
    * @param {object} doc - 目标学习文件对象
    * @returns {void}
@@ -489,6 +663,11 @@
     body.appendChild(mobileHint);
 
     const footer = document.createDocumentFragment();
+    const exportPdfBtn = document.createElement("button");
+    exportPdfBtn.type = "button";
+    exportPdfBtn.className = "btn btn-outline";
+    exportPdfBtn.textContent = "导出 PDF";
+
     const markBtn = document.createElement("button");
     markBtn.type = "button";
     markBtn.className = doc.studied ? "btn btn-outline" : "btn btn-secondary";
@@ -499,6 +678,7 @@
     closeBtn.className = "btn btn-primary";
     closeBtn.textContent = "关闭";
 
+    footer.appendChild(exportPdfBtn);
     footer.appendChild(markBtn);
     footer.appendChild(closeBtn);
 
@@ -508,6 +688,9 @@
       footerEl: footer
     });
 
+    exportPdfBtn.addEventListener("click", function () {
+      exportDocsToPrintPdf([doc], "路政工作台 · 文件通知");
+    });
     closeBtn.addEventListener("click", close);
     markBtn.addEventListener("click", function () {
       toggleStudied(doc);
@@ -1110,9 +1293,30 @@
       });
     });
 
+    const heroActSep2 = document.createElement("span");
+    heroActSep2.className = "issue-hero-divider";
+    heroActSep2.setAttribute("aria-hidden", "true");
+
+    const exportSummaryPdfBtn = document.createElement("button");
+    exportSummaryPdfBtn.type = "button";
+    exportSummaryPdfBtn.className = "issue-hero-action-btn";
+    exportSummaryPdfBtn.textContent = "导出汇总 PDF";
+    exportSummaryPdfBtn.addEventListener("click", function () {
+      const currentList = filterDocs(getDocs(), {
+        category: filterCategory,
+        status: filterStatus,
+        keyword: searchKeyword
+      });
+      const subTitle =
+        filterCategory !== "全部" ? "路政工作台 · " + filterCategory + "汇总" : "路政工作台 · 文件通知汇总";
+      exportDocsToPrintPdf(currentList, subTitle);
+    });
+
     heroActions.appendChild(importPdfHeroBtn);
     heroActions.appendChild(heroActSep);
     heroActions.appendChild(addManualBtn);
+    heroActions.appendChild(heroActSep2);
+    heroActions.appendChild(exportSummaryPdfBtn);
     heroCard.appendChild(heroActions);
     wrap.appendChild(heroCard);
 
@@ -1412,6 +1616,15 @@
         });
         actions.appendChild(copyRecBtn);
 
+        const exportCardPdfBtn = document.createElement("button");
+        exportCardPdfBtn.type = "button";
+        exportCardPdfBtn.className = "btn btn-sm btn-outline";
+        exportCardPdfBtn.textContent = "导出 PDF";
+        exportCardPdfBtn.addEventListener("click", function () {
+          exportDocsToPrintPdf([doc], "路政工作台 · 文件通知");
+        });
+        actions.appendChild(exportCardPdfBtn);
+
         const editBtn = document.createElement("button");
         editBtn.type = "button";
         editBtn.className = "btn btn-sm btn-outline";
@@ -1540,6 +1753,7 @@
     filterDocs: filterDocs,
     buildStudyRecordText: buildStudyRecordText,
     buildStudyPackagePayload: buildStudyPackagePayload,
-    mergeStudyPackageJson: mergeStudyPackageJson
+    mergeStudyPackageJson: mergeStudyPackageJson,
+    exportDocsToPrintPdf: exportDocsToPrintPdf
   };
 })(window);

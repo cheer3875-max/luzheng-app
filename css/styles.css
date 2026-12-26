@@ -524,6 +524,10 @@ textarea {
   gap: 12px;
 }
 
+.section-stack[hidden] {
+  display: none !important;
+}
+
 .card {
   background: var(--bg-card);
   -webkit-backdrop-filter: var(--glass-blur);
@@ -1876,6 +1880,84 @@ textarea.form-control {
   word-break: break-word;
 }
 
+/* 车辆撞障碍物 / 冲卡车 / 交接班备注紧凑排版 */
+.shift-compact-section {
+  margin-top: 10px;
+}
+
+.shift-compact-head {
+  margin-bottom: 6px;
+  align-items: center;
+  gap: 8px;
+}
+
+.shift-compact-pill-btn {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.shift-compact-empty {
+  margin: 0;
+  padding: 2px 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.shift-compact-list {
+  gap: 6px;
+}
+
+.obstacle-item.is-compact {
+  padding: 8px 10px;
+}
+
+.obstacle-item-compact-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.obstacle-item-compact-info {
+  flex: 1 1 180px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-main);
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.obstacle-item-compact-ops {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.shift-compact-op-btn {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.shift-handover-head {
+  margin-bottom: 6px;
+  align-items: center;
+  gap: 8px;
+}
+
 /* 通讯稿灵感入口条（位于上班统计顶部，液态玻璃高对比卡片） */
 .idea-entry-bar {
   width: 100%;
@@ -2357,6 +2439,59 @@ textarea.form-control {
   font-size: 11px;
   font-weight: 800;
   white-space: nowrap;
+}
+
+.gd-stat-cell.is-compact {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+}
+
+.gd-stat-cell.is-compact .gd-stat-head {
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.gd-stat-cell.is-compact .gd-stat-label {
+  white-space: nowrap;
+}
+
+.gd-stat-unit-inline {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-sub);
+  white-space: nowrap;
+}
+
+.gd-stat-cell.is-compact .gd-stepper {
+  flex-shrink: 0;
+  width: auto;
+  gap: 6px;
+}
+
+.gd-stat-cell.is-compact .gd-step-btn {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.gd-stat-cell.is-compact .gd-num-input {
+  width: 44px;
+  min-width: 44px;
+  max-width: 48px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 4px;
+  font-size: 15px;
+  text-align: center;
 }
 
 .gd-stepper {
@@ -4491,5 +4626,186 @@ body,
 @media (max-width: 420px) {
   .form-row-2 {
     grid-template-columns: 1fr;
+  }
+}
+
+/* ==================== 文件通知：浏览器原生打印导出 PDF（零外部依赖） ==================== */
+.study-print-root {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 16mm;
+  }
+
+  html,
+  body,
+  [data-theme="dark"] body {
+    background: #FFFFFF !important;
+    color: #111827 !important;
+    font-size: 11pt;
+    line-height: 1.65;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .top-bar,
+  .bottom-nav,
+  .fab-btn,
+  .toast-root,
+  .global-alert,
+  #app-splash,
+  .card-actions,
+  .study-star-btn,
+  .btn {
+    display: none !important;
+  }
+
+  body.is-printing-study .app-shell,
+  body.is-printing-study .modal-root {
+    display: none !important;
+  }
+
+  body.is-printing-study .study-print-root {
+    display: block !important;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background: #FFFFFF !important;
+    color: #111827 !important;
+    font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+  }
+
+  .study-print-header {
+    padding-bottom: 8pt;
+    margin-bottom: 14pt;
+    border-bottom: 2px solid #1E3A8A;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .study-print-title {
+    margin: 0 0 4pt 0;
+    font-size: 16pt;
+    font-weight: 800;
+    color: #111827 !important;
+    line-height: 1.3;
+  }
+
+  .study-print-subtitle {
+    font-size: 9.5pt;
+    color: #4B5563 !important;
+  }
+
+  .study-print-doc {
+    margin: 0 0 18pt 0;
+    padding-bottom: 12pt;
+    border-bottom: 1px dashed #CBD5E1;
+    break-inside: auto;
+    page-break-inside: auto;
+  }
+
+  .study-print-doc:last-child {
+    margin-bottom: 0;
+    border-bottom: 0;
+  }
+
+  .study-print-doc-head {
+    margin-bottom: 8pt;
+    break-after: avoid;
+    page-break-after: avoid;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .study-print-tags {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6pt;
+    margin-bottom: 5pt;
+  }
+
+  .study-print-index,
+  .study-print-cat,
+  .study-print-status {
+    display: inline-block;
+    padding: 1.5pt 6pt;
+    border-radius: 3pt;
+    font-size: 8.5pt;
+    font-weight: 700;
+    border: 1px solid #94A3B8;
+    color: #1E293B !important;
+    background: #F1F5F9 !important;
+  }
+
+  .study-print-cat {
+    border-color: #1D4ED8;
+    color: #1D4ED8 !important;
+    background: #EFF6FF !important;
+  }
+
+  .study-print-status {
+    border-color: #15803D;
+    color: #15803D !important;
+    background: #F0FDF4 !important;
+  }
+
+  .study-print-doc-title {
+    margin: 0 0 4pt 0;
+    font-size: 13.5pt;
+    font-weight: 800;
+    line-height: 1.35;
+    color: #0F172A !important;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .study-print-meta {
+    font-size: 9pt;
+    color: #475569 !important;
+    line-height: 1.5;
+  }
+
+  .study-print-section {
+    margin-top: 8pt;
+    break-inside: auto;
+  }
+
+  .study-print-section-title {
+    margin: 0 0 3pt 0;
+    font-size: 10pt;
+    font-weight: 700;
+    color: #1E3A8A !important;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .study-print-body {
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 10.5pt;
+    line-height: 1.7;
+    color: #111827 !important;
+  }
+
+  .study-print-note {
+    margin-top: 9pt;
+    padding: 7pt 10pt;
+    border-left: 3px solid #1E3A8A;
+    border-top: 1px solid #CBD5E1;
+    border-right: 1px solid #CBD5E1;
+    border-bottom: 1px solid #CBD5E1;
+    background: #F8FAFC !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .study-print-empty {
+    margin: 6pt 0 0 0;
+    font-size: 10pt;
+    color: #64748B !important;
   }
 }
