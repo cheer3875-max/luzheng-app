@@ -19,11 +19,21 @@
   const BACKUP_REMINDER_DAYS = 14;
 
   // 应用统一版本号（与 sw.js CACHE_NAME 尾号保持同步，每次迭代仅需同步递增并向 CHANGELOG 顶部追加）
-  const APP_VERSION = "v1.105.0";
+  // type: "major" = 大版本更新；"minor" = 小版本更新
+  const APP_VERSION = "v1.106.0";
   const CHANGELOG = [
+    {
+      version: "v1.106.0",
+      date: "2026-12-26",
+      type: "minor",
+      items: [
+        "取消顶部栏与底部 5 Tab 导航栏滚动自动隐藏，改为固定常驻显示"
+      ]
+    },
     {
       version: "v1.105.0",
       date: "2026-12-26",
+      type: "minor",
       items: [
         "「赔补偿计算」现场车辆位置标签新增「第四车道」「紧急停车带」"
       ]
@@ -31,13 +41,16 @@
     {
       version: "v1.104.0",
       date: "2026-12-26",
+      type: "major",
       items: [
-        "「备份/恢复」导入默认为「增量合并恢复（非全量覆盖）」，支持按 id / 业务键去重、保留较新修改与结果统计提示，保留「全量覆盖恢复」为可选兜底"
+        "「备份/恢复」导入默认为「增量合并恢复（非全量覆盖）」，支持按 id / 业务键去重、保留较新修改与结果统计提示",
+        "保留「全量覆盖恢复」作为可选兜底（需二次确认）"
       ]
     },
     {
       version: "v1.103.0",
       date: "2026-12-26",
+      type: "minor",
       items: [
         "统一对齐「车辆撞障碍物记录」「冲卡车处置记录」「交接班备注」左右边缘与标题栏 Flex 排版"
       ]
@@ -45,6 +58,7 @@
     {
       version: "v1.102.0",
       date: "2026-12-26",
+      type: "minor",
       items: [
         "「备份/恢复」弹窗新增当前版本号显示与可折叠「更新记录」时间轴"
       ]
@@ -52,6 +66,7 @@
     {
       version: "v1.101.0",
       date: "2026-12-26",
+      type: "minor",
       items: [
         "加固不占道/移动作业识别，复制交接班报告、复制汇总与施工角标均自动排除不占道施工点"
       ]
@@ -59,6 +74,7 @@
     {
       version: "v1.100.0",
       date: "2026-12-26",
+      type: "major",
       items: [
         "「中队与路段自定义设置」新增「方向称谓统一映射」，全站自动将南行/北行/上行/下行/怀集方向等别名统一转换并用于升降序汇总排序"
       ]
@@ -66,6 +82,7 @@
     {
       version: "v1.99.0",
       date: "2026-12-26",
+      type: "minor",
       items: [
         "「班次与交接」紧凑化车辆撞障碍物记录、冲卡车处置记录与 0 起极简提示",
         "「交接班备注」新增「一键填入未撤场施工」，自动生成移交文案并与手写备注分离去重"
@@ -74,6 +91,7 @@
     {
       version: "v1.98.0",
       date: "2026-12-26",
+      type: "minor",
       items: [
         "修复「一键复制交接班报告」按钮报错失效问题（补齐 patrolMod 引用并增加异常提示）"
       ]
@@ -81,6 +99,7 @@
     {
       version: "v1.97.0",
       date: "2026-12-26",
+      type: "minor",
       items: [
         "「当班数据统计」中的「处理路面障碍物」卡片压缩为单行紧凑横排布局"
       ]
@@ -88,6 +107,7 @@
     {
       version: "v1.96.0",
       date: "2026-12-26",
+      type: "minor",
       items: [
         "「文件通知」新增零依赖浏览器原生打印「导出 PDF」与顶部「导出汇总 PDF」"
       ]
@@ -95,15 +115,18 @@
     {
       version: "v1.95.0",
       date: "2026-12-26",
+      type: "major",
       items: [
-        "「施工检查」新增默认折叠的「不占道 / 移动作业（备查）」独立区域，WPS 18/19 列粘贴自动分流并支持一键拨号"
+        "「施工检查」新增默认折叠的「不占道 / 移动作业（备查）」独立区域",
+        "WPS 18/19 列粘贴自动分流不占道作业并提取作业人员、车牌与备注，支持搜车牌和一键拨号"
       ]
     },
     {
       version: "v1.94.0",
       date: "2026-12-26",
+      type: "major",
       items: [
-        "新增中队辖区桩号范围自动过滤（WPS 粘贴预览跳过非本中队记录 + 仅看本中队开关）",
+        "新增中队辖区桩号范围自动过滤（跨界交集防漏 + 仅看本中队开关）",
         "修复施工默认状态为「未进场」、未来日期自动归入「待进场/计划」，并补齐分步按钮（已进场/不进场）",
         "重构 WPS 表格带换行双引号 TSV 解析引擎，修复 4 行误切成 8 行问题",
         "优化「勘验笔录模板」为默认折叠与双模板 Tab 切换"
@@ -112,9 +135,105 @@
     {
       version: "v1.84.0",
       date: "2026-12-26",
+      type: "major",
       items: [
         "「交通事故 / 涉及路产」改为与本班赔补偿案件宗数自动联动，消除重复录入",
         "底部 5 个对称 Tab 定型为：事件跟踪 / 固定工作 / 当班情况（C 位）/ 文件通知 / 联系人"
+      ]
+    },
+    {
+      version: "v1.53.0–v1.83.0",
+      date: "2026-12-26",
+      type: "major",
+      items: [
+        "「施工检查」新增整改通知书 PDF 拍照扫描归档（jsPDF 按需加载 + 文档增强）与导入已扫描 PDF",
+        "新增「中队与路段自定义设置」（限速、辖区、车辆、路线、服务区、固定日工作提醒、我的班组与重点桩号风险标签）",
+        "新增「冲卡车处置记录」统计与标准话术生成器、「车辆维修档案」（已解决归档而非删除）",
+        "「赔补偿计算」补全当事人/车辆信息、身份证自动推算性别年龄、证件照 IndexedDB 存档与本地 OCR、全国离线邮编校验、勘验笔录双模板"
+      ]
+    },
+    {
+      version: "v1.52.0",
+      date: "2026-12-26",
+      type: "major",
+      items: [
+        "「文件学习」接入 PDF.js 按需解析与 IndexedDB pdf_text_index 分页全文关键词高亮检索"
+      ]
+    },
+    {
+      version: "v1.51.0",
+      date: "2026-12-26",
+      type: "major",
+      items: [
+        "合并锁定当班班次与巡查路线（下班前 45 分钟自动展开里程）、升级施工布设审核与报修归档"
+      ]
+    },
+    {
+      version: "v1.47.0–v1.48.0",
+      date: "2026-12-25",
+      type: "minor",
+      items: [
+        "「专项工作」新增导入图片/读取剪贴板文字识别拆解，并收录中队内部通知"
+      ]
+    },
+    {
+      version: "v1.45.0",
+      date: "2026-12-25",
+      type: "minor",
+      items: [
+        "优化施工审核/进撤场计次汇总及早班界面精简"
+      ]
+    },
+    {
+      version: "v1.40.0",
+      date: "2026-12-25",
+      type: "major",
+      items: [
+        "新增「中班施工审核助手」（5km/3km 间距核查 + 高风险高亮）、布设桩号核对器与规范图库"
+      ]
+    },
+    {
+      version: "v1.35.0–v1.38.0",
+      date: "2026-12-25",
+      type: "major",
+      items: [
+        "固定路线一键切换与重点桩号事件深度联动（支持 2 个调头位、精确到米排序与简报复制）",
+        "简化顶栏支持点击回首页"
+      ]
+    },
+    {
+      version: "v1.28.0–v1.34.0",
+      date: "2026-12-24",
+      type: "major",
+      items: [
+        "新增施工检查、服务区整改、沿线顺路视图（移至事件跟踪）与清单全选完成",
+        "新增离线 PDF 文件学习、月度区间汇总、建控区转事件、自动深色模式与 14 天备份提醒",
+        "重构建控区为全类型隐患动态巡查台账；合并车辆里程卡片与机动班直填、新增车辆待维修与自定义固定日提醒"
+      ]
+    },
+    {
+      version: "v1.18.0–v1.27.0",
+      date: "2026-12-24",
+      type: "major",
+      items: [
+        "集成外业清单、重构事件跟踪与当班情况并联动赔补偿与车辆管理"
+      ]
+    },
+    {
+      version: "v1.10.0–v1.17.0",
+      date: "2026-12-22",
+      type: "minor",
+      items: [
+        "精简问题录入自动生成分类标签与当班结束前提醒；升级液态玻璃样式",
+        "新增「通讯稿灵感」模块、动态悬浮按钮与本地 IndexedDB 图片存储"
+      ]
+    },
+    {
+      version: "v1.0.0–v1.9.0",
+      date: "2026-12-22",
+      type: "major",
+      items: [
+        "「路政工作台」初始上线：事件跟踪闭环、中队交接去重导入、基础赔补偿与联系人管理"
       ]
     }
   ];
@@ -613,6 +732,12 @@
         latestTag.className = "changelog-latest-badge";
         latestTag.textContent = "最新";
         entryHead.appendChild(latestTag);
+      }
+      if (entry.type === "major" || entry.type === "minor") {
+        const typeTag = document.createElement("span");
+        typeTag.className = "changelog-type-badge " + (entry.type === "major" ? "is-major" : "is-minor");
+        typeTag.textContent = entry.type === "major" ? "大版本" : "小版本";
+        entryHead.appendChild(typeTag);
       }
       if (entry.date) {
         const dateSpan = document.createElement("span");
@@ -1259,54 +1384,6 @@
       });
       bottomNavForDock.addEventListener("mouseleave", clearDockClasses);
     }
-
-    // 页面滑动时自动隐藏顶部栏和底部栏，静止 450ms 后平滑重新出现
-    const topBarEl = document.querySelector(".top-bar");
-    const bottomNavEl = document.querySelector(".bottom-nav");
-    let scrollIdleTimer = null;
-    let lastScrollY = global.scrollY || global.pageYOffset || 0;
-
-    function setChromeHidden(hidden) {
-      if (topBarEl) {
-        topBarEl.classList.toggle("is-scroll-hidden", hidden);
-      }
-      if (bottomNavEl) {
-        bottomNavEl.classList.toggle("is-scroll-hidden", hidden);
-      }
-    }
-
-    global.addEventListener(
-      "scroll",
-      function () {
-        const modalRoot = document.getElementById("modal-root");
-        const hasOpenModal = modalRoot && modalRoot.children.length > 0;
-        const currentY = Math.max(0, global.scrollY || global.pageYOffset || 0);
-        const delta = Math.abs(currentY - lastScrollY);
-        lastScrollY = currentY;
-
-        if (hasOpenModal || currentY <= 40) {
-          if (scrollIdleTimer) {
-            global.clearTimeout(scrollIdleTimer);
-            scrollIdleTimer = null;
-          }
-          setChromeHidden(false);
-          return;
-        }
-
-        if (delta >= 4) {
-          setChromeHidden(true);
-        }
-
-        if (scrollIdleTimer) {
-          global.clearTimeout(scrollIdleTimer);
-        }
-        scrollIdleTimer = global.setTimeout(function () {
-          scrollIdleTimer = null;
-          setChromeHidden(false);
-        }, 450);
-      },
-      { passive: true }
-    );
 
     const backupBtn = document.getElementById("data-backup-btn");
     if (backupBtn) {

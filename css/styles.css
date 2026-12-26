@@ -146,14 +146,6 @@ textarea {
   border-bottom: 1px solid rgba(255, 255, 255, 0.26);
   color: #FFFFFF;
   box-shadow: 0 8px 24px rgba(29, 78, 216, 0.22), inset 0 -1px 0 rgba(255, 255, 255, 0.14);
-  transition: transform 0.24s ease, opacity 0.24s ease;
-  will-change: transform;
-}
-
-.top-bar.is-scroll-hidden {
-  transform: translateY(-100%);
-  opacity: 0;
-  pointer-events: none;
 }
 
 .top-bar-inner {
@@ -352,14 +344,6 @@ textarea {
   border-top: 1px solid rgba(255, 255, 255, 0.9);
   padding-bottom: env(safe-area-inset-bottom, 0px);
   box-shadow: 0 -8px 28px rgba(29, 78, 216, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.95);
-  transition: transform 0.24s ease, opacity 0.24s ease;
-  will-change: transform;
-}
-
-.bottom-nav.is-scroll-hidden {
-  transform: translateY(100%);
-  opacity: 0;
-  pointer-events: none;
 }
 
 .bottom-nav::-webkit-scrollbar {
@@ -4726,6 +4710,38 @@ body,
   color: #FFFFFF;
   font-size: 10.5px;
   font-weight: 700;
+}
+
+.changelog-type-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.changelog-type-badge.is-major {
+  background: rgba(217, 119, 6, 0.14);
+  color: #B45309;
+  border: 1px solid rgba(217, 119, 6, 0.35);
+}
+
+.changelog-type-badge.is-minor {
+  background: rgba(100, 116, 139, 0.12);
+  color: var(--text-muted);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+[data-theme="dark"] .changelog-type-badge.is-major {
+  background: rgba(251, 191, 36, 0.16);
+  color: #FCD34D;
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+[data-theme="dark"] .changelog-type-badge.is-minor {
+  background: rgba(148, 163, 184, 0.14);
+  color: #CBD5E1;
+  border-color: rgba(148, 163, 184, 0.28);
 }
 
 .changelog-entry-date {
