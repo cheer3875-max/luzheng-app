@@ -4629,6 +4629,128 @@ body,
   }
 }
 
+/* ==================== 备份/恢复：版本号与更新记录 ==================== */
+.version-bar-card {
+  padding: 10px 12px;
+}
+
+.version-bar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.version-bar-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.version-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  color: var(--primary-dark);
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.version-date {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.changelog-toggle-btn {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.changelog-panel {
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.35);
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.changelog-entry {
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border-left: 3px solid rgba(148, 163, 184, 0.45);
+  background: rgba(248, 250, 252, 0.72);
+}
+
+.changelog-entry.is-latest {
+  border-left-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.changelog-entry-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+.changelog-entry-ver {
+  font-size: 13px;
+  color: var(--text-main);
+}
+
+.changelog-latest-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #FFFFFF;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.changelog-entry-date {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-left: auto;
+}
+
+.changelog-list {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-sub);
+}
+
+.changelog-list li + li {
+  margin-top: 2px;
+}
+
+[data-theme="dark"] .changelog-entry {
+  background: rgba(30, 41, 59, 0.65);
+  border-left-color: rgba(148, 163, 184, 0.38);
+}
+
+[data-theme="dark"] .changelog-entry.is-latest {
+  background: rgba(59, 130, 246, 0.16);
+  border-left-color: #60A5FA;
+}
+
 /* ==================== 文件通知：浏览器原生打印导出 PDF（零外部依赖） ==================== */
 .study-print-root {
   display: none;

@@ -18,6 +18,89 @@
   // 定期备份提醒阈值（14 天）
   const BACKUP_REMINDER_DAYS = 14;
 
+  // 应用统一版本号（与 sw.js CACHE_NAME 尾号保持同步，每次迭代仅需同步递增并向 CHANGELOG 顶部追加）
+  const APP_VERSION = "v1.102.0";
+  const CHANGELOG = [
+    {
+      version: "v1.102.0",
+      date: "2026-12-26",
+      items: [
+        "「备份/恢复」弹窗新增当前版本号显示与可折叠「更新记录」时间轴"
+      ]
+    },
+    {
+      version: "v1.101.0",
+      date: "2026-12-26",
+      items: [
+        "加固不占道/移动作业识别，复制交接班报告、复制汇总与施工角标均自动排除不占道施工点"
+      ]
+    },
+    {
+      version: "v1.100.0",
+      date: "2026-12-26",
+      items: [
+        "「中队与路段自定义设置」新增「方向称谓统一映射」，全站自动将南行/北行/上行/下行/怀集方向等别名统一转换并用于升降序汇总排序"
+      ]
+    },
+    {
+      version: "v1.99.0",
+      date: "2026-12-26",
+      items: [
+        "「班次与交接」紧凑化车辆撞障碍物记录、冲卡车处置记录与 0 起极简提示",
+        "「交接班备注」新增「一键填入未撤场施工」，自动生成移交文案并与手写备注分离去重"
+      ]
+    },
+    {
+      version: "v1.98.0",
+      date: "2026-12-26",
+      items: [
+        "修复「一键复制交接班报告」按钮报错失效问题（补齐 patrolMod 引用并增加异常提示）"
+      ]
+    },
+    {
+      version: "v1.97.0",
+      date: "2026-12-26",
+      items: [
+        "「当班数据统计」中的「处理路面障碍物」卡片压缩为单行紧凑横排布局"
+      ]
+    },
+    {
+      version: "v1.96.0",
+      date: "2026-12-26",
+      items: [
+        "「文件通知」新增零依赖浏览器原生打印「导出 PDF」与顶部「导出汇总 PDF」"
+      ]
+    },
+    {
+      version: "v1.95.0",
+      date: "2026-12-26",
+      items: [
+        "「施工检查」新增默认折叠的「不占道 / 移动作业（备查）」独立区域，WPS 18/19 列粘贴自动分流并支持一键拨号"
+      ]
+    },
+    {
+      version: "v1.94.0",
+      date: "2026-12-26",
+      items: [
+        "新增中队辖区桩号范围自动过滤（WPS 粘贴预览跳过非本中队记录 + 仅看本中队开关）",
+        "修复施工默认状态为「未进场」、未来日期自动归入「待进场/计划」，并补齐分步按钮（已进场/不进场）",
+        "重构 WPS 表格带换行双引号 TSV 解析引擎，修复 4 行误切成 8 行问题",
+        "优化「勘验笔录模板」为默认折叠与双模板 Tab 切换"
+      ]
+    },
+    {
+      version: "v1.84.0",
+      date: "2026-12-26",
+      items: [
+        "「交通事故 / 涉及路产」改为与本班赔补偿案件宗数自动联动，消除重复录入",
+        "底部 5 个对称 Tab 定型为：事件跟踪 / 固定工作 / 当班情况（C 位）/ 文件通知 / 联系人"
+      ]
+    }
+  ];
+
+  App.APP_VERSION = APP_VERSION;
+  App.CHANGELOG = CHANGELOG;
+
   let state = {
     activeTab: "shift-stats",
     data: null,
@@ -457,6 +540,91 @@
   function openDataBackupModal() {
     const body = document.createElement("div");
     body.className = "section-stack";
+
+    // 顶部紧凑版本信息栏 + 可折叠更新记录
+    const versionCard = document.createElement("div");
+    versionCard.className = "card version-bar-card";
+    const latestEntry = CHANGELOG[0] || { version: APP_VERSION, date: "" };
+
+    const versionHead = document.createElement("div");
+    versionHead.className = "version-bar-head";
+
+    const versionLeft = document.createElement("div");
+    versionLeft.className = "version-bar-left";
+    const versionBadge = document.createElement("span");
+    versionBadge.className = "version-badge";
+    versionBadge.textContent = "当前版本：" + APP_VERSION;
+    versionLeft.appendChild(versionBadge);
+    if (latestEntry.date) {
+      const versionDate = document.createElement("span");
+      versionDate.className = "version-date";
+      versionDate.textContent = latestEntry.date;
+      versionLeft.appendChild(versionDate);
+    }
+
+    const changelogBtn = document.createElement("button");
+    changelogBtn.type = "button";
+    changelogBtn.className = "btn btn-sm btn-outline changelog-toggle-btn";
+    changelogBtn.textContent = "更新记录 ▼";
+    changelogBtn.setAttribute("aria-expanded", "false");
+
+    versionHead.appendChild(versionLeft);
+    versionHead.appendChild(changelogBtn);
+    versionCard.appendChild(versionHead);
+
+    const changelogPanel = document.createElement("div");
+    changelogPanel.className = "changelog-panel";
+    changelogPanel.hidden = true;
+    changelogPanel.style.display = "none";
+
+    CHANGELOG.forEach(function (entry, idx) {
+      const itemEl = document.createElement("div");
+      itemEl.className = "changelog-entry" + (idx === 0 ? " is-latest" : "");
+
+      const entryHead = document.createElement("div");
+      entryHead.className = "changelog-entry-head";
+      const verSpan = document.createElement("strong");
+      verSpan.className = "changelog-entry-ver";
+      verSpan.textContent = entry.version;
+      entryHead.appendChild(verSpan);
+      if (idx === 0) {
+        const latestTag = document.createElement("span");
+        latestTag.className = "changelog-latest-badge";
+        latestTag.textContent = "最新";
+        entryHead.appendChild(latestTag);
+      }
+      if (entry.date) {
+        const dateSpan = document.createElement("span");
+        dateSpan.className = "changelog-entry-date";
+        dateSpan.textContent = entry.date;
+        entryHead.appendChild(dateSpan);
+      }
+      itemEl.appendChild(entryHead);
+
+      if (Array.isArray(entry.items) && entry.items.length > 0) {
+        const ul = document.createElement("ul");
+        ul.className = "changelog-list";
+        entry.items.forEach(function (txt) {
+          const li = document.createElement("li");
+          li.textContent = txt;
+          ul.appendChild(li);
+        });
+        itemEl.appendChild(ul);
+      }
+      changelogPanel.appendChild(itemEl);
+    });
+
+    let changelogExpanded = false;
+    changelogBtn.addEventListener("click", function () {
+      changelogExpanded = !changelogExpanded;
+      changelogPanel.hidden = !changelogExpanded;
+      changelogPanel.style.display = changelogExpanded ? "flex" : "none";
+      changelogBtn.textContent = changelogExpanded ? "收起 ▲" : "更新记录 ▼";
+      changelogBtn.setAttribute("aria-expanded", changelogExpanded ? "true" : "false");
+    });
+
+    versionCard.appendChild(changelogPanel);
+    body.appendChild(versionCard);
 
     const infoCard = document.createElement("div");
     infoCard.className = "card";
