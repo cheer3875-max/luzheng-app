@@ -803,7 +803,68 @@
     }
   });
 
+  /**
+   * 极轻量 DOM 构造辅助函数：消除重复的 createElement / className / addEventListener 样板代码。
+   * @param {string} tag - 标签名（如 "div"、"button"、"span"）
+   * @param {object | null} [props] - 属性、样式、dataset 或 on* 事件回调
+   * @param {...*} children - 子节点（文本、数字、DOM 节点或数组，自动忽略 null/undefined/false）
+   * @returns {HTMLElement} 构造好的元素
+   */
+  function el(tag, props) {
+    const node = document.createElement(tag);
+    if (props && typeof props === "object") {
+      Object.keys(props).forEach(function (key) {
+        const val = props[key];
+        if (val === undefined || val === null) {
+          return;
+        }
+        if (key === "className") {
+          node.className = String(val);
+        } else if (key === "text" || key === "textContent") {
+          node.textContent = String(val);
+        } else if (key === "style") {
+          if (typeof val === "string") {
+            node.setAttribute("style", val);
+          } else if (typeof val === "object") {
+            Object.assign(node.style, val);
+          }
+        } else if (key === "dataset" && typeof val === "object") {
+          Object.keys(val).forEach(function (dk) {
+            if (val[dk] !== undefined && val[dk] !== null) {
+              node.dataset[dk] = String(val[dk]);
+            }
+          });
+        } else if (key.indexOf("on") === 0 && typeof val === "function") {
+          node.addEventListener(key.slice(2).toLowerCase(), val);
+        } else if (key === "hidden" || key === "disabled" || key === "checked" || key === "selected") {
+          node[key] = Boolean(val);
+        } else if (key === "value" || key === "htmlFor") {
+          node[key] = val;
+        } else {
+          node.setAttribute(key, String(val));
+        }
+      });
+    }
+    function appendChildItem(child) {
+      if (child === null || child === undefined || child === false) {
+        return;
+      }
+      if (Array.isArray(child)) {
+        child.forEach(appendChildItem);
+      } else if (typeof child === "string" || typeof child === "number") {
+        node.appendChild(document.createTextNode(String(child)));
+      } else {
+        node.appendChild(child);
+      }
+    }
+    for (let i = 2; i < arguments.length; i += 1) {
+      appendChildItem(arguments[i]);
+    }
+    return node;
+  }
+
   App.UI = {
+    el: el,
     showToast: showToast,
     showGlobalAlert: showGlobalAlert,
     hideGlobalAlert: hideGlobalAlert,

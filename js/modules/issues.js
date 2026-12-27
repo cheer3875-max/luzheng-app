@@ -1962,6 +1962,33 @@
       });
       teamRow.appendChild(tBtn);
     });
+    const unassignedIssues = (data.issues || []).filter(function (it) {
+      return it && !String(it.shiftTeam || "").trim();
+    });
+    if (unassignedIssues.length > 0) {
+      const assignBtn = document.createElement("button");
+      assignBtn.type = "button";
+      assignBtn.className = "chip-btn";
+      assignBtn.style.borderStyle = "dashed";
+      assignBtn.textContent = "批量归入本班（" + unassignedIssues.length + "）";
+      assignBtn.addEventListener("click", function () {
+        App.UI.confirmDialog(
+          "批量归入本班",
+          "确认将当前 " + unassignedIssues.length + " 条「未分配」历史事件统一归属到「" + curTeam + "」吗？",
+          { confirmText: "确认归入" }
+        ).then(function (confirmed) {
+          if (!confirmed) return;
+          const nowTs = Date.now();
+          unassignedIssues.forEach(function (it) {
+            it.shiftTeam = curTeam;
+            it.updatedAt = nowTs;
+          });
+          App.commitData();
+          App.UI.showToast("已将 " + unassignedIssues.length + " 条未分配事件归入「" + curTeam + "」", "success");
+        });
+      });
+      teamRow.appendChild(assignBtn);
+    }
     filterCard.appendChild(teamRow);
 
     const archivedCount = (data.issues || []).filter(function (it) {

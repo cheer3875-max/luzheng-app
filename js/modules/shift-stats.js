@@ -64,47 +64,58 @@
    * - 10 项扩展统计（收纳在可折叠收缩栏中，按广东路政管理系统本日汇总）
    * @returns {object} 初始化后的统计字段对象
    */
+  /**
+   * 当班统计字段单一配置表（Single Source of Truth）：
+   * 后续新增统计项只需在此表追加一行，初始化、数据清洗与低频折叠渲染均自动同步。
+   */
+  const STAT_SCHEMA = [
+    // 核心 / 自动联动字段
+    { key: "facilityDefects", label: "报修缺陷", unit: "处", group: "core" },
+    { key: "constructionChecked", label: "检查施工点", unit: "个", group: "core" },
+    { key: "constructionCorrected", label: "开施工整改通知书", unit: "份", group: "core" },
+    { key: "compensationAmount", label: "赔补偿金额", unit: "元", group: "core", decimal: true },
+    { key: "compensationCases", label: "赔补偿宗数", unit: "宗", group: "core" },
+    { key: "accidentTotal", label: "事故(宗)", unit: "宗", group: "core" },
+    { key: "accidentRoadDamage", label: "涉及路产损害", unit: "宗", group: "core" },
+    { key: "insuranceAmount", label: "保险理赔金额", unit: "元", group: "core", decimal: true },
+    { key: "illegalFound", label: "发现违法行为", unit: "宗", group: "core" },
+    { key: "illegalCorrected", label: "纠正违法行为", unit: "宗", group: "core" },
+    { key: "enforcementNotified", label: "告知执法局处理", unit: "宗", group: "core" },
+    { key: "legalDocsIssued", label: "发出法律文书", unit: "份", group: "core" },
+    { key: "rushGateCount", label: "冲卡车处置", unit: "次", group: "core" },
+    // 高频单行紧凑区
+    { key: "roadObstacles", label: "处理路面障碍物", unit: "处", group: "high" },
+    { key: "brokenVehicleHelped", label: "帮助救障车", unit: "次", group: "high" },
+    { key: "bridgeChecks", label: "检查桥涵", unit: "次", group: "high" },
+    { key: "shoulderVehicleRemoved", label: "劝离路肩停放车辆", unit: "辆", group: "high" },
+    { key: "pedestriansRemoved", label: "劝离行人(人)", unit: "人", group: "high" },
+    { key: "pedestriansRemovedTimes", label: "劝离行人(次)", unit: "次", group: "high" },
+    // 低频折叠区（14 项，单列紧凑渲染）
+    { key: "medianBarrierRestored", label: "恢复中央活动栏杆", unit: "", group: "low" },
+    { key: "diversionCount", label: "分流", unit: "", group: "low" },
+    { key: "bridgeDebrisCleared", label: "清理桥下杂物", unit: "", group: "low" },
+    { key: "stopWorkNotices", label: "开停工整改通知书", unit: "", group: "low" },
+    { key: "illegalBuildChecked", label: "查处违章建筑", unit: "", group: "low" },
+    { key: "illegalBuildRemoved", label: "拆除违章建筑", unit: "", group: "low" },
+    { key: "illegalAdChecked", label: "查处违章设置广告", unit: "", group: "low" },
+    { key: "illegalAdRemoved", label: "拆除违章广告", unit: "", group: "low" },
+    { key: "otherViolations", label: "其他违章行为", unit: "", group: "low" },
+    { key: "publicityEvents", label: "组织宣传", unit: "", group: "low" },
+    { key: "facilitiesRecovered", label: "收回交通设施", unit: "", group: "low" },
+    { key: "insuranceCases", label: "保险案件宗数", unit: "", group: "low" },
+    { key: "serviceAreaNotices", label: "发送服务区整改通知", unit: "", group: "low" },
+    { key: "rescueNotices", label: "发送拯救整改通知", unit: "", group: "low" }
+  ];
+
   function createEmptyDailySummary() {
-    return {
-      // 核心 4 项
-      facilityDefects: 0,
-      constructionChecked: 0,
-      constructionCorrected: 0,
-      roadObstacles: 0,
-      compensationAmount: 0,
-      compensationCases: 0,
-      // 扩展 10 项（折叠收纳）
-      accidentTotal: 0,
-      accidentRoadDamage: 0,
+    const out = {
       accidentNoDamageExtra: null,
-      insuranceAmount: 0,
-      insuranceCases: 0,
-      illegalFound: 0,
-      illegalCorrected: 0,
-      brokenVehicleHelped: 0,
-      enforcementNotified: 0,
-      legalDocsIssued: 0,
-      legalDocsManual: null,
-      pedestriansRemoved: 0,
-      pedestriansRemovedTimes: 0,
-      medianBarrierRestored: 0,
-      diversionCount: 0,
-      rushGateCount: 0,
-      // 新系统 23 项补充字段
-      bridgeChecks: 0,
-      shoulderVehicleRemoved: 0,
-      bridgeDebrisCleared: 0,
-      stopWorkNotices: 0,
-      illegalBuildChecked: 0,
-      illegalBuildRemoved: 0,
-      illegalAdChecked: 0,
-      illegalAdRemoved: 0,
-      otherViolations: 0,
-      publicityEvents: 0,
-      facilitiesRecovered: 0,
-      serviceAreaNotices: 0,
-      rescueNotices: 0
+      legalDocsManual: null
     };
+    STAT_SCHEMA.forEach(function (f) {
+      out[f.key] = 0;
+    });
+    return out;
   }
 
   /**
@@ -133,47 +144,17 @@
     }
     const src = rec.dailySummary && typeof rec.dailySummary === "object" ? rec.dailySummary : null;
     if (src) {
-      base.facilityDefects = sanitizeCount(src.facilityDefects, false);
-      base.constructionChecked = sanitizeCount(src.constructionChecked, false);
-      base.constructionCorrected = sanitizeCount(src.constructionCorrected, false);
-      base.roadObstacles = sanitizeCount(src.roadObstacles, false);
-      base.compensationAmount = sanitizeCount(src.compensationAmount, true);
-      base.compensationCases = sanitizeCount(src.compensationCases, false);
-      base.accidentTotal = sanitizeCount(src.accidentTotal, false);
-      base.accidentRoadDamage = sanitizeCount(src.accidentRoadDamage, false);
+      STAT_SCHEMA.forEach(function (f) {
+        base[f.key] = sanitizeCount(src[f.key], Boolean(f.decimal));
+      });
       base.accidentNoDamageExtra =
         typeof src.accidentNoDamageExtra === "number" && Number.isFinite(src.accidentNoDamageExtra)
           ? Math.max(0, Math.floor(src.accidentNoDamageExtra))
           : null;
-      base.insuranceAmount = sanitizeCount(src.insuranceAmount, true);
-      base.insuranceCases = sanitizeCount(src.insuranceCases, false);
-      base.illegalFound = sanitizeCount(src.illegalFound, false);
-      base.illegalCorrected = sanitizeCount(src.illegalCorrected, false);
-      base.brokenVehicleHelped = sanitizeCount(src.brokenVehicleHelped, false);
-      base.enforcementNotified = sanitizeCount(src.enforcementNotified, false);
-      base.legalDocsIssued = sanitizeCount(src.legalDocsIssued, false);
       base.legalDocsManual =
         typeof src.legalDocsManual === "number" && Number.isFinite(src.legalDocsManual)
           ? Math.max(0, Math.floor(src.legalDocsManual))
           : null;
-      base.pedestriansRemoved = sanitizeCount(src.pedestriansRemoved, false);
-      base.pedestriansRemovedTimes = sanitizeCount(src.pedestriansRemovedTimes, false);
-      base.medianBarrierRestored = sanitizeCount(src.medianBarrierRestored, false);
-      base.diversionCount = sanitizeCount(src.diversionCount, false);
-      base.rushGateCount = sanitizeCount(src.rushGateCount, false);
-      base.bridgeChecks = sanitizeCount(src.bridgeChecks, false);
-      base.shoulderVehicleRemoved = sanitizeCount(src.shoulderVehicleRemoved, false);
-      base.bridgeDebrisCleared = sanitizeCount(src.bridgeDebrisCleared, false);
-      base.stopWorkNotices = sanitizeCount(src.stopWorkNotices, false);
-      base.illegalBuildChecked = sanitizeCount(src.illegalBuildChecked, false);
-      base.illegalBuildRemoved = sanitizeCount(src.illegalBuildRemoved, false);
-      base.illegalAdChecked = sanitizeCount(src.illegalAdChecked, false);
-      base.illegalAdRemoved = sanitizeCount(src.illegalAdRemoved, false);
-      base.otherViolations = sanitizeCount(src.otherViolations, false);
-      base.publicityEvents = sanitizeCount(src.publicityEvents, false);
-      base.facilitiesRecovered = sanitizeCount(src.facilitiesRecovered, false);
-      base.serviceAreaNotices = sanitizeCount(src.serviceAreaNotices, false);
-      base.rescueNotices = sanitizeCount(src.rescueNotices, false);
       return base;
     }
 
@@ -5113,23 +5094,8 @@
 
     counterCard.appendChild(statStack);
 
-    // 4.0c 低频 14 项系统统计（默认收起，紧凑 2 列网格）
-    const lowFreqItems = [
-      { key: "medianBarrierRestored", label: "恢复中央活动栏杆" },
-      { key: "diversionCount", label: "分流" },
-      { key: "bridgeDebrisCleared", label: "清理桥下杂物" },
-      { key: "stopWorkNotices", label: "开停工整改通知书" },
-      { key: "illegalBuildChecked", label: "查处违章建筑" },
-      { key: "illegalBuildRemoved", label: "拆除违章建筑" },
-      { key: "illegalAdChecked", label: "查处违章设置广告" },
-      { key: "illegalAdRemoved", label: "拆除违章广告" },
-      { key: "otherViolations", label: "其他违章行为" },
-      { key: "publicityEvents", label: "组织宣传" },
-      { key: "facilitiesRecovered", label: "收回交通设施" },
-      { key: "insuranceCases", label: "保险案件宗数" },
-      { key: "serviceAreaNotices", label: "发送服务区整改通知" },
-      { key: "rescueNotices", label: "发送拯救整改通知" }
-    ];
+    // 4.0c 低频系统统计项（单一配置表 STAT_SCHEMA 驱动，默认收起，单列紧凑行）
+    const lowFreqItems = STAT_SCHEMA.filter(function (f) { return f.group === "low"; });
     const lowFilledCount = lowFreqItems.filter(function (it) {
       return sanitizeCount(current.dailySummary[it.key], false) > 0;
     }).length;
@@ -5837,6 +5803,39 @@
     const actionRow = document.createElement("div");
     actionRow.className = "section-stack";
     actionRow.style.marginTop = "10px";
+
+    // 若已点击「开始巡查」且巡查班车辆尚未填写交班公里数，在底部主按钮上方直接补填
+    const pVehBottom = current.vehicles && current.vehicles[0] ? current.vehicles[0] : null;
+    if (isShiftLocked && pVehBottom && !String(pVehBottom.endKm || "").trim()) {
+      const quickEndRow = document.createElement("div");
+      quickEndRow.className = "shift-crew-row";
+      quickEndRow.style.marginTop = "0";
+
+      const quickEndLbl = document.createElement("span");
+      quickEndLbl.className = "shift-crew-label";
+      const vehTag = String(pVehBottom.name || "").trim();
+      const sKmTag = String(pVehBottom.startKm || "").trim();
+      quickEndLbl.textContent =
+        "补填交班公里数" + (vehTag ? "（" + vehTag + (sKmTag ? " · 接班" + sKmTag : "") + "）" : "");
+
+      const quickEndInput = document.createElement("input");
+      quickEndInput.type = "number";
+      quickEndInput.inputMode = "decimal";
+      quickEndInput.min = "0";
+      quickEndInput.step = "0.1";
+      quickEndInput.className = "form-control shift-crew-select";
+      quickEndInput.style.maxWidth = "140px";
+      quickEndInput.placeholder = "交班 km";
+      quickEndInput.value = pVehBottom.endKm || "";
+      quickEndInput.addEventListener("input", function () {
+        pVehBottom.endKm = quickEndInput.value;
+        persistDraft();
+      });
+
+      quickEndRow.appendChild(quickEndLbl);
+      quickEndRow.appendChild(quickEndInput);
+      actionRow.appendChild(quickEndRow);
+    }
 
     const archiveCopyBtn = document.createElement("button");
     archiveCopyBtn.type = "button";
@@ -7022,6 +7021,7 @@
     getCurrentShiftContext: getCurrentShiftContext,
     getLinkedCompensationTotals: getLinkedCompensationTotals,
     syncCompensationToShiftLogs: syncCompensationToShiftLogs,
+    STAT_SCHEMA: STAT_SCHEMA,
     getAutoServiceAreaChecks: getAutoServiceAreaChecks,
     buildNewSystemChecklistText: buildNewSystemChecklistText,
     adjustFacilityDefects: adjustFacilityDefects,

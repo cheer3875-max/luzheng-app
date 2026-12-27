@@ -21,8 +21,26 @@
   // 应用统一版本号（与 sw.js CACHE_NAME 尾号保持同步，每次迭代仅需同步递增并向 CHANGELOG 顶部追加）
   // major: true（或 type: "major"）= 大版本更新（首次升级后弹一次 What's New 提醒）；minor = 小版本更新（不弹窗）
   const LAST_SEEN_VERSION_KEY = "luzheng_last_seen_version";
-  const APP_VERSION = "v1.114.0";
+  const APP_VERSION = "v1.116.0";
   const CHANGELOG = [
+    {
+      version: "v1.116.0",
+      date: "2026-12-27",
+      type: "minor",
+      items: [
+        "架构轻量化：在 ui.js 新增通用 DOM 辅助函数 App.UI.el()，减少后续功能开发的样板代码",
+        "抽离当班统计单一配置表 STAT_SCHEMA，统一驱动初始化、数据清洗与低频折叠渲染，新增统计项只需加一行"
+      ]
+    },
+    {
+      version: "v1.115.0",
+      date: "2026-12-27",
+      type: "minor",
+      items: [
+        "「事件跟踪」新增「批量归入本班（N）」按钮，一键将历史未分配事件归属至当前班组",
+        "「当班情况」已开始巡查且未填交班公里数时，在「归档本班并复制交班报告」上方直显「补填交班公里数」快捷框"
+      ]
+    },
     {
       version: "v1.114.0",
       date: "2026-12-27",
