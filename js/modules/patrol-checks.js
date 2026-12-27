@@ -5525,6 +5525,18 @@
    * 获取当前激活固定路线的简短摘要（供合并后的“班次+路线”锁定栏显示）。
    * @returns {{name: string, constructionCount: number, eventCount: number} | null} 路线摘要
    */
+  function getActiveRouteId() {
+    const routes = loadPresetRoutes();
+    if (!routes.some(function (r) { return r.id === activeRouteId; })) {
+      activeRouteId = routes[0] ? routes[0].id : "";
+    }
+    return activeRouteId;
+  }
+
+  function setActiveRouteId(id) {
+    activeRouteId = String(id || "");
+  }
+
   function getActiveRouteSummary() {
     const routes = loadPresetRoutes();
     const activeRoute = routes.find(function (r) { return r.id === activeRouteId; }) || routes[0] || null;
@@ -6005,6 +6017,8 @@
     describeStakeLocation: describeStakeLocation,
     countEventsNearKeyStake: countEventsNearKeyStake,
     loadPresetRoutes: loadPresetRoutes,
+    getActiveRouteId: getActiveRouteId,
+    setActiveRouteId: setActiveRouteId,
     savePresetRoutes: savePresetRoutes,
     buildRouteBriefText: buildRouteBriefText,
     openPresetRoutesModal: openPresetRoutesModal,

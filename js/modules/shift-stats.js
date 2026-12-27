@@ -4146,16 +4146,17 @@
 
       const infoSpan = document.createElement("span");
       infoSpan.className = "shift-locked-main";
+      const crewText = String(current.crewName || loadLastCrewName() || "A班").trim();
       const mainStrong = document.createElement("strong");
-      mainStrong.textContent = activeShift.name;
+      mainStrong.textContent = crewText + " · " + activeShift.name;
       const routeSpan = document.createElement("span");
       routeSpan.className = "text-muted";
       routeSpan.textContent =
-        " · " +
-        (activeRouteInfo ? activeRouteInfo.name : "暂未选路线") +
         (vehNameRaw ? " · " + vehNameRaw : "") +
         " · " +
-        startKmLabel;
+        startKmLabel +
+        " · " +
+        (activeRouteInfo ? activeRouteInfo.name : "暂未选路线");
       infoSpan.appendChild(mainStrong);
       infoSpan.appendChild(routeSpan);
 
@@ -4303,6 +4304,46 @@
       patrolSetupRow.appendChild(App.UI.createFormGroup("巡查班车辆", vehSelectTop));
       patrolSetupRow.appendChild(App.UI.createFormGroup("接班公里数（km）", quickStartKmInput));
       shiftCard.appendChild(patrolSetupRow);
+
+      // 4. 本班路线（路线一 / 路线二紧凑单选按钮，并入开班锁定前）
+      const pcRouteMod = App.Modules && App.Modules["patrol-checks"];
+      const presetRoutes =
+        pcRouteMod && typeof pcRouteMod.loadPresetRoutes === "function"
+          ? pcRouteMod.loadPresetRoutes()
+          : [];
+      if (presetRoutes.length > 0) {
+        const routePickRow = document.createElement("div");
+        routePickRow.className = "shift-crew-row";
+        routePickRow.style.marginTop = "8px";
+        routePickRow.style.flexWrap = "wrap";
+
+        const routePickLbl = document.createElement("span");
+        routePickLbl.className = "shift-crew-label";
+        routePickLbl.textContent = "本班路线";
+
+        const routeChips = document.createElement("div");
+        routeChips.className = "badge-row";
+        const curRouteId =
+          pcRouteMod && typeof pcRouteMod.getActiveRouteId === "function"
+            ? pcRouteMod.getActiveRouteId()
+            : presetRoutes[0].id;
+        presetRoutes.forEach(function (rt) {
+          const rb = document.createElement("button");
+          rb.type = "button";
+          rb.className = "chip-btn" + (rt.id === curRouteId ? " is-active" : "");
+          rb.textContent = rt.name || "未命名路线";
+          rb.addEventListener("click", function () {
+            if (pcRouteMod && typeof pcRouteMod.setActiveRouteId === "function") {
+              pcRouteMod.setActiveRouteId(rt.id);
+            }
+            App.renderCurrentTab();
+          });
+          routeChips.appendChild(rb);
+        });
+        routePickRow.appendChild(routePickLbl);
+        routePickRow.appendChild(routeChips);
+        shiftCard.appendChild(routePickRow);
+      }
 
       const startPatrolGuide = document.createElement("p");
       startPatrolGuide.className = "shift-compact-empty";
@@ -5752,9 +5793,6 @@
     attachSitesRow.appendChild(attachSitesText);
     counterCard.appendChild(attachSitesRow);
 
-    const actionRow = document.createElement("div");
-    actionRow.className = "form-row-2";
-
     function validateBeforeAction() {
       const summary = calculateMileageSummary(current);
       if (summary.hasNegative) {
@@ -5795,11 +5833,16 @@
       );
     }
 
-    const copyBtn = document.createElement("button");
-    copyBtn.type = "button";
-    copyBtn.className = "btn btn-secondary btn-block";
-    copyBtn.textContent = "一键复制交接班报告";
-    copyBtn.addEventListener("click", function () {
+    // 交班底部按钮三合一：仅保留 1 个主按钮「归档本班并复制交班报告」
+    const actionRow = document.createElement("div");
+    actionRow.className = "section-stack";
+    actionRow.style.marginTop = "10px";
+
+    const archiveCopyBtn = document.createElement("button");
+    archiveCopyBtn.type = "button";
+    archiveCopyBtn.className = "btn btn-primary btn-block";
+    archiveCopyBtn.textContent = "归档本班并复制交班报告";
+    archiveCopyBtn.addEventListener("click", function () {
       if (!validateBeforeAction()) {
         return;
       }
@@ -5809,6 +5852,7 @@
             return;
           }
           try {
+            // 1. 先组装交接班报告（严格遵守两个复选框）
             let reportText = buildHandoverReport(current);
             if (
               includeActiveConstructionOnCopy &&
@@ -5832,175 +5876,125 @@
                 reportText += "\n\n" + openIssuesText;
               }
             }
+
+            // 2. 收集当班 23 项统计快照并写入 shiftHistory（同日同班次同班组去重防重复归档）
+            const cleanedAll = normalizeVehicles(current).filter(function (v) {
+              return v.name || v.startKm || v.endKm || v.directKm;
+            });
+            const mileageSummary = calculateMileageSummary({ vehicles: cleanedAll });
+            const ds = normalizeDailySummary(current);
+            const dateStr = current.date || App.Utils.formatDateOnly(new Date());
+            const compTotals = getLinkedCompensationTotals(dateStr, current.shiftKey, ds);
+            applyCompensationLinkToSummary(ds, compTotals);
+            const stats23 = buildShiftHistoryStats23(current, ds, compTotals, mileageSummary.total);
+            const crewLabel = String(current.crewName || loadLastCrewName() || "A班").trim();
+            const shiftMeta = SHIFT_MAP[current.shiftKey] || SHIFTS[0];
+            const pcModForHist = App.Modules && App.Modules["patrol-checks"];
+            const routeSum =
+              pcModForHist && typeof pcModForHist.getActiveRouteSummary === "function"
+                ? pcModForHist.getActiveRouteSummary()
+                : null;
+            const now = Date.now();
+            const histRec = {
+              id: current.editingId || App.Utils.generateId("hist"),
+              date: dateStr,
+              shiftKey: current.shiftKey,
+              shiftName: shiftMeta.name,
+              crewName: crewLabel,
+              routeName: routeSum ? routeSum.name : "",
+              vehicles: cleanedAll,
+              totalDistance: mileageSummary.total,
+              mobilePeople: sanitizeCount(current.mobilePeople, false),
+              dailySummary: ds,
+              stats23: stats23,
+              obstacleHits: normalizeObstacleHits(current.obstacleHits),
+              rushGateLogs: normalizeRushGateLogs(current.rushGateLogs),
+              handoverNote: String(current.handoverNote || "").trim(),
+              archivedAt: new Date(now).toISOString(),
+              createdAt: now,
+              updatedAt: now
+            };
+
+            if (!Array.isArray(data.shiftHistory)) {
+              data.shiftHistory = [];
+            }
+            const dupIdx = data.shiftHistory.findIndex(function (x) {
+              return x && (
+                x.id === histRec.id ||
+                (x.date === dateStr && x.shiftKey === current.shiftKey && x.crewName === crewLabel &&
+                  Number(x.totalDistance || 0) === Number(histRec.totalDistance || 0) &&
+                  String(x.handoverNote || "") === histRec.handoverNote)
+              );
+            });
+            if (dupIdx !== -1) {
+              histRec.id = data.shiftHistory[dupIdx].id;
+              histRec.createdAt = data.shiftHistory[dupIdx].createdAt || now;
+              data.shiftHistory[dupIdx] = histRec;
+            } else {
+              data.shiftHistory.unshift(histRec);
+            }
+
+            // 3. 复制报告并仅归零当班 23 项统计与本班巡查里程（严禁清除未撤场施工、服务区隐患与交办任务）
             App.Utils.copyText(reportText).then(function (ok) {
+              const nextShiftKey = getNextShiftKey(current.shiftKey);
+              cancelDraftToast();
+              if (App.Storage && App.Storage.clearShiftDraft) {
+                App.Storage.clearShiftDraft();
+              }
+              draft = createDraft(nextShiftKey);
+              draft.crewName = crewLabel;
+              historyLedgerExpanded = true;
+              App.commitData();
               App.UI.showToast(
-                ok ? "已复制交接班报告" : "复制失败，请检查浏览器剪贴板权限",
-                ok ? "success" : "error"
+                ok ? "已归档本班数据，交接班报告已复制" : "已归档本班数据，但复制失败，请在历史台账重试复制",
+                ok ? "success" : "warning"
               );
             });
           } catch (err) {
-            console.error("[luzheng] 生成或复制交接班报告失败:", err);
-            App.UI.showToast("生成交接班报告失败：" + ((err && err.message) || "未知错误"), "error");
+            console.error("[luzheng] 归档并复制交接班报告失败:", err);
+            App.UI.showToast("操作失败：" + ((err && err.message) || "未知错误"), "error");
           }
         })
         .catch(function (err) {
-          console.error("[luzheng] 交接班报告前置校验失败:", err);
-          App.UI.showToast("复制失败：" + ((err && err.message) || "未知错误"), "error");
+          console.error("[luzheng] 交接班前置校验失败:", err);
+          App.UI.showToast("操作失败：" + ((err && err.message) || "未知错误"), "error");
         });
     });
 
-    const saveBtn = document.createElement("button");
-    saveBtn.type = "button";
-    saveBtn.className = "btn btn-primary btn-block";
-    saveBtn.textContent = current.editingId ? "保存修改" : "保存本班记录";
-    saveBtn.addEventListener("click", function () {
-      if (!validateBeforeAction()) {
-        return;
-      }
-      confirmPatrolMileageIfAbnormal().then(function (okToProceed) {
-        if (!okToProceed) {
-          return;
-        }
-        const cleanedAll = normalizeVehicles(current).filter(function (v) {
-          return v.name || v.startKm || v.endKm || v.directKm;
-        });
-        const mileageSummary = calculateMileageSummary({
-          vehicles: cleanedAll
-        });
-        const ds = normalizeDailySummary(current);
-        const compTotals = getLinkedCompensationTotals(
-          current.date || App.Utils.formatDateOnly(new Date()),
-          current.shiftKey,
-          ds
-        );
-        applyCompensationLinkToSummary(ds, compTotals);
-        const now = Date.now();
-
-        const record = {
-          id: current.editingId || App.Utils.generateId("shift"),
-          date: current.date || App.Utils.formatDateOnly(new Date()),
-          shiftKey: current.shiftKey,
-          vehicles: cleanedAll,
-          totalDistance: mileageSummary.total,
-          mobilePeople: sanitizeCount(current.mobilePeople, false),
-          dailySummary: ds,
-          // 向后保留兼容字段
-          constructionChecks: ds.constructionChecked,
-          repairCount: ds.facilityDefects,
-          obstacleHits: normalizeObstacleHits(current.obstacleHits),
-          rushGateLogs: normalizeRushGateLogs(current.rushGateLogs),
-          handoverNote: String(current.handoverNote || "").trim(),
-          createdAt: now,
-          updatedAt: now
-        };
-
-        if (!Array.isArray(data.shiftLogs)) {
-          data.shiftLogs = [];
-        }
-
-        const wasEditing = Boolean(current.editingId);
-        if (wasEditing) {
-          data.shiftLogs = data.shiftLogs.map(function (item) {
-            if (item.id === current.editingId) {
-              record.createdAt = item.createdAt || now;
-              return record;
-            }
-            return item;
-          });
-        } else {
-          data.shiftLogs.unshift(record);
-        }
-
-        cancelDraftToast();
-        if (App.Storage && App.Storage.clearShiftDraft) {
-          App.Storage.clearShiftDraft();
-        }
-        draft = createDraft(current.shiftKey);
-        App.commitData();
-        App.UI.showToast(wasEditing ? "当班情况已更新" : "本班记录已保存", "success");
-      });
-    });
-
-    const archiveNextBtn = document.createElement("button");
-    archiveNextBtn.type = "button";
-    archiveNextBtn.className = "btn btn-outline btn-block";
-    archiveNextBtn.textContent = "归档本班并开启下一班";
-    archiveNextBtn.addEventListener("click", function () {
-      const cleanedAll = normalizeVehicles(current).filter(function (v) {
-        return v.name || v.startKm || v.endKm || v.directKm;
-      });
-      const mileageSummary = calculateMileageSummary({ vehicles: cleanedAll });
-      const ds = normalizeDailySummary(current);
-      const dateStr = current.date || App.Utils.formatDateOnly(new Date());
-      const compTotals = getLinkedCompensationTotals(dateStr, current.shiftKey, ds);
-      applyCompensationLinkToSummary(ds, compTotals);
-      const stats23 = buildShiftHistoryStats23(current, ds, compTotals, mileageSummary.total);
-      const nonZeroCount = Object.keys(stats23).filter(function (k) {
-        return Number(stats23[k]) > 0;
-      }).length;
-      const crewLabel = String(current.crewName || loadLastCrewName() || "A班").trim();
-      const shiftMeta = SHIFT_MAP[current.shiftKey] || SHIFTS[0];
-      const nextShiftKey = getNextShiftKey(current.shiftKey);
-      const nextShiftMeta = SHIFT_MAP[nextShiftKey] || SHIFTS[0];
-
-      App.UI.confirmDialog(
-        "归档本班并开启下一班",
-        "即将归档：" + dateStr + " " + shiftMeta.name + "（" + crewLabel + "）\n" +
-          "巡查总里程：" + formatKm(mileageSummary.total) + " km · 非 0 统计项：" + nonZeroCount + " 项\n\n" +
-          "确认后将写入「历史台账与汇总」，并仅归零本班统计与里程，切换到「" + nextShiftMeta.name + "」。\n" +
-          "未撤场占道施工、未闭环服务区隐患与大队交办任务不会被清除。",
-        { confirmText: "确认归档并开启下一班" }
-      ).then(function (confirmed) {
-        if (!confirmed) {
-          return;
-        }
-        const now = Date.now();
-        const histRec = {
-          id: App.Utils.generateId("hist"),
-          date: dateStr,
-          shiftKey: current.shiftKey,
-          shiftName: shiftMeta.name,
-          crewName: crewLabel,
-          vehicles: cleanedAll,
-          totalDistance: mileageSummary.total,
-          mobilePeople: sanitizeCount(current.mobilePeople, false),
-          dailySummary: ds,
-          stats23: stats23,
-          obstacleHits: normalizeObstacleHits(current.obstacleHits),
-          rushGateLogs: normalizeRushGateLogs(current.rushGateLogs),
-          handoverNote: String(current.handoverNote || "").trim(),
-          archivedAt: new Date(now).toISOString(),
-          createdAt: now,
-          updatedAt: now
-        };
-        if (!Array.isArray(data.shiftHistory)) {
-          data.shiftHistory = [];
-        }
-        data.shiftHistory.unshift(histRec);
-
-        cancelDraftToast();
-        if (App.Storage && App.Storage.clearShiftDraft) {
-          App.Storage.clearShiftDraft();
-        }
-        draft = createDraft(nextShiftKey);
-        draft.crewName = crewLabel;
-        historyLedgerExpanded = true;
-        App.commitData();
-        App.UI.showToast("已归档「" + shiftMeta.name + "」并开启「" + nextShiftMeta.name + "」", "success");
-      });
-    });
-
-    actionRow.appendChild(copyBtn);
-    actionRow.appendChild(saveBtn);
+    actionRow.appendChild(archiveCopyBtn);
     counterCard.appendChild(actionRow);
-    const archiveRow = document.createElement("div");
-    archiveRow.style.marginTop = "8px";
-    archiveRow.appendChild(archiveNextBtn);
-    counterCard.appendChild(archiveRow);
     wrap.appendChild(counterCard);
 
-    // ==================== 4.8 历史班次台账与汇总（按 shiftHistory 独立归档，支持班组/班次/日期筛选与 CSV 导出） ====================
-    const allHistory = Array.isArray(data.shiftHistory) ? data.shiftHistory.slice() : [];
+    // ==================== 4.8 统一合并的「历史班次台账与汇总」（兼容展示 shiftHistory 与历史 shiftLogs） ====================
+    const rawHistory = Array.isArray(data.shiftHistory) ? data.shiftHistory.slice() : [];
+    const histIdSet = new Set(rawHistory.map(function (x) { return x && x.id; }).filter(Boolean));
+    const legacyLogs = (Array.isArray(data.shiftLogs) ? data.shiftLogs : []).filter(function (lg) {
+      return lg && (!lg.id || !histIdSet.has(lg.id));
+    }).map(function (lg) {
+      const lDs = normalizeDailySummary(lg);
+      const lComp = getLinkedCompensationTotals(lg.date, lg.shiftKey, lDs);
+      const lKm = calculateMileageSummary(lg).total;
+      return {
+        id: lg.id || App.Utils.generateId("legacy"),
+        date: lg.date || "",
+        shiftKey: lg.shiftKey || "morning",
+        shiftName: (SHIFT_MAP[lg.shiftKey] || SHIFTS[0]).name,
+        crewName: lg.crewName || "历史记录",
+        vehicles: lg.vehicles || [],
+        totalDistance: lKm,
+        mobilePeople: sanitizeCount(lg.mobilePeople, false),
+        dailySummary: lDs,
+        stats23: buildShiftHistoryStats23(lg, lDs, lComp, lKm),
+        obstacleHits: normalizeObstacleHits(lg.obstacleHits),
+        rushGateLogs: normalizeRushGateLogs(lg.rushGateLogs),
+        handoverNote: String(lg.handoverNote || "").trim(),
+        archivedAt: lg.archivedAt || "",
+        createdAt: lg.createdAt || 0,
+        updatedAt: lg.updatedAt || 0,
+        _isLegacy: true
+      };
+    });
+    const allHistory = rawHistory.concat(legacyLogs);
     const ledgerCard = document.createElement("section");
     ledgerCard.className = "card";
 
@@ -6011,16 +6005,25 @@
 
     const ledgerTitle = document.createElement("h2");
     ledgerTitle.className = "card-title";
-    ledgerTitle.textContent = "历史台账与汇总（" + allHistory.length + "）";
+    ledgerTitle.textContent = "历史班次台账与汇总（" + allHistory.length + "）";
 
     const ledgerOps = document.createElement("div");
     ledgerOps.className = "badge-row";
+
+    const rangeSummaryBtn = document.createElement("button");
+    rangeSummaryBtn.type = "button";
+    rangeSummaryBtn.className = "btn btn-sm btn-primary";
+    rangeSummaryBtn.textContent = "月度 / 区间汇总";
+    rangeSummaryBtn.addEventListener("click", function () {
+      openRangeSummaryModal();
+    });
 
     const ledgerToggleBtn = document.createElement("button");
     ledgerToggleBtn.type = "button";
     ledgerToggleBtn.className = "btn btn-sm btn-outline";
     ledgerToggleBtn.textContent = historyLedgerExpanded ? "收起 ▲" : "展开 ▼";
 
+    ledgerOps.appendChild(rangeSummaryBtn);
     ledgerOps.appendChild(ledgerToggleBtn);
     ledgerHead.appendChild(ledgerTitle);
     ledgerHead.appendChild(ledgerOps);
@@ -6250,6 +6253,7 @@
           }).then(function (ok) {
             if (!ok) return;
             data.shiftHistory = (data.shiftHistory || []).filter(function (x) { return x && x.id !== h.id; });
+            if (h._isLegacy) { data.shiftLogs = (data.shiftLogs || []).filter(function (x) { return x && x.id !== h.id; }); }
             App.commitData();
             App.UI.showToast("已删除该条归档记录", "info");
           });
@@ -6266,267 +6270,6 @@
 
     ledgerCard.appendChild(ledgerBody);
     wrap.appendChild(ledgerCard);
-
-    // ==================== 5. 历史当班情况台账（按日期倒序） ====================
-    const sortedLogs = getSortedLogs(data.shiftLogs);
-    const historyHeadCard = document.createElement("section");
-    historyHeadCard.className = "card";
-    const historyHeadRow = document.createElement("div");
-    historyHeadRow.className = "card-header";
-    historyHeadRow.style.marginBottom = "0";
-    const historyTitle = document.createElement("h2");
-    historyTitle.className = "card-title";
-    historyTitle.textContent = "历史当班情况台账（" + sortedLogs.length + "）";
-    const rangeSummaryBtn = document.createElement("button");
-    rangeSummaryBtn.type = "button";
-    rangeSummaryBtn.className = "btn btn-sm btn-primary";
-    rangeSummaryBtn.textContent = "月度 / 区间汇总";
-    rangeSummaryBtn.addEventListener("click", function () {
-      openRangeSummaryModal();
-    });
-    historyHeadRow.appendChild(historyTitle);
-    historyHeadRow.appendChild(rangeSummaryBtn);
-    historyHeadCard.appendChild(historyHeadRow);
-    wrap.appendChild(historyHeadCard);
-
-    if (sortedLogs.length === 0) {
-      wrap.appendChild(
-        App.UI.createEmptyState(
-          "暂无当班情况历史记录",
-          "在上方录入车辆公里数、机动班人数与核心数据后点击「保存本班记录」，即可长期留存。"
-        )
-      );
-    } else {
-      sortedLogs.forEach(function (rec) {
-        const shiftMeta = SHIFT_MAP[rec.shiftKey] || SHIFTS[0];
-        const mileage = calculateMileageSummary(rec);
-        const recHits = normalizeObstacleHits(rec.obstacleHits);
-        const recWeekday = rec.date ? App.Utils.getWeekdayInfo(rec.date).label : "";
-        const recDs = normalizeDailySummary(rec);
-        const recComp = getLinkedCompensationTotals(rec.date, rec.shiftKey || shiftMeta.key, recDs);
-
-        const card = document.createElement("article");
-        card.className = "card";
-
-        const head = document.createElement("div");
-        head.className = "card-header";
-
-        const titleWrap = document.createElement("div");
-        const h3 = document.createElement("h3");
-        h3.className = "card-title";
-        h3.textContent =
-          (rec.date || "未填日期") + (recWeekday ? "（" + recWeekday + "）" : "") + " · " + shiftMeta.name;
-        const subTime = document.createElement("div");
-        subTime.className = "text-muted";
-        subTime.textContent = shiftMeta.timeRange;
-        titleWrap.appendChild(h3);
-        titleWrap.appendChild(subTime);
-
-        head.appendChild(titleWrap);
-        head.appendChild(App.UI.createBadge("总计 " + formatKm(mileage.total) + " km", "primary"));
-        card.appendChild(head);
-
-        const meta = document.createElement("div");
-        meta.className = "card-meta";
-        mileage.entries.forEach(function (entry, idx) {
-          const v = entry.vehicle;
-          const vSpan = document.createElement("span");
-          const vName = v.name || "当班车" + (idx + 1);
-          vSpan.textContent =
-            vName +
-            "：" +
-            formatKm(entry.distance) +
-            " km" +
-            (entry.hasRange ? "（" + v.startKm + "→" + v.endKm + "）" : "");
-          meta.appendChild(vSpan);
-        });
-
-        const peopleSpan = document.createElement("span");
-        peopleSpan.textContent = "机动班：" + sanitizeCount(rec.mobilePeople, false) + "人";
-        meta.appendChild(peopleSpan);
-
-        mileage.mobileEntries.forEach(function (entry, idx) {
-          const v = entry.vehicle;
-          const mvSpan = document.createElement("span");
-          const vName = v.name || "机动班车" + (idx + 1);
-          mvSpan.textContent =
-            "机动[" +
-            vName +
-            "]：" +
-            formatKm(entry.distance) +
-            " km" +
-            (entry.hasRange ? "（" + v.startKm + "→" + v.endKm + "）" : "");
-          meta.appendChild(mvSpan);
-        });
-        card.appendChild(meta);
-
-        const badgeRow = document.createElement("div");
-        badgeRow.className = "badge-row";
-        badgeRow.style.marginTop = "8px";
-        badgeRow.appendChild(App.UI.createBadge("设施缺陷 " + recDs.facilityDefects + "处", "neutral"));
-        badgeRow.appendChild(
-          App.UI.createBadge(
-            "检查施工 " +
-              recDs.constructionChecked +
-              "个" +
-              (recDs.constructionCorrected > 0 ? "/纠违" + recDs.constructionCorrected + "次" : ""),
-            "neutral"
-          )
-        );
-        badgeRow.appendChild(App.UI.createBadge("障碍物 " + recDs.roadObstacles + "处", "neutral"));
-        badgeRow.appendChild(
-          App.UI.createBadge(
-            "路产赔偿 ¥" + App.Utils.formatMoney(recComp.amount) + " / " + recComp.cases + "宗",
-            recComp.cases > 0 ? "primary" : "neutral"
-          )
-        );
-        const recEffAcc = getEffectiveAccidentStats(recDs, recComp.cases);
-        if (recEffAcc.total > 0 || recEffAcc.roadDamage > 0) {
-          badgeRow.appendChild(
-            App.UI.createBadge("事故 " + recEffAcc.total + "宗/涉路产" + recEffAcc.roadDamage + "宗", "neutral")
-          );
-        }
-        if (recDs.insuranceAmount > 0 || recDs.insuranceCases > 0) {
-          badgeRow.appendChild(
-            App.UI.createBadge("保险理赔 ¥" + App.Utils.formatMoney(recDs.insuranceAmount) + "/" + recDs.insuranceCases + "宗", "neutral")
-          );
-        }
-        if (recDs.illegalFound > 0) {
-          badgeRow.appendChild(App.UI.createBadge("发现违法 " + recDs.illegalFound + "宗", "neutral"));
-        }
-        if (recDs.illegalCorrected > 0) {
-          badgeRow.appendChild(App.UI.createBadge("纠正违法 " + recDs.illegalCorrected + "宗", "neutral"));
-        }
-        if (recDs.brokenVehicleHelped > 0) {
-          badgeRow.appendChild(App.UI.createBadge("帮故障车 " + recDs.brokenVehicleHelped + "辆", "neutral"));
-        }
-        if (recDs.enforcementNotified > 0) {
-          badgeRow.appendChild(App.UI.createBadge("告知执法 " + recDs.enforcementNotified + "宗", "neutral"));
-        }
-        const recEffectiveLegalDocs = getEffectiveLegalDocs(recDs, recComp.cases);
-        if (recEffectiveLegalDocs > 0) {
-          badgeRow.appendChild(App.UI.createBadge("法律文书 " + recEffectiveLegalDocs + "份", "neutral"));
-        }
-        if (recDs.pedestriansRemoved > 0) {
-          badgeRow.appendChild(App.UI.createBadge("劝离行人 " + recDs.pedestriansRemoved + "人次", "neutral"));
-        }
-        if (recDs.medianBarrierRestored > 0) {
-          badgeRow.appendChild(App.UI.createBadge("活动栏杆 " + recDs.medianBarrierRestored + "处", "neutral"));
-        }
-        if (recDs.diversionCount > 0) {
-          badgeRow.appendChild(App.UI.createBadge("分流 " + recDs.diversionCount + "次", "neutral"));
-        }
-        if (recDs.rushGateCount > 0) {
-          badgeRow.appendChild(App.UI.createBadge("冲卡 " + recDs.rushGateCount + "次", "warning"));
-        }
-        if (recHits.length > 0) {
-          badgeRow.appendChild(App.UI.createBadge("撞障碍物 " + recHits.length + "起", "warning"));
-        }
-        card.appendChild(badgeRow);
-
-        if (recHits.length > 0) {
-          const obsSummary = document.createElement("p");
-          obsSummary.className = "card-note";
-          obsSummary.textContent = formatObstacleSummary(recHits);
-          card.appendChild(obsSummary);
-
-          const histImageIds = [];
-          recHits.forEach(function (h) {
-            (h.imageIds || []).forEach(function (id) {
-              if (histImageIds.indexOf(id) === -1) {
-                histImageIds.push(id);
-              }
-            });
-          });
-          const histStrip = App.UI.createImageStrip({ imageIds: histImageIds });
-          if (histStrip) {
-            card.appendChild(histStrip);
-          }
-        }
-
-        if (rec.handoverNote) {
-          const hn = document.createElement("p");
-          hn.className = "card-note";
-          hn.textContent = "交接班备注：" + rec.handoverNote;
-          card.appendChild(hn);
-        }
-
-        const actions = document.createElement("div");
-        actions.className = "card-actions";
-
-        const copyItemBtn = document.createElement("button");
-        copyItemBtn.type = "button";
-        copyItemBtn.className = "btn btn-sm btn-secondary";
-        copyItemBtn.textContent = "复制报告";
-        copyItemBtn.addEventListener("click", function () {
-          App.Utils.copyText(buildHandoverReport(rec)).then(function (ok) {
-            App.UI.showToast(ok ? "已复制交接班报告" : "复制失败", ok ? "success" : "error");
-          });
-        });
-
-        const editItemBtn = document.createElement("button");
-        editItemBtn.type = "button";
-        editItemBtn.className = "btn btn-sm btn-outline";
-        editItemBtn.textContent = "编辑";
-        editItemBtn.addEventListener("click", function () {
-          const normVehs = enforcePatrolFirstVehicles(normalizeVehicles(rec));
-          draft = {
-            editingId: rec.id,
-            date: rec.date || App.Utils.formatDateOnly(new Date()),
-            shiftKey: rec.shiftKey || "morning",
-            vehicles: normVehs,
-            mobilePeople: sanitizeCount(rec.mobilePeople, false),
-            dailySummary: normalizeDailySummary(rec),
-            obstacleHits: normalizeObstacleHits(rec.obstacleHits),
-            handoverNote: rec.handoverNote || ""
-          };
-          persistDraft({ silent: true });
-          App.renderCurrentTab();
-          global.scrollTo(0, 0);
-        });
-
-        const delItemBtn = document.createElement("button");
-        delItemBtn.type = "button";
-        delItemBtn.className = "btn btn-sm btn-danger-outline";
-        delItemBtn.textContent = "删除";
-        delItemBtn.addEventListener("click", function () {
-          App.UI.confirmDialog("确认删除", "确定要删除 " + rec.date + " " + shiftMeta.name + " 的当班情况记录吗？", {
-            confirmText: "删除",
-            danger: true
-          }).then(function (confirmed) {
-            if (!confirmed) {
-              return;
-            }
-            const obsIdsToDelete = [];
-            normalizeObstacleHits(rec.obstacleHits).forEach(function (h) {
-              (h.imageIds || []).forEach(function (id) {
-                obsIdsToDelete.push(id);
-              });
-            });
-            if (App.ImageStore && obsIdsToDelete.length > 0) {
-              App.ImageStore.deleteImages(obsIdsToDelete);
-            }
-            data.shiftLogs = (data.shiftLogs || []).filter(function (x) {
-              return x.id !== rec.id;
-            });
-            if (draft && draft.editingId === rec.id) {
-              if (App.Storage && App.Storage.clearShiftDraft) {
-                App.Storage.clearShiftDraft();
-              }
-              draft = createDraft(current.shiftKey);
-            }
-            App.commitData();
-            App.UI.showToast("已删除当班情况记录", "info");
-          });
-        });
-
-        actions.appendChild(copyItemBtn);
-        actions.appendChild(editItemBtn);
-        actions.appendChild(delItemBtn);
-        card.appendChild(actions);
-        wrap.appendChild(card);
-      });
-    }
 
     container.appendChild(wrap);
   }
