@@ -1297,6 +1297,20 @@
     heroActSep2.className = "issue-hero-divider";
     heroActSep2.setAttribute("aria-hidden", "true");
 
+    const lawCardBtn = document.createElement("button");
+    lawCardBtn.type = "button";
+    lawCardBtn.className = "issue-hero-action-btn";
+    lawCardBtn.textContent = "执法速查卡";
+    lawCardBtn.addEventListener("click", function () {
+      if (App.Modules && App.Modules["law-cards"]) {
+        App.Modules["law-cards"].openLawCardsModal();
+      }
+    });
+
+    const heroActSep3 = document.createElement("span");
+    heroActSep3.className = "issue-hero-divider";
+    heroActSep3.setAttribute("aria-hidden", "true");
+
     const exportSummaryPdfBtn = document.createElement("button");
     exportSummaryPdfBtn.type = "button";
     exportSummaryPdfBtn.className = "issue-hero-action-btn";
@@ -1317,6 +1331,8 @@
     heroActions.appendChild(addManualBtn);
     heroActions.appendChild(heroActSep2);
     heroActions.appendChild(exportSummaryPdfBtn);
+    heroActions.appendChild(heroActSep3);
+    heroActions.appendChild(lawCardBtn);
     heroCard.appendChild(heroActions);
     wrap.appendChild(heroCard);
 

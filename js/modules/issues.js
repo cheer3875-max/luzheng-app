@@ -1364,6 +1364,12 @@
         getDate: function () {
           return getOffsetDaysDate(3);
         }
+      },
+      {
+        label: "7天后",
+        getDate: function () {
+          return getOffsetDaysDate(7);
+        }
       }
     ];
 
@@ -1401,9 +1407,32 @@
     // 6. 现场照片（仅保存 imageIds 至 localStorage，图片本体存入 IndexedDB）
     const imagePicker = App.UI.createImagePicker({
       initialIds: isEdit ? existingIssue.imageIds : [],
-      label: "现场照片（选填，最多 6 张）"
+      label: "现场照片 / 整改前照片（选填，最多 6 张）"
     });
     form.appendChild(imagePicker.element);
+
+    // 6.2 整改后照片（折叠按需展开，闭环时可并排对比留档）
+    const afterWrap = document.createElement("details");
+    afterWrap.className = "issue-collapse-filter";
+    if (isEdit && Array.isArray(existingIssue.afterImageIds) && existingIssue.afterImageIds.length > 0) {
+      afterWrap.open = true;
+    }
+    const afterSum = document.createElement("summary");
+    afterSum.textContent =
+      "整改后照片对比（选填" +
+      (isEdit && Array.isArray(existingIssue.afterImageIds) && existingIssue.afterImageIds.length > 0
+        ? " · 已存 " + existingIssue.afterImageIds.length + " 张"
+        : "") +
+      "）";
+    afterWrap.appendChild(afterSum);
+
+    const afterImagePicker = App.UI.createImagePicker({
+      initialIds: isEdit && Array.isArray(existingIssue.afterImageIds) ? existingIssue.afterImageIds : [],
+      label: "整改后复查照片（最多 6 张）"
+    });
+    afterImagePicker.element.style.marginTop = "8px";
+    afterWrap.appendChild(afterImagePicker.element);
+    form.appendChild(afterWrap);
 
     // 底部按钮
     const footer = document.createDocumentFragment();
@@ -1428,13 +1457,14 @@
       onClose: function () {
         if (!saved) {
           imagePicker.discardNewUploads();
+          afterImagePicker.discardNewUploads();
         }
       }
     });
 
     cancelBtn.addEventListener("click", close);
     saveBtn.addEventListener("click", function () {
-      if (imagePicker.isUploading()) {
+      if (imagePicker.isUploading() || afterImagePicker.isUploading()) {
         App.UI.showToast("照片正在压缩保存，请稍候片刻", "warning");
         return;
       }
@@ -1493,6 +1523,7 @@
               eventTypes: eventTypes,
               remindAt: remindVal,
               imageIds: nextImageIds,
+              afterImageIds: afterImagePicker.getImageIds(),
               shiftTeam: teamSelect.value,
               progressLogs: normalizeProgressLogs(item.progressLogs),
               countAsDefectReport: wantDefectReport,
@@ -1529,6 +1560,7 @@
           eventTypes: eventTypes,
           remindAt: remindVal,
           imageIds: nextImageIds,
+          afterImageIds: afterImagePicker.getImageIds(),
           shiftTeam: teamSelect.value,
           progressLogs: [],
           countAsDefectReport: wantDefectReport,
@@ -1542,6 +1574,7 @@
 
       saved = true;
       imagePicker.commitDeletions();
+      afterImagePicker.commitDeletions();
       App.commitData();
       close();
       App.UI.showToast((isEdit ? "事件已更新" : "事件已录入") + defectSyncToast, "success");
@@ -2316,6 +2349,7 @@
       card.appendChild(timeline);
     }
 
+    const hasAfterPhotos = Array.isArray(item.afterImageIds) && item.afterImageIds.length > 0;
     const photoStrip = App.UI.createImageStrip({
       imageIds: item.imageIds,
       onDeleteImage: function (deletedId) {
@@ -2330,8 +2364,69 @@
         App.UI.showToast("已删除该现场照片", "info");
       }
     });
-    if (photoStrip) {
+    if (photoStrip && hasAfterPhotos) {
+      const compareBox = document.createElement("div");
+      compareBox.className = "form-row-2";
+      compareBox.style.marginTop = "8px";
+
+      const beforeCol = document.createElement("div");
+      const bLbl = document.createElement("div");
+      bLbl.className = "text-muted";
+      bLbl.style.fontSize = "12px";
+      bLbl.style.fontWeight = "600";
+      bLbl.textContent = "整改前";
+      beforeCol.appendChild(bLbl);
+      beforeCol.appendChild(photoStrip);
+
+      const afterCol = document.createElement("div");
+      const aLbl = document.createElement("div");
+      aLbl.className = "text-muted";
+      aLbl.style.fontSize = "12px";
+      aLbl.style.fontWeight = "600";
+      aLbl.style.color = "var(--success)";
+      aLbl.textContent = "整改后";
+      afterCol.appendChild(aLbl);
+      const afterStrip = App.UI.createImageStrip({
+        imageIds: item.afterImageIds,
+        onDeleteImage: function (deletedId) {
+          item.afterImageIds = (item.afterImageIds || []).filter(function (id) {
+            return id !== deletedId;
+          });
+          item.updatedAt = Date.now();
+          if (App.ImageStore) App.ImageStore.deleteImage(deletedId);
+          App.commitData();
+          App.UI.showToast("已删除整改后照片", "info");
+        }
+      });
+      if (afterStrip) afterCol.appendChild(afterStrip);
+
+      compareBox.appendChild(beforeCol);
+      compareBox.appendChild(afterCol);
+      card.appendChild(compareBox);
+    } else if (photoStrip) {
       card.appendChild(photoStrip);
+    } else if (hasAfterPhotos) {
+      const afterOnly = App.UI.createImageStrip({
+        imageIds: item.afterImageIds,
+        onDeleteImage: function (deletedId) {
+          item.afterImageIds = (item.afterImageIds || []).filter(function (id) {
+            return id !== deletedId;
+          });
+          item.updatedAt = Date.now();
+          if (App.ImageStore) App.ImageStore.deleteImage(deletedId);
+          App.commitData();
+          App.UI.showToast("已删除整改后照片", "info");
+        }
+      });
+      if (afterOnly) {
+        const aLbl = document.createElement("div");
+        aLbl.className = "text-muted";
+        aLbl.style.fontSize = "12px";
+        aLbl.style.color = "var(--success)";
+        aLbl.textContent = "整改后照片：";
+        card.appendChild(aLbl);
+        card.appendChild(afterOnly);
+      }
     }
 
     const actions = document.createElement("div");

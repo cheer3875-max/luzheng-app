@@ -4106,6 +4106,23 @@
       linksRow.appendChild(histLinkBtn);
       linksRow.appendChild(linkDot2);
       linksRow.appendChild(hlLinkBtn);
+
+      const quickReportIdleBtn = document.createElement("button");
+      quickReportIdleBtn.type = "button";
+      quickReportIdleBtn.className = "duty-idle-link-btn";
+      quickReportIdleBtn.textContent = "一键快报";
+      quickReportIdleBtn.addEventListener("click", function () {
+        if (App.Modules && App.Modules["quick-report"]) {
+          App.Modules["quick-report"].openQuickReportModal();
+        }
+      });
+      const linkDot3 = document.createElement("span");
+      linkDot3.className = "duty-idle-link-sep";
+      linkDot3.setAttribute("aria-hidden", "true");
+      linkDot3.textContent = "·";
+      linksRow.appendChild(linkDot3);
+      linksRow.appendChild(quickReportIdleBtn);
+
       idleStage.appendChild(linksRow);
 
       wrap.appendChild(idleStage);
@@ -4216,6 +4233,17 @@
     } else {
       const headOps = document.createElement("div");
       headOps.className = "shift-head-ops";
+
+      const quickReportBtn = document.createElement("button");
+      quickReportBtn.type = "button";
+      quickReportBtn.className = "btn btn-sm btn-secondary";
+      quickReportBtn.textContent = "一键快报";
+      quickReportBtn.addEventListener("click", function () {
+        if (App.Modules && App.Modules["quick-report"]) {
+          App.Modules["quick-report"].openQuickReportModal();
+        }
+      });
+      headOps.appendChild(quickReportBtn);
 
       const pasteShiftBtn = document.createElement("button");
       pasteShiftBtn.type = "button";

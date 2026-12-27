@@ -21,8 +21,19 @@
   // 应用统一版本号（与 sw.js CACHE_NAME 尾号保持同步，每次迭代仅需同步递增并向 CHANGELOG 顶部追加）
   // major: true（或 type: "major"）= 大版本更新（首次升级后弹一次 What's New 提醒）；minor = 小版本更新（不弹窗）
   const LAST_SEEN_VERSION_KEY = "luzheng_last_seen_version";
-  const APP_VERSION = "v1.136.0";
+  const APP_VERSION = "v1.137.0";
   const CHANGELOG = [
+    {
+      version: "v1.137.0",
+      date: "2026-12-27",
+      type: "major",
+      items: [
+        "新增「突发事件/恶劣天气一键快报」：7 类模板 + 初报/续报/终报，自动带入当前时间、车牌与附近地标，一键复制发群或转事件跟踪",
+        "新增「整改前后双图对比 + 7天快捷限期」：事件录入支持一键设 7 天期限并折叠上传整改后照片，卡片并排展示整改前后对比图",
+        "新增「应急/潮汐物资盘点台账」与「全线 15 座隧道专项快查卡」（固定工作顶部快捷入口），支持一键打卡正常、异常转报修与导出 CSV",
+        "新增「高频执法口径口袋速查卡」（文件通知顶部入口，14 张常用依据一问一答秒搜）与「零服务器多中队数据合并看板」（设置内多选 JSON 备份本地合并出大队简报/CSV）"
+      ]
+    },
     {
       version: "v1.136.0",
       date: "2026-12-27",
@@ -1047,9 +1058,21 @@
         ss.openSquadSettingsModal();
       }
     });
+    const squadDashboardBtn = document.createElement("button");
+    squadDashboardBtn.type = "button";
+    squadDashboardBtn.className = "btn btn-outline btn-block";
+    squadDashboardBtn.style.marginTop = "8px";
+    squadDashboardBtn.textContent = "多中队数据合并看板（大队汇总）";
+    squadDashboardBtn.addEventListener("click", function () {
+      const sd = App.Modules && App.Modules["squad-dashboard"];
+      if (sd && typeof sd.openSquadDashboardModal === "function") {
+        sd.openSquadDashboardModal();
+      }
+    });
     squadCard.appendChild(squadTitle);
     squadCard.appendChild(squadSub);
     squadCard.appendChild(squadBtn);
+    squadCard.appendChild(squadDashboardBtn);
     body.appendChild(squadCard);
 
     // 定期备份状态提示条（超过 14 天或从未备份时高亮提示）

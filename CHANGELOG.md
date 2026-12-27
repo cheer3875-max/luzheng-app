@@ -1,5 +1,15 @@
 # 更新日志（CHANGELOG）
 
+## 2026-12-27 · `v137`
+- **新增 6 大轻量提效模块（零底部 Tab 膨胀、完全向后兼容旧数据）**（[quick-report.js](js/modules/quick-report.js)、[emergency-assets.js](js/modules/emergency-assets.js)、[tunnel-check.js](js/modules/tunnel-check.js)、[law-cards.js](js/modules/law-cards.js)、[squad-dashboard.js](js/modules/squad-dashboard.js)、[issues.js](js/modules/issues.js)、[routine.js](js/modules/routine.js)、[study.js](js/modules/study.js)、[shift-stats.js](js/modules/shift-stats.js)、[storage.js](js/storage.js)、[app.js](js/app.js)、[index.html](index.html)、[sw.js](sw.js)）
+  - **突发事件 / 恶劣天气一键快报**（「当班情况」顶部快捷栏与待接班页直达）：内置事故占道、抛洒物、积水/塌方、团雾、车辆自燃、临时封闭、施工异常 7 类模板，支持初报/续报/终报，自动带入时间、当班车牌与附近枢纽/隧道/桥梁地标。
+  - **整改前后双图对比 + 7 天快捷限期**（`issues.js`）：兼容原有 `remindAt` 倒计时徽章并新增 `7天后` 预设；新增可选字段 `afterImageIds`，卡片支持「整改前 / 整改后」并排双图留档对比。
+  - **应急 / 潮汐物资盘点台账**（「固定工作」顶部快捷入口）：按站点记录沙桶、水马、交通锥、黄闪灯、防汛沙袋与潮汐物资，支持 1 秒打卡齐全或登记缺损同步转事件跟踪，并支持复制汇总与导出 CSV。
+  - **全线 15 座隧道专项快查卡**（「固定工作」顶部快捷入口）：直连 `stake-library.js` 自动按中队筛选（可切全线 15 座），支持「全部正常 ✓」打卡、勾选异常项直转事件报修、复制汇总与导出 CSV。
+  - **高频执法口径口袋速查卡**（「文件通知」顶部入口）：内置 14 张常见现场执法依据一问一答卡片，支持关键词秒搜与一键复制发给当事人/负责人。
+  - **零服务器多中队数据合并看板**（「设置」弹窗内）：纯内存多选合并各中队导出的 JSON 备份（不覆盖本机数据），生成全线总览 KPI、各中队对比、Top 8 高频热点路段及可导入 Excel 的汇总 CSV。
+  - `sw.js` 缓存版本号由 `v136` 递增至 `v137`（同步 `app.js` 为 `v1.137.0`）。
+
 ## 2026-12-27 · `v136`
 - **重点桩号/桥梁升级为独立二级弹窗原地修改**（[patrol-checks.js](js/modules/patrol-checks.js)、[app.js](js/app.js)、[sw.js](sw.js)）
   - 「重点管控桩号段管理」每条卡片的 **`修改`** 按钮升级为直接弹出独立二级修改弹窗（`openEditKeyStakeModal`），支持即时修正桥梁/点位名称、精确桩号、风险类型标签与备注，按回车或点保存即刻生效，解决长列表滑到底部编辑看不到顶部输入框的问题。

@@ -64,7 +64,9 @@
       studyDocs: [],
       constructionSites: [],
       serviceAreaLogs: [],
-      underBridgeSites: []
+      underBridgeSites: [],
+      emergencyAssets: [],
+      tunnelChecks: []
     };
   }
 
@@ -509,7 +511,9 @@
       studyDocs: normalizeStudyDocs(raw.studyDocs),
       constructionSites: normalizeConstructionSites(raw.constructionSites),
       serviceAreaLogs: normalizeServiceAreaLogs(raw.serviceAreaLogs),
-      underBridgeSites: normalizeUnderBridgeSites(raw.underBridgeSites)
+      underBridgeSites: normalizeUnderBridgeSites(raw.underBridgeSites),
+      emergencyAssets: normalizeObjectArray(raw.emergencyAssets),
+      tunnelChecks: normalizeObjectArray(raw.tunnelChecks)
     };
   }
 
@@ -1360,6 +1364,18 @@
         locData.underBridgeSites,
         bakData.underBridgeSites,
         function (x) { return [x.stake, x.name].join("|"); },
+        stats
+      ),
+      emergencyAssets: mergeRecordArrays(
+        locData.emergencyAssets,
+        bakData.emergencyAssets,
+        function (x) { return [x.location, x.assetName].join("|"); },
+        stats
+      ),
+      tunnelChecks: mergeRecordArrays(
+        locData.tunnelChecks,
+        bakData.tunnelChecks,
+        function (x) { return [x.tunnelName, x.checkedAt].join("|"); },
         stats
       )
     };

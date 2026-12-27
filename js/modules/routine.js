@@ -1362,6 +1362,33 @@
 
     wrap.appendChild(heroCard);
 
+    // 2.5 春运 / 专项快捷台账入口（应急物资盘点 + 全线 15 座隧道快查）
+    const quickToolsRow = document.createElement("div");
+    quickToolsRow.className = "form-row-2";
+    const eaBtn = document.createElement("button");
+    eaBtn.type = "button";
+    eaBtn.className = "btn btn-sm btn-outline";
+    const eaList = (App.getData && Array.isArray(App.getData().emergencyAssets) && App.getData().emergencyAssets) || [];
+    const eaMiss = eaList.filter(function (x) { return x && x.status === "缺损报补"; }).length;
+    eaBtn.textContent = "应急/潮汐物资" + (eaMiss > 0 ? " (缺" + eaMiss + ")" : eaList.length > 0 ? " (" + eaList.length + ")" : "");
+    eaBtn.addEventListener("click", function () {
+      if (App.Modules && App.Modules["emergency-assets"]) {
+        App.Modules["emergency-assets"].openEmergencyAssetsModal();
+      }
+    });
+    const tcBtn = document.createElement("button");
+    tcBtn.type = "button";
+    tcBtn.className = "btn btn-sm btn-outline";
+    tcBtn.textContent = "隧道专项快查 (15座)";
+    tcBtn.addEventListener("click", function () {
+      if (App.Modules && App.Modules["tunnel-check"]) {
+        App.Modules["tunnel-check"].openTunnelCheckModal();
+      }
+    });
+    quickToolsRow.appendChild(eaBtn);
+    quickToolsRow.appendChild(tcBtn);
+    wrap.appendChild(quickToolsRow);
+
     // 4. 空状态或勾选卡片列表
     if (totalAll === 0) {
       wrap.appendChild(
