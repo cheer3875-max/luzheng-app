@@ -4116,34 +4116,21 @@
       btn.appendChild(nameSpan);
       btn.appendChild(timeSpan);
       btn.addEventListener("click", function () {
-        if (current.shiftLocked && current.shiftKey !== shift.key) {
-          App.UI.confirmDialog(
-            "修改已选定班次",
-            "当前已锁定为「" + activeShift.name + "」，确定要切换为「" + shift.name + "」吗？",
-            { confirmText: "确认修改" }
-          ).then(function (ok) {
-            if (!ok) return;
-            current.shiftKey = shift.key;
-            current.shiftLocked = true;
-            kmManualOverride = null;
-            persistDraft();
-            App.renderCurrentTab();
-          });
-          return;
-        }
         current.shiftKey = shift.key;
-        current.shiftLocked = true;
         kmManualOverride = null;
         persistDraft();
         App.renderCurrentTab();
-        App.UI.showToast("已选定「" + shift.name + "」并锁定收起", "success");
       });
       shiftGrid.appendChild(btn);
     });
 
     const isShiftLocked = Boolean(current.shiftLocked);
+    const patrolVeh0 = current.vehicles && current.vehicles[0] ? current.vehicles[0] : null;
+    const startKmRaw = patrolVeh0 && String(patrolVeh0.startKm || "").trim();
+    const startKmLabel = startKmRaw ? "起始 " + startKmRaw + "km" : "待填公里数";
+
     if (isShiftLocked) {
-      // 合并「班次 + 路线」为单行柔和浅蓝状态条，消除双行重复与虚线分隔
+      // 合并「班次 + 路线 + 起始公里数」为单行紧凑状态条，右侧直接点「修改」展开
       const mergedBar = document.createElement("div");
       mergedBar.className = "shift-locked-merged-bar";
 
@@ -4159,12 +4146,11 @@
       const infoSpan = document.createElement("span");
       infoSpan.className = "shift-locked-main";
       const mainStrong = document.createElement("strong");
-      mainStrong.textContent = activeShift.name + "（" + activeShift.timeRange + "）";
+      mainStrong.textContent = activeShift.name;
       const routeSpan = document.createElement("span");
       routeSpan.className = "text-muted";
-      routeSpan.textContent = activeRouteInfo
-        ? " · " + activeRouteInfo.name
-        : " · 暂未选路线";
+      routeSpan.textContent =
+        " · " + (activeRouteInfo ? activeRouteInfo.name : "暂未选路线") + " · " + startKmLabel;
       infoSpan.appendChild(mainStrong);
       infoSpan.appendChild(routeSpan);
 
@@ -4176,7 +4162,7 @@
       hintDesktop.textContent = lockedRouteExpanded ? "点击收起详情 ▴" : "点击查看详情 ▾";
       const hintMobile = document.createElement("span");
       hintMobile.className = "shift-hint-mobile";
-      hintMobile.textContent = lockedRouteExpanded ? "收起 ▴" : "查看详情 ▾";
+      hintMobile.textContent = lockedRouteExpanded ? "收起 ▴" : "详情 ▾";
       hintSpan.appendChild(hintDesktop);
       hintSpan.appendChild(hintMobile);
 
@@ -4201,20 +4187,13 @@
 
       const unlockBtn = document.createElement("button");
       unlockBtn.type = "button";
-      unlockBtn.className = "btn btn-sm btn-outline";
-      unlockBtn.textContent = "修改班次/路线";
+      unlockBtn.className = "btn btn-sm btn-ghost-subtle";
+      unlockBtn.textContent = "修改";
       unlockBtn.addEventListener("click", function () {
-        App.UI.confirmDialog(
-          "确认修改班次与路线",
-          "当班班次与巡查路线选定后已锁定，确定要解锁重新修改吗？",
-          { confirmText: "确认解锁" }
-        ).then(function (ok) {
-          if (!ok) return;
-          current.shiftLocked = false;
-          lockedRouteExpanded = false;
-          persistDraft();
-          App.renderCurrentTab();
-        });
+        current.shiftLocked = false;
+        lockedRouteExpanded = false;
+        persistDraft();
+        App.renderCurrentTab();
       });
       rightWrap.appendChild(unlockBtn);
 
@@ -4278,6 +4257,52 @@
         hideSummary: isShiftLocked
       });
       shiftCard.appendChild(routeHost);
+    }
+
+    // 展开态底部：快捷起始公里数 + 「确认开班并收起」主按钮
+    if (!isShiftLocked) {
+      const startRow = document.createElement("div");
+      startRow.className = "shift-crew-row";
+      startRow.style.marginTop = "10px";
+
+      const startLbl = document.createElement("span");
+      startLbl.className = "shift-crew-label";
+      startLbl.textContent = "起始公里数（km）";
+
+      const quickStartKmInput = document.createElement("input");
+      quickStartKmInput.type = "number";
+      quickStartKmInput.inputMode = "decimal";
+      quickStartKmInput.min = "0";
+      quickStartKmInput.step = "0.1";
+      quickStartKmInput.className = "form-control shift-crew-select";
+      quickStartKmInput.placeholder = "选填，如 5900";
+      quickStartKmInput.value = patrolVeh0 ? patrolVeh0.startKm || "" : "";
+      quickStartKmInput.addEventListener("input", function () {
+        if (!Array.isArray(current.vehicles) || current.vehicles.length === 0) {
+          current.vehicles = [createVehicleEntry("", "patrol")];
+        }
+        current.vehicles[0].startKm = quickStartKmInput.value;
+        current.vehicles[0]._autoStartKm = false;
+        persistDraft();
+      });
+
+      startRow.appendChild(startLbl);
+      startRow.appendChild(quickStartKmInput);
+      shiftCard.appendChild(startRow);
+
+      const confirmOpenBtn = document.createElement("button");
+      confirmOpenBtn.type = "button";
+      confirmOpenBtn.className = "btn btn-primary btn-block";
+      confirmOpenBtn.style.marginTop = "10px";
+      confirmOpenBtn.textContent = "确认开班并收起";
+      confirmOpenBtn.addEventListener("click", function () {
+        current.shiftLocked = true;
+        lockedRouteExpanded = false;
+        persistDraft();
+        App.renderCurrentTab();
+        App.UI.showToast("已确认开班并收起摘要栏", "success");
+      });
+      shiftCard.appendChild(confirmOpenBtn);
     }
 
     wrap.appendChild(shiftCard);

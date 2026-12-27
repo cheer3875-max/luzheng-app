@@ -20,8 +20,16 @@
 
   // 应用统一版本号（与 sw.js CACHE_NAME 尾号保持同步，每次迭代仅需同步递增并向 CHANGELOG 顶部追加）
   // type: "major" = 大版本更新；"minor" = 小版本更新
-  const APP_VERSION = "v1.108.0";
+  const APP_VERSION = "v1.109.0";
   const CHANGELOG = [
+    {
+      version: "v1.109.0",
+      date: "2026-12-27",
+      type: "minor",
+      items: [
+        "优化开班交互：取消点选班次即自动锁定，改为选完班次/路线/起始公里数后点击「确认开班并收起」折叠为摘要条，随时点「修改」展开调整"
+      ]
+    },
     {
       version: "v1.108.0",
       date: "2026-12-27",
