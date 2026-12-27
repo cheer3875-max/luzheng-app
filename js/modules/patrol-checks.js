@@ -4532,23 +4532,29 @@
     }
   ];
 
-  // 三中队辖区默认重要桩号模板（自北向南 / 广州方向递增），仅在用户主动点击「一键导入」时写入
-  const DEFAULT_KEY_STAKES = [
-    { name: "黄田站", stake: "K2658+000", note: "" },
-    { name: "英兴互通", stake: "K2661+800", note: "" },
-    { name: "大崛岭2号隧道", stake: "K2662+326", note: "" },
-    { name: "大崛岭1号隧道", stake: "K2663+500", note: "" },
-    { name: "马头塘隧道", stake: "K2665+590", note: "" },
-    { name: "下布隧道", stake: "K2668+650", note: "" },
-    { name: "四会西站", stake: "K2671+580", note: "" },
-    { name: "龙甫服务区", stake: "K2677+790", note: "" },
-    { name: "张洞互通", stake: "K2686+830", note: "" },
-    { name: "沙沥互通", stake: "K2691+600", note: "" },
-    { name: "大旺站", stake: "K2694+876", note: "" },
-    { name: "肇庆佛山分界点", stake: "K2699+100", note: "" },
-    { name: "唐家站", stake: "K2703+840", note: "" },
-    { name: "云东海收费站", stake: "K2706+000", note: "" }
-  ];
+  // 三中队辖区默认核心重要桩号模板（优先读取全线桩号库 stake-library.js，精确到米）
+  const DEFAULT_KEY_STAKES =
+    App.Data && App.Data.StakeLibrary && typeof App.Data.StakeLibrary.getSquadStakes === "function"
+      ? App.Data.StakeLibrary.getSquadStakes("squad3", { coreOnly: true })
+      : [
+          { name: "黄田互通", stake: "K2658+639", note: "二/三中队交界" },
+          { name: "黄田收费站", stake: "K2659+073", note: "2入3出" },
+          { name: "英兴隧道", stake: "K2660+384", note: "K2660+384～K2660+599（长215米）" },
+          { name: "英兴互通立交", stake: "K2661+160", note: "接汕湛高速" },
+          { name: "大崛岭2号隧道", stake: "K2662+126", note: "K2662+126～K2662+570（长445米）" },
+          { name: "大崛岭1号隧道", stake: "K2662+757", note: "K2662+757～K2663+809（长1052米）" },
+          { name: "马头塘隧道", stake: "K2665+066", note: "K2665+066～K2666+101（长1035米）" },
+          { name: "下布隧道", stake: "K2669+464", note: "K2669+464～K2669+884（长420米）" },
+          { name: "四会西收费站", stake: "K2671+133", note: "3入4出" },
+          { name: "龙甫服务区", stake: "K2677+794", note: "南区/北区服务区检查点" },
+          { name: "张洞互通立交", stake: "K2686+883", note: "接肇花高速/广佛肇高速" },
+          { name: "沙沥互通立交", stake: "K2691+686", note: "沙沥互通枢纽" },
+          { name: "大旺收费站", stake: "K2693+786", note: "4入4出" },
+          { name: "北江特大桥", stake: "K2695+740", note: "长2913.38米" },
+          { name: "肇庆佛山分界点", stake: "K2699+100", note: "肇庆/佛山市界" },
+          { name: "唐家收费站", stake: "K2705+942", note: "4入6出" },
+          { name: "云东海站", stake: "K2706+000", note: "云东海收费站，三中队终点调头位" }
+        ];
 
   /**
    * 读取本地保存的重要桩号列表（按桩号从小到大排序）。
@@ -4720,7 +4726,78 @@
     let editingId = null;
     let selectedRisks = new Set();
     let filterRisk = "全部";
+    let searchQuery = "";
     let sortOrder = "asc"; // "asc" | "desc"
+
+    // 1. 分中队全线官方桩号库快捷导入卡（支持一/二/三中队按核心或全量导入）
+    const stakeLib = App.Data && App.Data.StakeLibrary ? App.Data.StakeLibrary : null;
+    const squadImportCard = document.createElement("div");
+    squadImportCard.className = "card";
+    squadImportCard.style.padding = "10px 12px";
+
+    const currentSquadName =
+      App.Modules && App.Modules["squad-settings"] && typeof App.Modules["squad-settings"].getConfig === "function"
+        ? App.Modules["squad-settings"].getConfig().squadName
+        : "";
+    let selectedSquadKey = stakeLib ? stakeLib.detectSquadKey(currentSquadName) : "squad3";
+
+    const squadHeader = document.createElement("div");
+    squadHeader.className = "card-header";
+    squadHeader.style.marginBottom = "8px";
+    const squadTitle = document.createElement("strong");
+    squadTitle.textContent = "二广高速全线分中队桩号库导入";
+    squadHeader.appendChild(squadTitle);
+    squadImportCard.appendChild(squadHeader);
+
+    const squadSelect = document.createElement("select");
+    squadSelect.className = "form-control";
+    const squadList = stakeLib
+      ? stakeLib.SQUADS
+      : [{ key: "squad3", name: "三中队", rangeLabel: "黄田互通 — 云东海收费站" }];
+    squadList.forEach(function (sq) {
+      const opt = document.createElement("option");
+      opt.value = sq.key;
+      opt.textContent = sq.name + "（" + sq.rangeLabel + " · " + sq.jurisdictionMin + "～" + sq.jurisdictionMax + "）";
+      squadSelect.appendChild(opt);
+    });
+    squadSelect.value = selectedSquadKey;
+    squadImportCard.appendChild(squadSelect);
+
+    const importBtnRow = document.createElement("div");
+    importBtnRow.className = "form-row-2";
+    importBtnRow.style.marginTop = "8px";
+
+    const importCoreBtn = document.createElement("button");
+    importCoreBtn.type = "button";
+    importCoreBtn.className = "btn btn-secondary btn-block";
+
+    const importAllBtn = document.createElement("button");
+    importAllBtn.type = "button";
+    importAllBtn.className = "btn btn-outline btn-block";
+
+    function updateSquadImportLabels() {
+      const coreItems = stakeLib ? stakeLib.getSquadStakes(selectedSquadKey, { coreOnly: true }) : DEFAULT_KEY_STAKES;
+      const allItems = stakeLib ? stakeLib.getSquadStakes(selectedSquadKey, { coreOnly: false }) : DEFAULT_KEY_STAKES;
+      importCoreBtn.textContent = "导入核心点位 (" + coreItems.length + ")";
+      importAllBtn.textContent = "导入全部构造物 (" + allItems.length + ")";
+    }
+    updateSquadImportLabels();
+    squadSelect.addEventListener("change", function () {
+      selectedSquadKey = squadSelect.value;
+      updateSquadImportLabels();
+    });
+
+    importBtnRow.appendChild(importCoreBtn);
+    importBtnRow.appendChild(importAllBtn);
+    squadImportCard.appendChild(importBtnRow);
+
+    const importHint = document.createElement("div");
+    importHint.className = "text-muted";
+    importHint.style.fontSize = "12px";
+    importHint.style.marginTop = "6px";
+    importHint.textContent = "核心点位含互通、收费站、服务区、隧道、特大桥、西气东输管线及潮汐开口；全部构造物另含沿线全部大中桥/高架/分离立交。";
+    squadImportCard.appendChild(importHint);
+    body.appendChild(squadImportCard);
 
     const addCard = document.createElement("div");
     addCard.className = "card";
@@ -4798,13 +4875,7 @@
     cancelEditBtn.textContent = "取消编辑";
     cancelEditBtn.hidden = true;
 
-    const importBtn = document.createElement("button");
-    importBtn.type = "button";
-    importBtn.className = "btn btn-secondary btn-block";
-    importBtn.textContent = "导入三中队默认(14个)";
-
     btnRow.appendChild(addBtn);
-    btnRow.appendChild(importBtn);
     btnRow.appendChild(cancelEditBtn);
     addCard.appendChild(btnRow);
     body.appendChild(addCard);
@@ -4818,15 +4889,27 @@
       selectedRisks = new Set();
       renderRiskChips();
       addBtn.textContent = "+ 添加重点桩号";
-      importBtn.hidden = false;
+      squadImportCard.hidden = false;
       cancelEditBtn.hidden = true;
     }
     cancelEditBtn.addEventListener("click", resetForm);
 
-    // 筛选与排序条
+    // 筛选、搜索与排序条
     const filterBar = document.createElement("div");
     filterBar.className = "card";
     filterBar.style.padding = "8px 10px";
+
+    const searchInput = document.createElement("input");
+    searchInput.type = "search";
+    searchInput.className = "form-control";
+    searchInput.placeholder = "快速检索点位名称或桩号（如：2662、隧道、古水、西气东输）...";
+    searchInput.style.marginBottom = "8px";
+    searchInput.addEventListener("input", function () {
+      searchQuery = searchInput.value.trim().toLowerCase();
+      renderFilterBar();
+      renderList();
+    });
+    filterBar.appendChild(searchInput);
 
     const riskFilterRow = document.createElement("div");
     riskFilterRow.className = "chip-scroll-x";
@@ -4880,6 +4963,71 @@
         });
         sortRow.appendChild(b);
       });
+
+      // 批量清理按钮：支持「删除当前筛选」与「一键清空全部」，防止误导其他中队桩号后逐条删
+      const curList = loadKeyStakes();
+      if (curList.length > 0) {
+        const isFiltered = filterRisk !== "全部" || Boolean(searchQuery);
+        if (isFiltered) {
+          const matched = curList.filter(function (item) {
+            if (filterRisk !== "全部" && getKeyStakeRiskTags(item).indexOf(filterRisk) === -1) return false;
+            if (searchQuery) {
+              const hay = [item.name, item.stake, item.note, item.customRisk].join(" ").toLowerCase();
+              if (hay.indexOf(searchQuery) === -1) return false;
+            }
+            return true;
+          });
+          if (matched.length > 0 && matched.length < curList.length) {
+            const delMatchedBtn = document.createElement("button");
+            delMatchedBtn.type = "button";
+            delMatchedBtn.className = "btn btn-sm btn-danger-outline";
+            delMatchedBtn.textContent = "删当前筛选 (" + matched.length + ")";
+            delMatchedBtn.addEventListener("click", function () {
+              App.UI.confirmDialog(
+                "删除当前筛选的桩号",
+                "确认批量删除当前筛选命中的 " + matched.length + " 个重点桩号？其余 " + (curList.length - matched.length) + " 个点位将保留。",
+                { confirmText: "确认删除", danger: true }
+              ).then(function (ok) {
+                if (!ok) return;
+                const dropIds = new Set(matched.map(function (m) { return m.id; }));
+                const remain = loadKeyStakes().filter(function (x) { return !dropIds.has(x.id); });
+                saveKeyStakes(remain);
+                if (editingId && dropIds.has(editingId)) resetForm();
+                renderFilterBar();
+                renderList();
+                notify();
+                App.UI.showToast("已批量删除 " + matched.length + " 个桩号", "info");
+              });
+            });
+            sortRow.appendChild(delMatchedBtn);
+          }
+        }
+
+        const clearAllBtn = document.createElement("button");
+        clearAllBtn.type = "button";
+        clearAllBtn.className = "btn btn-sm btn-danger-outline";
+        clearAllBtn.style.marginLeft = "auto";
+        clearAllBtn.textContent = "一键清空 (" + curList.length + ")";
+        clearAllBtn.addEventListener("click", function () {
+          App.UI.confirmDialog(
+            "一键清空桩号库",
+            "确认清空当前全部 " + curList.length + " 个重点管控桩号？清空后可在上方重新选择本中队一键导入（不会删除历史事件记录）。",
+            { confirmText: "确认清空", danger: true }
+          ).then(function (ok) {
+            if (!ok) return;
+            saveKeyStakes([]);
+            resetForm();
+            filterRisk = "全部";
+            searchQuery = "";
+            searchInput.value = "";
+            renderFilterBar();
+            renderList();
+            notify();
+            App.UI.showToast("已清空全部重点桩号，可重新选择中队导入", "success");
+          });
+        });
+        sortRow.appendChild(clearAllBtn);
+      }
     }
 
     function renderList() {
@@ -4889,7 +5037,7 @@
         listBox.appendChild(
           App.UI.createEmptyState(
             "暂无重点管控桩号段",
-            "可手动添加辖区隧道、高边坡、燃气交叉段等重点点位，或点击「导入三中队默认(14个)」。"
+            "可在上方选择一/二/三中队一键导入官方桩号库，或手动添加自定义重点点位。"
           )
         );
         return;
@@ -4897,8 +5045,14 @@
 
       const filtered = rawList
         .filter(function (item) {
-          if (filterRisk === "全部") return true;
-          return getKeyStakeRiskTags(item).indexOf(filterRisk) !== -1;
+          if (filterRisk !== "全部" && getKeyStakeRiskTags(item).indexOf(filterRisk) === -1) {
+            return false;
+          }
+          if (searchQuery) {
+            const hay = [item.name, item.stake, item.note, item.customRisk].join(" ").toLowerCase();
+            if (hay.indexOf(searchQuery) === -1) return false;
+          }
+          return true;
         })
         .slice()
         .sort(function (a, b) {
@@ -4910,9 +5064,15 @@
           return 0;
         });
 
+      const countTip = document.createElement("div");
+      countTip.className = "text-muted";
+      countTip.style.fontSize = "12px";
+      countTip.textContent = "已入库 " + rawList.length + " 个点位" + (filtered.length !== rawList.length ? "（当前匹配 " + filtered.length + " 个）" : "");
+      listBox.appendChild(countTip);
+
       if (filtered.length === 0) {
         listBox.appendChild(
-          App.UI.createEmptyState("该风险标签下暂无点位", "可切换筛选标签或新增对应类型的重点管控桩号段。")
+          App.UI.createEmptyState("暂无匹配的重点桩号", "可清空搜索关键词或切换风险类型标签。")
         );
         return;
       }
@@ -5001,7 +5161,7 @@
           }));
           renderRiskChips();
           addBtn.textContent = "保存修改";
-          importBtn.hidden = true;
+          squadImportCard.hidden = true;
           cancelEditBtn.hidden = false;
           nameInput.focus();
         });
@@ -5019,6 +5179,7 @@
           if (editingId === item.id) {
             resetForm();
           }
+          renderFilterBar();
           renderList();
           notify();
           App.UI.showToast("已删除该重点桩号", "info");
@@ -5083,36 +5244,62 @@
       }
       saveKeyStakes(list);
       resetForm();
+      renderFilterBar();
       renderList();
       notify();
       App.UI.showToast("已保存重点桩号：" + name + " " + formatted, "success");
     });
 
-    importBtn.addEventListener("click", function () {
+    function importFromSquadLibrary(coreOnly) {
+      const sqMeta = stakeLib ? stakeLib.getSquadMeta(selectedSquadKey) : { name: "三中队" };
+      const templates = stakeLib
+        ? stakeLib.getSquadStakes(selectedSquadKey, { coreOnly: coreOnly })
+        : DEFAULT_KEY_STAKES;
       const list = loadKeyStakes();
       let added = 0;
-      DEFAULT_KEY_STAKES.forEach(function (def, i) {
-        if (!list.some(function (x) { return x.name === def.name; })) {
-          const autoTags = getKeyStakeRiskTags(def);
+      let updated = 0;
+      templates.forEach(function (def, i) {
+        const autoTags = Array.isArray(def.riskTags) && def.riskTags.length > 0 ? def.riskTags.slice() : getKeyStakeRiskTags(def);
+        const existing = list.find(function (x) { return x.name === def.name; });
+        if (!existing) {
           list.push({
             id: App.Utils.generateId("ks" + i),
             name: def.name,
             stake: def.stake,
             riskTags: autoTags,
             customRisk: "",
-            note: def.note
+            note: def.note || ""
           });
           added += 1;
+        } else if (existing.stake !== def.stake) {
+          // 已有同名旧估算点位自动校准为路线图精确桩号，同时保留用户原有备注与风险标签
+          existing.stake = def.stake;
+          if (!existing.note && def.note) existing.note = def.note;
+          if ((!existing.riskTags || existing.riskTags.length === 0) && autoTags.length > 0) {
+            existing.riskTags = autoTags;
+          }
+          updated += 1;
         }
       });
-      if (added === 0) {
-        App.UI.showToast("三中队默认桩号已全部在列表中", "info");
+      if (added === 0 && updated === 0) {
+        App.UI.showToast(sqMeta.name + (coreOnly ? "核心点位" : "全部构造物") + "均已在桩号库中", "info");
         return;
       }
       saveKeyStakes(list);
+      renderFilterBar();
       renderList();
       notify();
-      App.UI.showToast("已导入 " + added + " 个三中队重点管控桩号", "success");
+      const msgParts = [];
+      if (added > 0) msgParts.push("新增 " + added + " 个");
+      if (updated > 0) msgParts.push("校准桩号 " + updated + " 个");
+      App.UI.showToast(sqMeta.name + "桩号库：" + msgParts.join("，"), "success");
+    }
+
+    importCoreBtn.addEventListener("click", function () {
+      importFromSquadLibrary(true);
+    });
+    importAllBtn.addEventListener("click", function () {
+      importFromSquadLibrary(false);
     });
 
     renderFilterBar();

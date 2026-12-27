@@ -21,8 +21,17 @@
   // 应用统一版本号（与 sw.js CACHE_NAME 尾号保持同步，每次迭代仅需同步递增并向 CHANGELOG 顶部追加）
   // major: true（或 type: "major"）= 大版本更新（首次升级后弹一次 What's New 提醒）；minor = 小版本更新（不弹窗）
   const LAST_SEEN_VERSION_KEY = "luzheng_last_seen_version";
-  const APP_VERSION = "v1.134.0";
+  const APP_VERSION = "v1.135.0";
   const CHANGELOG = [
+    {
+      version: "v1.135.0",
+      date: "2026-12-27",
+      type: "major",
+      items: [
+        "内置《二广高速（怀集至三水段）分中队全线桩号库》：覆盖一中队（怀集南—古水）、二中队（古水—黄田）、三中队（黄田—云东海）共 142 项精准构造物（去重 139 处）与全线 15 座隧道精确起止桩号",
+        "「重点管控桩号段管理」升级为分中队双粒度一键导入（核心点位 / 全部构造物）并新增快速搜索框；施工审核助手同步接入全线 15 座隧道精准区间识别；中队设置新增「一/二/三中队辖区一键套用」"
+      ]
+    },
     {
       version: "v1.134.0",
       date: "2026-12-27",

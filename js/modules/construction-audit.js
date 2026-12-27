@@ -382,33 +382,58 @@
   }
 
   /**
-   * 读取用于隧道施工提醒的隧道桩号列表，优先取「重要桩号」中名称含“隧道”的点位。
-   * @returns {Array<{name: string, stakeKm: number}>} 隧道点位列表
+   * 读取用于隧道施工提醒的隧道桩号区间列表：
+   * 合并全线桩号库（15座隧道精确起止区间）与用户「重点桩号」中的自定义隧道点位。
+   * @returns {Array<{name: string, startKm: number, endKm: number, stakeKm: number}>} 隧道点位列表
    */
   function getTunnelStakes() {
+    const merged = [];
+    const seen = new Set();
+
+    // 1. 先加载全线官方桩号库中的 15 座隧道（覆盖一/二/三中队精确起止桩号）
+    if (App.Data && App.Data.StakeLibrary && typeof App.Data.StakeLibrary.getAllTunnels === "function") {
+      try {
+        App.Data.StakeLibrary.getAllTunnels().forEach(function (t) {
+          if (t && t.name && Number.isFinite(t.startKm)) {
+            seen.add(t.name);
+            merged.push({
+              name: t.name,
+              startKm: t.startKm,
+              endKm: Number.isFinite(t.endKm) ? t.endKm : t.startKm,
+              stakeKm: Number.isFinite(t.stakeKm) ? t.stakeKm : t.startKm
+            });
+          }
+        });
+      } catch (_) {
+        // 忽略读取异常
+      }
+    }
+
+    // 2. 补充用户在「重点桩号」中手动新增的自定义隧道
     const pc = App.Modules && App.Modules["patrol-checks"];
     if (pc && typeof pc.loadKeyStakes === "function") {
       try {
         const list = pc.loadKeyStakes();
         if (Array.isArray(list)) {
-          const tunnels = list
-            .filter(function (k) {
-              return k && /隧道/.test(String(k.name || ""));
-            })
-            .map(function (k) {
-              const km = Number.isFinite(k.stakeKm) ? k.stakeKm : parseStakeKm(k.stake || k.name);
-              return km !== null ? { name: String(k.name), stakeKm: km } : null;
-            })
-            .filter(Boolean);
-          if (tunnels.length > 0) {
-            return tunnels;
-          }
+          list.forEach(function (k) {
+            if (!k || !/隧道/.test(String(k.name || "")) || seen.has(k.name)) return;
+            const km = Number.isFinite(k.stakeKm) ? k.stakeKm : parseStakeKm(k.stake || k.name);
+            if (km !== null) {
+              seen.add(k.name);
+              merged.push({ name: String(k.name), startKm: km, endKm: km, stakeKm: km });
+            }
+          });
         }
       } catch (_) {
-        // 忽略读取异常，使用默认隧道桩号兜底
+        // 忽略读取异常
       }
     }
-    return DEFAULT_TUNNEL_STAKES;
+
+    return merged.length > 0
+      ? merged
+      : DEFAULT_TUNNEL_STAKES.map(function (t) {
+          return { name: t.name, startKm: t.stakeKm, endKm: t.stakeKm, stakeKm: t.stakeKm };
+        });
   }
 
   /**
@@ -471,7 +496,9 @@
       const hitTunnelNames = [];
       if (it.range) {
         getTunnelStakes().forEach(function (t) {
-          if (it.range.minKm - 0.5 <= t.stakeKm && it.range.maxKm + 0.5 >= t.stakeKm) {
+          const tStart = Number.isFinite(t.startKm) ? t.startKm : t.stakeKm;
+          const tEnd = Number.isFinite(t.endKm) ? t.endKm : t.stakeKm;
+          if (it.range.minKm - 0.5 <= tEnd && it.range.maxKm + 0.5 >= tStart) {
             if (hitTunnelNames.indexOf(t.name) === -1) {
               hitTunnelNames.push(t.name);
             }

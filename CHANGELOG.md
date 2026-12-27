@@ -1,5 +1,13 @@
 # 更新日志（CHANGELOG）
 
+## 2026-12-27 · `v135`
+- **内置《二广高速（怀集至三水段）分中队全线桩号库》与多模块联动**（[stake-library.js](js/data/stake-library.js)、[patrol-checks.js](js/modules/patrol-checks.js)、[construction-audit.js](js/modules/construction-audit.js)、[squad-settings.js](js/modules/squad-settings.js)、[index.html](index.html)、[app.js](js/app.js)、[sw.js](sw.js)）
+  - 新增静态数据模块 [stake-library.js](js/data/stake-library.js)，完整收录一中队（怀集南互通 `K2590+709`～古水互通 `K2619+008`，41 处，含犁公顶/护坑岭/石川岭/猫儿岭 4 座隧道）、二中队（古水互通 `K2619+008`～黄田收费站 `K2659+073`，41 处，含文村隧道、`迳塘天桥 K2651+299`、`石寨渡槽 K2653+790`）、三中队（黄田互通 `K2658+639`～云东海站 `K2706+000`，60 处）全部枢纽、收费站、服务区、全线 15 座隧道起止区间、特大桥、西气东输管线、潮汐借道开口及沿线大中桥/高架/分离立交。
+  - 「重点管控桩号段管理」升级为分中队选择 + 双粒度一键导入（**`导入核心点位`** / **`导入全部构造物`**），去重追加并自动校准旧估算点位桩号；同步增加快速搜索框、**`一键清空`** 与 **`删当前筛选`** 批量清理按钮（带二次确认，防止误导其他中队桩号）。
+  - 施工审核助手隧道识别升级为读取全线 15 座隧道精确起止区间，一/二/三中队审施工均可精准命中隧道高风险提醒。
+  - 「中队设置 → 路段基础属性」新增「一键套用：一中队 / 二中队 / 三中队」快捷按钮，一键填入辖区起止桩号与默认限速分界点。
+  - `sw.js` 缓存列表纳入 `./js/data/stake-library.js`，版本号由 `v134` 递增至 `v135`（同步 `app.js` 为 `v1.135.0`）。
+
 ## 2026-12-27 · `v134`
 - **跨模块联动增强与全仓代码瘦身**（[utils.js](js/utils.js)、[contacts.js](js/modules/contacts.js)、[control-zone.js](js/modules/control-zone.js)、[under-bridge.js](js/modules/under-bridge.js)、[construction-audit.js](js/modules/construction-audit.js)、[routine.js](js/modules/routine.js)、[patrol-checks.js](js/modules/patrol-checks.js)、[shift-stats.js](js/modules/shift-stats.js)、[app.js](js/app.js)、[sw.js](sw.js)）
   - **桥下空间联动本班巡查路线**：存在隐患的桥下空间（以及开启「雨天防汛」场景时本月未查的桥下空间）按桩号自动排入「当班情况 → 本班路线 → 事件跟踪」，支持顺路一键「已清理销号」或「本月无异常 ✓」。

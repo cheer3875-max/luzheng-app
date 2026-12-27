@@ -203,6 +203,38 @@
     const baseCard = document.createElement("div");
     baseCard.style.marginTop = "8px";
 
+    // 一键套用一/二/三中队官方辖区起止桩号与默认限速（数据来自 stake-library.js）
+    if (App.Data && App.Data.StakeLibrary && Array.isArray(App.Data.StakeLibrary.SQUADS)) {
+      const quickSquadRow = document.createElement("div");
+      quickSquadRow.className = "badge-row";
+      quickSquadRow.style.marginBottom = "10px";
+      const quickLabel = document.createElement("span");
+      quickLabel.className = "text-muted";
+      quickLabel.style.fontSize = "12px";
+      quickLabel.textContent = "一键套用：";
+      quickSquadRow.appendChild(quickLabel);
+      App.Data.StakeLibrary.SQUADS.forEach(function (sq) {
+        const qBtn = document.createElement("button");
+        qBtn.type = "button";
+        qBtn.className = "btn btn-sm btn-outline";
+        qBtn.textContent = sq.name;
+        qBtn.title = sq.rangeLabel + "（" + sq.jurisdictionMin + "～" + sq.jurisdictionMax + "）";
+        qBtn.addEventListener("click", function () {
+          nameInput.value = sq.name;
+          minInput.value = sq.jurisdictionMin;
+          maxInput.value = sq.jurisdictionMax;
+          speedSelect.value = String(sq.speedLimit || 120);
+          tunnelSpeedSelect.value = String(sq.tunnelSpeedLimit || 80);
+          splitStakeInput.value = sq.speedSplitStake || "";
+          if (sq.speedBeforeSplit) beforeSplitSelect.value = String(sq.speedBeforeSplit);
+          if (sq.speedAfterSplit) afterSplitSelect.value = String(sq.speedAfterSplit);
+          App.UI.showToast("已套用" + sq.name + "辖区范围（" + sq.jurisdictionMin + "～" + sq.jurisdictionMax + "），点底部保存生效", "info");
+        });
+        quickSquadRow.appendChild(qBtn);
+      });
+      baseCard.appendChild(quickSquadRow);
+    }
+
     const nameInput = document.createElement("input");
     nameInput.type = "text";
     nameInput.className = "form-control";
