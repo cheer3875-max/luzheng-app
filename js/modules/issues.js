@@ -33,15 +33,27 @@
   let filterStatus = "未闭环";
   let filterSource = "全部";
   let filterTag = "全部";
-  let filterTeam = "ALL"; // "ALL" | "CURRENT" | 具体班组名（如 "A班"）
   let filterKeyStake = null; // { name, centerKm, radiusKm }
 
   function getCurrentShiftTeam() {
+    if (typeof App.getCurrentShiftTeam === "function") {
+      return App.getCurrentShiftTeam();
+    }
     try {
       const val = String(global.localStorage.getItem("luzheng_last_crew_name_v1") || "").trim();
       return val || "A班";
     } catch (_) {
       return "A班";
+    }
+  }
+
+  function getActiveTeamFilter() {
+    return typeof App.getGlobalTeamFilter === "function" ? App.getGlobalTeamFilter() : "ALL";
+  }
+
+  function setActiveTeamFilter(mode) {
+    if (typeof App.setGlobalTeamFilter === "function") {
+      App.setGlobalTeamFilter(mode);
     }
   }
   let sortMode = "time"; // "time" | "stake_asc" | "stake_desc"
@@ -1931,8 +1943,9 @@
     searchRow.appendChild(clipQuickBtn);
     filterCard.appendChild(searchRow);
 
-    // 班组快捷筛选胶囊：全部 / 本班（自动读取当前当班班组）
+    // 班组快捷筛选胶囊：全部 / 本班（全局共享状态，与「当班情况」路线分段同步）
     const curTeam = getCurrentShiftTeam();
+    const curTeamFilter = getActiveTeamFilter();
     const teamRow = document.createElement("div");
     teamRow.className = "chip-scroll-x issue-filter-row";
     [
@@ -1941,10 +1954,10 @@
     ].forEach(function (tOpt) {
       const tBtn = document.createElement("button");
       tBtn.type = "button";
-      tBtn.className = "chip-btn" + (filterTeam === tOpt.key ? " is-active" : "");
+      tBtn.className = "chip-btn" + (curTeamFilter === tOpt.key ? " is-active" : "");
       tBtn.textContent = tOpt.label;
       tBtn.addEventListener("click", function () {
-        filterTeam = tOpt.key;
+        setActiveTeamFilter(tOpt.key);
         App.renderCurrentTab();
       });
       teamRow.appendChild(tBtn);
@@ -2071,7 +2084,7 @@
           status: filterStatus,
           source: filterSource,
           tag: filterTag,
-          team: filterTeam,
+          team: getActiveTeamFilter(),
           keyStake: filterKeyStake,
           keyword: searchKeyword
         }),
@@ -2160,20 +2173,23 @@
       pcForLoc && typeof pcForLoc.describeStakeLocation === "function"
         ? pcForLoc.describeStakeLocation(item)
         : null;
-    if (itemTags.length > 0 || (locDesc && locDesc.badgeLabel)) {
-      const tagRow = document.createElement("div");
-      tagRow.className = "badge-row";
-      tagRow.style.marginTop = "6px";
-      if (locDesc && locDesc.badgeLabel) {
-        const locBadge = App.UI.createBadge(locDesc.badgeLabel, "primary");
-        locBadge.classList.add("issue-loc-badge");
-        tagRow.appendChild(locBadge);
-      }
-      itemTags.forEach(function (tg) {
-        tagRow.appendChild(App.UI.createBadge(tg, getAutoTagTone(tg)));
-      });
-      card.appendChild(tagRow);
+    const tagRow = document.createElement("div");
+    tagRow.className = "badge-row";
+    tagRow.style.marginTop = "6px";
+    // 显式展示「归属班组」徽章（历史旧数据无 shiftTeam 时标示「未分配」）
+    const teamLabel = String(item.shiftTeam || "").trim();
+    tagRow.appendChild(
+      App.UI.createBadge(teamLabel || "未分配", teamLabel ? "primary" : "neutral")
+    );
+    if (locDesc && locDesc.badgeLabel) {
+      const locBadge = App.UI.createBadge(locDesc.badgeLabel, "primary");
+      locBadge.classList.add("issue-loc-badge");
+      tagRow.appendChild(locBadge);
     }
+    itemTags.forEach(function (tg) {
+      tagRow.appendChild(App.UI.createBadge(tg, getAutoTagTone(tg)));
+    });
+    card.appendChild(tagRow);
 
     const metaRow = document.createElement("div");
     metaRow.className = "card-meta";

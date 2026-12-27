@@ -21,8 +21,17 @@
   // 应用统一版本号（与 sw.js CACHE_NAME 尾号保持同步，每次迭代仅需同步递增并向 CHANGELOG 顶部追加）
   // major: true（或 type: "major"）= 大版本更新（首次升级后弹一次 What's New 提醒）；minor = 小版本更新（不弹窗）
   const LAST_SEEN_VERSION_KEY = "luzheng_last_seen_version";
-  const APP_VERSION = "v1.113.0";
+  const APP_VERSION = "v1.114.0";
   const CHANGELOG = [
+    {
+      version: "v1.114.0",
+      date: "2026-12-27",
+      type: "minor",
+      items: [
+        "打通「当班情况」路线分段与「事件跟踪」Tab 的班组筛选联动（共享全局筛选状态，数量角标实时同步）",
+        "所有事件卡片（含路线分段视图）显式标注「归属班组」徽章（历史旧数据标示「未分配」）"
+      ]
+    },
     {
       version: "v1.113.0",
       date: "2026-12-27",
@@ -1651,6 +1660,35 @@
       openDataBackupModal({ expandChangelog: true });
     });
   }
+
+  // 全局共享班组筛选状态（ALL | CURRENT），联动「当班情况」路线分段与「事件跟踪」Tab
+  const TEAM_FILTER_KEY = "luzheng_team_filter_v1";
+  const LAST_CREW_KEY = "luzheng_last_crew_name_v1";
+
+  App.getCurrentShiftTeam = function () {
+    try {
+      return String(global.localStorage.getItem(LAST_CREW_KEY) || "").trim() || "A班";
+    } catch (_) {
+      return "A班";
+    }
+  };
+
+  App.getGlobalTeamFilter = function () {
+    try {
+      const v = String(global.localStorage.getItem(TEAM_FILTER_KEY) || "ALL").trim();
+      return v === "CURRENT" ? "CURRENT" : "ALL";
+    } catch (_) {
+      return "ALL";
+    }
+  };
+
+  App.setGlobalTeamFilter = function (mode) {
+    const next = mode === "CURRENT" ? "CURRENT" : "ALL";
+    try {
+      global.localStorage.setItem(TEAM_FILTER_KEY, next);
+    } catch (_) {}
+    return next;
+  };
 
   /**
    * 应用启动入口。

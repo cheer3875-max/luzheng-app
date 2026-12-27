@@ -3905,9 +3905,15 @@
     const items = [];
 
     // 1. 未闭环事件（若已“咨询养护定时间并归档”，未到期前从沿线顺路隐藏，到期后自动恢复并提醒）
+    // 同步全局班组筛选状态（本班 / 全部班组）
     const nowTs = Date.now();
+    const globalTeamMode = typeof App.getGlobalTeamFilter === "function" ? App.getGlobalTeamFilter() : "ALL";
+    const curShiftTeam = typeof App.getCurrentShiftTeam === "function" ? App.getCurrentShiftTeam() : "A班";
     (data.issues || []).forEach(function (iss) {
       if (!iss || iss.status === "已闭环" || iss.status === "已销号") {
+        return;
+      }
+      if (globalTeamMode === "CURRENT" && String(iss.shiftTeam || "").trim() !== curShiftTeam) {
         return;
       }
       let repairDuePassed = false;
@@ -4099,6 +4105,10 @@
       leftBadges.appendChild(stakeBadge);
       leftBadges.appendChild(App.UI.createBadge(wp.direction, "neutral"));
       leftBadges.appendChild(App.UI.createBadge(wp.kindLabel, wp.tone));
+      if (wp.kind === "issue" && wp.raw) {
+        const teamText = String(wp.raw.shiftTeam || "").trim();
+        leftBadges.appendChild(App.UI.createBadge(teamText || "未分配", teamText ? "primary" : "neutral"));
+      }
       head.appendChild(leftBadges);
       card.appendChild(head);
 
@@ -5782,6 +5792,31 @@
         modSwitch.appendChild(b);
       });
       resultBox.appendChild(modSwitch);
+
+      if (routePlannerTab === "events") {
+        const teamFilterMode = typeof App.getGlobalTeamFilter === "function" ? App.getGlobalTeamFilter() : "ALL";
+        const curTeamName = typeof App.getCurrentShiftTeam === "function" ? App.getCurrentShiftTeam() : "A班";
+        const routeTeamBar = document.createElement("div");
+        routeTeamBar.className = "badge-row";
+        routeTeamBar.style.marginTop = "2px";
+        [
+          { key: "ALL", label: "全部班组" },
+          { key: "CURRENT", label: "本班（" + curTeamName + "）" }
+        ].forEach(function (opt) {
+          const tb = document.createElement("button");
+          tb.type = "button";
+          tb.className = "chip-btn" + (teamFilterMode === opt.key ? " is-active" : "");
+          tb.textContent = opt.label;
+          tb.addEventListener("click", function () {
+            if (typeof App.setGlobalTeamFilter === "function") {
+              App.setGlobalTeamFilter(opt.key);
+            }
+            App.renderCurrentTab();
+          });
+          routeTeamBar.appendChild(tb);
+        });
+        resultBox.appendChild(routeTeamBar);
+      }
 
       const keyStakes = loadKeyStakes();
       initialPlan.legs.forEach(function (leg) {
