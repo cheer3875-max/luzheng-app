@@ -4102,7 +4102,7 @@
       const pasteShiftBtn = document.createElement("button");
       pasteShiftBtn.type = "button";
       pasteShiftBtn.className = "btn btn-sm btn-secondary";
-      pasteShiftBtn.textContent = "粘贴导入交班";
+      pasteShiftBtn.textContent = "粘贴速录/导入";
       pasteShiftBtn.addEventListener("click", function () {
         if (App.HandoverSync && typeof App.HandoverSync.openImportModal === "function") {
           App.HandoverSync.openImportModal();
@@ -4113,7 +4113,7 @@
       const ideaQuickBtn = document.createElement("button");
       ideaQuickBtn.type = "button";
       ideaQuickBtn.className = "btn btn-sm btn-ghost-subtle";
-      ideaQuickBtn.textContent = "灵感" + (ideaCount > 0 ? "(" + ideaCount + ")" : "");
+      ideaQuickBtn.textContent = "通讯稿灵感" + (ideaCount > 0 ? "(" + ideaCount + ")" : "");
       ideaQuickBtn.addEventListener("click", openNewsIdeasView);
       headOps.appendChild(ideaQuickBtn);
 

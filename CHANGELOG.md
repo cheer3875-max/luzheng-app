@@ -1,5 +1,11 @@
 # 更新日志（CHANGELOG）
 
+## 2026-12-27 · `v129`
+- **优化按钮文案使其更贴合值班手机辅助模式**（[issues.js](js/modules/issues.js)、[shift-stats.js](js/modules/shift-stats.js)、[handover-sync.js](js/modules/handover-sync.js)、[sw.js](sw.js)）
+  - 「粘贴导入交班」按钮与弹窗标题统一改名为 **`粘贴速录/导入`**，同步更新事件跟踪空状态引导文案。
+  - 「当班情况」顶部 **`灵感`** 按钮改名为 **`通讯稿灵感`**。
+  - `sw.js` 缓存版本号由 `v128` 递增为 `v129`。
+
 ## 2026-12-27 · `v128`
 - **新增「120 / 100 限速分界点」配置与布设限速牌自动匹配**（[storage.js](js/storage.js)、[squad-settings.js](js/modules/squad-settings.js)、[construction-audit.js](js/modules/construction-audit.js)、[sw.js](sw.js)）
   - 中队「路段基础属性」新增选填项：`speedSplitStake`（分界点桩号，如三中队四会西站附近 `K2671+580`）、`speedBeforeSplit`（小桩号侧限速，默认 `100`）、`speedAfterSplit`（大桩号侧限速，默认 `120`）。

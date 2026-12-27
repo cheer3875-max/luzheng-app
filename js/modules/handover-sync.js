@@ -1052,7 +1052,7 @@
     parseBtn.addEventListener("click", runParsePreview);
 
     const close = App.UI.openModal({
-      title: "粘贴导入交班记录",
+      title: "粘贴速录/导入",
       bodyEl: body,
       footerEl: footer
     });

@@ -1907,7 +1907,7 @@
     const pasteImportBtn = document.createElement("button");
     pasteImportBtn.type = "button";
     pasteImportBtn.className = "issue-hero-action-btn";
-    pasteImportBtn.textContent = "粘贴导入交班";
+    pasteImportBtn.textContent = "粘贴速录/导入";
     pasteImportBtn.addEventListener("click", function () {
       if (App.HandoverSync && typeof App.HandoverSync.openImportModal === "function") {
         App.HandoverSync.openImportModal();
@@ -2124,7 +2124,7 @@
           App.UI.createEmptyState(
             !hasAny ? "暂无事件跟踪记录" : filterStatus === "未闭环" ? "当前已全部闭环" : "当前筛选条件下暂无记录",
             !hasAny
-              ? "点击右下角蓝色“+”快速录入，或点上方“粘贴导入交班”一键接收上一班事件。"
+              ? "点击右下角蓝色“+”快速录入，或点上方“粘贴速录/导入”一键导入通报/交班事件。"
               : filterStatus === "未闭环"
                 ? "所有记录均已闭环，可点击“已闭环”或“全部”查看历史台账。"
                 : "可清除搜索关键词或切换上方状态/标签筛选条件。",
