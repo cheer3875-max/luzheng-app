@@ -4723,11 +4723,153 @@
     const body = document.createElement("div");
     body.className = "section-stack";
 
-    let editingId = null;
     let selectedRisks = new Set();
     let filterRisk = "全部";
     let searchQuery = "";
     let sortOrder = "asc"; // "asc" | "desc"
+
+    /**
+     * 打开独立的二级「修改桩号/桥梁」弹窗：原地修改名称、精确桩号、风险标签与备注，
+     * 保存后保持列表当前筛选与滚动位置不跳动。
+     * @param {object} targetItem - 待修改的重点桩号对象
+     * @returns {void}
+     */
+    function openEditKeyStakeModal(targetItem) {
+      if (!targetItem) return;
+      const editBody = document.createElement("div");
+      editBody.className = "section-stack";
+
+      const eNameIn = document.createElement("input");
+      eNameIn.type = "text";
+      eNameIn.className = "form-control";
+      eNameIn.placeholder = "名称（如：北江特大桥、犁公顶隧道）";
+      eNameIn.value = targetItem.name || "";
+
+      const eStakeIn = document.createElement("input");
+      eStakeIn.type = "text";
+      eStakeIn.className = "form-control";
+      eStakeIn.placeholder = "精确桩号（如：K2695+740）";
+      eStakeIn.value = targetItem.stake || "";
+
+      const eRow1 = document.createElement("div");
+      eRow1.className = "form-row-2";
+      eRow1.appendChild(App.UI.createFormGroup("点位 / 桥梁名称", eNameIn, { required: true }));
+      eRow1.appendChild(App.UI.createFormGroup("精确桩号", eStakeIn, { required: true }));
+      editBody.appendChild(eRow1);
+
+      const eRisks = new Set(
+        Array.isArray(targetItem.riskTags) && targetItem.riskTags.length > 0
+          ? targetItem.riskTags.filter(function (t) { return KEY_STAKE_RISK_TAGS.indexOf(t) !== -1; })
+          : getKeyStakeRiskTags(targetItem).filter(function (t) { return KEY_STAKE_RISK_TAGS.indexOf(t) !== -1; })
+      );
+
+      const eRiskBox = document.createElement("div");
+      eRiskBox.className = "chip-scroll-x";
+
+      const eCustomIn = document.createElement("input");
+      eCustomIn.type = "text";
+      eCustomIn.className = "form-control";
+      eCustomIn.placeholder = "输入自定义风险类型（如：易积水段、团雾多发段）";
+      eCustomIn.value = targetItem.customRisk || "";
+      const eCustomGroup = App.UI.createFormGroup("自定义风险说明（选填）", eCustomIn);
+
+      function renderEditRiskChips() {
+        eRiskBox.textContent = "";
+        KEY_STAKE_RISK_TAGS.forEach(function (tag) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "chip-btn" + (eRisks.has(tag) ? " is-active" : "");
+          btn.textContent = tag;
+          btn.addEventListener("click", function () {
+            if (eRisks.has(tag)) eRisks.delete(tag);
+            else eRisks.add(tag);
+            renderEditRiskChips();
+          });
+          eRiskBox.appendChild(btn);
+        });
+        eCustomGroup.hidden = !eRisks.has("其他重点段");
+      }
+      renderEditRiskChips();
+      editBody.appendChild(App.UI.createFormGroup("风险类型标签（可多选）", eRiskBox));
+      editBody.appendChild(eCustomGroup);
+
+      const eNoteIn = document.createElement("input");
+      eNoteIn.type = "text";
+      eNoteIn.className = "form-control";
+      eNoteIn.placeholder = "如：特大桥、3入4出、跨线渡槽、注意观察护栏";
+      eNoteIn.value = targetItem.note || "";
+      editBody.appendChild(App.UI.createFormGroup("管控提示 / 备注（选填）", eNoteIn));
+
+      const eFooter = document.createDocumentFragment();
+      const eCancelBtn = document.createElement("button");
+      eCancelBtn.type = "button";
+      eCancelBtn.className = "btn btn-outline";
+      eCancelBtn.textContent = "取消";
+      const eSaveBtn = document.createElement("button");
+      eSaveBtn.type = "button";
+      eSaveBtn.className = "btn btn-primary";
+      eSaveBtn.textContent = "保存修改";
+      eFooter.appendChild(eCancelBtn);
+      eFooter.appendChild(eSaveBtn);
+
+      const closeEdit = App.UI.openModal({
+        title: "修改桩号 / 桥梁信息",
+        bodyEl: editBody,
+        footerEl: eFooter
+      });
+
+      eCancelBtn.addEventListener("click", closeEdit);
+
+      function commitEdit() {
+        const nextName = eNameIn.value.trim();
+        const nextStakeRaw = eStakeIn.value.trim();
+        const nextKm = parseExactStake(nextStakeRaw);
+        if (!nextName) {
+          App.UI.showToast("请填写点位或桥梁名称", "warning");
+          eNameIn.focus();
+          return;
+        }
+        if (nextKm === null) {
+          App.UI.showToast("请输入有效的精确桩号（如 K2677+794）", "warning");
+          eStakeIn.focus();
+          return;
+        }
+        const formatted = formatExactStake(nextKm);
+        const list = loadKeyStakes();
+        const idx = list.findIndex(function (x) { return x.id === targetItem.id; });
+        if (idx === -1) {
+          closeEdit();
+          return;
+        }
+        list[idx] = Object.assign({}, list[idx], {
+          name: nextName,
+          stake: formatted,
+          riskTags: Array.from(eRisks),
+          customRisk: eRisks.has("其他重点段") ? eCustomIn.value.trim() : "",
+          note: eNoteIn.value.trim()
+        });
+        saveKeyStakes(list);
+        closeEdit();
+        renderFilterBar();
+        renderList();
+        notify();
+        App.UI.showToast("已修改：" + nextName + " " + formatted, "success");
+      }
+
+      eSaveBtn.addEventListener("click", commitEdit);
+      [eNameIn, eStakeIn, eNoteIn].forEach(function (inp) {
+        inp.addEventListener("keydown", function (ev) {
+          if (ev.key === "Enter") {
+            ev.preventDefault();
+            commitEdit();
+          }
+        });
+      });
+
+      global.requestAnimationFrame(function () {
+        eNameIn.focus();
+      });
+    }
 
     // 1. 分中队全线官方桩号库快捷导入卡（支持一/二/三中队按核心或全量导入）
     const stakeLib = App.Data && App.Data.StakeLibrary ? App.Data.StakeLibrary : null;
@@ -4861,7 +5003,6 @@
     addCard.appendChild(App.UI.createFormGroup("管控提示 / 备注（选填）", noteInput));
 
     const btnRow = document.createElement("div");
-    btnRow.className = "form-row-2";
     btnRow.style.marginTop = "8px";
 
     const addBtn = document.createElement("button");
@@ -4869,30 +5010,18 @@
     addBtn.className = "btn btn-primary btn-block";
     addBtn.textContent = "+ 添加重点桩号";
 
-    const cancelEditBtn = document.createElement("button");
-    cancelEditBtn.type = "button";
-    cancelEditBtn.className = "btn btn-outline btn-block";
-    cancelEditBtn.textContent = "取消编辑";
-    cancelEditBtn.hidden = true;
-
     btnRow.appendChild(addBtn);
-    btnRow.appendChild(cancelEditBtn);
     addCard.appendChild(btnRow);
     body.appendChild(addCard);
 
     function resetForm() {
-      editingId = null;
       nameInput.value = "";
       stakeInput.value = "";
       noteInput.value = "";
       customRiskInput.value = "";
       selectedRisks = new Set();
       renderRiskChips();
-      addBtn.textContent = "+ 添加重点桩号";
-      squadImportCard.hidden = false;
-      cancelEditBtn.hidden = true;
     }
-    cancelEditBtn.addEventListener("click", resetForm);
 
     // 筛选、搜索与排序条
     const filterBar = document.createElement("div");
@@ -4992,7 +5121,6 @@
                 const dropIds = new Set(matched.map(function (m) { return m.id; }));
                 const remain = loadKeyStakes().filter(function (x) { return !dropIds.has(x.id); });
                 saveKeyStakes(remain);
-                if (editingId && dropIds.has(editingId)) resetForm();
                 renderFilterBar();
                 renderList();
                 notify();
@@ -5149,21 +5277,9 @@
         const editBtn = document.createElement("button");
         editBtn.type = "button";
         editBtn.className = "btn btn-sm btn-outline";
-        editBtn.textContent = "编辑";
+        editBtn.textContent = "修改";
         editBtn.addEventListener("click", function () {
-          editingId = item.id;
-          nameInput.value = item.name || "";
-          stakeInput.value = item.stake || "";
-          noteInput.value = item.note || "";
-          customRiskInput.value = item.customRisk || "";
-          selectedRisks = new Set(Array.isArray(item.riskTags) ? item.riskTags : getKeyStakeRiskTags(item).filter(function (t) {
-            return KEY_STAKE_RISK_TAGS.indexOf(t) !== -1;
-          }));
-          renderRiskChips();
-          addBtn.textContent = "保存修改";
-          squadImportCard.hidden = true;
-          cancelEditBtn.hidden = false;
-          nameInput.focus();
+          openEditKeyStakeModal(item);
         });
         ops.appendChild(editBtn);
 
@@ -5176,9 +5292,6 @@
             return x.id !== item.id;
           });
           saveKeyStakes(next);
-          if (editingId === item.id) {
-            resetForm();
-          }
           renderFilterBar();
           renderList();
           notify();
@@ -5213,34 +5326,21 @@
       const customRisk = selectedRisks.has("其他重点段") ? customRiskInput.value.trim() : "";
       const note = noteInput.value.trim();
 
-      if (editingId) {
-        const idx = list.findIndex(function (x) { return x.id === editingId; });
-        if (idx !== -1) {
-          list[idx] = Object.assign({}, list[idx], {
-            name: name,
-            stake: formatted,
-            riskTags: riskTags,
-            customRisk: customRisk,
-            note: note
-          });
-        }
+      const existsIdx = list.findIndex(function (x) { return x.name === name; });
+      if (existsIdx !== -1) {
+        list[existsIdx].stake = formatted;
+        list[existsIdx].riskTags = riskTags;
+        list[existsIdx].customRisk = customRisk;
+        list[existsIdx].note = note;
       } else {
-        const existsIdx = list.findIndex(function (x) { return x.name === name; });
-        if (existsIdx !== -1) {
-          list[existsIdx].stake = formatted;
-          list[existsIdx].riskTags = riskTags;
-          list[existsIdx].customRisk = customRisk;
-          list[existsIdx].note = note;
-        } else {
-          list.push({
-            id: App.Utils.generateId("ks"),
-            name: name,
-            stake: formatted,
-            riskTags: riskTags,
-            customRisk: customRisk,
-            note: note
-          });
-        }
+        list.push({
+          id: App.Utils.generateId("ks"),
+          name: name,
+          stake: formatted,
+          riskTags: riskTags,
+          customRisk: customRisk,
+          note: note
+        });
       }
       saveKeyStakes(list);
       resetForm();

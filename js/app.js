@@ -21,8 +21,16 @@
   // 应用统一版本号（与 sw.js CACHE_NAME 尾号保持同步，每次迭代仅需同步递增并向 CHANGELOG 顶部追加）
   // major: true（或 type: "major"）= 大版本更新（首次升级后弹一次 What's New 提醒）；minor = 小版本更新（不弹窗）
   const LAST_SEEN_VERSION_KEY = "luzheng_last_seen_version";
-  const APP_VERSION = "v1.135.0";
+  const APP_VERSION = "v1.136.0";
   const CHANGELOG = [
+    {
+      version: "v1.136.0",
+      date: "2026-12-27",
+      type: "minor",
+      items: [
+        "「重点管控桩号段管理」优化为原地弹窗修改：点击任意桥梁/隧道/桩号卡片上的「修改」直接弹出独立编辑弹窗，可即时修正名称、精确桩号、风险标签与备注，保存后原地刷新不丢失长列表滚动位置"
+      ]
+    },
     {
       version: "v1.135.0",
       date: "2026-12-27",
