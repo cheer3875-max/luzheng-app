@@ -1246,6 +1246,40 @@
     row2.appendChild(App.UI.createFormGroup("处理状态", statusSelect));
     form.appendChild(row2);
 
+    // 3.2 归属班组下拉选择（新建默认当前班组，编辑旧数据回显原值或「未指定/通用」）
+    const teamSelect = document.createElement("select");
+    teamSelect.id = "issue-team-select";
+    teamSelect.className = "form-control";
+    const teamCfg =
+      App.Storage && typeof App.Storage.loadSquadSettings === "function"
+        ? App.Storage.loadSquadSettings()
+        : null;
+    const presetTeams =
+      teamCfg && Array.isArray(teamCfg.crewPresets) && teamCfg.crewPresets.length > 0
+        ? teamCfg.crewPresets.filter(Boolean)
+        : ["A班", "B班", "C班"];
+    const genOpt = document.createElement("option");
+    genOpt.value = "";
+    genOpt.textContent = "未指定 / 通用";
+    teamSelect.appendChild(genOpt);
+    presetTeams.forEach(function (tName) {
+      const opt = document.createElement("option");
+      opt.value = tName;
+      opt.textContent = tName;
+      teamSelect.appendChild(opt);
+    });
+    const initTeam = isEdit
+      ? String(existingIssue.shiftTeam || "").trim()
+      : (pre && pre.shiftTeam ? String(pre.shiftTeam).trim() : getCurrentShiftTeam());
+    if (initTeam && !Array.from(teamSelect.options).some(function (o) { return o.value === initTeam; })) {
+      const extraOpt = document.createElement("option");
+      extraOpt.value = initTeam;
+      extraOpt.textContent = initTeam;
+      teamSelect.appendChild(extraOpt);
+    }
+    teamSelect.value = initTeam;
+    form.appendChild(App.UI.createFormGroup("归属班组", teamSelect));
+
     // 3.5 是否计入当班「发现报送道路、交安设施缺陷」（报修 +1 处）联动开关
     const defectCheckRow = document.createElement("label");
     defectCheckRow.className = "inline-check-row";
@@ -1447,6 +1481,7 @@
               eventTypes: eventTypes,
               remindAt: remindVal,
               imageIds: nextImageIds,
+              shiftTeam: teamSelect.value,
               progressLogs: normalizeProgressLogs(item.progressLogs),
               countAsDefectReport: wantDefectReport,
               reportedShiftDate: nextShiftDate,
@@ -1482,7 +1517,7 @@
           eventTypes: eventTypes,
           remindAt: remindVal,
           imageIds: nextImageIds,
-          shiftTeam: (prefill && prefill.shiftTeam) || getCurrentShiftTeam(),
+          shiftTeam: teamSelect.value,
           progressLogs: [],
           countAsDefectReport: wantDefectReport,
           reportedShiftDate: reportedShiftDate,

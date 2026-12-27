@@ -4419,80 +4419,89 @@ body,
 
 .sys23-ped-row {
   flex-wrap: wrap;
-  gap: 6px 8px;
+  gap: 8px 12px;
 }
 
 .sys23-ped-ctrls {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 10px 12px;
   flex-shrink: 0;
 }
 
 .sys23-mini-stepper {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
 }
 
 .sys23-mini-btn {
-  width: 26px !important;
-  height: 26px !important;
-  min-width: 26px !important;
-  min-height: 26px !important;
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  min-height: 28px !important;
   padding: 0 !important;
-  font-size: 14px !important;
+  font-size: 15px !important;
 }
 
 .sys23-mini-input {
-  width: 36px !important;
-  min-width: 36px !important;
-  height: 26px !important;
-  min-height: 26px !important;
+  width: 38px !important;
+  min-width: 38px !important;
+  height: 28px !important;
+  min-height: 28px !important;
   padding: 0 2px !important;
-  font-size: 13px !important;
+  font-size: 13.5px !important;
   text-align: center;
 }
 
 .sys23-low-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: 1fr;
   gap: 6px;
   margin-top: 8px;
 }
 
 .sys23-low-grid .gd-stat-cell.is-compact {
-  padding: 6px 8px;
-  gap: 4px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+}
+
+.sys23-low-grid .gd-stat-head {
+  flex: 1;
+  min-width: 0;
 }
 
 .sys23-low-grid .gd-stat-label {
-  font-size: 12px;
+  font-size: 13.5px;
   white-space: normal;
-  line-height: 1.25;
+  word-break: break-word;
+  line-height: 1.35;
+}
+
+.sys23-low-grid .gd-stepper {
+  flex-shrink: 0;
 }
 
 .sys23-low-grid .gd-step-btn {
-  width: 24px;
-  height: 24px;
-  min-width: 24px;
-  min-height: 24px;
-  font-size: 14px;
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  min-height: 30px;
+  font-size: 16px;
 }
 
 .sys23-low-grid .gd-num-input {
-  width: 32px;
-  min-width: 32px;
-  max-width: 36px;
-  height: 24px;
-  min-height: 24px;
-  font-size: 13px;
-}
-
-@media (max-width: 420px) {
-  .sys23-low-grid {
-    grid-template-columns: 1fr;
-  }
+  width: 44px;
+  min-width: 44px;
+  max-width: 48px;
+  height: 30px;
+  min-height: 30px;
+  font-size: 14px;
 }
 
 @media (min-width: 640px) {

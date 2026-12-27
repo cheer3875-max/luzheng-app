@@ -21,8 +21,18 @@
   // 应用统一版本号（与 sw.js CACHE_NAME 尾号保持同步，每次迭代仅需同步递增并向 CHANGELOG 顶部追加）
   // major: true（或 type: "major"）= 大版本更新（首次升级后弹一次 What's New 提醒）；minor = 小版本更新（不弹窗）
   const LAST_SEEN_VERSION_KEY = "luzheng_last_seen_version";
-  const APP_VERSION = "v1.112.0";
+  const APP_VERSION = "v1.113.0";
   const CHANGELOG = [
+    {
+      version: "v1.113.0",
+      date: "2026-12-27",
+      type: "minor",
+      items: [
+        "修复「展开更多系统统计项」窄屏文字与步进器重叠问题，改为单列紧凑行并优化「劝离行人」双步进器间距",
+        "取消左右滑动切换底部 Tab 手势，仅允许点击导航按钮切换，避免误触",
+        "新增/编辑事件弹窗增加「归属班组」下拉选择（新建默认当前班组，旧数据默认未指定/通用）"
+      ]
+    },
     {
       version: "v1.112.0",
       date: "2026-12-27",
@@ -1346,65 +1356,6 @@
           cfg.action();
         }
       });
-    }
-
-    // 主内容区支持左右轻滑切换底部 Tab（避开横向筛选条、输入框与打开的弹窗，防止误触）
-    const mainEl = document.getElementById("main-content");
-    if (mainEl) {
-      let touchStartX = 0;
-      let touchStartY = 0;
-      let swipeIgnored = false;
-
-      mainEl.addEventListener(
-        "touchstart",
-        function (event) {
-          if (!event.touches || event.touches.length !== 1) {
-            swipeIgnored = true;
-            return;
-          }
-          const modalRoot = document.getElementById("modal-root");
-          if (modalRoot && modalRoot.children.length > 0) {
-            swipeIgnored = true;
-            return;
-          }
-          const target = event.target;
-          if (
-            target &&
-            typeof target.closest === "function" &&
-            target.closest(".chip-scroll-x, input, textarea, select")
-          ) {
-            swipeIgnored = true;
-            return;
-          }
-          swipeIgnored = false;
-          touchStartX = event.touches[0].clientX;
-          touchStartY = event.touches[0].clientY;
-        },
-        { passive: true }
-      );
-
-      mainEl.addEventListener(
-        "touchend",
-        function (event) {
-          if (swipeIgnored || !event.changedTouches || event.changedTouches.length !== 1) {
-            return;
-          }
-          const dx = event.changedTouches[0].clientX - touchStartX;
-          const dy = event.changedTouches[0].clientY - touchStartY;
-          if (Math.abs(dx) < 72 || Math.abs(dx) < Math.abs(dy) * 1.8) {
-            return;
-          }
-          const currentIdx = TAB_ORDER.indexOf(state.activeTab);
-          if (currentIdx === -1) {
-            return;
-          }
-          const nextIdx = dx < 0 ? currentIdx + 1 : currentIdx - 1;
-          if (nextIdx >= 0 && nextIdx < TAB_ORDER.length) {
-            App.navigateTo(TAB_ORDER[nextIdx]);
-          }
-        },
-        { passive: true }
-      );
     }
 
     const themeBtn = document.getElementById("theme-toggle-btn");
