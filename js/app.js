@@ -19,9 +19,23 @@
   const BACKUP_REMINDER_DAYS = 14;
 
   // 应用统一版本号（与 sw.js CACHE_NAME 尾号保持同步，每次迭代仅需同步递增并向 CHANGELOG 顶部追加）
-  // type: "major" = 大版本更新；"minor" = 小版本更新
-  const APP_VERSION = "v1.111.0";
+  // major: true（或 type: "major"）= 大版本更新（首次升级后弹一次 What's New 提醒）；minor = 小版本更新（不弹窗）
+  const LAST_SEEN_VERSION_KEY = "luzheng_last_seen_version";
+  const APP_VERSION = "v1.112.0";
   const CHANGELOG = [
+    {
+      version: "v1.112.0",
+      date: "2026-12-27",
+      type: "major",
+      major: true,
+      items: [
+        "开班流程整合：先选班组 / 班次 / 车辆与接班公里数 / 本班路线，点击「开始巡查」收起为摘要条并自动展开施工与事件",
+        "事件跟踪新增「全部班组 / 本班」筛选，各班在值班手机上各自留存跟进与报修记录，互不混淆",
+        "交班底部按钮三合一：仅保留「归档本班并复制交接班报告」，一步完成入账、复制报告并仅归零当班统计与里程",
+        "当班数据统计对齐新系统 23 项口径，新增「复制填报清单」（每日事件固定 0、检查服务区自动计算）",
+        "历史台账合并为单一「历史班次台账与汇总」卡片，支持按班组筛选、月度汇总与导出 CSV"
+      ]
+    },
     {
       version: "v1.111.0",
       date: "2026-12-27",
@@ -725,7 +739,7 @@
    * 打开顶部“数据备份与恢复”弹窗，支持导出全部数据为 JSON 及从 JSON 导入恢复。
    * @returns {void}
    */
-  function openDataBackupModal() {
+  function openDataBackupModal(opts) {
     const body = document.createElement("div");
     body.className = "section-stack";
 
@@ -808,7 +822,11 @@
       changelogPanel.appendChild(itemEl);
     });
 
-    let changelogExpanded = false;
+    let changelogExpanded = Boolean(opts && opts.expandChangelog);
+    changelogPanel.hidden = !changelogExpanded;
+    changelogPanel.style.display = changelogExpanded ? "flex" : "none";
+    changelogBtn.textContent = changelogExpanded ? "收起 ▲" : "更新记录 ▼";
+    changelogBtn.setAttribute("aria-expanded", changelogExpanded ? "true" : "false");
     changelogBtn.addEventListener("click", function () {
       changelogExpanded = !changelogExpanded;
       changelogPanel.hidden = !changelogExpanded;
@@ -1591,6 +1609,99 @@
   }
 
   /**
+   * 仅在大版本（major: true）升级且并非全新设备首次打开时，弹出一次 What's New 更新提醒。
+   * @returns {void}
+   */
+  function maybeShowWhatsNewModal() {
+    let lastSeen = "";
+    try {
+      lastSeen = String(global.localStorage.getItem(LAST_SEEN_VERSION_KEY) || "").trim();
+    } catch (_) {
+      return;
+    }
+
+    // 全新设备首次打开：静默写入当前版本号，不弹更新窗
+    if (!lastSeen) {
+      try {
+        global.localStorage.setItem(LAST_SEEN_VERSION_KEY, APP_VERSION);
+      } catch (_) {}
+      return;
+    }
+
+    if (lastSeen === APP_VERSION) {
+      return;
+    }
+
+    const curEntry = CHANGELOG.find(function (item) {
+      return item && item.version === APP_VERSION;
+    });
+    if (!curEntry || !(curEntry.major === true || curEntry.type === "major")) {
+      return;
+    }
+
+    function markSeen() {
+      try {
+        global.localStorage.setItem(LAST_SEEN_VERSION_KEY, APP_VERSION);
+      } catch (_) {}
+    }
+
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    const card = document.createElement("div");
+    card.className = "changelog-entry is-latest";
+    card.style.margin = "0";
+
+    const ul = document.createElement("ul");
+    ul.className = "changelog-list";
+    ul.style.fontSize = "13.5px";
+    (Array.isArray(curEntry.items) ? curEntry.items.slice(0, 5) : []).forEach(function (txt) {
+      const li = document.createElement("li");
+      li.textContent = txt;
+      ul.appendChild(li);
+    });
+    card.appendChild(ul);
+    body.appendChild(card);
+
+    const hint = document.createElement("p");
+    hint.className = "text-muted";
+    hint.style.margin = "0";
+    hint.style.fontSize = "12px";
+    hint.textContent = "后续可在右上角「备份/恢复 → 更新记录」中随时回看历次更新。";
+    body.appendChild(hint);
+
+    const footer = document.createDocumentFragment();
+    const viewAllBtn = document.createElement("button");
+    viewAllBtn.type = "button";
+    viewAllBtn.className = "btn btn-outline";
+    viewAllBtn.textContent = "查看完整更新记录";
+
+    const okBtn = document.createElement("button");
+    okBtn.type = "button";
+    okBtn.className = "btn btn-primary";
+    okBtn.textContent = "知道了";
+
+    footer.appendChild(viewAllBtn);
+    footer.appendChild(okBtn);
+
+    const close = App.UI.openModal({
+      title: "工作台已更新至 " + APP_VERSION,
+      bodyEl: body,
+      footerEl: footer
+    });
+
+    okBtn.addEventListener("click", function () {
+      markSeen();
+      close();
+    });
+    viewAllBtn.addEventListener("click", function () {
+      markSeen();
+      close();
+      openDataBackupModal({ expandChangelog: true });
+    });
+  }
+
+  /**
    * 应用启动入口。
    * @returns {void}
    */
@@ -1631,6 +1742,7 @@
       App.ImageStore.requestPersistence();
     }
     registerServiceWorker();
+    global.setTimeout(maybeShowWhatsNewModal, 450);
   }
 
   init();
