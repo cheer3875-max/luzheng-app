@@ -4126,11 +4126,12 @@
 
     const isShiftLocked = Boolean(current.shiftLocked);
     const patrolVeh0 = current.vehicles && current.vehicles[0] ? current.vehicles[0] : null;
+    const vehNameRaw = patrolVeh0 && String(patrolVeh0.name || "").trim();
     const startKmRaw = patrolVeh0 && String(patrolVeh0.startKm || "").trim();
-    const startKmLabel = startKmRaw ? "起始 " + startKmRaw + "km" : "待填公里数";
+    const startKmLabel = startKmRaw ? "接班 " + startKmRaw + "km" : "待填公里数";
 
     if (isShiftLocked) {
-      // 合并「班次 + 路线 + 起始公里数」为单行紧凑状态条，右侧直接点「修改」展开
+      // 合并「班次 + 路线 + 巡查车辆 + 接班公里数」为单行紧凑摘要条，右侧点「修改」展开
       const mergedBar = document.createElement("div");
       mergedBar.className = "shift-locked-merged-bar";
 
@@ -4150,7 +4151,11 @@
       const routeSpan = document.createElement("span");
       routeSpan.className = "text-muted";
       routeSpan.textContent =
-        " · " + (activeRouteInfo ? activeRouteInfo.name : "暂未选路线") + " · " + startKmLabel;
+        " · " +
+        (activeRouteInfo ? activeRouteInfo.name : "暂未选路线") +
+        (vehNameRaw ? " · " + vehNameRaw : "") +
+        " · " +
+        startKmLabel;
       infoSpan.appendChild(mainStrong);
       infoSpan.appendChild(routeSpan);
 
@@ -4242,40 +4247,49 @@
       shiftCard.appendChild(fixedAlert);
     }
 
-    // ==================== 1.2 路线明细区（锁定时仅在点击合并行后展开，无重复标题行） ====================
-    if (
-      App.Modules &&
-      App.Modules["patrol-checks"] &&
-      typeof App.Modules["patrol-checks"].renderShiftRoutePlanner === "function" &&
-      (!isShiftLocked || lockedRouteExpanded)
-    ) {
-      const routeHost = document.createElement("div");
-      routeHost.className = isShiftLocked ? "shift-route-expanded-body" : "shift-route-embedded";
-      App.Modules["patrol-checks"].renderShiftRoutePlanner(routeHost, {
-        locked: isShiftLocked,
-        embedded: true,
-        hideSummary: isShiftLocked
-      });
-      shiftCard.appendChild(routeHost);
-    }
-
-    // 展开态底部：快捷起始公里数 + 「确认开班并收起」主按钮
+    // ==================== 1.2 展开态：巡查班车辆与接班公里数（置于施工/事件上方）+ 「开始巡查」 ====================
     if (!isShiftLocked) {
-      const startRow = document.createElement("div");
-      startRow.className = "shift-crew-row";
-      startRow.style.marginTop = "10px";
+      const patrolSetupRow = document.createElement("div");
+      patrolSetupRow.className = "form-row-2";
+      patrolSetupRow.style.marginTop = "10px";
 
-      const startLbl = document.createElement("span");
-      startLbl.className = "shift-crew-label";
-      startLbl.textContent = "起始公里数（km）";
+      const vehList = App.getVehicles ? App.getVehicles() : [];
+      const vehSelectTop = document.createElement("select");
+      vehSelectTop.className = "form-control";
+      vehSelectTop.setAttribute("aria-label", "选择巡查车辆");
+      const emptyVehOpt = document.createElement("option");
+      emptyVehOpt.value = "";
+      emptyVehOpt.textContent = vehList.length > 0 ? "请选择巡查车辆" : "暂未配置车辆";
+      vehSelectTop.appendChild(emptyVehOpt);
+      vehList.forEach(function (v) {
+        if (!v || !v.name) return;
+        const o = document.createElement("option");
+        o.value = v.name;
+        o.textContent = v.name;
+        vehSelectTop.appendChild(o);
+      });
+      if (vehNameRaw && !Array.from(vehSelectTop.options).some(function (o) { return o.value === vehNameRaw; })) {
+        const extra = document.createElement("option");
+        extra.value = vehNameRaw;
+        extra.textContent = vehNameRaw;
+        vehSelectTop.appendChild(extra);
+      }
+      vehSelectTop.value = vehNameRaw || "";
+      vehSelectTop.addEventListener("change", function () {
+        if (!Array.isArray(current.vehicles) || current.vehicles.length === 0) {
+          current.vehicles = [createVehicleEntry("", "patrol")];
+        }
+        current.vehicles[0].name = vehSelectTop.value;
+        persistDraft();
+      });
 
       const quickStartKmInput = document.createElement("input");
       quickStartKmInput.type = "number";
       quickStartKmInput.inputMode = "decimal";
       quickStartKmInput.min = "0";
       quickStartKmInput.step = "0.1";
-      quickStartKmInput.className = "form-control shift-crew-select";
-      quickStartKmInput.placeholder = "选填，如 5900";
+      quickStartKmInput.className = "form-control";
+      quickStartKmInput.placeholder = "接班公里数（如 5900）";
       quickStartKmInput.value = patrolVeh0 ? patrolVeh0.startKm || "" : "";
       quickStartKmInput.addEventListener("input", function () {
         if (!Array.isArray(current.vehicles) || current.vehicles.length === 0) {
@@ -4286,23 +4300,47 @@
         persistDraft();
       });
 
-      startRow.appendChild(startLbl);
-      startRow.appendChild(quickStartKmInput);
-      shiftCard.appendChild(startRow);
+      patrolSetupRow.appendChild(App.UI.createFormGroup("巡查班车辆", vehSelectTop));
+      patrolSetupRow.appendChild(App.UI.createFormGroup("接班公里数（km）", quickStartKmInput));
+      shiftCard.appendChild(patrolSetupRow);
 
-      const confirmOpenBtn = document.createElement("button");
-      confirmOpenBtn.type = "button";
-      confirmOpenBtn.className = "btn btn-primary btn-block";
-      confirmOpenBtn.style.marginTop = "10px";
-      confirmOpenBtn.textContent = "确认开班并收起";
-      confirmOpenBtn.addEventListener("click", function () {
+      const startPatrolGuide = document.createElement("p");
+      startPatrolGuide.className = "shift-compact-empty";
+      startPatrolGuide.style.marginTop = "6px";
+      startPatrolGuide.textContent = "请先选择巡查车辆并填写接班公里数后点击「开始巡查」，下方将展开施工 / 事件跟踪列表。";
+      shiftCard.appendChild(startPatrolGuide);
+
+      const startPatrolBtn = document.createElement("button");
+      startPatrolBtn.type = "button";
+      startPatrolBtn.className = "btn btn-primary btn-block";
+      startPatrolBtn.style.marginTop = "8px";
+      startPatrolBtn.textContent = "开始巡查";
+      startPatrolBtn.addEventListener("click", function () {
         current.shiftLocked = true;
-        lockedRouteExpanded = false;
+        lockedRouteExpanded = true;
         persistDraft();
         App.renderCurrentTab();
-        App.UI.showToast("已确认开班并收起摘要栏", "success");
+        App.UI.showToast("已开始巡查，已展开沿线施工 / 事件跟踪", "success");
       });
-      shiftCard.appendChild(confirmOpenBtn);
+      shiftCard.appendChild(startPatrolBtn);
+    }
+
+    // ==================== 1.3 路线与施工/事件明细区（点击「开始巡查」后自动展开） ====================
+    if (
+      App.Modules &&
+      App.Modules["patrol-checks"] &&
+      typeof App.Modules["patrol-checks"].renderShiftRoutePlanner === "function" &&
+      isShiftLocked &&
+      lockedRouteExpanded
+    ) {
+      const routeHost = document.createElement("div");
+      routeHost.className = "shift-route-expanded-body";
+      App.Modules["patrol-checks"].renderShiftRoutePlanner(routeHost, {
+        locked: true,
+        embedded: true,
+        hideSummary: true
+      });
+      shiftCard.appendChild(routeHost);
     }
 
     wrap.appendChild(shiftCard);

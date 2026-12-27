@@ -20,8 +20,17 @@
 
   // 应用统一版本号（与 sw.js CACHE_NAME 尾号保持同步，每次迭代仅需同步递增并向 CHANGELOG 顶部追加）
   // type: "major" = 大版本更新；"minor" = 小版本更新
-  const APP_VERSION = "v1.109.0";
+  const APP_VERSION = "v1.110.0";
   const CHANGELOG = [
+    {
+      version: "v1.110.0",
+      date: "2026-12-27",
+      type: "minor",
+      items: [
+        "「班次与交接」开班区合并「巡查班车辆 + 接班公里数」，按钮改为「开始巡查」（点击前隐藏施工/事件列表，点击后收起摘要并自动展开）",
+        "「事件跟踪」新增 shiftTeam 班组归属字段及顶部「全部班组 / 本班」快捷筛选胶囊（完全兼容历史无班组旧数据）"
+      ]
+    },
     {
       version: "v1.109.0",
       date: "2026-12-27",

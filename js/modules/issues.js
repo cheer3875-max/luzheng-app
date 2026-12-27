@@ -33,7 +33,17 @@
   let filterStatus = "未闭环";
   let filterSource = "全部";
   let filterTag = "全部";
+  let filterTeam = "ALL"; // "ALL" | "CURRENT" | 具体班组名（如 "A班"）
   let filterKeyStake = null; // { name, centerKm, radiusKm }
+
+  function getCurrentShiftTeam() {
+    try {
+      const val = String(global.localStorage.getItem("luzheng_last_crew_name_v1") || "").trim();
+      return val || "A班";
+    } catch (_) {
+      return "A班";
+    }
+  }
   let sortMode = "time"; // "time" | "stake_asc" | "stake_desc"
   let searchKeyword = "";
   let highlightedIssueId = null;
@@ -394,6 +404,13 @@
       const itemTags = getIssueAutoTags(item);
       if (tag !== "全部" && itemTags.indexOf(tag) === -1) {
         return false;
+      }
+
+      if (options.team && options.team !== "ALL") {
+        const targetTeam = options.team === "CURRENT" ? getCurrentShiftTeam() : String(options.team);
+        if (String(item.shiftTeam || "").trim() !== targetTeam) {
+          return false;
+        }
       }
 
       if (options.keyStake && typeof options.keyStake.centerKm === "number") {
@@ -1465,6 +1482,7 @@
           eventTypes: eventTypes,
           remindAt: remindVal,
           imageIds: nextImageIds,
+          shiftTeam: (prefill && prefill.shiftTeam) || getCurrentShiftTeam(),
           progressLogs: [],
           countAsDefectReport: wantDefectReport,
           reportedShiftDate: reportedShiftDate,
@@ -1878,6 +1896,26 @@
     searchRow.appendChild(clipQuickBtn);
     filterCard.appendChild(searchRow);
 
+    // 班组快捷筛选胶囊：全部 / 本班（自动读取当前当班班组）
+    const curTeam = getCurrentShiftTeam();
+    const teamRow = document.createElement("div");
+    teamRow.className = "chip-scroll-x issue-filter-row";
+    [
+      { key: "ALL", label: "全部班组" },
+      { key: "CURRENT", label: "本班（" + curTeam + "）" }
+    ].forEach(function (tOpt) {
+      const tBtn = document.createElement("button");
+      tBtn.type = "button";
+      tBtn.className = "chip-btn" + (filterTeam === tOpt.key ? " is-active" : "");
+      tBtn.textContent = tOpt.label;
+      tBtn.addEventListener("click", function () {
+        filterTeam = tOpt.key;
+        App.renderCurrentTab();
+      });
+      teamRow.appendChild(tBtn);
+    });
+    filterCard.appendChild(teamRow);
+
     const archivedCount = (data.issues || []).filter(function (it) {
       return it && !isClosedStatus(it.status) && Boolean(it.archivedInRoute);
     }).length;
@@ -1998,6 +2036,7 @@
           status: filterStatus,
           source: filterSource,
           tag: filterTag,
+          team: filterTeam,
           keyStake: filterKeyStake,
           keyword: searchKeyword
         }),
