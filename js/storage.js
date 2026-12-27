@@ -58,6 +58,7 @@
       contactCategories: [],
       riskTypes: [],
       shiftLogs: [],
+      shiftHistory: [],
       vehicleMemory: [],
       newsIdeas: [],
       studyDocs: [],
@@ -488,6 +489,7 @@
       contactCategories: normalizeStringArray(raw.contactCategories),
       riskTypes: normalizeStringArray(raw.riskTypes),
       shiftLogs: normalizeObjectArray(raw.shiftLogs),
+      shiftHistory: normalizeObjectArray(raw.shiftHistory),
       vehicleMemory: normalizeStringArray(raw.vehicleMemory),
       newsIdeas: normalizeObjectArray(raw.newsIdeas),
       studyDocs: normalizeStudyDocs(raw.studyDocs),
@@ -1159,6 +1161,7 @@
       gapNormalKm: loc.gapNormalKm !== undefined ? loc.gapNormalKm : bak.gapNormalKm,
       gapEmergencyKm: loc.gapEmergencyKm !== undefined ? loc.gapEmergencyKm : bak.gapEmergencyKm,
       exitCountsAsCheck: loc.exitCountsAsCheck !== undefined ? loc.exitCountsAsCheck : bak.exitCountsAsCheck,
+      crewPresets: mergeStringArrays(loc.crewPresets, bak.crewPresets, null),
       directionMapping: Object.assign({}, bak.directionMapping, loc.directionMapping),
       recordTemplates: Object.assign({}, bak.recordTemplates, loc.recordTemplates)
     };
@@ -1275,6 +1278,12 @@
       contactCategories: mergeStringArrays(locData.contactCategories, bakData.contactCategories, null),
       riskTypes: mergeStringArrays(locData.riskTypes, bakData.riskTypes, null),
       shiftLogs: mergedShiftLogs,
+      shiftHistory: mergeRecordArrays(
+        locData.shiftHistory,
+        bakData.shiftHistory,
+        function (h) { return [h.date, h.shiftKey, h.crewName, h.archivedAt].join("|"); },
+        stats
+      ),
       vehicleMemory: mergeStringArrays(locData.vehicleMemory, bakData.vehicleMemory, null),
       newsIdeas: mergeRecordArrays(
         locData.newsIdeas,
@@ -1471,6 +1480,7 @@
       gapNormalKm: 5,
       gapEmergencyKm: 3,
       exitCountsAsCheck: true,
+      crewPresets: ["A班", "B班", "C班"],
       directionMapping: {
         ascLabel: DEFAULT_DIRECTION_MAPPING.ascLabel,
         ascAliases: DEFAULT_DIRECTION_MAPPING.ascAliases,
@@ -1515,6 +1525,9 @@
       gapNormalKm: Number.isFinite(gn) && gn >= 0 && gn <= 50 ? gn : def.gapNormalKm,
       gapEmergencyKm: Number.isFinite(ge) && ge >= 0 && ge <= 50 ? ge : def.gapEmergencyKm,
       exitCountsAsCheck: raw.exitCountsAsCheck === undefined ? def.exitCountsAsCheck : Boolean(raw.exitCountsAsCheck),
+      crewPresets: Array.isArray(raw.crewPresets)
+        ? normalizeStringArray(raw.crewPresets)
+        : def.crewPresets.slice(),
       directionMapping: {
         ascLabel:
           typeof dm.ascLabel === "string" && dm.ascLabel.trim()

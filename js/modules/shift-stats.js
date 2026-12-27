@@ -86,9 +86,24 @@
       legalDocsIssued: 0,
       legalDocsManual: null,
       pedestriansRemoved: 0,
+      pedestriansRemovedTimes: 0,
       medianBarrierRestored: 0,
       diversionCount: 0,
-      rushGateCount: 0
+      rushGateCount: 0,
+      // 新系统 23 项补充字段
+      bridgeChecks: 0,
+      shoulderVehicleRemoved: 0,
+      bridgeDebrisCleared: 0,
+      stopWorkNotices: 0,
+      illegalBuildChecked: 0,
+      illegalBuildRemoved: 0,
+      illegalAdChecked: 0,
+      illegalAdRemoved: 0,
+      otherViolations: 0,
+      publicityEvents: 0,
+      facilitiesRecovered: 0,
+      serviceAreaNotices: 0,
+      rescueNotices: 0
     };
   }
 
@@ -142,9 +157,23 @@
           ? Math.max(0, Math.floor(src.legalDocsManual))
           : null;
       base.pedestriansRemoved = sanitizeCount(src.pedestriansRemoved, false);
+      base.pedestriansRemovedTimes = sanitizeCount(src.pedestriansRemovedTimes, false);
       base.medianBarrierRestored = sanitizeCount(src.medianBarrierRestored, false);
       base.diversionCount = sanitizeCount(src.diversionCount, false);
       base.rushGateCount = sanitizeCount(src.rushGateCount, false);
+      base.bridgeChecks = sanitizeCount(src.bridgeChecks, false);
+      base.shoulderVehicleRemoved = sanitizeCount(src.shoulderVehicleRemoved, false);
+      base.bridgeDebrisCleared = sanitizeCount(src.bridgeDebrisCleared, false);
+      base.stopWorkNotices = sanitizeCount(src.stopWorkNotices, false);
+      base.illegalBuildChecked = sanitizeCount(src.illegalBuildChecked, false);
+      base.illegalBuildRemoved = sanitizeCount(src.illegalBuildRemoved, false);
+      base.illegalAdChecked = sanitizeCount(src.illegalAdChecked, false);
+      base.illegalAdRemoved = sanitizeCount(src.illegalAdRemoved, false);
+      base.otherViolations = sanitizeCount(src.otherViolations, false);
+      base.publicityEvents = sanitizeCount(src.publicityEvents, false);
+      base.facilitiesRecovered = sanitizeCount(src.facilitiesRecovered, false);
+      base.serviceAreaNotices = sanitizeCount(src.serviceAreaNotices, false);
+      base.rescueNotices = sanitizeCount(src.rescueNotices, false);
       return base;
     }
 
@@ -2747,6 +2776,7 @@
       editingId: null,
       date: App.Utils.formatDateOnly(new Date()),
       shiftKey: preferredShift || inferDefaultShiftKey(),
+      crewName: loadLastCrewName(),
       shiftLocked: false,
       vehicles: [createVehicleEntry("", "patrol")],
       mobilePeople: 0,
@@ -2755,6 +2785,225 @@
       rushGateLogs: [],
       handoverNote: ""
     };
+  }
+
+  const LAST_CREW_KEY = "luzheng_last_crew_name_v1";
+  let historyLedgerExpanded = false;
+  let histRangePreset = "month"; // "month" | "lastMonth" | "all" | "custom"
+  let histCustomStart = "";
+  let histCustomEnd = "";
+  let histCrewFilter = "ALL";
+  let histShiftFilter = "ALL";
+
+  function loadLastCrewName() {
+    try {
+      return String(global.localStorage.getItem(LAST_CREW_KEY) || "A班").trim() || "A班";
+    } catch (_) {
+      return "A班";
+    }
+  }
+
+  function saveLastCrewName(name) {
+    try {
+      global.localStorage.setItem(LAST_CREW_KEY, String(name || "").trim());
+    } catch (_) {
+      // 忽略异常
+    }
+  }
+
+  function getCrewPresets() {
+    const cfg =
+      App.Storage && typeof App.Storage.loadSquadSettings === "function"
+        ? App.Storage.loadSquadSettings()
+        : null;
+    const list = cfg && Array.isArray(cfg.crewPresets) ? cfg.crewPresets.filter(Boolean) : [];
+    return list.length > 0 ? list : ["A班", "B班", "C班"];
+  }
+
+  function saveCrewPresets(nextList) {
+    if (!App.Storage || typeof App.Storage.loadSquadSettings !== "function") {
+      return;
+    }
+    const cfg = App.Storage.loadSquadSettings();
+    cfg.crewPresets = Array.isArray(nextList)
+      ? nextList.map(function (s) { return String(s || "").trim(); }).filter(Boolean)
+      : ["A班", "B班", "C班"];
+    App.Storage.saveSquadSettings(cfg);
+  }
+
+  function getNextShiftKey(shiftKey) {
+    if (shiftKey === "morning") return "middle";
+    if (shiftKey === "middle") return "night";
+    return "morning";
+  }
+
+  function getShiftServiceAreaCount(dateStr, shiftKey) {
+    const data = App.getData ? App.getData() : null;
+    const logs = data && Array.isArray(data.serviceAreaLogs) ? data.serviceAreaLogs : [];
+    return logs.filter(function (l) {
+      return l && l.shiftDate === dateStr && l.shiftKey === shiftKey;
+    }).length;
+  }
+
+  /**
+   * 按「中队名称 + 当前班次」自动计算新系统填报中的「检查服务区」次数（不在界面外露，仅用于复制填报清单与归档）：
+   * - 早班：二中队默认 8 次（双边各 4 次）；其他中队/默认 4 次（一边 2 次，共 4 次）
+   * - 中班 / 晚班：默认 2 次（一边 1 次，共 2 次）
+   * 若本班服务区模块实际记录次数高于默认值，取较大值。
+   * @param {string} dateStr - 当班日期
+   * @param {string} shiftKey - 班次键 morning / middle / night
+   * @returns {number} 检查服务区次数
+   */
+  function getAutoServiceAreaChecks(dateStr, shiftKey) {
+    const cfg =
+      App.Storage && typeof App.Storage.loadSquadSettings === "function"
+        ? App.Storage.loadSquadSettings()
+        : null;
+    const squadName = cfg && cfg.squadName ? String(cfg.squadName) : "";
+    let defVal = 2;
+    if (shiftKey === "morning") {
+      defVal = squadName.indexOf("二中队") !== -1 ? 8 : 4;
+    }
+    const logged = getShiftServiceAreaCount(dateStr, shiftKey);
+    return Math.max(defVal, logged);
+  }
+
+  /**
+   * 按新系统 23 项（3 列网格）顺序生成极简「复制填报清单」文本：
+   * - 每日事件固定为 0（界面隐藏）
+   * - 检查服务区由 getAutoServiceAreaChecks() 自动计算（界面隐藏）
+   */
+  function buildNewSystemChecklistText(rec) {
+    const dateStr = (rec && rec.date) || App.Utils.formatDateOnly(new Date());
+    const shiftKey = (rec && rec.shiftKey) || "morning";
+    const ds = normalizeDailySummary(rec);
+    const linkedComp = getLinkedCompensationTotals(dateStr, shiftKey, ds);
+    const effAcc = getEffectiveAccidentStats(ds, linkedComp.cases);
+    const linkedCorrected = computeLinkedConstructionCorrected(dateStr, shiftKey);
+    const rectNotices = Math.max(sanitizeCount(ds.constructionCorrected, false), linkedCorrected);
+    const saChecks = getAutoServiceAreaChecks(dateStr, shiftKey);
+
+    const pairs = [
+      ["每日事件", 0],
+      ["事故(宗)", effAcc.total],
+      ["帮助救障车(次)", sanitizeCount(ds.brokenVehicleHelped, false)],
+      ["检查服务区", saChecks],
+      ["检查桥涵(次)", sanitizeCount(ds.bridgeChecks, false)],
+      ["劝离路肩停放车辆", sanitizeCount(ds.shoulderVehicleRemoved, false)],
+      ["劝离行人(人/次)", sanitizeCount(ds.pedestriansRemoved, false) + "/" + sanitizeCount(ds.pedestriansRemovedTimes, false)],
+      ["开施工整改通知书", rectNotices],
+      ["恢复中央活动栏杆", sanitizeCount(ds.medianBarrierRestored, false)],
+      ["分流", sanitizeCount(ds.diversionCount, false)],
+      ["清理桥下杂物", sanitizeCount(ds.bridgeDebrisCleared, false)],
+      ["开停工整改通知书", sanitizeCount(ds.stopWorkNotices, false)],
+      ["查处违章建筑", sanitizeCount(ds.illegalBuildChecked, false)],
+      ["拆除违章建筑", sanitizeCount(ds.illegalBuildRemoved, false)],
+      ["查处违章设置广告", sanitizeCount(ds.illegalAdChecked, false)],
+      ["拆除违章广告", sanitizeCount(ds.illegalAdRemoved, false)],
+      ["其他违章行为", sanitizeCount(ds.otherViolations, false)],
+      ["组织宣传", sanitizeCount(ds.publicityEvents, false)],
+      ["收回交通设施", sanitizeCount(ds.facilitiesRecovered, false)],
+      ["保险案件宗数", sanitizeCount(ds.insuranceCases, false)],
+      ["发送服务区整改通知", sanitizeCount(ds.serviceAreaNotices, false)],
+      ["发送拯救整改通知", sanitizeCount(ds.rescueNotices, false)],
+      ["路产赔补偿(宗/元)", linkedComp.cases + "/" + App.Utils.formatMoney(linkedComp.amount)]
+    ];
+
+    const lines = [];
+    for (let i = 0; i < pairs.length; i += 3) {
+      const chunk = pairs.slice(i, i + 3).map(function (p) {
+        return p[0] + "：" + p[1];
+      });
+      lines.push(chunk.join(" | "));
+    }
+    return lines.join("\n");
+  }
+
+  function buildShiftHistoryStats23(rec, ds, linkedComp, totalKm) {
+    const effAcc = getEffectiveAccidentStats(ds, linkedComp.cases);
+    const effLegal = getEffectiveLegalDocs(ds, linkedComp.cases);
+    const saCount = getAutoServiceAreaChecks(rec.date, rec.shiftKey);
+    return {
+      巡查总里程km: Number(totalKm) || 0,
+      机动班人数: sanitizeCount(rec.mobilePeople, false),
+      每日事件: 0,
+      检查服务区: saCount,
+      报修缺陷处数: sanitizeCount(ds.facilityDefects, false),
+      检查施工点个: sanitizeCount(ds.constructionChecked, false),
+      纠正施工违规次: sanitizeCount(ds.constructionCorrected, false),
+      处理路面障碍物处: sanitizeCount(ds.roadObstacles, false),
+      撞障碍物记录起: normalizeObstacleHits(rec.obstacleHits).length,
+      冲卡车处置次: sanitizeCount(ds.rushGateCount, false),
+      冲卡车记录起: normalizeRushGateLogs(rec.rushGateLogs).length,
+      交通事故宗: effAcc.total,
+      涉及路产损害宗: effAcc.roadDamage,
+      路产赔补偿宗: linkedComp.cases,
+      路产赔补偿元: App.Utils.roundMoney ? App.Utils.roundMoney(linkedComp.amount) : Number(linkedComp.amount) || 0,
+      保险理赔宗: sanitizeCount(ds.insuranceCases, false),
+      保险理赔元: App.Utils.roundMoney ? App.Utils.roundMoney(ds.insuranceAmount) : Number(ds.insuranceAmount) || 0,
+      发现违法行为宗: sanitizeCount(ds.illegalFound, false),
+      纠正违法行为宗: sanitizeCount(ds.illegalCorrected, false),
+      帮助故障车辆: sanitizeCount(ds.brokenVehicleHelped, false),
+      告知执法局处理宗: sanitizeCount(ds.enforcementNotified, false),
+      发出法律文书份: effLegal,
+      劝离行人次: sanitizeCount(ds.pedestriansRemoved, false),
+      恢复中央活动栏杆处: sanitizeCount(ds.medianBarrierRestored, false),
+      分流次数次: sanitizeCount(ds.diversionCount, false)
+    };
+  }
+
+  function formatHistoryChecklistText(h) {
+    const shiftMeta = SHIFT_MAP[h.shiftKey] || SHIFTS[0];
+    const st = h.stats23 || {};
+    const lines = [
+      "【班次归档填报清单】",
+      "日期：" + (h.date || "") + " ｜ 班次：" + shiftMeta.name + " ｜ 班组/记录人：" + (h.crewName || "未填"),
+      "归档时间：" + (h.archivedAt ? h.archivedAt.slice(0, 16).replace("T", " ") : "")
+    ];
+    Object.keys(st).forEach(function (k) {
+      lines.push(k + "：" + st[k]);
+    });
+    return lines.join("\n");
+  }
+
+  function exportShiftHistoryCsv(rows) {
+    if (!Array.isArray(rows) || rows.length === 0) {
+      App.UI.showToast("当前筛选下暂无归档记录可导出", "warning");
+      return;
+    }
+    const statKeys = [
+      "巡查总里程km", "机动班人数", "每日事件", "检查服务区", "报修缺陷处数",
+      "检查施工点个", "纠正施工违规次", "处理路面障碍物处", "撞障碍物记录起",
+      "冲卡车处置次", "冲卡车记录起", "交通事故宗", "涉及路产损害宗",
+      "路产赔补偿宗", "路产赔补偿元", "保险理赔宗", "保险理赔元",
+      "发现违法行为宗", "纠正违法行为宗", "帮助故障车辆", "告知执法局处理宗",
+      "发出法律文书份", "劝离行人次", "恢复中央活动栏杆处", "分流次数次"
+    ];
+    function esc(v) {
+      const s = String(v === undefined || v === null ? "" : v);
+      return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    }
+    const header = ["归档ID", "日期", "班次", "班组/记录人", "归档时间"].concat(statKeys).concat(["交接班备注"]);
+    const csvLines = [header.map(esc).join(",")];
+    rows.forEach(function (h) {
+      const shiftMeta = SHIFT_MAP[h.shiftKey] || SHIFTS[0];
+      const st = h.stats23 || {};
+      const row = [
+        h.id || "",
+        h.date || "",
+        shiftMeta.name,
+        h.crewName || "",
+        h.archivedAt ? h.archivedAt.slice(0, 16).replace("T", " ") : ""
+      ];
+      statKeys.forEach(function (k) {
+        row.push(st[k] !== undefined ? st[k] : 0);
+      });
+      row.push(h.handoverNote || "");
+      csvLines.push(row.map(esc).join(","));
+    });
+    const stamp = App.Utils.formatDateOnly(new Date());
+    App.Utils.triggerBlobDownload("\uFEFF" + csvLines.join("\r\n"), "班次归档台账_" + stamp + ".csv", "text/csv;charset=utf-8");
+    App.UI.showToast("已导出 " + rows.length + " 条班次归档 CSV", "success");
   }
 
   /**
@@ -3731,6 +3980,63 @@
     dateRow.appendChild(weekdayPill);
     shiftHead.appendChild(dateRow);
 
+    // 班组 / 记录人快捷标识（预设可选 + 自定义维护名单）
+    const crewRow = document.createElement("div");
+    crewRow.className = "shift-crew-row";
+    const crewLbl = document.createElement("span");
+    crewLbl.className = "shift-crew-label";
+    crewLbl.textContent = "当前班组 / 记录人";
+
+    const crewPresets = getCrewPresets();
+    if (!current.crewName) {
+      current.crewName = loadLastCrewName();
+    }
+    const crewSelect = document.createElement("select");
+    crewSelect.className = "form-control shift-crew-select";
+    crewSelect.setAttribute("aria-label", "当前班组或记录人");
+    crewPresets.forEach(function (name) {
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = name;
+      crewSelect.appendChild(opt);
+    });
+    if (current.crewName && crewPresets.indexOf(current.crewName) === -1) {
+      const curOpt = document.createElement("option");
+      curOpt.value = current.crewName;
+      curOpt.textContent = current.crewName;
+      crewSelect.appendChild(curOpt);
+    }
+    const customOpt = document.createElement("option");
+    customOpt.value = "__CUSTOM__";
+    customOpt.textContent = "+ 自定义/维护名单…";
+    crewSelect.appendChild(customOpt);
+    crewSelect.value = current.crewName || crewPresets[0];
+
+    crewSelect.addEventListener("change", function () {
+      if (crewSelect.value === "__CUSTOM__") {
+        const nextName = global.prompt("输入新的班组或记录人姓名（将自动加入快捷名单）：", current.crewName || "");
+        const trimmed = String(nextName || "").trim();
+        if (trimmed) {
+          const list = getCrewPresets();
+          if (list.indexOf(trimmed) === -1) {
+            list.push(trimmed);
+            saveCrewPresets(list);
+          }
+          current.crewName = trimmed;
+          saveLastCrewName(trimmed);
+          persistDraft();
+        }
+        App.renderCurrentTab();
+        return;
+      }
+      current.crewName = crewSelect.value;
+      saveLastCrewName(current.crewName);
+      persistDraft();
+    });
+
+    crewRow.appendChild(crewLbl);
+    crewRow.appendChild(crewSelect);
+
     if (current.editingId) {
       const cancelEditBtn = document.createElement("button");
       cancelEditBtn.type = "button";
@@ -3793,6 +4099,7 @@
       shiftHead.appendChild(headOps);
     }
     shiftCard.appendChild(shiftHead);
+    shiftCard.appendChild(crewRow);
 
     const shiftGrid = document.createElement("div");
     shiftGrid.className = "shift-btn-grid";
@@ -4540,36 +4847,44 @@
 
     const counterHead = document.createElement("div");
     counterHead.className = "card-header";
+    counterHead.style.alignItems = "center";
     const counterTitle = document.createElement("h2");
     counterTitle.className = "card-title";
     counterTitle.textContent = "当班数据统计";
+    const copyChecklistBtn = document.createElement("button");
+    copyChecklistBtn.type = "button";
+    copyChecklistBtn.className = "btn btn-sm btn-secondary shift-compact-pill-btn";
+    copyChecklistBtn.textContent = "复制填报清单";
+    copyChecklistBtn.addEventListener("click", function () {
+      const txt = buildNewSystemChecklistText(current);
+      App.Utils.copyText(txt).then(function (ok) {
+        App.UI.showToast(ok ? "已复制新系统 23 项填报清单" : "复制失败，请检查剪贴板权限", ok ? "success" : "error");
+      });
+    });
     counterHead.appendChild(counterTitle);
+    counterHead.appendChild(copyChecklistBtn);
     counterCard.appendChild(counterHead);
 
-    // 4.0 顶部「自动联动汇总区」（只读紧凑卡片，点击直跳对应模块）
+    // 4.0 顶部核心/自动联动汇总区（隐藏每日事件与检查服务区，仅保留需一眼看到的核心项）
     const linkedCorrected = computeLinkedConstructionCorrected(current.date, current.shiftKey);
     const displayCorrected = Math.max(sanitizeCount(current.dailySummary.constructionCorrected, false), linkedCorrected);
     const effectiveLegalDocs = getEffectiveLegalDocs(current.dailySummary, linkedComp.cases);
+    const effAccTop = getEffectiveAccidentStats(current.dailySummary, linkedComp.cases);
     // 实时同步草稿显示值（确保折叠角标与导出一致）
     current.dailySummary.legalDocsIssued = effectiveLegalDocs;
 
     const autoGrid = document.createElement("div");
-    autoGrid.className = "auto-stats-grid";
+    autoGrid.className = "auto-stats-grid sys23-top-grid";
 
     [
       {
-        label: "报修缺陷",
-        value: sanitizeCount(current.dailySummary.facilityDefects, false) + " 处",
-        onClick: function () { App.navigateTo("issues"); }
+        label: "事故（宗）",
+        value: effAccTop.total + " 宗",
+        onClick: function () { activeSubTab = "compensation"; App.renderCurrentTab(); global.scrollTo(0, 0); }
       },
       {
-        label: "检查施工点",
-        value: sanitizeCount(current.dailySummary.constructionChecked, false) + " 个",
-        onClick: function () { activeSubTab = "patrolChecks"; App.renderCurrentTab(); global.scrollTo(0, 0); }
-      },
-      {
-        label: "纠正违规",
-        value: displayCorrected + " 次",
+        label: "开施工整改通知书",
+        value: displayCorrected + " 份",
         onClick: function () { activeSubTab = "patrolChecks"; App.renderCurrentTab(); global.scrollTo(0, 0); }
       },
       {
@@ -4594,11 +4909,11 @@
     });
     counterCard.appendChild(autoGrid);
 
-    // 4.0b 中间「高频手动计数区」（仅保留处理路面障碍物，单行紧凑横排）
+    // 4.0b 高频单行紧凑区（- 0 +）
     const statStack = document.createElement("div");
-    statStack.className = "gd-summary-grid";
+    statStack.className = "section-stack";
     statStack.style.marginTop = "8px";
-    statStack.style.gridTemplateColumns = "1fr";
+    statStack.style.gap = "6px";
 
     statStack.appendChild(
       createStatSingleCell({
@@ -4606,14 +4921,146 @@
         unit: "处",
         compact: true,
         value: current.dailySummary.roadObstacles,
-        onChange: function (val) {
-          current.dailySummary.roadObstacles = val;
-          persistDraft();
-        }
+        onChange: function (val) { current.dailySummary.roadObstacles = val; persistDraft(); }
+      })
+    );
+    statStack.appendChild(
+      createStatSingleCell({
+        label: "帮助救障车",
+        unit: "次",
+        compact: true,
+        value: current.dailySummary.brokenVehicleHelped,
+        onChange: function (val) { current.dailySummary.brokenVehicleHelped = val; persistDraft(); }
+      })
+    );
+    statStack.appendChild(
+      createStatSingleCell({
+        label: "检查桥涵",
+        unit: "次",
+        compact: true,
+        value: current.dailySummary.bridgeChecks,
+        onChange: function (val) { current.dailySummary.bridgeChecks = val; persistDraft(); }
+      })
+    );
+    statStack.appendChild(
+      createStatSingleCell({
+        label: "劝离路肩停放车辆",
+        unit: "辆",
+        compact: true,
+        value: current.dailySummary.shoulderVehicleRemoved,
+        onChange: function (val) { current.dailySummary.shoulderVehicleRemoved = val; persistDraft(); }
       })
     );
 
+    // 劝离行人：同一行左右拆分为「人」与「次」两个紧凑步进器
+    const pedRow = document.createElement("div");
+    pedRow.className = "gd-stat-cell is-compact sys23-ped-row";
+    const pedLabel = document.createElement("span");
+    pedLabel.className = "gd-stat-label";
+    pedLabel.textContent = "劝离行人";
+    const pedCtrls = document.createElement("div");
+    pedCtrls.className = "sys23-ped-ctrls";
+
+    function createMiniStepper(unitText, initVal, onChange) {
+      const box = document.createElement("div");
+      box.className = "sys23-mini-stepper";
+      const u = document.createElement("span");
+      u.className = "gd-stat-unit-inline";
+      u.textContent = unitText;
+      let v = sanitizeCount(initVal, false);
+      const m = document.createElement("button");
+      m.type = "button";
+      m.className = "gd-step-btn sys23-mini-btn";
+      m.textContent = "−";
+      const inp = document.createElement("input");
+      inp.type = "number";
+      inp.min = "0";
+      inp.className = "gd-num-input sys23-mini-input";
+      inp.value = String(v);
+      const p = document.createElement("button");
+      p.type = "button";
+      p.className = "gd-step-btn is-plus sys23-mini-btn";
+      p.textContent = "+";
+      function sync(next) {
+        v = sanitizeCount(next, false);
+        inp.value = String(v);
+        onChange(v);
+      }
+      m.addEventListener("click", function () { sync(v - 1); });
+      p.addEventListener("click", function () { sync(v + 1); });
+      inp.addEventListener("input", function () { v = inp.value === "" ? 0 : sanitizeCount(inp.value, false); onChange(v); });
+      inp.addEventListener("blur", function () { sync(v); });
+      box.appendChild(u);
+      box.appendChild(m);
+      box.appendChild(inp);
+      box.appendChild(p);
+      return box;
+    }
+
+    pedCtrls.appendChild(createMiniStepper("人", current.dailySummary.pedestriansRemoved, function (val) {
+      current.dailySummary.pedestriansRemoved = val; persistDraft();
+    }));
+    pedCtrls.appendChild(createMiniStepper("次", current.dailySummary.pedestriansRemovedTimes, function (val) {
+      current.dailySummary.pedestriansRemovedTimes = val; persistDraft();
+    }));
+    pedRow.appendChild(pedLabel);
+    pedRow.appendChild(pedCtrls);
+    statStack.appendChild(pedRow);
+
     counterCard.appendChild(statStack);
+
+    // 4.0c 低频 14 项系统统计（默认收起，紧凑 2 列网格）
+    const lowFreqItems = [
+      { key: "medianBarrierRestored", label: "恢复中央活动栏杆" },
+      { key: "diversionCount", label: "分流" },
+      { key: "bridgeDebrisCleared", label: "清理桥下杂物" },
+      { key: "stopWorkNotices", label: "开停工整改通知书" },
+      { key: "illegalBuildChecked", label: "查处违章建筑" },
+      { key: "illegalBuildRemoved", label: "拆除违章建筑" },
+      { key: "illegalAdChecked", label: "查处违章设置广告" },
+      { key: "illegalAdRemoved", label: "拆除违章广告" },
+      { key: "otherViolations", label: "其他违章行为" },
+      { key: "publicityEvents", label: "组织宣传" },
+      { key: "facilitiesRecovered", label: "收回交通设施" },
+      { key: "insuranceCases", label: "保险案件宗数" },
+      { key: "serviceAreaNotices", label: "发送服务区整改通知" },
+      { key: "rescueNotices", label: "发送拯救整改通知" }
+    ];
+    const lowFilledCount = lowFreqItems.filter(function (it) {
+      return sanitizeCount(current.dailySummary[it.key], false) > 0;
+    }).length;
+    const lowDetails = document.createElement("details");
+    lowDetails.className = "issue-collapse-filter";
+    lowDetails.style.marginTop = "8px";
+    const lowSummary = document.createElement("summary");
+    function refreshLowSummary() {
+      const c = lowFreqItems.filter(function (it) {
+        return sanitizeCount(current.dailySummary[it.key], false) > 0;
+      }).length;
+      lowSummary.textContent = "展开更多系统统计项（已填 " + c + " 项）";
+    }
+    refreshLowSummary();
+    lowDetails.appendChild(lowSummary);
+
+    const lowGrid = document.createElement("div");
+    lowGrid.className = "sys23-low-grid";
+    lowFreqItems.forEach(function (it) {
+      lowGrid.appendChild(
+        createStatSingleCell({
+          label: it.label,
+          unit: "",
+          compact: true,
+          value: current.dailySummary[it.key],
+          onChange: function (val) {
+            current.dailySummary[it.key] = val;
+            refreshLowSummary();
+            persistDraft();
+          }
+        })
+      );
+    });
+    lowDetails.appendChild(lowGrid);
+    counterCard.appendChild(lowDetails);
 
     // 可折叠「手动微调」：仅在需临时覆盖自动联动值时展开
     const tuneDetails = document.createElement("details");
@@ -5411,10 +5858,351 @@
       });
     });
 
+    const archiveNextBtn = document.createElement("button");
+    archiveNextBtn.type = "button";
+    archiveNextBtn.className = "btn btn-outline btn-block";
+    archiveNextBtn.textContent = "归档本班并开启下一班";
+    archiveNextBtn.addEventListener("click", function () {
+      const cleanedAll = normalizeVehicles(current).filter(function (v) {
+        return v.name || v.startKm || v.endKm || v.directKm;
+      });
+      const mileageSummary = calculateMileageSummary({ vehicles: cleanedAll });
+      const ds = normalizeDailySummary(current);
+      const dateStr = current.date || App.Utils.formatDateOnly(new Date());
+      const compTotals = getLinkedCompensationTotals(dateStr, current.shiftKey, ds);
+      applyCompensationLinkToSummary(ds, compTotals);
+      const stats23 = buildShiftHistoryStats23(current, ds, compTotals, mileageSummary.total);
+      const nonZeroCount = Object.keys(stats23).filter(function (k) {
+        return Number(stats23[k]) > 0;
+      }).length;
+      const crewLabel = String(current.crewName || loadLastCrewName() || "A班").trim();
+      const shiftMeta = SHIFT_MAP[current.shiftKey] || SHIFTS[0];
+      const nextShiftKey = getNextShiftKey(current.shiftKey);
+      const nextShiftMeta = SHIFT_MAP[nextShiftKey] || SHIFTS[0];
+
+      App.UI.confirmDialog(
+        "归档本班并开启下一班",
+        "即将归档：" + dateStr + " " + shiftMeta.name + "（" + crewLabel + "）\n" +
+          "巡查总里程：" + formatKm(mileageSummary.total) + " km · 非 0 统计项：" + nonZeroCount + " 项\n\n" +
+          "确认后将写入「历史台账与汇总」，并仅归零本班统计与里程，切换到「" + nextShiftMeta.name + "」。\n" +
+          "未撤场占道施工、未闭环服务区隐患与大队交办任务不会被清除。",
+        { confirmText: "确认归档并开启下一班" }
+      ).then(function (confirmed) {
+        if (!confirmed) {
+          return;
+        }
+        const now = Date.now();
+        const histRec = {
+          id: App.Utils.generateId("hist"),
+          date: dateStr,
+          shiftKey: current.shiftKey,
+          shiftName: shiftMeta.name,
+          crewName: crewLabel,
+          vehicles: cleanedAll,
+          totalDistance: mileageSummary.total,
+          mobilePeople: sanitizeCount(current.mobilePeople, false),
+          dailySummary: ds,
+          stats23: stats23,
+          obstacleHits: normalizeObstacleHits(current.obstacleHits),
+          rushGateLogs: normalizeRushGateLogs(current.rushGateLogs),
+          handoverNote: String(current.handoverNote || "").trim(),
+          archivedAt: new Date(now).toISOString(),
+          createdAt: now,
+          updatedAt: now
+        };
+        if (!Array.isArray(data.shiftHistory)) {
+          data.shiftHistory = [];
+        }
+        data.shiftHistory.unshift(histRec);
+
+        cancelDraftToast();
+        if (App.Storage && App.Storage.clearShiftDraft) {
+          App.Storage.clearShiftDraft();
+        }
+        draft = createDraft(nextShiftKey);
+        draft.crewName = crewLabel;
+        historyLedgerExpanded = true;
+        App.commitData();
+        App.UI.showToast("已归档「" + shiftMeta.name + "」并开启「" + nextShiftMeta.name + "」", "success");
+      });
+    });
+
     actionRow.appendChild(copyBtn);
     actionRow.appendChild(saveBtn);
     counterCard.appendChild(actionRow);
+    const archiveRow = document.createElement("div");
+    archiveRow.style.marginTop = "8px";
+    archiveRow.appendChild(archiveNextBtn);
+    counterCard.appendChild(archiveRow);
     wrap.appendChild(counterCard);
+
+    // ==================== 4.8 历史班次台账与汇总（按 shiftHistory 独立归档，支持班组/班次/日期筛选与 CSV 导出） ====================
+    const allHistory = Array.isArray(data.shiftHistory) ? data.shiftHistory.slice() : [];
+    const ledgerCard = document.createElement("section");
+    ledgerCard.className = "card";
+
+    const ledgerHead = document.createElement("div");
+    ledgerHead.className = "card-header";
+    ledgerHead.style.marginBottom = "0";
+    ledgerHead.style.gap = "8px";
+
+    const ledgerTitle = document.createElement("h2");
+    ledgerTitle.className = "card-title";
+    ledgerTitle.textContent = "历史台账与汇总（" + allHistory.length + "）";
+
+    const ledgerOps = document.createElement("div");
+    ledgerOps.className = "badge-row";
+
+    const ledgerToggleBtn = document.createElement("button");
+    ledgerToggleBtn.type = "button";
+    ledgerToggleBtn.className = "btn btn-sm btn-outline";
+    ledgerToggleBtn.textContent = historyLedgerExpanded ? "收起 ▲" : "展开 ▼";
+
+    ledgerOps.appendChild(ledgerToggleBtn);
+    ledgerHead.appendChild(ledgerTitle);
+    ledgerHead.appendChild(ledgerOps);
+    ledgerCard.appendChild(ledgerHead);
+
+    const ledgerBody = document.createElement("div");
+    ledgerBody.className = "section-stack";
+    ledgerBody.style.marginTop = "10px";
+    ledgerBody.hidden = !historyLedgerExpanded;
+    ledgerBody.style.display = historyLedgerExpanded ? "flex" : "none";
+
+    ledgerToggleBtn.addEventListener("click", function () {
+      historyLedgerExpanded = !historyLedgerExpanded;
+      ledgerBody.hidden = !historyLedgerExpanded;
+      ledgerBody.style.display = historyLedgerExpanded ? "flex" : "none";
+      ledgerToggleBtn.textContent = historyLedgerExpanded ? "收起 ▲" : "展开 ▼";
+    });
+
+    // 计算日期范围
+    const nowDt = new Date();
+    const monthPrefix = nowDt.getFullYear() + "-" + String(nowDt.getMonth() + 1).padStart(2, "0");
+    const lastMonthDt = new Date(nowDt.getFullYear(), nowDt.getMonth() - 1, 1);
+    const lastMonthPrefix = lastMonthDt.getFullYear() + "-" + String(lastMonthDt.getMonth() + 1).padStart(2, "0");
+
+    const filterRow = document.createElement("div");
+    filterRow.className = "form-row-2";
+
+    const rangeSel = document.createElement("select");
+    rangeSel.className = "form-control";
+    [
+      { v: "month", l: "本月" },
+      { v: "lastMonth", l: "上月" },
+      { v: "all", l: "全部日期" },
+      { v: "custom", l: "自定义范围" }
+    ].forEach(function (o) {
+      const opt = document.createElement("option");
+      opt.value = o.v;
+      opt.textContent = o.l;
+      rangeSel.appendChild(opt);
+    });
+    rangeSel.value = histRangePreset;
+    rangeSel.addEventListener("change", function () {
+      histRangePreset = rangeSel.value;
+      App.renderCurrentTab();
+    });
+
+    const crewFilterSel = document.createElement("select");
+    crewFilterSel.className = "form-control";
+    const crewSet = new Set(getCrewPresets());
+    allHistory.forEach(function (h) { if (h && h.crewName) crewSet.add(h.crewName); });
+    const allCrewOpt = document.createElement("option");
+    allCrewOpt.value = "ALL";
+    allCrewOpt.textContent = "全部班组 / 记录人";
+    crewFilterSel.appendChild(allCrewOpt);
+    Array.from(crewSet).forEach(function (c) {
+      const opt = document.createElement("option");
+      opt.value = c;
+      opt.textContent = c;
+      crewFilterSel.appendChild(opt);
+    });
+    crewFilterSel.value = histCrewFilter;
+    crewFilterSel.addEventListener("change", function () {
+      histCrewFilter = crewFilterSel.value;
+      App.renderCurrentTab();
+    });
+
+    filterRow.appendChild(rangeSel);
+    filterRow.appendChild(crewFilterSel);
+    ledgerBody.appendChild(filterRow);
+
+    const filterRow2 = document.createElement("div");
+    filterRow2.className = "form-row-2";
+    const shiftFilterSel = document.createElement("select");
+    shiftFilterSel.className = "form-control";
+    [
+      { v: "ALL", l: "全部班次" },
+      { v: "morning", l: "早班" },
+      { v: "middle", l: "中班" },
+      { v: "night", l: "晚班" }
+    ].forEach(function (o) {
+      const opt = document.createElement("option");
+      opt.value = o.v;
+      opt.textContent = o.l;
+      shiftFilterSel.appendChild(opt);
+    });
+    shiftFilterSel.value = histShiftFilter;
+    shiftFilterSel.addEventListener("change", function () {
+      histShiftFilter = shiftFilterSel.value;
+      App.renderCurrentTab();
+    });
+
+    const exportLedgerCsvBtn = document.createElement("button");
+    exportLedgerCsvBtn.type = "button";
+    exportLedgerCsvBtn.className = "btn btn-secondary btn-block";
+    exportLedgerCsvBtn.textContent = "导出 CSV";
+
+    filterRow2.appendChild(shiftFilterSel);
+    filterRow2.appendChild(exportLedgerCsvBtn);
+    ledgerBody.appendChild(filterRow2);
+
+    if (histRangePreset === "custom") {
+      const customDateRow = document.createElement("div");
+      customDateRow.className = "form-row-2";
+      const sIn = document.createElement("input");
+      sIn.type = "date";
+      sIn.className = "form-control";
+      sIn.value = histCustomStart;
+      sIn.addEventListener("change", function () { histCustomStart = sIn.value; App.renderCurrentTab(); });
+      const eIn = document.createElement("input");
+      eIn.type = "date";
+      eIn.className = "form-control";
+      eIn.value = histCustomEnd;
+      eIn.addEventListener("change", function () { histCustomEnd = eIn.value; App.renderCurrentTab(); });
+      customDateRow.appendChild(sIn);
+      customDateRow.appendChild(eIn);
+      ledgerBody.appendChild(customDateRow);
+    }
+
+    const filteredHistory = allHistory.filter(function (h) {
+      if (!h) return false;
+      const dStr = String(h.date || "");
+      if (histRangePreset === "month" && dStr.indexOf(monthPrefix) !== 0) return false;
+      if (histRangePreset === "lastMonth" && dStr.indexOf(lastMonthPrefix) !== 0) return false;
+      if (histRangePreset === "custom") {
+        if (histCustomStart && dStr < histCustomStart) return false;
+        if (histCustomEnd && dStr > histCustomEnd) return false;
+      }
+      if (histCrewFilter !== "ALL" && String(h.crewName || "") !== histCrewFilter) return false;
+      if (histShiftFilter !== "ALL" && String(h.shiftKey || "") !== histShiftFilter) return false;
+      return true;
+    }).sort(function (a, b) {
+      return (b.createdAt || 0) - (a.createdAt || 0);
+    });
+
+    exportLedgerCsvBtn.addEventListener("click", function () {
+      exportShiftHistoryCsv(filteredHistory);
+    });
+
+    // 汇总卡片
+    let sumKm = 0;
+    let sumObs = 0;
+    let sumSites = 0;
+    let sumAcc = 0;
+    let sumCompAmt = 0;
+    let sumCompCases = 0;
+    let sumLegal = 0;
+    let sumRush = 0;
+    let sumSa = 0;
+    filteredHistory.forEach(function (h) {
+      const st = h.stats23 || {};
+      sumKm += Number(st.巡查总里程km || h.totalDistance || 0);
+      sumObs += Number(st.处理路面障碍物处 || 0);
+      sumSites += Number(st.检查施工点个 || 0);
+      sumAcc += Number(st.交通事故宗 || 0);
+      sumCompAmt += Number(st.路产赔补偿元 || 0);
+      sumCompCases += Number(st.路产赔补偿宗 || 0);
+      sumLegal += Number(st.发出法律文书份 || 0);
+      sumRush += Number(st.冲卡车处置次 || 0);
+      sumSa += Number(st.检查服务区 || 0);
+    });
+
+    const sumGrid = document.createElement("div");
+    sumGrid.className = "auto-stats-grid";
+    [
+      { l: "归档班次", v: filteredHistory.length + " 班" },
+      { l: "总巡查里程", v: formatKm(sumKm) + " km" },
+      { l: "路产赔补偿", v: "¥" + App.Utils.formatMoney(sumCompAmt) + " / " + sumCompCases + "宗" },
+      { l: "施工/服务区", v: sumSites + " 个 / " + sumSa + " 次" },
+      { l: "障碍物/冲卡", v: sumObs + " 处 / " + sumRush + " 次" },
+      { l: "事故/法律文书", v: sumAcc + " 宗 / " + sumLegal + " 份" }
+    ].forEach(function (m) {
+      const pill = document.createElement("div");
+      pill.className = "auto-stat-pill";
+      pill.style.cursor = "default";
+      const ml = document.createElement("span");
+      ml.className = "auto-stat-label";
+      ml.textContent = m.l;
+      const mv = document.createElement("strong");
+      mv.className = "auto-stat-value";
+      mv.textContent = m.v;
+      pill.appendChild(ml);
+      pill.appendChild(mv);
+      sumGrid.appendChild(pill);
+    });
+    ledgerBody.appendChild(sumGrid);
+
+    if (filteredHistory.length === 0) {
+      const emp = document.createElement("p");
+      emp.className = "shift-compact-empty";
+      emp.textContent = "当前筛选条件下暂无已归档班次记录。点击上方「归档本班并开启下一班」即可生成独立台账。";
+      ledgerBody.appendChild(emp);
+    } else {
+      filteredHistory.forEach(function (h) {
+        const sMeta = SHIFT_MAP[h.shiftKey] || SHIFTS[0];
+        const st = h.stats23 || {};
+        const item = document.createElement("div");
+        item.className = "obstacle-item is-compact";
+        const row = document.createElement("div");
+        row.className = "obstacle-item-compact-row";
+        const info = document.createElement("div");
+        info.className = "obstacle-item-compact-info";
+        info.textContent =
+          (h.date || "") + " · " + sMeta.name + " · " + (h.crewName || "未填") +
+          " | " + formatKm(Number(st.巡查总里程km || h.totalDistance || 0)) + " km" +
+          " | 障碍" + (st.处理路面障碍物处 || 0) + " 施工" + (st.检查施工点个 || 0) + " 事故" + (st.交通事故宗 || 0);
+        const ops = document.createElement("div");
+        ops.className = "obstacle-item-compact-ops";
+
+        const copyHistBtn = document.createElement("button");
+        copyHistBtn.type = "button";
+        copyHistBtn.className = "btn btn-sm btn-primary shift-compact-op-btn";
+        copyHistBtn.textContent = "复制清单";
+        copyHistBtn.addEventListener("click", function () {
+          App.Utils.copyText(formatHistoryChecklistText(h)).then(function (ok) {
+            App.UI.showToast(ok ? "已复制该班归档填报清单" : "复制失败", ok ? "success" : "error");
+          });
+        });
+
+        const delHistBtn = document.createElement("button");
+        delHistBtn.type = "button";
+        delHistBtn.className = "btn btn-sm btn-danger-outline shift-compact-op-btn";
+        delHistBtn.textContent = "删除";
+        delHistBtn.addEventListener("click", function () {
+          App.UI.confirmDialog("删除归档记录", "确认删除 " + (h.date || "") + " " + sMeta.name + "（" + (h.crewName || "") + "）的归档记录？", {
+            confirmText: "确认删除",
+            danger: true
+          }).then(function (ok) {
+            if (!ok) return;
+            data.shiftHistory = (data.shiftHistory || []).filter(function (x) { return x && x.id !== h.id; });
+            App.commitData();
+            App.UI.showToast("已删除该条归档记录", "info");
+          });
+        });
+
+        ops.appendChild(copyHistBtn);
+        ops.appendChild(delHistBtn);
+        row.appendChild(info);
+        row.appendChild(ops);
+        item.appendChild(row);
+        ledgerBody.appendChild(item);
+      });
+    }
+
+    ledgerCard.appendChild(ledgerBody);
+    wrap.appendChild(ledgerCard);
 
     // ==================== 5. 历史当班情况台账（按日期倒序） ====================
     const sortedLogs = getSortedLogs(data.shiftLogs);
@@ -6428,6 +7216,8 @@
     getCurrentShiftContext: getCurrentShiftContext,
     getLinkedCompensationTotals: getLinkedCompensationTotals,
     syncCompensationToShiftLogs: syncCompensationToShiftLogs,
+    getAutoServiceAreaChecks: getAutoServiceAreaChecks,
+    buildNewSystemChecklistText: buildNewSystemChecklistText,
     adjustFacilityDefects: adjustFacilityDefects,
     adjustConstructionStats: adjustConstructionStats,
     getWeekdayFixedReminder: getWeekdayFixedReminder,

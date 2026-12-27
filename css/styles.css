@@ -4259,6 +4259,40 @@ body,
   gap: 6px;
 }
 
+.shift-crew-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+}
+
+.shift-crew-label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-sub);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.shift-crew-select {
+  max-width: 190px;
+  min-height: 30px;
+  height: 30px;
+  padding: 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+[data-theme="dark"] .shift-crew-row {
+  background: rgba(30, 41, 59, 0.65);
+  border-color: #334155;
+}
+
 .btn-ghost-subtle {
   background: transparent;
   border: 1px solid rgba(148, 163, 184, 0.30);
@@ -4377,6 +4411,88 @@ body,
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+
+.auto-stats-grid.sys23-top-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.sys23-ped-row {
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.sys23-ped-ctrls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.sys23-mini-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sys23-mini-btn {
+  width: 26px !important;
+  height: 26px !important;
+  min-width: 26px !important;
+  min-height: 26px !important;
+  padding: 0 !important;
+  font-size: 14px !important;
+}
+
+.sys23-mini-input {
+  width: 36px !important;
+  min-width: 36px !important;
+  height: 26px !important;
+  min-height: 26px !important;
+  padding: 0 2px !important;
+  font-size: 13px !important;
+  text-align: center;
+}
+
+.sys23-low-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.sys23-low-grid .gd-stat-cell.is-compact {
+  padding: 6px 8px;
+  gap: 4px;
+}
+
+.sys23-low-grid .gd-stat-label {
+  font-size: 12px;
+  white-space: normal;
+  line-height: 1.25;
+}
+
+.sys23-low-grid .gd-step-btn {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  font-size: 14px;
+}
+
+.sys23-low-grid .gd-num-input {
+  width: 32px;
+  min-width: 32px;
+  max-width: 36px;
+  height: 24px;
+  min-height: 24px;
+  font-size: 13px;
+}
+
+@media (max-width: 420px) {
+  .sys23-low-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (min-width: 640px) {
