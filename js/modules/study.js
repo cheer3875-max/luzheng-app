@@ -1745,10 +1745,24 @@
     });
   }
 
+  /**
+   * 返回「文件通知」Tab 下的右下角悬浮 + 按钮配置。
+   * @returns {{label: string, action: Function}} FAB 配置
+   */
+  function getFabConfig() {
+    return {
+      label: "添加文件",
+      action: function () {
+        openDocModal(null, null);
+      }
+    };
+  }
+
   App.Modules = App.Modules || {};
   App.Modules.study = {
     CATEGORIES: CATEGORIES,
     render: render,
+    getFabConfig: getFabConfig,
     openDocModal: openDocModal,
     filterDocs: filterDocs,
     buildStudyRecordText: buildStudyRecordText,

@@ -132,14 +132,27 @@
     intro.textContent = "三个中队可分别设置各自的路段属性与基础资源；保存后自动联动「施工审核助手」「标准布设桩号核对器」等模块。";
     body.appendChild(intro);
 
-    // 1. 中队基础信息 & 路段限速
+    // 1. 中队基础属性（构建为默认收起的折叠区，放入下方「中队作业资源管理」内）
+    const baseDetails = document.createElement("details");
+    baseDetails.className = "issue-collapse-filter";
+    baseDetails.style.marginTop = "10px";
+    const baseSummary = document.createElement("summary");
+    baseSummary.textContent =
+      "路段基础属性（" +
+      (cfg.squadName || "未设中队") +
+      " · " +
+      (cfg.speedSplitStake
+        ? (cfg.speedBeforeSplit || 100) + "/" + (cfg.speedAfterSplit || 120) + "分界 " + cfg.speedSplitStake
+        : "限速 " + (cfg.speedLimit || 120)) +
+      " · " +
+      (cfg.jurisdictionMin || "K2658+639") +
+      "~" +
+      (cfg.jurisdictionMax || "K2706+000") +
+      "）";
+    baseDetails.appendChild(baseSummary);
+
     const baseCard = document.createElement("div");
-    baseCard.className = "card";
-    const baseTitle = document.createElement("h3");
-    baseTitle.className = "card-title";
-    baseTitle.style.marginBottom = "8px";
-    baseTitle.textContent = "路段基础属性";
-    baseCard.appendChild(baseTitle);
+    baseCard.style.marginTop = "8px";
 
     const nameInput = document.createElement("input");
     nameInput.type = "text";
@@ -201,6 +214,40 @@
     speedRow.appendChild(App.UI.createFormGroup("隧道限速", tunnelSpeedSelect));
     baseCard.appendChild(speedRow);
 
+    // 120 / 100 限速分界点（选填，适配一中队、三中队等混合限速辖区；三中队示例：四会西站附近 K2671+580）
+    const splitStakeInput = document.createElement("input");
+    splitStakeInput.type = "text";
+    splitStakeInput.className = "form-control";
+    splitStakeInput.placeholder = "选填，如：K2671+580（四会西站附近）";
+    splitStakeInput.value = cfg.speedSplitStake || "";
+    baseCard.appendChild(App.UI.createFormGroup("120/100 限速分界点桩号（选填）", splitStakeInput));
+
+    const splitSpeedRow = document.createElement("div");
+    splitSpeedRow.className = "form-row-2";
+    const beforeSplitSelect = document.createElement("select");
+    beforeSplitSelect.className = "form-control";
+    [100, 120, 80].forEach(function (v) {
+      const opt = document.createElement("option");
+      opt.value = String(v);
+      opt.textContent = v + " km/h";
+      beforeSplitSelect.appendChild(opt);
+    });
+    beforeSplitSelect.value = String(cfg.speedBeforeSplit || 100);
+
+    const afterSplitSelect = document.createElement("select");
+    afterSplitSelect.className = "form-control";
+    [120, 100, 80].forEach(function (v) {
+      const opt = document.createElement("option");
+      opt.value = String(v);
+      opt.textContent = v + " km/h";
+      afterSplitSelect.appendChild(opt);
+    });
+    afterSplitSelect.value = String(cfg.speedAfterSplit || 120);
+
+    splitSpeedRow.appendChild(App.UI.createFormGroup("分界点前限速（小桩号侧）", beforeSplitSelect));
+    splitSpeedRow.appendChild(App.UI.createFormGroup("分界点后限速（大桩号侧）", afterSplitSelect));
+    baseCard.appendChild(splitSpeedRow);
+
     const gapRow = document.createElement("div");
     gapRow.className = "form-row-2";
     const gapNormalInput = document.createElement("input");
@@ -233,10 +280,9 @@
     exitCountLabel.appendChild(exitCountCb);
     exitCountLabel.appendChild(exitCountTxt);
     baseCard.appendChild(exitCountLabel);
+    baseDetails.appendChild(baseCard);
 
-    body.appendChild(baseCard);
-
-    // 1.2 方向称谓统一映射
+    // 1.2 方向称谓统一映射（默认收起）
     const defDm =
       (App.Storage && App.Storage.DEFAULT_DIRECTION_MAPPING) || {
         ascLabel: "广州方向",
@@ -248,11 +294,19 @@
 
     const dirCard = document.createElement("div");
     dirCard.className = "card";
-    const dirTitle = document.createElement("h3");
-    dirTitle.className = "card-title";
-    dirTitle.style.marginBottom = "8px";
-    dirTitle.textContent = "方向称谓统一映射";
-    dirCard.appendChild(dirTitle);
+    const dirDetails = document.createElement("details");
+    dirDetails.className = "issue-collapse-filter";
+    const dirSummary = document.createElement("summary");
+    dirSummary.textContent =
+      "方向称谓统一映射（" +
+      (curDm.ascLabel || defDm.ascLabel) +
+      " ↔ " +
+      (curDm.descLabel || defDm.descLabel) +
+      "）";
+    dirDetails.appendChild(dirSummary);
+
+    const dirInner = document.createElement("div");
+    dirInner.style.marginTop = "8px";
 
     const ascRow = document.createElement("div");
     ascRow.className = "form-row-2";
@@ -270,7 +324,7 @@
 
     ascRow.appendChild(App.UI.createFormGroup("升序方向（桩号从小到大）", ascLabelInput));
     ascRow.appendChild(App.UI.createFormGroup("对应别名（逗号分隔）", ascAliasesInput));
-    dirCard.appendChild(ascRow);
+    dirInner.appendChild(ascRow);
 
     const descRow = document.createElement("div");
     descRow.className = "form-row-2";
@@ -288,7 +342,7 @@
 
     descRow.appendChild(App.UI.createFormGroup("降序方向（桩号从大到小）", descLabelInput));
     descRow.appendChild(App.UI.createFormGroup("对应别名（逗号分隔）", descAliasesInput));
-    dirCard.appendChild(descRow);
+    dirInner.appendChild(descRow);
 
     const dirTip = document.createElement("p");
     dirTip.className = "text-muted";
@@ -296,8 +350,9 @@
     dirTip.style.fontSize = "12px";
     dirTip.textContent =
       "导入 WPS 表格、登记施工及生成报告时，将自动把上述别名统一转换为对应的显示名称，并用于汇总排序（升序从小到大 / 降序从大到小）。";
-    dirCard.appendChild(dirTip);
-    body.appendChild(dirCard);
+    dirInner.appendChild(dirTip);
+    dirDetails.appendChild(dirInner);
+    dirCard.appendChild(dirDetails);
 
     // 1.5 勘验笔录模板自定义（默认折叠，展开后支持双模板 Tab 切换与点击插入占位符）
     const defTpl =
@@ -495,7 +550,6 @@
     });
 
     tplCard.appendChild(tplBody);
-    body.appendChild(tplCard);
 
     // 2. 中队作业资源快捷入口（车辆 / 巡查路线 / 服务区 / 重要桩号）
     const resCard = document.createElement("div");
@@ -512,11 +566,13 @@
     const vehBtn = document.createElement("button");
     vehBtn.type = "button";
     vehBtn.className = "btn btn-sm btn-secondary btn-block";
-    vehBtn.textContent = "车辆设置（" + (App.getVehicles ? App.getVehicles().length : 0) + "）";
+    vehBtn.textContent = "常用车辆管理（" + (App.getVehicles ? App.getVehicles().length : 0) + "）";
     vehBtn.addEventListener("click", function () {
       const sm = App.Modules && App.Modules["shift-stats"];
       if (sm && typeof sm.openVehicleManagerModal === "function") {
-        sm.openVehicleManagerModal();
+        sm.openVehicleManagerModal(function () {
+          vehBtn.textContent = "常用车辆管理（" + (App.getVehicles ? App.getVehicles().length : 0) + "）";
+        });
       } else {
         App.UI.showToast("请先切换至「当班情况」管理车辆", "info");
       }
@@ -575,7 +631,11 @@
     resGrid.appendChild(stakeBtn);
     resGrid.appendChild(weekdayBtn);
     resCard.appendChild(resGrid);
+    resCard.appendChild(baseDetails);
+    // 重排布局：先「中队作业资源管理」（内含折叠的基础属性），再折叠的「方向称谓」和「勘验笔录模板」
     body.appendChild(resCard);
+    body.appendChild(dirCard);
+    body.appendChild(tplCard);
 
     // 3. 中队配置包导出 / 导入（仅同步配置与资源，不动个人业务数据）
     const pkgCard = document.createElement("div");
@@ -681,6 +741,9 @@
         jurisdictionMax: maxInput.value.trim() || "K2706+000",
         speedLimit: Number(speedSelect.value) || 120,
         tunnelSpeedLimit: Number(tunnelSpeedSelect.value) || 80,
+        speedSplitStake: splitStakeInput.value.trim(),
+        speedBeforeSplit: Number(beforeSplitSelect.value) || 100,
+        speedAfterSplit: Number(afterSplitSelect.value) || 120,
         gapNormalKm: Number(gapNormalInput.value),
         gapEmergencyKm: Number(gapEmergencyInput.value),
         exitCountsAsCheck: Boolean(exitCountCb.checked),

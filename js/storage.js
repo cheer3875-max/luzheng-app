@@ -400,6 +400,19 @@
           title: title || "涉路施工作业",
           schedule: typeof item.schedule === "string" ? item.schedule.trim() : "",
           contractor: typeof item.contractor === "string" ? item.contractor.trim() : "",
+          lanes: typeof item.lanes === "string" ? item.lanes.trim() : "",
+          termType: typeof item.termType === "string" ? item.termType.trim() : "",
+          isLongTerm: Boolean(item.isLongTerm || /长期/.test(String(item.termType || ""))),
+          relocationHistory: normalizeObjectArray(item.relocationHistory).map(function (rh) {
+            return {
+              time: typeof rh.time === "string" ? rh.time.trim() : "",
+              oldDirection: typeof rh.oldDirection === "string" ? rh.oldDirection.trim() : "",
+              oldStake: typeof rh.oldStake === "string" ? rh.oldStake.trim() : "",
+              newDirection: typeof rh.newDirection === "string" ? rh.newDirection.trim() : "",
+              newStake: typeof rh.newStake === "string" ? rh.newStake.trim() : "",
+              note: typeof rh.note === "string" ? rh.note.trim() : ""
+            };
+          }),
           status: validStatuses[item.status] ? item.status : "在施",
           lastCheckedAt: typeof item.lastCheckedAt === "string" ? item.lastCheckedAt.trim() : "",
           lastCheckShiftDate: typeof item.lastCheckShiftDate === "string" ? item.lastCheckShiftDate.trim() : "",
@@ -1477,6 +1490,9 @@
       jurisdictionMax: "K2706+000",
       speedLimit: 120,
       tunnelSpeedLimit: 80,
+      speedSplitStake: "",
+      speedBeforeSplit: 100,
+      speedAfterSplit: 120,
       gapNormalKm: 5,
       gapEmergencyKm: 3,
       exitCountsAsCheck: true,
@@ -1507,6 +1523,8 @@
     }
     const sl = Number(raw.speedLimit);
     const tsl = Number(raw.tunnelSpeedLimit);
+    const sb = Number(raw.speedBeforeSplit);
+    const sa = Number(raw.speedAfterSplit);
     const gn = Number(raw.gapNormalKm);
     const ge = Number(raw.gapEmergencyKm);
     const rt = raw.recordTemplates && typeof raw.recordTemplates === "object" ? raw.recordTemplates : {};
@@ -1522,6 +1540,9 @@
       jurisdictionMax: typeof raw.jurisdictionMax === "string" && raw.jurisdictionMax.trim() ? raw.jurisdictionMax.trim() : def.jurisdictionMax,
       speedLimit: sl === 80 || sl === 100 || sl === 120 ? sl : def.speedLimit,
       tunnelSpeedLimit: tsl === 60 || tsl === 80 || tsl === 100 ? tsl : def.tunnelSpeedLimit,
+      speedSplitStake: typeof raw.speedSplitStake === "string" ? raw.speedSplitStake.trim() : def.speedSplitStake,
+      speedBeforeSplit: sb === 80 || sb === 100 || sb === 120 ? sb : def.speedBeforeSplit,
+      speedAfterSplit: sa === 80 || sa === 100 || sa === 120 ? sa : def.speedAfterSplit,
       gapNormalKm: Number.isFinite(gn) && gn >= 0 && gn <= 50 ? gn : def.gapNormalKm,
       gapEmergencyKm: Number.isFinite(ge) && ge >= 0 && ge <= 50 ? ge : def.gapEmergencyKm,
       exitCountsAsCheck: raw.exitCountsAsCheck === undefined ? def.exitCountsAsCheck : Boolean(raw.exitCountsAsCheck),

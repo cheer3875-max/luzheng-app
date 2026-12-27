@@ -671,7 +671,16 @@
     const downSign = isGuangxi ? -1 : 1;
 
     const rows = [];
-    const squadSpeedLimit = Number(getSquadCfg().speedLimit) || 120;
+    const squadCfg = getSquadCfg();
+    let squadSpeedLimit = Number(squadCfg.speedLimit) || 120;
+    // 若配置了 120/100 限速分界点（如三中队四会西站附近），按工作区桩号自动匹配对应限速
+    const splitKm = squadCfg.speedSplitStake ? parseStakeKm(squadCfg.speedSplitStake) : null;
+    if (splitKm !== null && Number.isFinite(upStartKm)) {
+      squadSpeedLimit =
+        upStartKm < splitKm
+          ? Number(squadCfg.speedBeforeSplit) || 100
+          : Number(squadCfg.speedAfterSplit) || 120;
+    }
     function adaptSpeedSignName(name) {
       if (squadSpeedLimit === 100) {
         if (name === "限速120牌") return "限速100牌";

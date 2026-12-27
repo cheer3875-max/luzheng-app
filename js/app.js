@@ -678,7 +678,7 @@
       dot.hidden = !st.needRemind;
     }
     if (btn) {
-      btn.title = st.needRemind ? "建议导出备份：" + st.label : "数据备份与恢复";
+      btn.title = st.needRemind ? "建议导出备份：" + st.label : "设置与数据备份";
     }
   }
 
@@ -1049,53 +1049,6 @@
     body.appendChild(importBtn);
     body.appendChild(tip);
 
-    // 常用车辆管理快捷入口卡片（与「当班情况」车辆设置共享数据）
-    const vehCard = document.createElement("div");
-    vehCard.className = "card";
-    const vehTitle = document.createElement("h3");
-    vehTitle.className = "card-title";
-    vehTitle.style.marginBottom = "6px";
-    vehTitle.textContent = "常用车辆管理（" + App.getVehicles().length + " 台）";
-    vehCard.appendChild(vehTitle);
-
-    function formatVehiclesSummaryText(list) {
-      if (!list || list.length === 0) {
-        return "暂未添加常用车辆，添加后可在「当班情况」直接下拉选择。";
-      }
-      const issueCount = list.filter(function (v) {
-        return v && (v.status === "存在问题" || v.status === "待维修");
-      }).length;
-      const names = list
-        .map(function (v) {
-          const hasIssue = v.status === "存在问题" || v.status === "待维修";
-          return hasIssue ? "[存在问题]" + v.name : v.name;
-        })
-        .join("、");
-      return "已维护：" + names + (issueCount > 0 ? "（其中存在问题 " + issueCount + " 台）" : "");
-    }
-
-    const vehDesc = document.createElement("p");
-    vehDesc.className = "text-muted";
-    vehDesc.style.margin = "0 0 10px";
-    vehDesc.textContent = formatVehiclesSummaryText(App.getVehicles());
-    vehCard.appendChild(vehDesc);
-
-    const openVehBtn = document.createElement("button");
-    openVehBtn.type = "button";
-    openVehBtn.className = "btn btn-secondary btn-block";
-    openVehBtn.textContent = "管理常用车辆（新增 / 编辑 / 车况问题）";
-    openVehBtn.addEventListener("click", function () {
-      if (App.Modules && App.Modules["shift-stats"] && App.Modules["shift-stats"].openVehicleManagerModal) {
-        App.Modules["shift-stats"].openVehicleManagerModal(function () {
-          const list = App.getVehicles();
-          vehTitle.textContent = "常用车辆管理（" + list.length + " 台）";
-          vehDesc.textContent = formatVehiclesSummaryText(list);
-        });
-      }
-    });
-    vehCard.appendChild(openVehBtn);
-    body.appendChild(vehCard);
-
     // 本地图片存储空间估算与已闭环清理区
     const imgCard = document.createElement("div");
     imgCard.className = "card";
@@ -1248,7 +1201,7 @@
     footer.textContent = "关闭";
 
     const close = App.UI.openModal({
-      title: "数据备份与恢复",
+      title: "设置",
       bodyEl: body,
       footerEl: footer
     });

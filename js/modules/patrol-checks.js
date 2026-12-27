@@ -1033,7 +1033,8 @@
 
   function formatSingleConstructionText(site) {
     const s = site || {};
-    const lines = ["【涉路施工报备信息】"];
+    const isLt = Boolean(s.isLongTerm || /长期/.test(String(s.termType || "")));
+    const lines = ["【涉路施工报备信息】" + (isLt ? " [长期]" : "")];
     lines.push("位置：" + [s.direction ? normalizeDirection(s.direction) : "", s.stake || ""].filter(Boolean).join(" "));
     lines.push("内容：" + (s.title || "涉路施工作业"));
     if (s.schedule) {
@@ -1086,8 +1087,9 @@
     }
 
     function formatRow(s) {
+      const isLt = Boolean(s.isLongTerm || /长期/.test(String(s.termType || "")));
       const parts = [
-        s.stake || "",
+        (isLt ? "[长期] " : "") + (s.stake || ""),
         s.title || "涉路施工作业"
       ];
       if (s.schedule) parts.push("时段：" + s.schedule);
@@ -1321,6 +1323,34 @@
     row3.appendChild(App.UI.createFormGroup("施工周期", termSelect));
     form.appendChild(row3);
 
+    // 显式的「长期施工」标记开关，与「施工周期」下拉框双向联动
+    const longTermWrap = document.createElement("label");
+    longTermWrap.className = "inline-check-row";
+    longTermWrap.style.margin = "2px 0 6px";
+    const longTermCb = document.createElement("input");
+    longTermCb.type = "checkbox";
+    longTermCb.className = "routine-checkbox";
+    longTermCb.style.marginTop = "0";
+    longTermCb.checked = initTerm === "长期";
+    const longTermSpan = document.createElement("span");
+    longTermSpan.textContent = "标记为长期施工（卡片显示「长期」徽章，跨日交接/清理默认保留）";
+    longTermWrap.appendChild(longTermCb);
+    longTermWrap.appendChild(longTermSpan);
+    form.appendChild(longTermWrap);
+
+    let prevNonLongTerm = initTerm === "长期" ? "短期" : initTerm;
+    termSelect.addEventListener("change", function () {
+      if (termSelect.value === "长期") {
+        longTermCb.checked = true;
+      } else {
+        prevNonLongTerm = termSelect.value || "短期";
+        longTermCb.checked = false;
+      }
+    });
+    longTermCb.addEventListener("change", function () {
+      termSelect.value = longTermCb.checked ? "长期" : prevNonLongTerm;
+    });
+
     const footer = document.createDocumentFragment();
     const cancelBtn = document.createElement("button");
     cancelBtn.type = "button";
@@ -1381,6 +1411,7 @@
           lanes: lanesInput.value.trim(),
           termType: selectedTerm,
           isLongTerm: isLongTerm,
+          relocationHistory: [],
           status: "未进场",
           entryStatus: "未进场",
           exitStatus: "未撤场",
@@ -1405,6 +1436,151 @@
       if (!stakeInput.value) {
         stakeInput.focus();
       }
+    });
+  }
+
+  /**
+   * 规范化单个施工点的转场历史记录数组，兼容旧数据缺失该字段的情况。
+   * @param {object} site - 施工点对象
+   * @returns {Array<{time: string, oldDirection: string, oldStake: string, newDirection: string, newStake: string, note: string}>}
+   */
+  function getRelocationHistory(site) {
+    if (!site || !Array.isArray(site.relocationHistory)) {
+      return [];
+    }
+    return site.relocationHistory.filter(function (x) {
+      return x && typeof x === "object";
+    });
+  }
+
+  /**
+   * 打开「施工一键转场」弹窗：更新施工方向与桩号，保留原轨迹写入 relocationHistory，
+   * 并触发全局重新渲染使「当班情况 → 巡查路线分段视图」自动重新归属路段。
+   * @param {object} site - 待转场的施工点对象
+   * @returns {void}
+   */
+  function openRelocateConstructionModal(site) {
+    if (!site) return;
+    if (!(site.isLongTerm || /长期/.test(String(site.termType || "")))) {
+      App.UI.showToast("仅长期施工支持转场，请先在编辑中标记为长期施工", "warning");
+      return;
+    }
+    const oldDir = normalizeDirection(site.direction);
+    const oldStake = String(site.stake || "").trim();
+
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    // 只读对照：当前方向与桩号
+    const curBox = document.createElement("div");
+    curBox.className = "card";
+    curBox.style.padding = "10px 12px";
+    curBox.style.background = "var(--surface-muted, var(--bg-page))";
+    const curTitle = document.createElement("div");
+    curTitle.className = "text-muted";
+    curTitle.style.fontSize = "12px";
+    curTitle.textContent = "当前位置（转场前 · 只读对照）";
+    const curVal = document.createElement("div");
+    curVal.style.fontWeight = "700";
+    curVal.style.marginTop = "4px";
+    curVal.textContent = oldDir + " · " + (oldStake || "未填桩号") + (site.title ? "（" + site.title + "）" : "");
+    curBox.appendChild(curTitle);
+    curBox.appendChild(curVal);
+    body.appendChild(curBox);
+
+    // 新方向（默认同当前，可选 广州方向 / 广西方向 / 双向）
+    let newDir = oldDir;
+    const dirRow = document.createElement("div");
+    dirRow.className = "cz-dir-grid";
+    function renderRelocDirs() {
+      dirRow.textContent = "";
+      DIRECTIONS.forEach(function (d) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "cz-dir-btn" + (newDir === d ? " is-active" : "");
+        btn.textContent = d;
+        btn.addEventListener("click", function () {
+          newDir = d;
+          renderRelocDirs();
+        });
+        dirRow.appendChild(btn);
+      });
+    }
+    renderRelocDirs();
+    body.appendChild(App.UI.createFormGroup("新方向", dirRow));
+
+    // 新起止桩号（必填）
+    const newStakeInput = document.createElement("input");
+    newStakeInput.type = "text";
+    newStakeInput.className = "form-control";
+    newStakeInput.placeholder = "如：K2685+200-K2686+500 或 K2685+200";
+    newStakeInput.value = "";
+    body.appendChild(App.UI.createFormGroup("新起止桩号", newStakeInput, { required: true }));
+
+    // 转场备注（选填）
+    const noteInput = document.createElement("input");
+    noteInput.type = "text";
+    noteInput.className = "form-control";
+    noteInput.placeholder = "选填，如：推进至下一作业段、移至对幅";
+    body.appendChild(App.UI.createFormGroup("转场备注（选填）", noteInput));
+
+    const footer = document.createDocumentFragment();
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-outline";
+    cancelBtn.textContent = "取消";
+
+    const confirmBtn = document.createElement("button");
+    confirmBtn.type = "button";
+    confirmBtn.className = "btn btn-primary";
+    confirmBtn.textContent = "确认转场";
+
+    footer.appendChild(cancelBtn);
+    footer.appendChild(confirmBtn);
+
+    const close = App.UI.openModal({
+      title: "施工一键转场",
+      bodyEl: body,
+      footerEl: footer
+    });
+
+    cancelBtn.addEventListener("click", close);
+    confirmBtn.addEventListener("click", function () {
+      const nextStake = newStakeInput.value.trim();
+      if (!nextStake) {
+        App.UI.showToast("请填写新起止桩号", "warning");
+        newStakeInput.focus();
+        return;
+      }
+      if (newDir === oldDir && nextStake === oldStake) {
+        App.UI.showToast("新方向和新桩号与当前完全相同，请修改后再转场", "warning");
+        newStakeInput.focus();
+        return;
+      }
+
+      if (!Array.isArray(site.relocationHistory)) {
+        site.relocationHistory = [];
+      }
+      site.relocationHistory.push({
+        time: shortNow(),
+        oldDirection: oldDir,
+        oldStake: oldStake,
+        newDirection: newDir,
+        newStake: nextStake,
+        note: noteInput.value.trim()
+      });
+      site.direction = newDir;
+      site.stake = nextStake;
+      site.updatedAt = Date.now();
+
+      // commitData 会持久化至 localStorage 并触发当前视图（含巡查路线分段视图）自动重新计算与刷新
+      App.commitData();
+      close();
+      App.UI.showToast("已完成转场，已更新为 " + newDir + " " + nextStake, "success");
+    });
+
+    global.requestAnimationFrame(function () {
+      newStakeInput.focus();
     });
   }
 
@@ -1753,6 +1929,61 @@
     siteBanner.textContent = "施工点：" + (site.stake ? site.stake + " " : "") + site.direction + " · " + site.title;
     form.appendChild(siteBanner);
 
+    // 整改类型 2 选 1：施工整改 / 停工整改（停工整改自动联动「正在撤场」、开停工统计+1、生成跟踪整改回执事件）
+    let rectifyType = "施工整改";
+    const typeRow = document.createElement("div");
+    typeRow.className = "comp-mode-switch";
+
+    const exitingWrap = document.createElement("label");
+    exitingWrap.className = "inline-check-row";
+    exitingWrap.style.marginBottom = "8px";
+    exitingWrap.style.display = "none";
+    const exitingCb = document.createElement("input");
+    exitingCb.type = "checkbox";
+    exitingCb.className = "routine-checkbox";
+    exitingCb.style.marginTop = "0";
+    exitingCb.checked = true;
+    const exitingTxt = document.createElement("span");
+    exitingTxt.textContent = "同步标记施工点为「正在撤场」（取消勾选则保持当前状态）";
+    exitingWrap.appendChild(exitingCb);
+    exitingWrap.appendChild(exitingTxt);
+
+    const toIssueTxt = document.createElement("span");
+    toIssueTxt.textContent = "同步生成「事件跟踪」记录（需跨班持续复查时勾选）";
+
+    const toIssueCb = document.createElement("input");
+    toIssueCb.type = "checkbox";
+    toIssueCb.className = "routine-checkbox";
+    toIssueCb.style.marginTop = "0";
+    toIssueCb.checked = false;
+
+    function renderRectifyTypeButtons() {
+      typeRow.textContent = "";
+      ["施工整改", "停工整改"].forEach(function (t) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "comp-mode-btn" + (rectifyType === t ? " is-active" : "");
+        b.textContent = t;
+        b.addEventListener("click", function () {
+          rectifyType = t;
+          if (t === "停工整改") {
+            exitingWrap.style.display = "";
+            exitingCb.checked = true;
+            toIssueCb.checked = true;
+            toIssueTxt.textContent = "开具后在「事件跟踪」生成跟踪整改回执事项（已默认勾选）";
+          } else {
+            exitingWrap.style.display = "none";
+            toIssueCb.checked = false;
+            toIssueTxt.textContent = "同步生成「事件跟踪」记录（需跨班持续复查时勾选）";
+          }
+          renderRectifyTypeButtons();
+        });
+        typeRow.appendChild(b);
+      });
+    }
+    renderRectifyTypeButtons();
+    form.appendChild(App.UI.createFormGroup("整改类型", typeRow));
+
     const problemInput = document.createElement("textarea");
     problemInput.className = "form-control";
     problemInput.rows = 3;
@@ -1782,15 +2013,9 @@
     const toIssueRow = document.createElement("label");
     toIssueRow.className = "inline-check-row";
     toIssueRow.style.marginBottom = "12px";
-    const toIssueCb = document.createElement("input");
-    toIssueCb.type = "checkbox";
-    toIssueCb.className = "routine-checkbox";
-    toIssueCb.style.marginTop = "0";
-    toIssueCb.checked = false;
-    const toIssueTxt = document.createElement("span");
-    toIssueTxt.textContent = "同步生成「事件跟踪」记录（需跨班持续复查时勾选）";
     toIssueRow.appendChild(toIssueCb);
     toIssueRow.appendChild(toIssueTxt);
+    form.appendChild(exitingWrap);
     form.appendChild(toIssueRow);
 
     const imagePicker = App.UI.createImagePicker({
@@ -1845,6 +2070,8 @@
       const now = Date.now();
       const imgIds = imagePicker.getImageIds();
 
+      const isStopWork = rectifyType === "停工整改";
+      const markExitingNow = isStopWork && Boolean(exitingCb.checked);
       if (!Array.isArray(site.rectifyLogs)) {
         site.rectifyLogs = [];
       }
@@ -1853,6 +2080,7 @@
         time: nowTimeStr,
         shiftDate: ctx.date,
         shiftKey: ctx.shiftKey,
+        rectifyType: rectifyType,
         problem: problem,
         action: action,
         resolved: resolvedNow,
@@ -1868,20 +2096,37 @@
         return r && !r.resolved;
       });
       site.status = stillPending ? "待整改" : "在施";
+      if (markExitingNow) {
+        site.exitStatus = "正在撤场";
+        site.exitingAt = nowTimeStr;
+      }
       site.updatedAt = now;
 
-      const syncRes = syncConstructionCheckToShift(site, 1);
+      const syncRes = syncConstructionCheckToShift(site, isStopWork ? 0 : 1);
+      if (isStopWork) {
+        const sm = App.Modules && App.Modules["shift-stats"];
+        if (sm && typeof sm.adjustStopWorkNotices === "function") {
+          sm.adjustStopWorkNotices(ctx.date, ctx.shiftKey, 1);
+        }
+      }
 
       if (toIssueCb.checked) {
         const data = App.getData();
+        const issuePrefix = isStopWork ? "[停工整改·跟进回执] " : "[施工整改] ";
         data.issues.unshift({
           id: App.Utils.generateId("issue"),
-          description: "[施工整改] " + (site.stake ? site.stake + " " : "") + site.direction + " " + site.title + "：" + problem,
+          description: issuePrefix + (site.stake ? site.stake + " " : "") + site.direction + " " + site.title + "：" + problem,
           stake: site.stake || "",
           source: "现场巡查",
           status: resolvedNow ? "已闭环" : "跟进中",
-          note: [action ? "处置要求：" + action : "", site.contractor ? "施工方：" + site.contractor : ""].filter(Boolean).join("；"),
-          autoTags: ["涉路施工"],
+          note: [
+            isStopWork ? "跟踪整改回执（停工整改通知书）" : "",
+            action ? "处置要求：" + action : "",
+            site.contractor ? "施工方：" + site.contractor : ""
+          ]
+            .filter(Boolean)
+            .join("；"),
+          autoTags: isStopWork ? ["涉路施工", "停工整改", "跟踪回执"] : ["涉路施工"],
           eventTypes: ["涉路施工"],
           remindAt: "",
           imageIds: [],
@@ -1899,7 +2144,12 @@
       App.commitData();
       close();
       App.UI.showToast(
-        "已记录施工问题整改（当班检查 +" + syncRes.checkedAdded + " 个，纠正违规 +1 次）",
+        isStopWork
+          ? "已记录停工整改（开停工通知书 +1 份" +
+            (markExitingNow ? "、已标正在撤场" : "") +
+            (toIssueCb.checked ? "、已生成跟踪回执事件" : "") +
+            "）"
+          : "已记录施工问题整改（当班检查 +" + syncRes.checkedAdded + " 个，纠正违规 +1 次）",
         "warning"
       );
     });
@@ -1946,6 +2196,19 @@
     row2.appendChild(App.UI.createFormGroup("对应桩号（选填）", stakeInput));
     row2.appendChild(App.UI.createFormGroup("方向", dirSelect));
 
+    const splitLabel = document.createElement("label");
+    splitLabel.className = "inline-check-row";
+    splitLabel.style.margin = "2px 0 10px";
+    const splitCb = document.createElement("input");
+    splitCb.type = "checkbox";
+    splitCb.className = "routine-checkbox";
+    splitCb.style.marginTop = "0";
+    splitCb.checked = true;
+    const splitTxt = document.createElement("span");
+    splitTxt.textContent = "自动生成南区、北区（如：龙甫服务区 → 南区 / 北区，自动防重）";
+    splitLabel.appendChild(splitCb);
+    splitLabel.appendChild(splitTxt);
+
     const addBtn = document.createElement("button");
     addBtn.type = "button";
     addBtn.className = "btn btn-primary btn-block";
@@ -1953,6 +2216,7 @@
 
     addCard.appendChild(App.UI.createFormGroup("服务区 / 停车区名称", nameInput));
     addCard.appendChild(row2);
+    addCard.appendChild(splitLabel);
     addCard.appendChild(addBtn);
     body.appendChild(addCard);
 
@@ -2017,6 +2281,39 @@
         return;
       }
       const list = App.getServiceAreas ? App.getServiceAreas().slice() : [];
+      const stakeVal = stakeInput.value.trim();
+      const shouldSplit = splitCb.checked && !/[南北东西]区/.test(name);
+
+      if (shouldSplit) {
+        const candidates = [
+          { name: name + "（南区）", direction: "广州方向" },
+          { name: name + "（北区）", direction: "广西方向" }
+        ];
+        let added = 0;
+        candidates.forEach(function (c) {
+          if (!list.some(function (x) { return x.name === c.name; })) {
+            list.push({
+              id: App.Utils.generateId("sa"),
+              name: c.name,
+              stake: stakeVal,
+              direction: c.direction
+            });
+            added += 1;
+          }
+        });
+        if (added === 0) {
+          App.UI.showToast(name + " 的南区、北区均已在列表中", "warning");
+          return;
+        }
+        App.setServiceAreas(list);
+        nameInput.value = "";
+        stakeInput.value = "";
+        renderList();
+        App.renderCurrentTab();
+        App.UI.showToast("已自动添加 " + name + "（南区 / 北区）", "success");
+        return;
+      }
+
       if (list.some(function (x) { return x.name === name; })) {
         App.UI.showToast("该服务区已在列表中", "warning");
         return;
@@ -2024,7 +2321,7 @@
       list.push({
         id: App.Utils.generateId("sa"),
         name: name,
-        stake: stakeInput.value.trim(),
+        stake: stakeVal,
         direction: dirSelect.value
       });
       App.setServiceAreas(list);
@@ -2156,7 +2453,22 @@
     form.appendChild(App.UI.createFormGroup("当前整改状态", statusSelect));
 
     let toIssueCb = null;
+    let noticeCb = null;
     if (!isEdit) {
+      const noticeRow = document.createElement("label");
+      noticeRow.className = "inline-check-row";
+      noticeRow.style.marginBottom = "8px";
+      noticeCb = document.createElement("input");
+      noticeCb.type = "checkbox";
+      noticeCb.className = "routine-checkbox";
+      noticeCb.style.marginTop = "0";
+      noticeCb.checked = true;
+      const noticeTxt = document.createElement("span");
+      noticeTxt.textContent = "开具服务区整改通知书（保存后自动联动当班统计 +1 份）";
+      noticeRow.appendChild(noticeCb);
+      noticeRow.appendChild(noticeTxt);
+      form.appendChild(noticeRow);
+
       const toIssueRow = document.createElement("label");
       toIssueRow.className = "inline-check-row";
       toIssueRow.style.marginBottom = "12px";
@@ -2271,6 +2583,7 @@
           });
         }
 
+        const issuedNotice = Boolean(noticeCb && noticeCb.checked);
         getServiceAreaLogs().unshift({
           id: App.Utils.generateId("salog"),
           areaName: areaName,
@@ -2283,18 +2596,33 @@
           problem: problem,
           rectifyDemand: demand,
           rectifyStatus: rectStatus,
+          issuedNotice: issuedNotice,
           linkedIssueId: linkedIssueId,
           imageIds: imagePicker.getImageIds(),
           createdAt: now,
           updatedAt: now
         });
+
+        if (issuedNotice) {
+          const sm = App.Modules && App.Modules["shift-stats"];
+          if (sm && typeof sm.adjustServiceAreaNotices === "function") {
+            sm.adjustServiceAreaNotices(ctx.date, ctx.shiftKey, 1);
+          }
+        }
       }
 
       saved = true;
       imagePicker.commitDeletions();
       App.commitData();
       close();
-      App.UI.showToast(isEdit ? "已更新服务区整改记录" : "已保存服务区问题整改记录", "success");
+      App.UI.showToast(
+        isEdit
+          ? "已更新服务区整改记录"
+          : Boolean(noticeCb && noticeCb.checked)
+            ? "已保存服务区整改记录（当班「服务区整改通知」自动 +1 份）"
+            : "已保存服务区问题整改记录",
+        "success"
+      );
     });
 
     global.requestAnimationFrame(function () {
@@ -2383,7 +2711,8 @@
       } else if (entry === "已进场") {
         tagText = "已进场·未撤场";
       }
-      const tag = "[" + tagText + "]";
+      const isLt = Boolean(s.isLongTerm || /长期/.test(String(s.termType || "")));
+      const tag = (isLt ? "[长期]" : "") + "[" + tagText + "]";
       const extras = [];
       if (s.schedule) {
         extras.push("时段：" + s.schedule);
@@ -3073,8 +3402,9 @@
       const mainStatus = getDisplayStatusBadge(site);
       badgeRow.appendChild(App.UI.createBadge(mainStatus.label, mainStatus.tone));
       badgeRow.appendChild(App.UI.createBadge(normalizeDirection(site.direction), "neutral"));
-      if (site.isLongTerm || /长期/.test(String(site.termType || ""))) {
-        badgeRow.appendChild(App.UI.createBadge("长期施工·挂起", "warning"));
+      const isLtSite = Boolean(site.isLongTerm || /长期/.test(String(site.termType || "")));
+      if (isLtSite) {
+        badgeRow.appendChild(App.UI.createBadge("长期", "warning"));
       } else if (/临时/.test(String(site.termType || ""))) {
         badgeRow.appendChild(App.UI.createBadge("临时", "primary"));
       }
@@ -3145,7 +3475,8 @@
           const rTop = document.createElement("div");
           rTop.className = "patrol-rectify-head";
           const rTitle = document.createElement("strong");
-          rTitle.textContent = (r.resolved ? "[已整改] " : "[待整改] ") + r.problem;
+          const rTypePrefix = r.rectifyType === "停工整改" ? "[停工整改] " : "";
+          rTitle.textContent = (r.resolved ? "[已整改] " : "[待整改] ") + rTypePrefix + r.problem;
           rTop.appendChild(rTitle);
 
           if (!r.resolved) {
@@ -3321,6 +3652,18 @@
           });
           actions.appendChild(finishBtn);
         }
+
+        // 仅长期施工配备「转场」按钮，其他施工基本需正常撤场
+        if (isLtSite) {
+          const relocBtn = document.createElement("button");
+          relocBtn.type = "button";
+          relocBtn.className = "btn btn-sm btn-outline";
+          relocBtn.textContent = "转场";
+          relocBtn.addEventListener("click", function () {
+            openRelocateConstructionModal(site);
+          });
+          actions.appendChild(relocBtn);
+        }
       } else {
         const reopenBtn = document.createElement("button");
         reopenBtn.type = "button";
@@ -3423,6 +3766,53 @@
       actions.appendChild(editBtn);
       actions.appendChild(delBtn);
       card.appendChild(actions);
+
+      // 若存在转场历史，卡片底部显示可折叠的「转场记录 (X)」，按时间倒序展示历次方向与桩号变化
+      const relocList = getRelocationHistory(site);
+      if (relocList.length > 0) {
+        const relocDetails = document.createElement("details");
+        relocDetails.className = "audit-more-details";
+        relocDetails.style.marginTop = "8px";
+        relocDetails.style.paddingTop = "6px";
+        relocDetails.style.borderTop = "1px dashed var(--border-color, #e2e8f0)";
+
+        const relocSummary = document.createElement("summary");
+        relocSummary.style.cursor = "pointer";
+        relocSummary.style.fontSize = "12px";
+        relocSummary.style.fontWeight = "600";
+        relocSummary.style.color = "var(--primary, #2563eb)";
+        relocSummary.textContent = "转场记录 (" + relocList.length + ")";
+        relocDetails.appendChild(relocSummary);
+
+        const histWrap = document.createElement("div");
+        histWrap.className = "section-stack";
+        histWrap.style.gap = "6px";
+        histWrap.style.marginTop = "6px";
+
+        relocList.slice().reverse().forEach(function (rh) {
+          const row = document.createElement("div");
+          row.className = "text-muted";
+          row.style.fontSize = "12px";
+          row.style.lineHeight = "1.45";
+          const routeText =
+            (rh.oldDirection || "") +
+            " " +
+            (rh.oldStake || "未填") +
+            " → " +
+            (rh.newDirection || "") +
+            " " +
+            (rh.newStake || "未填");
+          const parts = [];
+          if (rh.time) parts.push("[" + rh.time + "]");
+          parts.push(routeText);
+          if (rh.note) parts.push("（" + rh.note + "）");
+          row.textContent = parts.join(" ");
+          histWrap.appendChild(row);
+        });
+        relocDetails.appendChild(histWrap);
+        card.appendChild(relocDetails);
+      }
+
       wrap.appendChild(card);
     });
     }
@@ -5873,6 +6263,9 @@
             if (wp.kind === "construction") {
               const stBadge = getDisplayStatusBadge(wp.raw);
               topRow.appendChild(App.UI.createBadge(stBadge.label, stBadge.tone));
+              if (wp.raw && (wp.raw.isLongTerm || /长期/.test(String(wp.raw.termType || "")))) {
+                topRow.appendChild(App.UI.createBadge("长期", "warning"));
+              }
             } else {
               topRow.appendChild(App.UI.createBadge(wp.kindLabel, wp.tone));
             }
@@ -5974,6 +6367,16 @@
                 });
                 actRow.appendChild(finishBtn);
               }
+              if (wp.raw && (wp.raw.isLongTerm || /长期/.test(String(wp.raw.termType || "")))) {
+                const relocRouteBtn = document.createElement("button");
+                relocRouteBtn.type = "button";
+                relocRouteBtn.className = "btn btn-sm btn-outline";
+                relocRouteBtn.textContent = "转场";
+                relocRouteBtn.addEventListener("click", function () {
+                  openRelocateConstructionModal(wp.raw);
+                });
+                actRow.appendChild(relocRouteBtn);
+              }
             } else if (wp.kind === "issue") {
               const doneBtn = document.createElement("button");
               doneBtn.type = "button";
@@ -6031,6 +6434,7 @@
     render: render,
     getFabConfig: getFabConfig,
     openConstructionModal: openConstructionModal,
+    openRelocateConstructionModal: openRelocateConstructionModal,
     parseConstructionPlanText: parseConstructionPlanText,
     formatSingleConstructionText: formatSingleConstructionText,
     formatFilteredConstructionSummary: formatFilteredConstructionSummary,

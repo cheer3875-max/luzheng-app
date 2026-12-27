@@ -83,18 +83,19 @@
     { key: "enforcementNotified", label: "告知执法局处理", unit: "宗", group: "core" },
     { key: "legalDocsIssued", label: "发出法律文书", unit: "份", group: "core" },
     { key: "rushGateCount", label: "冲卡车处置", unit: "次", group: "core" },
-    // 高频单行紧凑区
+    { key: "stopWorkNotices", label: "开停工整改通知书", unit: "份", group: "core" },
+    { key: "serviceAreaNotices", label: "发送服务区整改通知", unit: "份", group: "core" },
+    // 高频常驻单行紧凑区（按日常出现频率排序）
     { key: "roadObstacles", label: "处理路面障碍物", unit: "处", group: "high" },
-    { key: "brokenVehicleHelped", label: "帮助救障车", unit: "次", group: "high" },
     { key: "bridgeChecks", label: "检查桥涵", unit: "次", group: "high" },
-    { key: "shoulderVehicleRemoved", label: "劝离路肩停放车辆", unit: "辆", group: "high" },
-    { key: "pedestriansRemoved", label: "劝离行人(人)", unit: "人", group: "high" },
-    { key: "pedestriansRemovedTimes", label: "劝离行人(次)", unit: "次", group: "high" },
-    // 低频折叠区（14 项，单列紧凑渲染）
+    // 低频折叠区（17 项，以系统23项为准，单列紧凑渲染）
+    { key: "shoulderVehicleRemoved", label: "劝离路肩停放车辆", unit: "辆", group: "low" },
+    { key: "brokenVehicleHelped", label: "帮助救障车", unit: "次", group: "low" },
+    { key: "pedestriansRemoved", label: "劝离行人(人)", unit: "人", group: "low" },
+    { key: "pedestriansRemovedTimes", label: "劝离行人(次)", unit: "次", group: "low" },
     { key: "medianBarrierRestored", label: "恢复中央活动栏杆", unit: "", group: "low" },
     { key: "diversionCount", label: "分流", unit: "", group: "low" },
     { key: "bridgeDebrisCleared", label: "清理桥下杂物", unit: "", group: "low" },
-    { key: "stopWorkNotices", label: "开停工整改通知书", unit: "", group: "low" },
     { key: "illegalBuildChecked", label: "查处违章建筑", unit: "", group: "low" },
     { key: "illegalBuildRemoved", label: "拆除违章建筑", unit: "", group: "low" },
     { key: "illegalAdChecked", label: "查处违章设置广告", unit: "", group: "low" },
@@ -103,7 +104,6 @@
     { key: "publicityEvents", label: "组织宣传", unit: "", group: "low" },
     { key: "facilitiesRecovered", label: "收回交通设施", unit: "", group: "low" },
     { key: "insuranceCases", label: "保险案件宗数", unit: "", group: "low" },
-    { key: "serviceAreaNotices", label: "发送服务区整改通知", unit: "", group: "low" },
     { key: "rescueNotices", label: "发送拯救整改通知", unit: "", group: "low" }
   ];
 
@@ -408,6 +408,70 @@
       cur.dailySummary = normalizeDailySummary(cur);
       cur.dailySummary.constructionChecked = Math.max(0, cur.dailySummary.constructionChecked + chkStep);
       cur.dailySummary.constructionCorrected = Math.max(0, cur.dailySummary.constructionCorrected + corStep);
+      persistDraft({ silent: true });
+    }
+    return true;
+  }
+
+  /**
+   * 供「施工现场问题整改」在开具「停工整改」时，增量同步对应班次的「开停工整改通知书（份）」。
+   * @param {string} dateStr - 归属日期“YYYY-MM-DD”
+   * @param {string} shiftKey - 归属班次键
+   * @param {number} delta - 增量（如 +1 或 -1）
+   * @returns {boolean} 是否触发同步
+   */
+  function adjustStopWorkNotices(dateStr, shiftKey, delta) {
+    const step = Number(delta) || 0;
+    if (!dateStr || !shiftKey || step === 0) {
+      return false;
+    }
+    const data = App.getData ? App.getData() : null;
+    if (data && Array.isArray(data.shiftLogs)) {
+      data.shiftLogs.forEach(function (log) {
+        if (log && log.date === dateStr && log.shiftKey === shiftKey) {
+          log.dailySummary = normalizeDailySummary(log);
+          log.dailySummary.stopWorkNotices = Math.max(0, sanitizeCount(log.dailySummary.stopWorkNotices, false) + step);
+          log.updatedAt = Date.now();
+        }
+      });
+    }
+
+    const cur = ensureDraft();
+    if (cur.date === dateStr && cur.shiftKey === shiftKey) {
+      cur.dailySummary = normalizeDailySummary(cur);
+      cur.dailySummary.stopWorkNotices = Math.max(0, sanitizeCount(cur.dailySummary.stopWorkNotices, false) + step);
+      persistDraft({ silent: true });
+    }
+    return true;
+  }
+
+  /**
+   * 供「服务区问题整改」在勾选「开具服务区整改通知书」时，增量同步对应班次的「发送服务区整改通知（份）」。
+   * @param {string} dateStr - 归属日期“YYYY-MM-DD”
+   * @param {string} shiftKey - 归属班次键
+   * @param {number} delta - 增量（如 +1 或 -1）
+   * @returns {boolean} 是否触发同步
+   */
+  function adjustServiceAreaNotices(dateStr, shiftKey, delta) {
+    const step = Number(delta) || 0;
+    if (!dateStr || !shiftKey || step === 0) {
+      return false;
+    }
+    const data = App.getData ? App.getData() : null;
+    if (data && Array.isArray(data.shiftLogs)) {
+      data.shiftLogs.forEach(function (log) {
+        if (log && log.date === dateStr && log.shiftKey === shiftKey) {
+          log.dailySummary = normalizeDailySummary(log);
+          log.dailySummary.serviceAreaNotices = Math.max(0, sanitizeCount(log.dailySummary.serviceAreaNotices, false) + step);
+          log.updatedAt = Date.now();
+        }
+      });
+    }
+
+    const cur = ensureDraft();
+    if (cur.date === dateStr && cur.shiftKey === shiftKey) {
+      cur.dailySummary = normalizeDailySummary(cur);
+      cur.dailySummary.serviceAreaNotices = Math.max(0, sanitizeCount(cur.dailySummary.serviceAreaNotices, false) + step);
       persistDraft({ silent: true });
     }
     return true;
@@ -4960,6 +5024,7 @@
 
     const autoGrid = document.createElement("div");
     autoGrid.className = "auto-stats-grid sys23-top-grid";
+    autoGrid.style.gridTemplateColumns = "repeat(2, minmax(0, 1fr))";
 
     [
       {
@@ -4968,14 +5033,24 @@
         onClick: function () { activeSubTab = "compensation"; App.renderCurrentTab(); global.scrollTo(0, 0); }
       },
       {
+        label: "路产赔补偿",
+        value: "¥" + App.Utils.formatMoney(linkedComp.amount) + " / " + linkedComp.cases + "宗",
+        onClick: function () { activeSubTab = "compensation"; App.renderCurrentTab(); global.scrollTo(0, 0); }
+      },
+      {
         label: "开施工整改通知书",
         value: displayCorrected + " 份",
         onClick: function () { activeSubTab = "patrolChecks"; App.renderCurrentTab(); global.scrollTo(0, 0); }
       },
       {
-        label: "路产赔补偿",
-        value: "¥" + App.Utils.formatMoney(linkedComp.amount) + " / " + linkedComp.cases + "宗",
-        onClick: function () { activeSubTab = "compensation"; App.renderCurrentTab(); global.scrollTo(0, 0); }
+        label: "开停工整改通知书",
+        value: sanitizeCount(current.dailySummary.stopWorkNotices, false) + " 份",
+        onClick: function () { activeSubTab = "patrolChecks"; App.renderCurrentTab(); global.scrollTo(0, 0); }
+      },
+      {
+        label: "服务区整改通知",
+        value: sanitizeCount(current.dailySummary.serviceAreaNotices, false) + " 份",
+        onClick: function () { activeSubTab = "patrolChecks"; App.renderCurrentTab(); global.scrollTo(0, 0); }
       }
     ].forEach(function (item) {
       const cell = document.createElement("button");
@@ -4994,103 +5069,23 @@
     });
     counterCard.appendChild(autoGrid);
 
-    // 4.0b 高频单行紧凑区（- 0 +）
+    // 4.0b 高频常驻单行紧凑区（- 0 +，由 STAT_SCHEMA 顺序驱动）
     const statStack = document.createElement("div");
     statStack.className = "section-stack";
     statStack.style.marginTop = "8px";
     statStack.style.gap = "6px";
 
-    statStack.appendChild(
-      createStatSingleCell({
-        label: "处理路面障碍物",
-        unit: "处",
-        compact: true,
-        value: current.dailySummary.roadObstacles,
-        onChange: function (val) { current.dailySummary.roadObstacles = val; persistDraft(); }
-      })
-    );
-    statStack.appendChild(
-      createStatSingleCell({
-        label: "帮助救障车",
-        unit: "次",
-        compact: true,
-        value: current.dailySummary.brokenVehicleHelped,
-        onChange: function (val) { current.dailySummary.brokenVehicleHelped = val; persistDraft(); }
-      })
-    );
-    statStack.appendChild(
-      createStatSingleCell({
-        label: "检查桥涵",
-        unit: "次",
-        compact: true,
-        value: current.dailySummary.bridgeChecks,
-        onChange: function (val) { current.dailySummary.bridgeChecks = val; persistDraft(); }
-      })
-    );
-    statStack.appendChild(
-      createStatSingleCell({
-        label: "劝离路肩停放车辆",
-        unit: "辆",
-        compact: true,
-        value: current.dailySummary.shoulderVehicleRemoved,
-        onChange: function (val) { current.dailySummary.shoulderVehicleRemoved = val; persistDraft(); }
-      })
-    );
-
-    // 劝离行人：同一行左右拆分为「人」与「次」两个紧凑步进器
-    const pedRow = document.createElement("div");
-    pedRow.className = "gd-stat-cell is-compact sys23-ped-row";
-    const pedLabel = document.createElement("span");
-    pedLabel.className = "gd-stat-label";
-    pedLabel.textContent = "劝离行人";
-    const pedCtrls = document.createElement("div");
-    pedCtrls.className = "sys23-ped-ctrls";
-
-    function createMiniStepper(unitText, initVal, onChange) {
-      const box = document.createElement("div");
-      box.className = "sys23-mini-stepper";
-      const u = document.createElement("span");
-      u.className = "gd-stat-unit-inline";
-      u.textContent = unitText;
-      let v = sanitizeCount(initVal, false);
-      const m = document.createElement("button");
-      m.type = "button";
-      m.className = "gd-step-btn sys23-mini-btn";
-      m.textContent = "−";
-      const inp = document.createElement("input");
-      inp.type = "number";
-      inp.min = "0";
-      inp.className = "gd-num-input sys23-mini-input";
-      inp.value = String(v);
-      const p = document.createElement("button");
-      p.type = "button";
-      p.className = "gd-step-btn is-plus sys23-mini-btn";
-      p.textContent = "+";
-      function sync(next) {
-        v = sanitizeCount(next, false);
-        inp.value = String(v);
-        onChange(v);
-      }
-      m.addEventListener("click", function () { sync(v - 1); });
-      p.addEventListener("click", function () { sync(v + 1); });
-      inp.addEventListener("input", function () { v = inp.value === "" ? 0 : sanitizeCount(inp.value, false); onChange(v); });
-      inp.addEventListener("blur", function () { sync(v); });
-      box.appendChild(u);
-      box.appendChild(m);
-      box.appendChild(inp);
-      box.appendChild(p);
-      return box;
-    }
-
-    pedCtrls.appendChild(createMiniStepper("人", current.dailySummary.pedestriansRemoved, function (val) {
-      current.dailySummary.pedestriansRemoved = val; persistDraft();
-    }));
-    pedCtrls.appendChild(createMiniStepper("次", current.dailySummary.pedestriansRemovedTimes, function (val) {
-      current.dailySummary.pedestriansRemovedTimes = val; persistDraft();
-    }));
-    pedRow.appendChild(pedLabel);
-    pedRow.appendChild(pedCtrls);
-    statStack.appendChild(pedRow);
+    STAT_SCHEMA.filter(function (f) { return f.group === "high"; }).forEach(function (it) {
+      statStack.appendChild(
+        createStatSingleCell({
+          label: it.label,
+          unit: it.unit || "",
+          compact: true,
+          value: current.dailySummary[it.key],
+          onChange: function (val) { current.dailySummary[it.key] = val; persistDraft(); }
+        })
+      );
+    });
 
     counterCard.appendChild(statStack);
 
@@ -5138,7 +5133,7 @@
     tuneDetails.style.marginTop = "8px";
     tuneDetails.style.marginBottom = "10px";
     const tuneSummary = document.createElement("summary");
-    tuneSummary.textContent = "手动微调自动联动项（报修缺陷 / 检查施工点 / 纠正违规）";
+    tuneSummary.textContent = "手动微调自动联动项（报修缺陷 / 检查施工点 / 纠正违规 / 停工及服务区通知）";
     tuneDetails.appendChild(tuneSummary);
 
     const tuneGrid = document.createElement("div");
@@ -5177,6 +5172,28 @@
         }
       })
     );
+    tuneGrid.appendChild(
+      createStatSingleCell({
+        label: "开停工整改通知书（微调）",
+        unit: "份",
+        value: current.dailySummary.stopWorkNotices,
+        onChange: function (val) {
+          current.dailySummary.stopWorkNotices = val;
+          persistDraft();
+        }
+      })
+    );
+    tuneGrid.appendChild(
+      createStatSingleCell({
+        label: "服务区整改通知（微调）",
+        unit: "份",
+        value: current.dailySummary.serviceAreaNotices,
+        onChange: function (val) {
+          current.dailySummary.serviceAreaNotices = val;
+          persistDraft();
+        }
+      })
+    );
     tuneDetails.appendChild(tuneGrid);
     counterCard.appendChild(tuneDetails);
 
@@ -5196,12 +5213,16 @@
     moreSummary.className = "shift-more-stats-summary";
     const moreSummaryTitle = document.createElement("span");
     moreSummaryTitle.className = "shift-more-stats-title";
-    moreSummaryTitle.textContent = "展开更多统计项（其他 10 项 · 撞障碍物记录）";
+    moreSummaryTitle.textContent = "特殊记录（冲卡车处置 · 撞障碍物记录）";
     const moreCountBadge = App.UI.createBadge("", "primary");
     moreCountBadge.classList.add("shift-more-stats-badge");
 
     function refreshMoreStatsBadge() {
-      const filled = countNonZeroExtraStats(current.dailySummary) + (currentHits.length > 0 ? 1 : 0);
+      const rushList = normalizeRushGateLogs(current.rushGateLogs);
+      const filled =
+        (sanitizeCount(current.dailySummary.rushGateCount, false) > 0 ? 1 : 0) +
+        (currentHits.length > 0 ? 1 : 0) +
+        (rushList.length > 0 ? 1 : 0);
       if (filled > 0) {
         moreCountBadge.textContent = "已填 " + filled + " 项";
         moreCountBadge.hidden = false;
@@ -5215,216 +5236,22 @@
     moreSummary.appendChild(moreCountBadge);
     moreStatsDetails.appendChild(moreSummary);
 
-    function buildIntStepper(subTitle, initVal, onChg) {
-      const box = document.createElement("div");
-      box.className = "gd-pair-box";
-      const sub = document.createElement("span");
-      sub.className = "gd-pair-sub";
-      sub.textContent = subTitle;
-      box.appendChild(sub);
-
-      const ctrl = document.createElement("div");
-      ctrl.className = "gd-stepper is-compact";
-      let v = sanitizeCount(initVal, false);
-
-      const mBtn = document.createElement("button");
-      mBtn.type = "button";
-      mBtn.className = "gd-step-btn";
-      mBtn.textContent = "−";
-
-      const inp = document.createElement("input");
-      inp.type = "number";
-      inp.inputMode = "numeric";
-      inp.min = "0";
-      inp.step = "1";
-      inp.className = "gd-num-input";
-      inp.value = String(v);
-
-      const pBtn = document.createElement("button");
-      pBtn.type = "button";
-      pBtn.className = "gd-step-btn is-plus";
-      pBtn.textContent = "+";
-
-      function apply(next) {
-        v = sanitizeCount(next, false);
-        inp.value = String(v);
-        onChg(v);
-      }
-      mBtn.addEventListener("click", function () { apply(v - 1); });
-      pBtn.addEventListener("click", function () { apply(v + 1); });
-      inp.addEventListener("input", function () {
-        v = inp.value === "" ? 0 : sanitizeCount(inp.value, false);
-        onChg(v);
-      });
-      inp.addEventListener("blur", function () { apply(v); });
-
-      ctrl.appendChild(mBtn);
-      ctrl.appendChild(inp);
-      ctrl.appendChild(pBtn);
-      box.appendChild(ctrl);
-      return box;
-    }
-
+    // 仅保留系统 23 项以外的「冲卡车处置」，移除与「展开更多系统统计项」重复的旧输入框
     const moreGrid = document.createElement("div");
     moreGrid.className = "gd-summary-grid shift-more-stats-grid";
-
-    // 扩展 1：发生交通事故 / 其中涉及路产损害（自动联动赔补偿案件，仅保留无路损事故补充）
-    const accCell = document.createElement("div");
-    accCell.className = "gd-stat-cell is-pair";
-    accCell.style.gap = "6px";
-    accCell.style.padding = "10px 12px";
-
-    const accTopRow = document.createElement("div");
-    accTopRow.style.display = "flex";
-    accTopRow.style.alignItems = "center";
-    accTopRow.style.justifyContent = "space-between";
-    accTopRow.style.flexWrap = "wrap";
-    accTopRow.style.gap = "8px";
-
-    const accSummaryWrap = document.createElement("div");
-    accSummaryWrap.style.display = "flex";
-    accSummaryWrap.style.flexDirection = "column";
-    accSummaryWrap.style.gap = "2px";
-
-    const accTotalText = document.createElement("strong");
-    accTotalText.style.fontSize = "15px";
-    accTotalText.style.color = "var(--text-main)";
-
-    const accSubText = document.createElement("span");
-    accSubText.className = "text-muted";
-    accSubText.style.fontSize = "12px";
-
-    function refreshAccSummaryDisplay() {
-      const eff = getEffectiveAccidentStats(current.dailySummary, linkedComp.cases);
-      current.dailySummary.accidentRoadDamage = eff.roadDamage;
-      current.dailySummary.accidentTotal = eff.total;
-      accTotalText.textContent = "交通事故：" + eff.total + " 宗";
-      accSubText.textContent = "其中涉及路产：" + eff.roadDamage + " 宗（自动联动）";
-    }
-    refreshAccSummaryDisplay();
-
-    accSummaryWrap.appendChild(accTotalText);
-    accSummaryWrap.appendChild(accSubText);
-
-    const initAcc = getEffectiveAccidentStats(current.dailySummary, linkedComp.cases);
-    const noDamageStepper = buildIntStepper("无路损补充（宗）", initAcc.noDamageExtra, function (val) {
-      current.dailySummary.accidentNoDamageExtra = sanitizeCount(val, false);
-      refreshAccSummaryDisplay();
-      refreshMoreStatsBadge();
-      persistDraft();
-    });
-    noDamageStepper.style.minWidth = "140px";
-
-    accTopRow.appendChild(accSummaryWrap);
-    accTopRow.appendChild(noDamageStepper);
-    accCell.appendChild(accTopRow);
-
-    const accHint = document.createElement("div");
-    accHint.className = "text-muted";
-    accHint.style.fontSize = "11px";
-    accHint.textContent =
-      "有路损案件已在保存赔补偿时自动计入交通事故与涉及路产，此处仅需手动补充极少数无路损事故";
-    accCell.appendChild(accHint);
-    moreGrid.appendChild(accCell);
-
-    // 扩展 2：处理路产保险理赔案件（元 / 宗）
-    const insCell = document.createElement("div");
-    insCell.className = "gd-stat-cell is-pair";
-    const insHead = document.createElement("div");
-    insHead.className = "gd-stat-head";
-    const insLabel = document.createElement("span");
-    insLabel.className = "gd-stat-label";
-    insLabel.textContent = "处理路产保险理赔案件";
-    const insUnit = document.createElement("span");
-    insUnit.className = "gd-stat-unit";
-    insUnit.textContent = "元 / 宗";
-    insHead.appendChild(insLabel);
-    insHead.appendChild(insUnit);
-    insCell.appendChild(insHead);
-
-    const insPair = document.createElement("div");
-    insPair.className = "gd-pair-inputs";
-    const insMoneyBox = document.createElement("div");
-    insMoneyBox.className = "gd-pair-box";
-    const insMoneySub = document.createElement("span");
-    insMoneySub.className = "gd-pair-sub";
-    insMoneySub.textContent = "金额（元）";
-    const insMoneyInput = document.createElement("input");
-    insMoneyInput.type = "number";
-    insMoneyInput.inputMode = "decimal";
-    insMoneyInput.min = "0";
-    insMoneyInput.step = "0.01";
-    insMoneyInput.className = "gd-num-input is-money";
-    insMoneyInput.value = current.dailySummary.insuranceAmount ? String(current.dailySummary.insuranceAmount) : "0";
-    insMoneyInput.addEventListener("input", function () {
-      current.dailySummary.insuranceAmount = insMoneyInput.value === "" ? 0 : sanitizeCount(insMoneyInput.value, true);
-      refreshMoreStatsBadge();
-      persistDraft();
-    });
-    insMoneyInput.addEventListener("blur", function () {
-      insMoneyInput.value = String(sanitizeCount(current.dailySummary.insuranceAmount, true));
-    });
-    insMoneyBox.appendChild(insMoneySub);
-    insMoneyBox.appendChild(insMoneyInput);
-
-    const insSlash = document.createElement("span");
-    insSlash.className = "gd-pair-slash";
-    insSlash.textContent = "/";
-
-    insPair.appendChild(insMoneyBox);
-    insPair.appendChild(insSlash);
-    insPair.appendChild(
-      buildIntStepper("宗数（宗）", current.dailySummary.insuranceCases, function (val) {
-        current.dailySummary.insuranceCases = val;
-        refreshMoreStatsBadge();
-        persistDraft();
+    moreGrid.appendChild(
+      createStatSingleCell({
+        label: "冲卡车处置",
+        unit: "次",
+        compact: true,
+        value: current.dailySummary.rushGateCount,
+        onChange: function (val) {
+          current.dailySummary.rushGateCount = val;
+          refreshMoreStatsBadge();
+          persistDraft();
+        }
       })
     );
-    insCell.appendChild(insPair);
-    moreGrid.appendChild(insCell);
-
-    // 扩展 3~10：单数值步进项
-    [
-      { key: "illegalFound", label: "发现违法行为", unit: "宗" },
-      { key: "illegalCorrected", label: "纠正违法行为", unit: "宗" },
-      { key: "brokenVehicleHelped", label: "帮助故障车", unit: "辆" },
-      { key: "enforcementNotified", label: "告知交通综合行政执法局处理案件", unit: "宗" },
-      {
-        key: "legalDocsIssued",
-        label: linkedComp.cases > 0
-          ? "发出法律文书（随赔补偿自动联动 +" + linkedComp.cases + "）"
-          : "发出法律文书（随赔补偿自动联动）",
-        unit: "份",
-        value: effectiveLegalDocs,
-        onChange: function (val) {
-          const safeVal = sanitizeCount(val, false);
-          current.dailySummary.legalDocsManual = Math.max(0, safeVal - linkedComp.cases);
-          current.dailySummary.legalDocsIssued = linkedComp.cases + current.dailySummary.legalDocsManual;
-        }
-      },
-      { key: "pedestriansRemoved", label: "劝离行人", unit: "人/次" },
-      { key: "medianBarrierRestored", label: "恢复中央活动栏杆", unit: "处" },
-      { key: "diversionCount", label: "分流次数", unit: "次" },
-      { key: "rushGateCount", label: "冲卡车处置", unit: "次" }
-    ].forEach(function (item) {
-      moreGrid.appendChild(
-        createStatSingleCell({
-          label: item.label,
-          unit: item.unit,
-          value: item.value !== undefined ? item.value : current.dailySummary[item.key],
-          onChange: function (val) {
-            if (typeof item.onChange === "function") {
-              item.onChange(val);
-            } else {
-              current.dailySummary[item.key] = val;
-            }
-            refreshMoreStatsBadge();
-            persistDraft();
-          }
-        })
-      );
-    });
-
     moreStatsDetails.appendChild(moreGrid);
 
     // 4.2 车辆撞障碍物记录（收纳在更多统计项收缩栏内，紧凑排版）
@@ -7026,6 +6853,8 @@
     buildNewSystemChecklistText: buildNewSystemChecklistText,
     adjustFacilityDefects: adjustFacilityDefects,
     adjustConstructionStats: adjustConstructionStats,
+    adjustStopWorkNotices: adjustStopWorkNotices,
+    adjustServiceAreaNotices: adjustServiceAreaNotices,
     getWeekdayFixedReminder: getWeekdayFixedReminder,
     openWeekdayReminderModal: openWeekdayReminderModal,
     getFabConfig: getFabConfig,
