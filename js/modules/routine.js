@@ -1038,8 +1038,34 @@
     headRow.appendChild(titleEl);
     body.appendChild(headRow);
 
-    // 备注小标签与完成时间徽章
-    if (item.note || (item.completed && item.completedAt)) {
+    // 月度外业表自动关联展示台账实时进度（仅做防漏参考，不自动打勾）
+    let linkedProgressText = "";
+    if (item && item.cycle === "monthly") {
+      const data = App.getData ? App.getData() : null;
+      const monthPrefix = App.Utils && App.Utils.getCurrentMonthKey ? App.Utils.getCurrentMonthKey(new Date()) : "";
+      const titleStr = String(item.title || "");
+      if (data && monthPrefix) {
+        if (/桥下空间/.test(titleStr) && Array.isArray(data.underBridgeSites) && data.underBridgeSites.length > 0) {
+          const doneUb = data.underBridgeSites.filter(function (s) {
+            return s && (s.lastCheckedMonth === monthPrefix || String(s.lastCheckedAt || "").indexOf(monthPrefix) === 0);
+          }).length;
+          linkedProgressText = "本月台账已查 " + doneUb + "/" + data.underBridgeSites.length + " 座";
+        } else if (/建筑控制区/.test(titleStr) && data.controlZone && Array.isArray(data.controlZone.records) && data.controlZone.records.length > 0) {
+          const doneCz = data.controlZone.records.filter(function (r) {
+            return r && String(r.lastReviewedAt || "").indexOf(monthPrefix) === 0;
+          }).length;
+          linkedProgressText = "本月已复查 " + doneCz + "/" + data.controlZone.records.length + " 处";
+        } else if (/服务区/.test(titleStr) && Array.isArray(data.serviceAreaLogs)) {
+          const saCnt = data.serviceAreaLogs.filter(function (l) {
+            return l && String(l.shiftDate || "").indexOf(monthPrefix) === 0;
+          }).length;
+          if (saCnt > 0) linkedProgressText = "本月服务区记录 " + saCnt + " 次";
+        }
+      }
+    }
+
+    // 备注小标签、关联台账进度与完成时间徽章
+    if (item.note || linkedProgressText || (item.completed && item.completedAt)) {
       const metaRow = document.createElement("div");
       metaRow.className = "routine-tag-row";
 
@@ -1048,6 +1074,10 @@
         noteTag.className = "routine-note-tag";
         noteTag.textContent = item.note;
         metaRow.appendChild(noteTag);
+      }
+
+      if (linkedProgressText) {
+        metaRow.appendChild(App.UI.createBadge(linkedProgressText, "primary"));
       }
 
       if (item.completed && item.completedAt) {
@@ -1411,6 +1441,10 @@
    * @returns {void}
    */
   function render(container) {
+    // 底部导航已独立「文件通知」主 Tab，若旧状态停留在 study 自动回退至外业清单
+    if (activeSubTab === "study") {
+      activeSubTab = "checklist";
+    }
     const wrap = document.createElement("div");
     wrap.className = "section-stack";
 
@@ -1419,7 +1453,7 @@
     [
       { key: "checklist", label: "外业清单" },
       { key: "controlZone", label: "建控区" },
-      { key: "study", label: "文件学习" }
+      { key: "underBridge", label: "桥下空间" }
     ].forEach(function (tab) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -1444,10 +1478,10 @@
       return;
     }
 
-    const studyMod = App.Modules && App.Modules.study;
-    if (activeSubTab === "study") {
-      if (studyMod && typeof studyMod.render === "function") {
-        studyMod.render(wrap);
+    const ubMod = App.Modules && App.Modules["under-bridge"];
+    if (activeSubTab === "underBridge") {
+      if (ubMod && typeof ubMod.render === "function") {
+        ubMod.render(wrap);
       }
       container.appendChild(wrap);
       return;
@@ -1458,7 +1492,7 @@
   }
 
   /**
-   * 根据当前子 Tab（外业清单 / 建控区 / 文件学习）返回动态悬浮 + 按钮配置。
+   * 根据当前子 Tab（外业清单 / 建控区 / 桥下空间）返回动态悬浮 + 按钮配置。
    * @returns {{label: string, action: Function}} FAB 配置
    */
   function getFabConfig() {
@@ -1473,13 +1507,13 @@
         }
       };
     }
-    const studyMod = App.Modules && App.Modules.study;
-    if (activeSubTab === "study") {
+    const ubMod = App.Modules && App.Modules["under-bridge"];
+    if (activeSubTab === "underBridge") {
       return {
-        label: "新增学习文件",
+        label: "新增桥下空间",
         action: function () {
-          if (studyMod && studyMod.openDocModal) {
-            studyMod.openDocModal(null, null);
+          if (ubMod && ubMod.openSiteModal) {
+            ubMod.openSiteModal(null);
           }
         }
       };

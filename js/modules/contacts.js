@@ -826,10 +826,113 @@
     };
   }
 
+  /**
+   * 公共「关联已有联系人」选择弹窗（统一汇总协作联系人与村委负责人，供建控区、桥下空间等模块复用）。
+   * @param {Function} onSelect - 选中回调，参数为 {id, name, phone, sub}
+   * @returns {void}
+   */
+  function openContactPicker(onSelect) {
+    const data = App.getData ? App.getData() : {};
+    const candidates = [];
+
+    (data.contacts || []).forEach(function (c) {
+      if (!c) return;
+      candidates.push({
+        id: c.id || "",
+        name: c.name || "",
+        phone: c.phone || "",
+        sub: [c.category, c.roleNote, (c.tags || []).join(" / ")].filter(Boolean).join(" · "),
+        search: [c.name, c.category, c.phone, c.roleNote, (c.tags || []).join(" ")].join(" ").toLowerCase()
+      });
+    });
+
+    (data.controlZone && Array.isArray(data.controlZone.villages) ? data.controlZone.villages : []).forEach(function (v) {
+      if (!v) return;
+      candidates.push({
+        id: v.id || "",
+        name: (v.villageName ? v.villageName + " " : "") + (v.leaderName || ""),
+        phone: v.phone || "",
+        sub: [v.role || "村委负责人", v.stakeRange].filter(Boolean).join(" · "),
+        search: [v.villageName, v.leaderName, v.role, v.stakeRange, v.phone].join(" ").toLowerCase()
+      });
+    });
+
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    const searchInput = document.createElement("input");
+    searchInput.type = "search";
+    searchInput.className = "form-control";
+    searchInput.placeholder = "搜索姓名、村委、标签、桩号或电话...";
+    body.appendChild(searchInput);
+
+    const listBox = document.createElement("div");
+    listBox.className = "section-stack";
+    body.appendChild(listBox);
+
+    const footer = document.createElement("button");
+    footer.type = "button";
+    footer.className = "btn btn-outline";
+    footer.textContent = "关闭";
+
+    const close = App.UI.openModal({
+      title: "关联已有联系人 / 村委",
+      bodyEl: body,
+      footerEl: footer
+    });
+    footer.addEventListener("click", close);
+
+    function renderCandidates() {
+      listBox.textContent = "";
+      const kw = searchInput.value.trim().toLowerCase();
+      const matched = candidates.filter(function (item) {
+        return !kw || item.search.indexOf(kw) !== -1;
+      });
+      if (matched.length === 0) {
+        listBox.appendChild(
+          App.UI.createEmptyState(
+            candidates.length === 0 ? "联系人与村委列表暂无记录" : "未找到匹配的联系人",
+            "可直接关闭弹窗并在表单中手动填写联系人信息。"
+          )
+        );
+        return;
+      }
+      matched.slice(0, 40).forEach(function (item) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "cz-contact-pick-item";
+
+        const top = document.createElement("div");
+        top.className = "cz-contact-pick-name";
+        top.textContent = item.name + (item.phone ? " · " + item.phone : "");
+        btn.appendChild(top);
+
+        if (item.sub) {
+          const sub = document.createElement("div");
+          sub.className = "text-muted";
+          sub.textContent = item.sub;
+          btn.appendChild(sub);
+        }
+
+        btn.addEventListener("click", function () {
+          close();
+          if (typeof onSelect === "function") {
+            onSelect(item);
+          }
+        });
+        listBox.appendChild(btn);
+      });
+    }
+
+    searchInput.addEventListener("input", renderCandidates);
+    renderCandidates();
+  }
+
   App.Modules = App.Modules || {};
   App.Modules.contacts = {
     render: render,
     getFabConfig: getFabConfig,
+    openContactPicker: openContactPicker,
     extractContactAutoTags: extractContactAutoTags,
     formatContactCopyText: formatContactCopyText,
     CONTACT_TAG_RULES: CONTACT_TAG_RULES

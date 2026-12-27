@@ -522,10 +522,104 @@
     return "other";
   }
 
+  /**
+   * 精确到米的桩号解析（如 K2680+300 -> 2680.3、K2612.5 -> 2612.5）。
+   * @param {string | object} raw - 桩号字符串或含 stake 字段的对象
+   * @returns {number | null} 公里数值或 null
+   */
+  function parseExactStake(raw) {
+    const str =
+      typeof raw === "string"
+        ? raw.trim()
+        : raw && typeof raw === "object"
+          ? String(raw.stake || raw.stakeRange || raw.description || raw.title || "").trim()
+          : "";
+    if (!str) return null;
+    const plusM = str.match(/[kK]?\s*(\d{1,5})\s*\+\s*(\d{1,4})/);
+    if (plusM) {
+      return Math.round(Number(plusM[1]) * 1000 + Number(plusM[2])) / 1000;
+    }
+    const kM = str.match(/[kK]\s*(\d{1,5}(?:\.\d{1,3})?)/);
+    if (kM) {
+      return Math.round(Number(kM[1]) * 1000) / 1000;
+    }
+    const bareM = str.match(/^\s*(\d{3,5}(?:\.\d{1,3})?)\s*$/);
+    if (bareM) {
+      return Math.round(Number(bareM[1]) * 1000) / 1000;
+    }
+    return null;
+  }
+
+  /**
+   * 将公里数值格式化为精确桩号（如 2680.3 -> K2680+300）。
+   * @param {number} kmVal - 公里数值
+   * @returns {string}
+   */
+  function formatExactStake(kmVal) {
+    if (!Number.isFinite(kmVal)) return "";
+    const totalM = Math.round(kmVal * 1000);
+    const km = Math.floor(totalM / 1000);
+    const m = Math.abs(totalM % 1000);
+    return "K" + km + "+" + String(m).padStart(3, "0");
+  }
+
+  /**
+   * 解析施工/路段桩号区间（如 K2680+300-K2682+050 -> {startKm, endKm, minKm, maxKm}）。
+   * @param {string} areaText - 桩号区间文本
+   * @returns {{startKm: number, endKm: number, minKm: number, maxKm: number} | null}
+   */
+  function parseStakeRange(areaText) {
+    const str = String(areaText || "").trim();
+    const matches = str.match(/[kK]?\s*\d{3,5}\s*(?:\+\s*\d{1,4}|\.\d{1,3})?/g);
+    if (!matches || matches.length === 0) return null;
+    const nums = matches
+      .map(function (seg) { return parseExactStake(seg); })
+      .filter(function (v) { return v !== null; });
+    if (nums.length === 0) return null;
+    const first = nums[0];
+    const last = nums.length > 1 ? nums[nums.length - 1] : first;
+    return { startKm: first, endKm: last, minKm: Math.min(first, last), maxKm: Math.max(first, last) };
+  }
+
+  /**
+   * HTML 转义工具，防止插入片段 XSS。
+   * @param {unknown} str - 原始文本
+   * @returns {string}
+   */
+  function escapeHtml(str) {
+    return String(str === undefined || str === null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  /**
+   * 清洗非负数值（整数或保留两位小数的金额）。
+   * @param {unknown} raw - 原始值
+   * @param {boolean} [allowDecimal=false] - 是否允许小数
+   * @returns {number}
+   */
+  function sanitizeCount(raw, allowDecimal) {
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num < 0) return 0;
+    return allowDecimal ? roundMoney(num) : Math.floor(num);
+  }
+
+  /**
+   * 生成简短的“MM-DD HH:mm”时间文本。
+   * @param {Date} [d=new Date()] - 时间对象
+   * @returns {string}
+   */
+  function shortNow(d) {
+    return formatMonthDayTime(d || new Date());
+  }
+
   App.Utils = {
     generateId: generateId,
     formatDateTime: formatDateTime,
     formatMonthDayTime: formatMonthDayTime,
+    shortNow: shortNow,
     toDateTimeLocalValue: toDateTimeLocalValue,
     toSafeIsoString: toSafeIsoString,
     formatDateOnly: formatDateOnly,
@@ -536,7 +630,12 @@
     getReminderMeta: getReminderMeta,
     roundMoney: roundMoney,
     formatMoney: formatMoney,
+    sanitizeCount: sanitizeCount,
     sanitizePhone: sanitizePhone,
+    escapeHtml: escapeHtml,
+    parseExactStake: parseExactStake,
+    formatExactStake: formatExactStake,
+    parseStakeRange: parseStakeRange,
     downloadIssueIcs: downloadIssueIcs,
     triggerBlobDownload: triggerBlobDownload,
     copyText: copyText,

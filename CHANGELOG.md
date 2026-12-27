@@ -1,5 +1,43 @@
 # 更新日志（CHANGELOG）
 
+## 2026-12-27 · `v134`
+- **跨模块联动增强与全仓代码瘦身**（[utils.js](js/utils.js)、[contacts.js](js/modules/contacts.js)、[control-zone.js](js/modules/control-zone.js)、[under-bridge.js](js/modules/under-bridge.js)、[construction-audit.js](js/modules/construction-audit.js)、[routine.js](js/modules/routine.js)、[patrol-checks.js](js/modules/patrol-checks.js)、[shift-stats.js](js/modules/shift-stats.js)、[app.js](js/app.js)、[sw.js](sw.js)）
+  - **桥下空间联动本班巡查路线**：存在隐患的桥下空间（以及开启「雨天防汛」场景时本月未查的桥下空间）按桩号自动排入「当班情况 → 本班路线 → 事件跟踪」，支持顺路一键「已清理销号」或「本月无异常 ✓」。
+  - **施工审核自动推荐布设规范图**：审核结果卡片新增 **`看推荐规范图`** 按钮，结合施工车道、120/100 限速分界点、隧道/立交/移动作业特征自动匹配 18 张官方布设规范图并一键大图核对。
+  - **26 项外业清单台账进度联动**：每月 25 日前清单中的桥下空间、建控区、服务区条目自动显示本月台账参考徽章（仅只读参考，不自动打勾）。
+  - **全仓代码精简**：公共桩号解析/格式化/区间/HTML 转义/计数值清洗统一收口至 `utils.js`；通讯录选人弹窗统一收口至 `contacts.js`；抽离 `patrol-checks.js` 公共施工操作按钮与 `shift-stats.js` 合并历史台账函数 `getMergedShiftHistory`；清理零调用死代码（`renderRouteLineView`、`saveRoute`、`openReminderEditor`）及重复导出键。
+  - `sw.js` 缓存版本号由 `v133` 递增为 `v134`（同步 `app.js` 为 `v1.134.0`）。
+
+## 2026-12-27 · `v133`
+- **新增「工作亮点分析（当前班组最近 6 班 / 月度复盘）」**（[work-highlights.js](js/modules/work-highlights.js)、[shift-stats.js](js/modules/shift-stats.js)、[index.html](index.html)、[app.js](js/app.js)、[sw.js](sw.js)）
+  - 默认按所选班组抓取最近归档的 **6 个班次**作为本轮班（第 7–12 班自动作为上一轮班计算环比），同时支持切换自然月复盘及全部班组。
+  - 离线整合班次归档、事件跟踪、赔补偿、施工与服务区、桥下空间/建控区及通讯稿灵感：生成非零硬核成绩单、自动提炼工作亮点标签、识别 Top 3 热点路段与高发类型、归集典型案例素材池。
+  - 提供 **复制群简报 / 复制汇报总结 / 复制 AI 素材包** 三种一键复制出口；在待接班页底部、历史台账弹窗及执勤页历史台账中均提供快捷入口。
+  - `sw.js` 缓存列表纳入 `./js/modules/work-highlights.js`，版本号递增至 `v133`（同步 `app.js` 为 `v1.133.0`）。
+
+## 2026-12-27 · `v132`
+- **「当班情况」新增「待接班 → 开班配置 → 执勤中」三态流转**（[shift-stats.js](js/modules/shift-stats.js)、[styles.css](css/styles.css)、[app.js](js/app.js)、[sw.js](sw.js)）
+  - `localStorage` 新增 `dutyStatus` 状态标记（`'idle'` / `'setup'` / `'active'`）；老用户存在未归档在班数据时默认保持 `'active'`，不影响执勤。
+  - `'idle'` 待接班态渲染蓝白/深色双主题蓝色空白页：显示待接班状态与待移交施工/事件提示、居中圆形大号 **`开始接班`** 按钮、下方 **`粘贴导入交办/交班`** 与 **`查看历史台账`** 轻量文字入口；顶部栏与底部 5 Tab 保持正常可点击。
+  - `'setup'` 开班配置态仅展示开班设定卡片（班组、班次、车辆、接班公里数、本班路线），底部提供 **`返回`** + **`开始巡查`** 双按钮。
+  - `'active'` 执勤态折叠开班信息为顶部摘要条（右侧带 `修改`），完整展开施工/事件、里程、23 项统计与交班区；点击 **`归档本班并复制交班报告`** 后自动切回 `'idle'` 待接班页。
+  - `sw.js` 缓存版本号由 `v131` 递增为 `v132`（同步 `app.js` 为 `v1.132.0`）。
+
+## 2026-12-27 · `v131`
+- **第二批核心减负新模块与提效升级**（[under-bridge.js](js/modules/under-bridge.js)、[compensation.js](js/modules/compensation.js)、[patrol-checks.js](js/modules/patrol-checks.js)、[routine.js](js/modules/routine.js)、[shift-stats.js](js/modules/shift-stats.js)、[squad-settings.js](js/modules/squad-settings.js)、[storage.js](js/storage.js)、[app.js](js/app.js)、[index.html](index.html)、[sw.js](sw.js)）
+  - **新增「桥下空间」月度巡查台账**（挂载于「固定工作」第 3 栏）：一次录入桥梁底数与村道入口/村委电话，跨自然月自动重置本月进度，现场 1 秒打卡「本月无异常 ✓」自动联动当班 `检查桥涵 +1`、「发现隐患」支持同步转事件跟踪、「已清理销号」自动联动当班 `清理桥下杂物 +1`；支持复制本月汇总、导出 CSV 及随中队配置包共享。
+  - **新增「赔补偿案件材料时间轴推算防错器」**：输入案发时间自动按中队规范推算清单、勘验起止、勘验图与询问笔录时间，支持手动微调与实时逻辑冲突红字拦截、一键复制规范时间表。
+  - **新增「雨天防汛 / 节假日潮汐」顺路重点点位开关**：重点管控桩号标签新增 `雨天防汛`、`节假日/潮汐`，在「本班路线 → 事件跟踪」一键开启后将高危点位按桩号顺序自动插入当班路线，平时关闭零干扰。
+  - **服务区双幅防漏状态条 + 7 天备份提醒**：服务区页顶部展示各区本班已查/待查胶囊（点待查一键打卡）；单机值班手机定期备份提醒阈值由 14 天调整为 7 天。
+  - `sw.js` 缓存列表纳入 `under-bridge.js`，版本号递增至 `v131`（同步 `app.js` 为 `v1.131.0`）。
+
+## 2026-12-27 · `v130`
+- **第一批全站体验清理与规范统一**（[routine.js](js/modules/routine.js)、[control-zone.js](js/modules/control-zone.js)、[storage.js](js/storage.js)、[shift-stats.js](js/modules/shift-stats.js)、[app.js](js/app.js)、[sw.js](sw.js)）
+  - 移除「固定工作」中与底部「文件通知」主 Tab 重复的 `文件学习` 子 Tab，精简为 `外业清单 / 建控区` 两栏（旧状态自动回退至 `checklist`）。
+  - 统一「建控区」方向选项读取中队方向称谓映射（默认 `广州方向 / 广西方向 / 双向`），兼容旧数据 `上行/下行/两侧` 自动显示；同步放宽 `storage.js` 方向清洗，避免导入备份时被重置。
+  - 「当班数据统计」顶部 5 张自动联动卡片优化为 **`路产赔补偿` 通栏置顶 + 下方 4 张 2×2 对称网格**，消除第 5 张落单留白。
+  - 同步 `app.js` 的 `APP_VERSION` 与更新记录时间轴至 `v1.130.0`，`sw.js` 缓存版本号由 `v129` 递增为 `v130`。
+
 ## 2026-12-27 · `v129`
 - **优化按钮文案使其更贴合值班手机辅助模式**（[issues.js](js/modules/issues.js)、[shift-stats.js](js/modules/shift-stats.js)、[handover-sync.js](js/modules/handover-sync.js)、[sw.js](sw.js)）
   - 「粘贴导入交班」按钮与弹窗标题统一改名为 **`粘贴速录/导入`**，同步更新事件跟踪空状态引导文案。

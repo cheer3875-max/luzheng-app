@@ -11,7 +11,32 @@
     { key: "重点区域/界桩", hint: "隔离栅易破损点、界桩缺失、村委对接重点段等" }
   ];
 
-  const DIRECTIONS = ["上行", "下行", "两侧"];
+  // 动态获取中队自定义方向称谓（默认：广州方向 / 广西方向 / 双向），向后兼容旧数据中的上行/下行/两侧
+  function getDirectionOptions() {
+    const dm =
+      App.Utils && typeof App.Utils.getDirectionMapping === "function"
+        ? App.Utils.getDirectionMapping()
+        : { ascLabel: "广州方向", descLabel: "广西方向" };
+    return [dm.ascLabel || "广州方向", dm.descLabel || "广西方向", "双向"];
+  }
+
+  function normalizeDirection(raw) {
+    const opts = getDirectionOptions();
+    const s = String(raw || "").trim();
+    if (!s || s === "两侧" || s === "双向" || s === "双幅") {
+      return "双向";
+    }
+    if (App.Utils && typeof App.Utils.normalizeDirection === "function") {
+      const mapped = App.Utils.normalizeDirection(s);
+      if (mapped && opts.indexOf(mapped) !== -1) {
+        return mapped;
+      }
+    }
+    if (s === "上行" || /广州|南行/.test(s)) return opts[0];
+    if (s === "下行" || /广西|怀集|北行/.test(s)) return opts[1];
+    return opts.indexOf(s) !== -1 ? s : opts[0];
+  }
+
   const CZ_STATUSES = ["正常监控", "待核查", "跟进整改", "已闭环", "已移交执法"];
 
   let activeCategory = "全部";
@@ -144,109 +169,14 @@
   }
 
   /**
-   * 打开「关联已有联系人」二级选择弹窗（同时汇总协作联系人与村委负责人）。
-   * @param {Function} onSelect - 选中回调，参数为 {id, name, phone, label}
+   * 复用 contacts 模块公共选人弹窗（同时汇总协作联系人与村委负责人）。
+   * @param {Function} onSelect - 选中回调
    * @returns {void}
    */
   function openContactPickerModal(onSelect) {
-    const data = App.getData();
-    const candidates = [];
-
-    (data.contacts || []).forEach(function (c) {
-      if (!c) {
-        return;
-      }
-      candidates.push({
-        id: c.id || "",
-        name: c.name || "",
-        phone: c.phone || "",
-        sub: [c.category, c.roleNote].filter(Boolean).join(" · "),
-        search: [c.name, c.category, c.phone, c.roleNote, (c.tags || []).join(" ")].join(" ").toLowerCase()
-      });
-    });
-
-    (data.controlZone && data.controlZone.villages ? data.controlZone.villages : []).forEach(function (v) {
-      if (!v) {
-        return;
-      }
-      candidates.push({
-        id: v.id || "",
-        name: (v.villageName ? v.villageName + " " : "") + (v.leaderName || ""),
-        phone: v.phone || "",
-        sub: [v.role || "村委负责人", v.stakeRange].filter(Boolean).join(" · "),
-        search: [v.villageName, v.leaderName, v.role, v.stakeRange, v.phone].join(" ").toLowerCase()
-      });
-    });
-
-    const body = document.createElement("div");
-    body.className = "section-stack";
-
-    const searchInput = document.createElement("input");
-    searchInput.type = "search";
-    searchInput.className = "form-control";
-    searchInput.placeholder = "搜索联系人姓名、单位、桩号或电话...";
-    body.appendChild(searchInput);
-
-    const listBox = document.createElement("div");
-    listBox.className = "section-stack";
-    body.appendChild(listBox);
-
-    const footer = document.createElement("button");
-    footer.type = "button";
-    footer.className = "btn btn-outline";
-    footer.textContent = "关闭";
-
-    const close = App.UI.openModal({
-      title: "关联已有联系人",
-      bodyEl: body,
-      footerEl: footer
-    });
-    footer.addEventListener("click", close);
-
-    function renderCandidates() {
-      listBox.textContent = "";
-      const kw = searchInput.value.trim().toLowerCase();
-      const matched = candidates.filter(function (item) {
-        return !kw || item.search.indexOf(kw) !== -1;
-      });
-
-      if (matched.length === 0) {
-        listBox.appendChild(
-          App.UI.createEmptyState(
-            candidates.length === 0 ? "联系人模块暂无记录" : "未找到匹配的联系人",
-            "可直接关闭弹窗并在表单中手动填写权属/联系人信息。"
-          )
-        );
-        return;
-      }
-
-      matched.forEach(function (item) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "cz-contact-pick-item";
-
-        const top = document.createElement("div");
-        top.className = "cz-contact-pick-name";
-        top.textContent = item.name + (item.phone ? " · " + item.phone : "");
-
-        btn.appendChild(top);
-        if (item.sub) {
-          const sub = document.createElement("div");
-          sub.className = "text-muted";
-          sub.textContent = item.sub;
-          btn.appendChild(sub);
-        }
-
-        btn.addEventListener("click", function () {
-          onSelect(item);
-          close();
-        });
-        listBox.appendChild(btn);
-      });
+    if (App.Modules && App.Modules.contacts && typeof App.Modules.contacts.openContactPicker === "function") {
+      App.Modules.contacts.openContactPicker(onSelect);
     }
-
-    searchInput.addEventListener("input", renderCandidates);
-    renderCandidates();
   }
 
   // ==================== 统一建控区动态巡查台账表单与视图 ====================
@@ -284,13 +214,14 @@
     stakeInput.placeholder = "例如：K2684 或 K2610-K2612";
     stakeInput.value = isEdit ? existing.stake || "" : "";
 
-    // 3. 方向/侧别（单选标签：上行 / 下行 / 两侧）
-    let selectedDirection = isEdit && DIRECTIONS.indexOf(existing.direction) !== -1 ? existing.direction : "上行";
+    // 3. 方向/侧别（单选标签：跟随中队方向称谓映射，默认 广州方向 / 广西方向 / 双向）
+    const dirOptions = getDirectionOptions();
+    let selectedDirection = isEdit ? normalizeDirection(existing.direction) : dirOptions[0];
     const dirBox = document.createElement("div");
     dirBox.className = "cz-dir-switch";
     function renderDirButtons() {
       dirBox.textContent = "";
-      DIRECTIONS.forEach(function (dir) {
+      dirOptions.forEach(function (dir) {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "cz-dir-btn" + (selectedDirection === dir ? " is-active" : "");
@@ -693,7 +624,7 @@
         subBadges.style.marginBottom = "6px";
         subBadges.appendChild(App.UI.createBadge(item.category, "primary"));
         if (item.direction) {
-          subBadges.appendChild(App.UI.createBadge(item.direction, "neutral"));
+          subBadges.appendChild(App.UI.createBadge(normalizeDirection(item.direction), "neutral"));
         }
         if (item.lastReviewedAt === today) {
           subBadges.appendChild(App.UI.createBadge("今日已复查", "success"));
@@ -769,9 +700,10 @@
             App.UI.showToast("事件跟踪模块暂不可用", "error");
             return;
           }
+          const normDir = item.direction ? normalizeDirection(item.direction) : "";
           const descParts = [
             item.stake || "",
-            item.direction && item.direction !== "两侧" ? item.direction : item.direction ? "两侧" : "",
+            normDir,
             item.title || item.category || "建控区隐患"
           ].filter(Boolean);
           if (item.distanceMeters) {

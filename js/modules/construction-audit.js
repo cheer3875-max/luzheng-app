@@ -123,72 +123,16 @@
     return driveLaneCount >= 2 ? "short_double" : "short_single";
   }
 
-  /**
-   * 精确到米的桩号解析（如 K2680+300 -> 2680.3）。
-   * @param {string} raw - 原始文本
-   * @returns {number | null} 公里数值或 null
-   */
   function parseStakeKm(raw) {
-    const pc = App.Modules && App.Modules["patrol-checks"];
-    if (pc && typeof pc.parseExactStake === "function") {
-      return pc.parseExactStake(String(raw || ""));
-    }
-    const str = String(raw || "").trim();
-    const plusM = str.match(/[kK]?\s*(\d{1,5})\s*\+\s*(\d{1,4})/);
-    if (plusM) {
-      return Math.round(Number(plusM[1]) * 1000 + Number(plusM[2])) / 1000;
-    }
-    const kM = str.match(/[kK]\s*(\d{1,5}(?:\.\d{1,3})?)/);
-    if (kM) {
-      return Math.round(Number(kM[1]) * 1000) / 1000;
-    }
-    return null;
+    return App.Utils && typeof App.Utils.parseExactStake === "function" ? App.Utils.parseExactStake(raw) : null;
   }
 
-  /**
-   * 格式化公里数值为标准精确桩号（如 2680.3 -> K2680+300）。
-   * @param {number} kmVal - 公里数值
-   * @returns {string} 标准桩号
-   */
   function formatStakeKm(kmVal) {
-    if (!Number.isFinite(kmVal)) {
-      return "";
-    }
-    const totalM = Math.round(kmVal * 1000);
-    const km = Math.floor(totalM / 1000);
-    const m = Math.abs(totalM % 1000);
-    return "K" + km + "+" + String(m).padStart(3, "0");
+    return App.Utils && typeof App.Utils.formatExactStake === "function" ? App.Utils.formatExactStake(kmVal) : "";
   }
 
-  /**
-   * 从施工区域字符串中解析起止区间 [minKm, maxKm]。
-   * @param {string} areaText - 如 “K2680+300-K2682+050” 或 “K2698+900-K2694+900”
-   * @returns {{minKm: number, maxKm: number, startKm: number, endKm: number} | null} 区间对象
-   */
   function parseStakeRange(areaText) {
-    const str = String(areaText || "").trim();
-    const matches = str.match(/[kK]?\s*\d{4,5}\s*(?:\+\s*\d{1,4}|\.\d{1,3})?/g);
-    if (!matches || matches.length === 0) {
-      return null;
-    }
-    const nums = matches
-      .map(function (seg) {
-        return parseStakeKm(seg);
-      })
-      .filter(function (v) {
-        return v !== null;
-      });
-    if (nums.length === 0) {
-      return null;
-    }
-    const first = nums[0];
-    const last = nums.length > 1 ? nums[nums.length - 1] : first;
-    return {
-      startKm: first,
-      endKm: last,
-      minKm: Math.min(first, last),
-      maxKm: Math.max(first, last)
-    };
+    return App.Utils && typeof App.Utils.parseStakeRange === "function" ? App.Utils.parseStakeRange(areaText) : null;
   }
 
   /**
@@ -890,24 +834,7 @@
       card.appendChild(img);
       card.appendChild(label);
       card.addEventListener("click", function () {
-        const previewBody = document.createElement("div");
-        previewBody.style.textAlign = "center";
-        const bigImg = document.createElement("img");
-        bigImg.src = src;
-        bigImg.style.maxWidth = "100%";
-        bigImg.style.borderRadius = "8px";
-        previewBody.appendChild(bigImg);
-
-        const closeBtn = document.createElement("button");
-        closeBtn.type = "button";
-        closeBtn.className = "btn btn-primary";
-        closeBtn.textContent = "关闭";
-        const closeP = App.UI.openModal({
-          title: entry.title,
-          bodyEl: previewBody,
-          footerEl: closeBtn
-        });
-        closeBtn.addEventListener("click", closeP);
+        openSingleGalleryPreview(entry);
       });
       grid.appendChild(card);
     });
@@ -924,6 +851,93 @@
       footerEl: footer
     });
     footer.addEventListener("click", close);
+  }
+
+  /**
+   * 根据施工条目的车道、限速（自动匹配 120/100 分界点）及隧道/立交/移动特征，
+   * 从 18 张标准布设规范图库中自动推荐最匹配的一张规范图。
+   * @param {object} item - 审核后的施工记录
+   * @returns {{file: string, title: string} | null}
+   */
+  function recommendLayoutGalleryImage(item) {
+    if (!item) return null;
+    const textAll = [item.stakeArea, item.content, item.remark, item.termType].join(" ");
+    const lanes = String(item.lanes || "");
+    const isTunnel = (item.riskTags || []).indexOf("涉及隧道") !== -1 || /隧道/.test(textAll);
+    const isMobile = /移动/.test(String(item.termType || "") + " " + String(item.content || ""));
+
+    const squadCfg = getSquadCfg();
+    let speed = Number(squadCfg.speedLimit) || 120;
+    const splitKm = squadCfg.speedSplitStake ? parseStakeKm(squadCfg.speedSplitStake) : null;
+    if (splitKm !== null && item.range && Number.isFinite(item.range.minKm)) {
+      const midKm = (item.range.minKm + item.range.maxKm) / 2;
+      speed = midKm < splitKm ? Number(squadCfg.speedBeforeSplit) || 100 : Number(squadCfg.speedAfterSplit) || 120;
+    }
+    const is100 = speed <= 100;
+
+    function findByTitle(re) {
+      return LAYOUT_GALLERY_IMAGES.find(function (img) { return re.test(img.title); }) || null;
+    }
+
+    if (isMobile) return findByTitle(/移动式作业/);
+    if (isTunnel) {
+      if (/超主|超、主|超\/主|(超车道.*主车道)|(主车道.*超车道)/.test(lanes)) {
+        return findByTitle(/隧道封闭超、主车道/);
+      }
+      return findByTitle(/封闭隧道超车道/);
+    }
+    if (/匝道/.test(textAll + " " + lanes)) return findByTitle(/互通立交入口匝道/);
+    if (/减速车道|出口/.test(textAll + " " + lanes)) {
+      return findByTitle(is100 ? /限速100.*立交出口减速车道/ : /限速120.*立交出口减速车道/);
+    }
+    if (/加速车道|入口/.test(textAll + " " + lanes)) {
+      return findByTitle(is100 ? /限速100.*立交入口加速车道/ : /限速120.*立交入口加速车道/);
+    }
+    if (/路肩|应急车道/.test(lanes) && !/超车道|主车道|慢车道/.test(lanes)) {
+      return findByTitle(item.isTempWork || is100 ? /限速100.*封闭路肩临时/ : /限速120.*封闭路肩短期/);
+    }
+    if (/超主|超、主|超\/主|(超车道.*主车道)|(主车道.*超车道)/.test(lanes)) {
+      return findByTitle(/封闭超、主车道/);
+    }
+    if (/主、慢|主慢|(主车道.*慢车道)/.test(lanes)) {
+      return findByTitle(/限速120.*封闭主、慢车道作业区布设图$/);
+    }
+    if (/超车道/.test(lanes)) {
+      return findByTitle(is100 ? /限速100.*封闭超车道/ : /限速120.*封闭超车道/);
+    }
+    if (/慢车道/.test(lanes)) {
+      return findByTitle(/限速120.*封闭慢车道/);
+    }
+    return null;
+  }
+
+  /**
+   * 弹窗高清预览单张推荐的标准布设规范图。
+   * @param {{file: string, title: string}} entry - 规范图条目
+   * @returns {void}
+   */
+  function openSingleGalleryPreview(entry) {
+    if (!entry || !entry.file) return;
+    const src = "./施工布设图/" + encodeURIComponent(entry.file);
+    const previewBody = document.createElement("div");
+    previewBody.style.textAlign = "center";
+    const bigImg = document.createElement("img");
+    bigImg.src = src;
+    bigImg.alt = entry.title;
+    bigImg.style.maxWidth = "100%";
+    bigImg.style.borderRadius = "8px";
+    previewBody.appendChild(bigImg);
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "btn btn-primary";
+    closeBtn.textContent = "关闭";
+    const closeP = App.UI.openModal({
+      title: entry.title,
+      bodyEl: previewBody,
+      footerEl: closeBtn
+    });
+    closeBtn.addEventListener("click", closeP);
   }
 
   /**
@@ -1095,7 +1109,7 @@
           card.appendChild(alertList);
         }
 
-        // 操作栏：核对布设桩号
+        // 操作栏：核对布设桩号 + 智能推荐规范图
         const opsRow = document.createElement("div");
         opsRow.className = "badge-row";
         opsRow.style.marginTop = "8px";
@@ -1112,6 +1126,19 @@
           });
         });
         opsRow.appendChild(layoutBtn);
+
+        const recImg = recommendLayoutGalleryImage(item);
+        if (recImg) {
+          const recBtn = document.createElement("button");
+          recBtn.type = "button";
+          recBtn.className = "btn btn-sm btn-outline";
+          recBtn.textContent = "看推荐规范图";
+          recBtn.title = recImg.title;
+          recBtn.addEventListener("click", function () {
+            openSingleGalleryPreview(recImg);
+          });
+          opsRow.appendChild(recBtn);
+        }
 
         const detailEl = document.createElement("details");
         detailEl.className = "audit-more-details";
@@ -1250,11 +1277,7 @@
   }
 
   function escapeHtml(str) {
-    return String(str || "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+    return App.Utils && typeof App.Utils.escapeHtml === "function" ? App.Utils.escapeHtml(str) : String(str || "");
   }
 
   App.Modules = App.Modules || {};
@@ -1263,6 +1286,7 @@
     auditConstructionItems: auditConstructionItems,
     calcLayoutPlan: calcLayoutPlan,
     detectLayoutSchemeKey: detectLayoutSchemeKey,
+    recommendLayoutGalleryImage: recommendLayoutGalleryImage,
     LAYOUT_SCHEMES: LAYOUT_SCHEMES,
     openAuditModal: openAuditModal,
     openLayoutCalculatorModal: openLayoutCalculatorModal,

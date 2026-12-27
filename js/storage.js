@@ -63,7 +63,8 @@
       newsIdeas: [],
       studyDocs: [],
       constructionSites: [],
-      serviceAreaLogs: []
+      serviceAreaLogs: [],
+      underBridgeSites: []
     };
   }
 
@@ -226,7 +227,7 @@
         id: id,
         category: validCategories[item.category] ? item.category : "建构筑物/施工",
         stake: typeof item.stake === "string" ? item.stake.trim() : "",
-        direction: validDirections[item.direction] ? item.direction : "两侧",
+        direction: typeof item.direction === "string" && item.direction.trim() ? item.direction.trim() : "双向",
         title: typeof item.title === "string" ? item.title.trim() : "",
         distanceMeters: item.distanceMeters !== undefined && item.distanceMeters !== null ? String(item.distanceMeters).trim() : "",
         contactId: typeof item.contactId === "string" ? item.contactId.trim() : "",
@@ -396,7 +397,7 @@
         return {
           id: typeof item.id === "string" && item.id.trim() ? item.id.trim() : "csite_" + (idx + 1),
           stake: stake,
-          direction: validDirs[item.direction] ? (item.direction === "两侧" ? "双向" : item.direction) : "上行",
+          direction: typeof item.direction === "string" && item.direction.trim() ? (item.direction.trim() === "两侧" ? "双向" : item.direction.trim()) : "广州方向",
           title: title || "涉路施工作业",
           schedule: typeof item.schedule === "string" ? item.schedule.trim() : "",
           contractor: typeof item.contractor === "string" ? item.contractor.trim() : "",
@@ -507,8 +508,41 @@
       newsIdeas: normalizeObjectArray(raw.newsIdeas),
       studyDocs: normalizeStudyDocs(raw.studyDocs),
       constructionSites: normalizeConstructionSites(raw.constructionSites),
-      serviceAreaLogs: normalizeServiceAreaLogs(raw.serviceAreaLogs)
+      serviceAreaLogs: normalizeServiceAreaLogs(raw.serviceAreaLogs),
+      underBridgeSites: normalizeUnderBridgeSites(raw.underBridgeSites)
     };
+  }
+
+  /**
+   * 规范化桥下空间月度巡查点位数组，向后兼容不含 underBridgeSites 字段的旧备份。
+   * @param {unknown} rawSites - 原始桥下空间数组
+   * @returns {Array<object>} 清洗后的数组
+   */
+  function normalizeUnderBridgeSites(rawSites) {
+    return normalizeObjectArray(rawSites)
+      .map(function (item, idx) {
+        const name = typeof item.name === "string" ? item.name.trim() : "";
+        const stake = typeof item.stake === "string" ? item.stake.trim() : "";
+        if (!name && !stake) return null;
+        return {
+          id: typeof item.id === "string" && item.id.trim() ? item.id.trim() : "ub_" + (idx + 1),
+          name: name || stake,
+          stake: stake,
+          accessNote: typeof item.accessNote === "string" ? item.accessNote.trim() : "",
+          contactName: typeof item.contactName === "string" ? item.contactName.trim() : "",
+          contactPhone: typeof item.contactPhone === "string" ? item.contactPhone.trim() : "",
+          note: typeof item.note === "string" ? item.note.trim() : "",
+          status: item.status === "存在隐患" ? "存在隐患" : "正常",
+          hazardDesc: typeof item.hazardDesc === "string" ? item.hazardDesc.trim() : "",
+          lastCheckedMonth: typeof item.lastCheckedMonth === "string" ? item.lastCheckedMonth.trim() : "",
+          lastCheckedAt: typeof item.lastCheckedAt === "string" ? item.lastCheckedAt.trim() : "",
+          countedShiftTokens: normalizeStringArray(item.countedShiftTokens),
+          imageIds: normalizeStringArray(item.imageIds),
+          createdAt: Number(item.createdAt) || Number(item.updatedAt) || Date.now(),
+          updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now()
+        };
+      })
+      .filter(Boolean);
   }
 
   /**
@@ -1320,6 +1354,12 @@
         locData.serviceAreaLogs,
         bakData.serviceAreaLogs,
         function (x) { return [x.areaName, x.shiftDate, x.shiftKey, x.problem].join("|"); },
+        stats
+      ),
+      underBridgeSites: mergeRecordArrays(
+        locData.underBridgeSites,
+        bakData.underBridgeSites,
+        function (x) { return [x.stake, x.name].join("|"); },
         stats
       )
     };

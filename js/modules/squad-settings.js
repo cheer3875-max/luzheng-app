@@ -42,6 +42,17 @@
 
   function buildSquadPackagePayload() {
     const pc = App.Modules && App.Modules["patrol-checks"];
+    const data = App.getData ? App.getData() : null;
+    const ubBase = (data && Array.isArray(data.underBridgeSites) ? data.underBridgeSites : []).map(function (s) {
+      return {
+        name: s.name || "",
+        stake: s.stake || "",
+        accessNote: s.accessNote || "",
+        contactName: s.contactName || "",
+        contactPhone: s.contactPhone || "",
+        note: s.note || ""
+      };
+    });
     return {
       app: "luzheng-squad-config",
       version: 1,
@@ -51,7 +62,8 @@
       serviceAreas: App.getServiceAreas ? App.getServiceAreas() : [],
       presetRoutes: pc && typeof pc.loadPresetRoutes === "function" ? pc.loadPresetRoutes() : [],
       keyStakes: pc && typeof pc.loadKeyStakes === "function" ? pc.loadKeyStakes() : [],
-      weekdayReminders: App.getWeekdayReminders ? App.getWeekdayReminders() : {}
+      weekdayReminders: App.getWeekdayReminders ? App.getWeekdayReminders() : {},
+      underBridgeSites: ubBase
     };
   }
 
@@ -106,13 +118,50 @@
       });
       App.setWeekdayReminders(normalized);
     }
+    // 增量导入桥下空间底数（按 桩号+名称 去重，不覆盖本地已有的本月巡查记录）
+    let ubAdded = 0;
+    if (Array.isArray(parsed.underBridgeSites) && App.getData) {
+      const data = App.getData();
+      if (!Array.isArray(data.underBridgeSites)) data.underBridgeSites = [];
+      const now = Date.now();
+      parsed.underBridgeSites.forEach(function (item) {
+        if (!item || (!item.name && !item.stake)) return;
+        const exists = data.underBridgeSites.some(function (ex) {
+          return ex && ex.stake === item.stake && ex.name === item.name;
+        });
+        if (!exists) {
+          data.underBridgeSites.push({
+            id: App.Utils.generateId("ub"),
+            name: String(item.name || item.stake).trim(),
+            stake: String(item.stake || "").trim(),
+            accessNote: String(item.accessNote || "").trim(),
+            contactName: String(item.contactName || "").trim(),
+            contactPhone: String(item.contactPhone || "").trim(),
+            note: String(item.note || "").trim(),
+            status: "正常",
+            hazardDesc: "",
+            lastCheckedMonth: "",
+            lastCheckedAt: "",
+            countedShiftTokens: [],
+            imageIds: [],
+            createdAt: now,
+            updatedAt: now
+          });
+          ubAdded += 1;
+        }
+      });
+      if (ubAdded > 0 && App.commitData) {
+        App.commitData();
+      }
+    }
     return {
       settingsUpdated: settingsUpdated,
       vehiclesCount: vehiclesCount,
       areasCount: areasCount,
       routesCount: routesCount,
       stakesCount: stakesCount,
-      remindersCount: remindersCount
+      remindersCount: remindersCount,
+      ubAdded: ubAdded
     };
   }
 
