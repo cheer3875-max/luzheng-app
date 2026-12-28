@@ -2508,11 +2508,13 @@
     } else {
       const headOps = document.createElement("div");
       headOps.className = "shift-head-ops";
+      headOps.style.cssText = "display:flex;align-items:center;gap:5px;margin-left:auto;flex-wrap:nowrap;";
 
       const quickReportBtn = document.createElement("button");
       quickReportBtn.type = "button";
       quickReportBtn.className = "btn btn-sm btn-secondary";
-      quickReportBtn.textContent = "一键快报";
+      quickReportBtn.style.cssText = "padding:4px 8px;white-space:nowrap;";
+      quickReportBtn.textContent = "快报";
       quickReportBtn.addEventListener("click", function () {
         if (App.Modules && App.Modules["quick-report"]) {
           App.Modules["quick-report"].openQuickReportModal();
@@ -2523,7 +2525,8 @@
       const pasteShiftBtn = document.createElement("button");
       pasteShiftBtn.type = "button";
       pasteShiftBtn.className = "btn btn-sm btn-secondary";
-      pasteShiftBtn.textContent = "粘贴速录/导入";
+      pasteShiftBtn.style.cssText = "padding:4px 8px;white-space:nowrap;";
+      pasteShiftBtn.textContent = "导入";
       pasteShiftBtn.addEventListener("click", function () {
         if (App.HandoverSync && typeof App.HandoverSync.openImportModal === "function") {
           App.HandoverSync.openImportModal();
@@ -2534,30 +2537,18 @@
       const ideaQuickBtn = document.createElement("button");
       ideaQuickBtn.type = "button";
       ideaQuickBtn.className = "btn btn-sm btn-ghost-subtle";
-      ideaQuickBtn.textContent = "通讯稿灵感" + (ideaCount > 0 ? "(" + ideaCount + ")" : "");
+      ideaQuickBtn.style.cssText = "padding:4px 8px;white-space:nowrap;";
+      ideaQuickBtn.textContent = "通讯稿" + (ideaCount > 0 ? "(" + ideaCount + ")" : "");
       ideaQuickBtn.addEventListener("click", openNewsIdeasView);
       headOps.appendChild(ideaQuickBtn);
 
+      shiftHead.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:nowrap;";
       shiftHead.appendChild(headOps);
     }
     shiftCard.appendChild(shiftHead);
-    // 已在待接班首页选好班组与班次：开班页省去重复的下拉行与 3 个大号班次按钮，合并为一行紧凑徽章
+    // 点「修改」进入开班/修改态时展示班组切换行（默认锁定，点「修改」二次确认解锁），支持中途更改班组
     if (dutyStatus === "setup") {
-      const chosenBadgeRow = document.createElement("div");
-      chosenBadgeRow.style.display = "flex";
-      chosenBadgeRow.style.alignItems = "center";
-      chosenBadgeRow.style.gap = "8px";
-      chosenBadgeRow.style.flexWrap = "wrap";
-      chosenBadgeRow.style.marginBottom = "10px";
-      const chosenShift = SHIFT_MAP[current.shiftKey] || SHIFTS[0];
-      const chosenCrew = String(current.crewName || loadLastCrewName() || "").trim();
-      if (chosenCrew) {
-        chosenBadgeRow.appendChild(App.UI.createBadge(chosenCrew, "primary"));
-      }
-      if (chosenShift) {
-        chosenBadgeRow.appendChild(App.UI.createBadge(chosenShift.name + "（" + chosenShift.timeRange + "）", "neutral"));
-      }
-      shiftCard.appendChild(chosenBadgeRow);
+      shiftCard.appendChild(crewRow);
     } else if (dutyStatus !== "active" || crewEditUnlocked) {
       shiftCard.appendChild(crewRow);
     }

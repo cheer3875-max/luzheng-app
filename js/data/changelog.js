@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.10";
+  const APP_VERSION = "v2.5.11";
   const CHANGELOG = [
+    {
+      version: "v2.5.11",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "顶栏「一键快报 / 粘贴速录/导入 / 通讯稿灵感」精简为「快报 / 导入 / 通讯稿」，右对齐与日期星期同行左右对称，再省一整行高度",
+        "点开「修改」后展示班组选择行（默认锁定，二次确认解锁修改，改完自动重锁）"
+      ]
+    },
     {
       version: "v2.5.10",
       date: "2026-12-29",
