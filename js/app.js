@@ -7,6 +7,7 @@
   const THEME_MODE_KEY = "luzheng_theme_mode";
   const THEME_CYCLE = ["auto", "light", "dark"];
   const UI_SCALE_KEY = "luzheng_ui_scale_v1";
+  const UI_SCALE_LOCK_KEY = "luzheng_ui_scale_locked_v1";
   const UI_SCALE_MIN = 0.8;
   const UI_SCALE_MAX = 1.2;
   const UI_SCALE_PRESETS = [
@@ -55,11 +56,30 @@
     return s;
   }
 
+  function loadUiScaleLocked() {
+    try {
+      return global.localStorage.getItem(UI_SCALE_LOCK_KEY) === "1";
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function setUiScaleLocked(locked) {
+    const val = Boolean(locked);
+    try {
+      global.localStorage.setItem(UI_SCALE_LOCK_KEY, val ? "1" : "0");
+    } catch (_) {}
+    return val;
+  }
+
   App.DisplayScale = {
     KEY: UI_SCALE_KEY,
+    LOCK_KEY: UI_SCALE_LOCK_KEY,
     get: loadUiScale,
     set: setUiScale,
-    apply: applyUiScale
+    apply: applyUiScale,
+    isLocked: loadUiScaleLocked,
+    setLocked: setUiScaleLocked
   };
 
   const TAB_SUBTITLES = {
@@ -754,14 +774,23 @@
     scaleTitle.style.marginBottom = "0";
     scaleTitle.textContent = "页面显示比例";
     let currentScale = loadUiScale();
+    let scaleLocked = loadUiScaleLocked();
+    const scaleHeadRight = document.createElement("div");
+    scaleHeadRight.style.cssText = "display:flex;align-items:center;gap:6px;";
     const scaleBadge = App.UI.createBadge(Math.round(currentScale * 100) + "%", currentScale === 1 ? "neutral" : "primary");
+    const scaleLockBtn = document.createElement("button");
+    scaleLockBtn.type = "button";
+    scaleLockBtn.className = "btn btn-sm " + (scaleLocked ? "btn-primary" : "btn-outline");
+    scaleLockBtn.textContent = scaleLocked ? "已锁定" : "锁定比例";
+    scaleHeadRight.appendChild(scaleBadge);
+    scaleHeadRight.appendChild(scaleLockBtn);
     scaleHead.appendChild(scaleTitle);
-    scaleHead.appendChild(scaleBadge);
+    scaleHead.appendChild(scaleHeadRight);
 
     const scaleSub = document.createElement("p");
     scaleSub.className = "text-muted";
     scaleSub.style.cssText = "margin:0 0 6px;font-size:12px;";
-    scaleSub.textContent = "仅缩放页面内容与弹窗，顶栏和底部导航保持固定贴边，实时生效并自动保存。";
+    scaleSub.textContent = "仅缩放页面内容与弹窗，顶栏和底部导航保持固定贴边；调好后建议点击「锁定比例」防误触。";
 
     const sliderRow = document.createElement("div");
     sliderRow.className = "ui-scale-slider-row";
@@ -788,12 +817,24 @@
     function syncScaleUi(val) {
       const pct = Math.round(val * 100);
       scaleSlider.value = String(pct);
+      scaleSlider.disabled = scaleLocked;
+      scaleSlider.style.opacity = scaleLocked ? "0.45" : "";
       scaleBadge.textContent = pct + "%";
       scaleBadge.className = "badge badge-" + (Math.abs(val - 1) < 0.001 ? "neutral" : "primary");
+      scaleLockBtn.className = "btn btn-sm " + (scaleLocked ? "btn-primary" : "btn-outline");
+      scaleLockBtn.textContent = scaleLocked ? "已锁定（点此解锁）" : "锁定比例";
       presetButtons.forEach(function (entry) {
         entry.btn.classList.toggle("is-active", Math.abs(entry.value - val) < 0.001);
+        entry.btn.disabled = scaleLocked;
+        entry.btn.style.opacity = scaleLocked ? "0.5" : "";
       });
     }
+
+    scaleLockBtn.addEventListener("click", function () {
+      scaleLocked = setUiScaleLocked(!scaleLocked);
+      syncScaleUi(currentScale);
+      App.UI.showToast(scaleLocked ? "已锁定当前显示比例（防误触）" : "已解锁显示比例，可自由调节", "info");
+    });
 
     UI_SCALE_PRESETS.forEach(function (preset) {
       const b = document.createElement("button");
@@ -801,6 +842,7 @@
       b.className = "chip-btn" + (Math.abs(preset.value - currentScale) < 0.001 ? " is-active" : "");
       b.textContent = preset.label;
       b.addEventListener("click", function () {
+        if (scaleLocked) return;
         currentScale = setUiScale(preset.value);
         syncScaleUi(currentScale);
       });
@@ -809,10 +851,12 @@
     });
 
     scaleSlider.addEventListener("input", function () {
+      if (scaleLocked) return;
       const next = setUiScale(Number(scaleSlider.value) / 100);
       currentScale = next;
       syncScaleUi(next);
     });
+    syncScaleUi(currentScale);
 
     scaleCard.appendChild(scaleHead);
     scaleCard.appendChild(scaleSub);

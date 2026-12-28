@@ -57,6 +57,7 @@
   let moreStatsExpanded = false;
   let kmManualOverride = null; // null=自动（有车+接班收起、下班前45分钟展开），true=手动展开，false=手动收起
   let lockedRouteExpanded = false;
+  let crewEditUnlocked = false;
 
   // 当班三态持久化键名：'idle'（待接班） | 'setup'（开班配置中） | 'active'（执勤中）
   const DUTY_STATUS_KEY = "dutyStatus";
@@ -2165,7 +2166,16 @@
       crewSelect.appendChild(customOpt);
     }
     crewSelect.value = current.crewName || crewPresets[0];
-    crewSelect.title = "可直接切换当前班组（不重置本班已录数据）";
+    crewSelect.disabled = !crewEditUnlocked;
+    if (!crewEditUnlocked) {
+      crewSelect.style.opacity = "0.78";
+      crewSelect.style.cursor = "not-allowed";
+      crewSelect.title = "班组已锁定，如需修改请点击右侧「修改」按钮";
+    } else {
+      crewSelect.style.opacity = "";
+      crewSelect.style.cursor = "";
+      crewSelect.title = "选择新班组后将自动重新锁定";
+    }
 
     crewSelect.addEventListener("change", function () {
       if (crewSelect.value === "__CUSTOM__") {
@@ -2176,18 +2186,52 @@
         return;
       }
       const nextCrew = crewSelect.value;
+      crewEditUnlocked = false;
       if (nextCrew === current.crewName) {
+        App.renderCurrentTab();
         return;
       }
       current.crewName = nextCrew;
       saveLastCrewName(current.crewName);
       persistDraft({ silent: true });
-      App.UI.showToast("已切换当前班组为「" + nextCrew + "」", "success");
+      App.UI.showToast("已切换班组为「" + nextCrew + "」并自动锁定", "success");
       App.renderCurrentTab();
+    });
+
+    const crewToggleBtn = document.createElement("button");
+    crewToggleBtn.type = "button";
+    crewToggleBtn.className = "btn btn-sm " + (crewEditUnlocked ? "btn-outline" : "btn-ghost-subtle");
+    crewToggleBtn.style.flexShrink = "0";
+    crewToggleBtn.textContent = crewEditUnlocked ? "锁定" : "修改";
+    crewToggleBtn.addEventListener("click", function () {
+      if (crewEditUnlocked) {
+        crewEditUnlocked = false;
+        App.renderCurrentTab();
+        return;
+      }
+      const ok =
+        App.UI && typeof App.UI.confirm === "function"
+          ? null
+          : global.confirm("确认修改当前当班班组吗？\n（不会重置已录的车辆、公里数和检查记录）");
+      if (ok === true) {
+        crewEditUnlocked = true;
+        App.renderCurrentTab();
+      } else if (ok === null) {
+        App.UI.confirm("确认修改当前当班班组吗？\n（不会重置已录的车辆、公里数和检查记录）", {
+          title: "修改当班班组",
+          confirmText: "解锁修改"
+        }).then(function (confirmed) {
+          if (confirmed) {
+            crewEditUnlocked = true;
+            App.renderCurrentTab();
+          }
+        });
+      }
     });
 
     crewRow.appendChild(crewLbl);
     crewRow.appendChild(crewSelect);
+    crewRow.appendChild(crewToggleBtn);
 
     if (current.editingId) {
       const cancelEditBtn = document.createElement("button");

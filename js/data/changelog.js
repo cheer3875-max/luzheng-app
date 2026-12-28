@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.3";
+  const APP_VERSION = "v2.4.4";
   const CHANGELOG = [
+    {
+      version: "v2.4.4",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "「当前班组 / 记录人」改为默认锁定，点击右侧「修改」弹出二次确认后解锁，选完新班组自动重新锁定",
+        "「设置 → 页面显示比例」新增「锁定比例」开关（持久化保存），锁定后禁用滑块与预设按钮防止误触"
+      ]
+    },
     {
       version: "v2.4.3",
       date: "2026-12-28",
