@@ -406,7 +406,7 @@
       if (s.status === "已结束") return;
       if (getExitStatus(s) === "已撤场") return;
       const dir = normalizeDirection(s.direction || "");
-      const stake = String(s.stake || "").trim();
+      const stake = pickUpstreamConeStake(s.stake, dir);
       const title = String(s.title || "涉路施工作业").trim();
       lines.push("移交" + nextShift + "跟进" + dir + stake + title + "路面占道施工撤场情况");
     });

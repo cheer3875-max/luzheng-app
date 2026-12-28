@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.18";
+  const APP_VERSION = "v2.4.19";
   const CHANGELOG = [
+    {
+      version: "v2.4.19",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "「一键填入未撤场施工」文案统一使用上游过渡区第一个锥头桩号（与发群信息规则一致：广州方向取最小、广西方向取最大）"
+      ]
+    },
     {
       version: "v2.4.18",
       date: "2026-12-28",
