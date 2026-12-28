@@ -1841,12 +1841,18 @@
       });
     });
 
-    rightOps.appendChild(keyStakeBtn);
-    rightOps.appendChild(routeCfgBtn);
-    rightOps.appendChild(copyBriefBtn);
+    if (!isLocked) {
+      rightOps.appendChild(keyStakeBtn);
+      rightOps.appendChild(routeCfgBtn);
+      rightOps.appendChild(copyBriefBtn);
+    }
     optRow.appendChild(czLabel);
-    optRow.appendChild(rightOps);
-    body.appendChild(optRow);
+    if (!isLocked) {
+      optRow.appendChild(rightOps);
+    }
+    if (!isLocked || routePlannerTab === "events") {
+      body.appendChild(optRow);
+    }
 
     // 异常天气 / 节假日顺路重点点位开关（仅在「事件跟踪」分栏展示，平时关闭零干扰）
     if (routePlannerTab === "events") {

@@ -2668,6 +2668,22 @@
       });
       rightWrap.appendChild(unlockBtn);
 
+      if (pcMod && typeof pcMod.openKeyStakesModal === "function") {
+        const ksCount = typeof pcMod.loadKeyStakes === "function" ? pcMod.loadKeyStakes().length : 0;
+        const stakeBtn = document.createElement("button");
+        stakeBtn.type = "button";
+        stakeBtn.className = "btn btn-sm btn-ghost-subtle";
+        stakeBtn.style.whiteSpace = "nowrap";
+        stakeBtn.textContent = "桩号(" + ksCount + ")";
+        stakeBtn.addEventListener("click", function () {
+          pcMod.openKeyStakesModal(function () {
+            const nextCount = typeof pcMod.loadKeyStakes === "function" ? pcMod.loadKeyStakes().length : 0;
+            stakeBtn.textContent = "桩号(" + nextCount + ")";
+          });
+        });
+        rightWrap.appendChild(stakeBtn);
+      }
+
       if (current.shiftKey === "middle") {
         const auditInlineBtn = document.createElement("button");
         auditInlineBtn.type = "button";

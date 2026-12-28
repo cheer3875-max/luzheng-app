@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.7";
+  const APP_VERSION = "v2.5.8";
   const CHANGELOG = [
+    {
+      version: "v2.5.8",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "执勤锁定态移除「路线设置」和「复制本趟重点」按钮，并将「桩号(N)」移至蓝色班次卡片「修改」右侧空白处，再省一整行高度"
+      ]
+    },
     {
       version: "v2.5.7",
       date: "2026-12-29",
