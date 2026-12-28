@@ -2245,7 +2245,7 @@
       shiftPickWrap.appendChild(shiftPickTitle);
 
       const shiftChipRow = document.createElement("div");
-      shiftChipRow.className = "duty-idle-crew-chips";
+      shiftChipRow.className = "duty-idle-crew-chips duty-idle-shift-chips";
       const syncIdleShiftChips = function () {
         Array.from(shiftChipRow.children).forEach(function (el) {
           el.classList.toggle("is-active", el.getAttribute("data-shift") === selectedIdleShiftKey);

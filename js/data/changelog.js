@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.3";
+  const APP_VERSION = "v2.5.4";
   const CHANGELOG = [
+    {
+      version: "v2.5.4",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "待接班首页视觉焕新（浅/深双主题玻璃拟态）：班组改为对称 2×2 网格，班次改为单行 3 列等宽卡片，「开始接班」升级为高质感渐变胶囊按钮并彻底消除底部链接被底栏遮挡问题"
+      ]
+    },
     {
       version: "v2.5.3",
       date: "2026-12-29",
