@@ -626,6 +626,45 @@
   }
 
   /**
+   * 供「施工整改/停工整改」在勾选「开具整改/停工通知书」时，增量同步对应班次的「发出法律文书（份）」。
+   * @param {string} dateStr - 归属日期“YYYY-MM-DD”
+   * @param {string} shiftKey - 归属班次键
+   * @param {number} delta - 增量（如 +1 或 -1）
+   * @returns {boolean} 是否触发同步
+   */
+  function adjustLegalDocsManual(dateStr, shiftKey, delta) {
+    const step = Number(delta) || 0;
+    if (!dateStr || !shiftKey || step === 0) {
+      return false;
+    }
+    function applyToDs(ds) {
+      const baseManual =
+        typeof ds.legalDocsManual === "number" && Number.isFinite(ds.legalDocsManual)
+          ? Math.max(0, Math.floor(ds.legalDocsManual))
+          : 0;
+      ds.legalDocsManual = Math.max(0, baseManual + step);
+      ds.legalDocsIssued = getEffectiveLegalDocs(ds, ds.compensationCases || 0);
+    }
+    const data = App.getData ? App.getData() : null;
+    if (data && Array.isArray(data.shiftLogs)) {
+      data.shiftLogs.forEach(function (log) {
+        if (log && log.date === dateStr && log.shiftKey === shiftKey) {
+          log.dailySummary = normalizeDailySummary(log);
+          applyToDs(log.dailySummary);
+          log.updatedAt = Date.now();
+        }
+      });
+    }
+    const cur = ensureDraft();
+    if (cur.date === dateStr && cur.shiftKey === shiftKey) {
+      cur.dailySummary = normalizeDailySummary(cur);
+      applyToDs(cur.dailySummary);
+      persistDraft({ silent: true });
+    }
+    return true;
+  }
+
+  /**
    * 供「服务区问题整改」在勾选「开具服务区整改通知书」时，增量同步对应班次的「发送服务区整改通知（份）」。
    * @param {string} dateStr - 归属日期“YYYY-MM-DD”
    * @param {string} shiftKey - 归属班次键
@@ -4337,6 +4376,7 @@
     adjustFacilityDefects: adjustFacilityDefects,
     adjustConstructionStats: adjustConstructionStats,
     adjustStopWorkNotices: adjustStopWorkNotices,
+    adjustLegalDocsManual: adjustLegalDocsManual,
     adjustServiceAreaNotices: adjustServiceAreaNotices,
     adjustBridgeStats: adjustBridgeStats,
     getWeekdayFixedReminder: getWeekdayFixedReminder,

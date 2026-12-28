@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.7";
+  const APP_VERSION = "v2.4.8";
   const CHANGELOG = [
+    {
+      version: "v2.4.8",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "施工整改/停工整改弹窗新增「开具施工整改 / 停工整改通知书（计入发出法律文书 +1 份）」勾选项（停工整改默认勾选），并统一将停工整改与施工整改均计入当班「检查施工点 / 纠正违规」次数",
+        "shift-stats.js 新增 adjustLegalDocsManual()，同步更新当班草稿与归档台账的法律文书份数"
+      ]
+    },
     {
       version: "v2.4.7",
       date: "2026-12-28",

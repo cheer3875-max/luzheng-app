@@ -1235,6 +1235,7 @@
           if (t === "停工整改") {
             exitingWrap.style.display = "";
             exitingCb.checked = true;
+            legalDocCb.checked = true;
             toIssueCb.checked = true;
             toIssueTxt.textContent = "开具后在「事件跟踪」生成跟踪整改回执事项（已默认勾选）";
           } else {
@@ -1276,12 +1277,26 @@
     fixedNowRow.appendChild(fixedNowTxt);
     form.appendChild(fixedNowRow);
 
+    const legalDocRow = document.createElement("label");
+    legalDocRow.className = "inline-check-row";
+    legalDocRow.style.marginBottom = "8px";
+    const legalDocCb = document.createElement("input");
+    legalDocCb.type = "checkbox";
+    legalDocCb.className = "routine-checkbox";
+    legalDocCb.style.marginTop = "0";
+    legalDocCb.checked = false;
+    const legalDocTxt = document.createElement("span");
+    legalDocTxt.textContent = "开具施工整改 / 停工整改通知书（计入「发出法律文书」+1 份）";
+    legalDocRow.appendChild(legalDocCb);
+    legalDocRow.appendChild(legalDocTxt);
+
     const toIssueRow = document.createElement("label");
     toIssueRow.className = "inline-check-row";
     toIssueRow.style.marginBottom = "12px";
     toIssueRow.appendChild(toIssueCb);
     toIssueRow.appendChild(toIssueTxt);
     form.appendChild(exitingWrap);
+    form.appendChild(legalDocRow);
     form.appendChild(toIssueRow);
 
     const imagePicker = App.UI.createImagePicker({
@@ -1368,12 +1383,13 @@
       }
       site.updatedAt = now;
 
-      const syncRes = syncConstructionCheckToShift(site, isStopWork ? 0 : 1);
-      if (isStopWork) {
-        const sm = App.Modules && App.Modules["shift-stats"];
-        if (sm && typeof sm.adjustStopWorkNotices === "function") {
-          sm.adjustStopWorkNotices(ctx.date, ctx.shiftKey, 1);
-        }
+      const syncRes = syncConstructionCheckToShift(site, 1);
+      const sm = App.Modules && App.Modules["shift-stats"];
+      if (isStopWork && sm && typeof sm.adjustStopWorkNotices === "function") {
+        sm.adjustStopWorkNotices(ctx.date, ctx.shiftKey, 1);
+      }
+      if (legalDocCb.checked && sm && typeof sm.adjustLegalDocsManual === "function") {
+        sm.adjustLegalDocsManual(ctx.date, ctx.shiftKey, 1);
       }
 
       if (toIssueCb.checked) {
@@ -1412,10 +1428,11 @@
       App.UI.showToast(
         isStopWork
           ? "已记录停工整改（开停工通知书 +1 份" +
+            (legalDocCb.checked ? "、发出法律文书 +1 份" : "") +
             (markExitingNow ? "、已标正在撤场" : "") +
             (toIssueCb.checked ? "、已生成跟踪回执事件" : "") +
             "）"
-          : "已记录施工问题整改（当班检查 +" + syncRes.checkedAdded + " 个，纠正违规 +1 次）",
+          : "已记录施工问题整改（当班检查 +" + syncRes.checkedAdded + " 个，纠正违规 +1 次" + (legalDocCb.checked ? "，发出法律文书 +1 份" : "") + "）",
         "warning"
       );
     });
