@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.13";
+  const APP_VERSION = "v2.5.14";
   const CHANGELOG = [
+    {
+      version: "v2.5.14",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "「快报」移至「当班数据统计 → 事故（宗）」卡片右侧（点击直达快报弹窗），顶栏日期行仅留「导入 / 通讯稿」更清爽对称",
+        "上方蓝色班次卡片移除重复的车牌与接班公里数（统一在下方「当班里程数」展示）",
+        "「当班里程数」展开态紧凑化：机动人次/趟次改 2 列并排，巡查车辆仅留「接班公里数」（交班公里数统一在页面底部填写）"
+      ]
+    },
     {
       version: "v2.5.13",
       date: "2026-12-29",

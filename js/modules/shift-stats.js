@@ -2510,18 +2510,6 @@
       headOps.className = "shift-head-ops";
       headOps.style.cssText = "display:flex;align-items:center;gap:5px;margin-left:auto;flex-wrap:nowrap;";
 
-      const quickReportBtn = document.createElement("button");
-      quickReportBtn.type = "button";
-      quickReportBtn.className = "btn btn-sm btn-secondary";
-      quickReportBtn.style.cssText = "padding:4px 8px;white-space:nowrap;";
-      quickReportBtn.textContent = "快报";
-      quickReportBtn.addEventListener("click", function () {
-        if (App.Modules && App.Modules["quick-report"]) {
-          App.Modules["quick-report"].openQuickReportModal();
-        }
-      });
-      headOps.appendChild(quickReportBtn);
-
       const pasteShiftBtn = document.createElement("button");
       pasteShiftBtn.type = "button";
       pasteShiftBtn.className = "btn btn-sm btn-secondary";
@@ -2605,12 +2593,7 @@
       mainStrong.textContent = crewText + " · " + activeShift.name;
       const routeSpan = document.createElement("span");
       routeSpan.className = "text-muted";
-      routeSpan.textContent =
-        (vehNameRaw ? " · " + vehNameRaw : "") +
-        " · " +
-        startKmLabel +
-        " · " +
-        (activeRouteInfo ? activeRouteInfo.name : "暂未选路线");
+      routeSpan.textContent = " · " + (activeRouteInfo ? activeRouteInfo.name : "暂未选路线");
       infoSpan.appendChild(mainStrong);
       infoSpan.appendChild(routeSpan);
 
@@ -3016,36 +2999,38 @@
     const mobilePeopleVal = sanitizeCount(current.mobilePeople, false);
     const mobileTripsVal = sanitizeCount(current.mobileTrips, false);
 
-    // 卡片顶部：粘贴机动班快捷入口 + 机动班人次 + 机动班趟次 + 含巡查班合计实时汇总
+    // 卡片顶部：粘贴机动班快捷入口 + 紧凑 2 列机动班人次/趟次 + 含巡查班合计
     const pasteMobileBtn = document.createElement("button");
     pasteMobileBtn.type = "button";
     pasteMobileBtn.className = "btn btn-sm btn-outline btn-block";
-    pasteMobileBtn.style.marginBottom = "8px";
-    pasteMobileBtn.textContent = "粘贴机动班信息（自动识别车牌/人次/里程/处置）";
+    pasteMobileBtn.style.cssText = "margin-bottom:6px;padding:5px 8px;";
+    pasteMobileBtn.textContent = "粘贴机动班信息（自动识别车牌/人次/里程）";
     pasteMobileBtn.addEventListener("click", function () {
       openPasteMobileReportModal(current);
     });
     kmCard.appendChild(pasteMobileBtn);
 
-    const mobilePeopleRow = createCounterRow("机动班人次（人）", mobilePeopleVal, function (val) {
+    const mobileCountGrid = document.createElement("div");
+    mobileCountGrid.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px;";
+    const mobilePeopleRow = createCounterRow("机动人次", mobilePeopleVal, function (val) {
       current.mobilePeople = val;
       refreshAttendanceSummary();
       persistDraft();
     });
-    mobilePeopleRow.style.marginBottom = "8px";
-    kmCard.appendChild(mobilePeopleRow);
-
-    const mobileTripsRow = createCounterRow("机动班趟次（趟）", mobileTripsVal, function (val) {
+    mobilePeopleRow.style.padding = "6px 8px";
+    const mobileTripsRow = createCounterRow("机动趟次", mobileTripsVal, function (val) {
       current.mobileTrips = val;
       refreshAttendanceSummary();
       persistDraft();
     });
-    mobileTripsRow.style.marginBottom = "8px";
-    kmCard.appendChild(mobileTripsRow);
+    mobileTripsRow.style.padding = "6px 8px";
+    mobileCountGrid.appendChild(mobilePeopleRow);
+    mobileCountGrid.appendChild(mobileTripsRow);
+    kmCard.appendChild(mobileCountGrid);
 
     const attendanceSummary = document.createElement("div");
     attendanceSummary.style.cssText =
-      "padding:8px 10px;margin-bottom:12px;border-radius:var(--radius-sm);border:1px solid var(--primary-border);background:var(--primary-soft);font-size:12px;color:var(--text-main);font-weight:600;line-height:1.5;";
+      "padding:5px 8px;margin-bottom:8px;border-radius:var(--radius-sm);border:1px solid var(--primary-border);background:var(--primary-soft);font-size:12px;color:var(--text-main);font-weight:600;line-height:1.4;";
     function refreshAttendanceSummary() {
       const mP = sanitizeCount(current.mobilePeople, false);
       const mT = sanitizeCount(current.mobileTrips, false);
@@ -3302,10 +3287,7 @@
         });
         vCard.appendChild(App.UI.createFormGroup("行驶公里数（km）", directInput));
       } else {
-        // 巡查班：保持接班公里数 + 交班公里数
-        const kmRow = document.createElement("div");
-        kmRow.className = "form-row-2";
-
+        // 巡查班仅保留「接班公里数」（交班公里数统一在底部归档前补齐栏填写，避免重复占空间）
         startInput = document.createElement("input");
         startInput.type = "number";
         startInput.inputMode = "decimal";
@@ -3315,15 +3297,6 @@
         startInput.placeholder = "接班公里数";
         startInput.value = veh.startKm || "";
 
-        endInput = document.createElement("input");
-        endInput.type = "number";
-        endInput.inputMode = "decimal";
-        endInput.min = "0";
-        endInput.step = "0.1";
-        endInput.className = "form-control";
-        endInput.placeholder = "交班公里数";
-        endInput.value = veh.endKm || "";
-
         startInput.addEventListener("input", function () {
           veh.startKm = startInput.value;
           veh.directKm = "";
@@ -3331,16 +3304,8 @@
           persistDraft();
           refreshThisVehicle();
         });
-        endInput.addEventListener("input", function () {
-          veh.endKm = endInput.value;
-          veh.directKm = "";
-          persistDraft();
-          refreshThisVehicle();
-        });
 
-        kmRow.appendChild(App.UI.createFormGroup("接班公里数", startInput));
-        kmRow.appendChild(App.UI.createFormGroup("交班公里数", endInput));
-        vCard.appendChild(kmRow);
+        vCard.appendChild(App.UI.createFormGroup("接班公里数（交班公里数在页面底部填写）", startInput));
       }
 
       vehSelect.addEventListener("change", function () {
@@ -3450,6 +3415,13 @@
       {
         label: "事故（宗）",
         value: effAccTop.total + " 宗",
+        hint: "快报 ›",
+        onHintClick: function (ev) {
+          ev.stopPropagation();
+          if (App.Modules && App.Modules["quick-report"]) {
+            App.Modules["quick-report"].openQuickReportModal();
+          }
+        },
         onClick: function () { activeSubTab = "compensation"; App.renderCurrentTab(); global.scrollTo(0, 0); }
       },
       {
@@ -3493,6 +3465,12 @@
         hintEl.style.fontWeight = "600";
         hintEl.style.color = "var(--primary, #1D4ED8)";
         hintEl.textContent = item.hint;
+        if (typeof item.onHintClick === "function") {
+          hintEl.style.padding = "1px 6px";
+          hintEl.style.borderRadius = "999px";
+          hintEl.style.background = "var(--primary-soft)";
+          hintEl.addEventListener("click", item.onHintClick);
+        }
         lbl.appendChild(hintEl);
       }
       const val = document.createElement("strong");
