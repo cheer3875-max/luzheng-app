@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.3.8";
+  const APP_VERSION = "v2.4.0";
   const CHANGELOG = [
+    {
+      version: "v2.4.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "「设置」新增「页面显示比例」调节功能（80%–120% 滑块 + 6 档快捷预设：紧凑/偏小/标准/偏大/大字），仅缩放内容与弹窗，顶栏/底栏保持固定贴边，实时生效并自动保存"
+      ]
+    },
     {
       version: "v2.3.8",
       date: "2026-12-28",

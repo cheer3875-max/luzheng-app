@@ -5834,3 +5834,41 @@ body,
   border-color: #3B82F6;
   color: #E2E8F0;
 }
+
+/* 全局页面显示比例调节（仅缩放主内容与弹窗面板，保持顶栏/底栏/悬浮按钮固定贴边） */
+:root {
+  --ui-scale: 1;
+}
+html[data-ui-scaled="1"] #main-content,
+html[data-ui-scaled="1"] .modal-panel {
+  zoom: var(--ui-scale, 1);
+}
+.ui-scale-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.ui-scale-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 10px;
+}
+.ui-scale-slider-row input[type="range"] {
+  flex: 1;
+  accent-color: var(--primary);
+  height: 28px;
+}
+.ui-scale-edge {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ui-scale-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

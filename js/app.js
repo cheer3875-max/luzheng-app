@@ -6,6 +6,61 @@
   const TAB_ORDER = ["issues", "routine", "shift-stats", "study", "contacts"];
   const THEME_MODE_KEY = "luzheng_theme_mode";
   const THEME_CYCLE = ["auto", "light", "dark"];
+  const UI_SCALE_KEY = "luzheng_ui_scale_v1";
+  const UI_SCALE_MIN = 0.8;
+  const UI_SCALE_MAX = 1.2;
+  const UI_SCALE_PRESETS = [
+    { value: 0.85, label: "85% 紧凑" },
+    { value: 0.9, label: "90% 偏小" },
+    { value: 0.95, label: "95%" },
+    { value: 1, label: "100% 标准" },
+    { value: 1.1, label: "110% 偏大" },
+    { value: 1.2, label: "120% 大字" }
+  ];
+
+  function normalizeUiScale(raw) {
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num < UI_SCALE_MIN || num > UI_SCALE_MAX) {
+      return 1;
+    }
+    return Math.round(num * 20) / 20;
+  }
+
+  function loadUiScale() {
+    try {
+      return normalizeUiScale(global.localStorage.getItem(UI_SCALE_KEY));
+    } catch (_) {
+      return 1;
+    }
+  }
+
+  function applyUiScale(scale) {
+    const s = normalizeUiScale(scale);
+    const root = document.documentElement;
+    if (!root) return s;
+    root.style.setProperty("--ui-scale", String(s));
+    if (Math.abs(s - 1) > 0.001) {
+      root.setAttribute("data-ui-scaled", "1");
+    } else {
+      root.removeAttribute("data-ui-scaled");
+    }
+    return s;
+  }
+
+  function setUiScale(scale) {
+    const s = applyUiScale(scale);
+    try {
+      global.localStorage.setItem(UI_SCALE_KEY, String(s));
+    } catch (_) {}
+    return s;
+  }
+
+  App.DisplayScale = {
+    KEY: UI_SCALE_KEY,
+    get: loadUiScale,
+    set: setUiScale,
+    apply: applyUiScale
+  };
 
   const TAB_SUBTITLES = {
     issues: "事件跟踪 · 进展闭环与交接导入",
@@ -689,6 +744,82 @@
     infoCard.appendChild(infoDetails);
     body.appendChild(infoCard);
 
+    // 页面显示比例调节（仅缩放内容与弹窗，顶栏/底栏保持固定贴边）
+    const scaleCard = document.createElement("div");
+    scaleCard.className = "card";
+    const scaleHead = document.createElement("div");
+    scaleHead.className = "ui-scale-head";
+    const scaleTitle = document.createElement("h3");
+    scaleTitle.className = "card-title";
+    scaleTitle.style.marginBottom = "0";
+    scaleTitle.textContent = "页面显示比例";
+    let currentScale = loadUiScale();
+    const scaleBadge = App.UI.createBadge(Math.round(currentScale * 100) + "%", currentScale === 1 ? "neutral" : "primary");
+    scaleHead.appendChild(scaleTitle);
+    scaleHead.appendChild(scaleBadge);
+
+    const scaleSub = document.createElement("p");
+    scaleSub.className = "text-muted";
+    scaleSub.style.cssText = "margin:0 0 6px;font-size:12px;";
+    scaleSub.textContent = "仅缩放页面内容与弹窗，顶栏和底部导航保持固定贴边，实时生效并自动保存。";
+
+    const sliderRow = document.createElement("div");
+    sliderRow.className = "ui-scale-slider-row";
+    const minLbl = document.createElement("span");
+    minLbl.className = "ui-scale-edge";
+    minLbl.textContent = "80%";
+    const scaleSlider = document.createElement("input");
+    scaleSlider.type = "range";
+    scaleSlider.min = String(Math.round(UI_SCALE_MIN * 100));
+    scaleSlider.max = String(Math.round(UI_SCALE_MAX * 100));
+    scaleSlider.step = "5";
+    scaleSlider.value = String(Math.round(currentScale * 100));
+    const maxLbl = document.createElement("span");
+    maxLbl.className = "ui-scale-edge";
+    maxLbl.textContent = "120%";
+    sliderRow.appendChild(minLbl);
+    sliderRow.appendChild(scaleSlider);
+    sliderRow.appendChild(maxLbl);
+
+    const chipRow = document.createElement("div");
+    chipRow.className = "ui-scale-chips";
+    const presetButtons = [];
+
+    function syncScaleUi(val) {
+      const pct = Math.round(val * 100);
+      scaleSlider.value = String(pct);
+      scaleBadge.textContent = pct + "%";
+      scaleBadge.className = "badge badge-" + (Math.abs(val - 1) < 0.001 ? "neutral" : "primary");
+      presetButtons.forEach(function (entry) {
+        entry.btn.classList.toggle("is-active", Math.abs(entry.value - val) < 0.001);
+      });
+    }
+
+    UI_SCALE_PRESETS.forEach(function (preset) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip-btn" + (Math.abs(preset.value - currentScale) < 0.001 ? " is-active" : "");
+      b.textContent = preset.label;
+      b.addEventListener("click", function () {
+        currentScale = setUiScale(preset.value);
+        syncScaleUi(currentScale);
+      });
+      presetButtons.push({ value: preset.value, btn: b });
+      chipRow.appendChild(b);
+    });
+
+    scaleSlider.addEventListener("input", function () {
+      const next = setUiScale(Number(scaleSlider.value) / 100);
+      currentScale = next;
+      syncScaleUi(next);
+    });
+
+    scaleCard.appendChild(scaleHead);
+    scaleCard.appendChild(scaleSub);
+    scaleCard.appendChild(sliderRow);
+    scaleCard.appendChild(chipRow);
+    body.appendChild(scaleCard);
+
     // 中队与路段自定义设置入口（让一/二/三中队各自设置路段限速、辖区、车辆、路线、服务区等）
     const squadCard = document.createElement("div");
     squadCard.className = "card";
@@ -1326,6 +1457,9 @@
         state.themeMode = loadThemeMode();
         applyTheme();
       }
+      if (event.key === UI_SCALE_KEY) {
+        applyUiScale(loadUiScale());
+      }
       if (
         event.key === App.Storage.DATA_KEY ||
         event.key === App.Storage.QUICK_TAGS_KEY ||
@@ -1606,6 +1740,7 @@
 
     state.themeMode = loadThemeMode();
     applyTheme();
+    applyUiScale(loadUiScale());
     state.data = App.Storage.loadData();
     state.quickTags = App.Storage.loadQuickTags();
     state.shiftReminders = App.Storage.loadShiftReminders();

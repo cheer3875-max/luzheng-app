@@ -14,6 +14,11 @@
         document.documentElement.setAttribute("data-theme", theme);
         var meta = document.querySelector('meta[name="theme-color"]');
         if (meta) meta.setAttribute("content", theme === "dark" ? "#0F172A" : "#1D4ED8");
+        var uiScale = Number(localStorage.getItem("luzheng_ui_scale_v1"));
+        if (uiScale >= 0.8 && uiScale <= 1.2 && Math.abs(uiScale - 1) > 0.001) {
+          document.documentElement.style.setProperty("--ui-scale", String(uiScale));
+          document.documentElement.setAttribute("data-ui-scaled", "1");
+        }
       } catch (e) {}
     })();
   </script>
