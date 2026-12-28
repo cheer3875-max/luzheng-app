@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.14";
+  const APP_VERSION = "v2.5.15";
   const CHANGELOG = [
+    {
+      version: "v2.5.15",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "「+ 机动」按钮常驻提至「当班里程数」顶栏（收起/展开均可点），点击弹出双模式窗口：支持「粘贴信息识别」或「直接输入车辆公里数」，并移除展开态内重复的粘贴按钮"
+      ]
+    },
     {
       version: "v2.5.14",
       date: "2026-12-29",
