@@ -2666,146 +2666,64 @@
       return;
     }
 
-    // ==================== 2. 中班专属「施工计划审核」+ 长期施工进度询问提醒 ====================
+    // ==================== 2. 中班专属精简入口：「施工计划录入」（原施工审核助手） ====================
     if (current.shiftKey === "middle") {
-      const auditCard = document.createElement("section");
-      auditCard.className = "card shift-reminder-card";
-      const auditBox = document.createElement("div");
-      auditBox.className = "shift-audit-box";
-      const auditTitle = document.createElement("div");
-      auditTitle.className = "shift-audit-title";
-      auditTitle.textContent = "中班重点 · " + MIDDLE_SHIFT_AUDIT_REMINDER.title;
-      const auditDesc = document.createElement("div");
-      auditDesc.className = "shift-audit-desc";
-      auditDesc.textContent = MIDDLE_SHIFT_AUDIT_REMINDER.detail;
-      const auditTextWrap = document.createElement("div");
-      auditTextWrap.className = "shift-audit-text";
-      auditTextWrap.appendChild(auditTitle);
-      auditTextWrap.appendChild(auditDesc);
-      auditBox.appendChild(auditTextWrap);
-
-      // 长期施工挂起提醒：中班需询问施工进度、是否转场或调整围蔽
-      const longTermSites = (data.constructionSites || []).filter(function (s) {
-        return s && s.status !== "已结束" && (s.isLongTerm || /长期/.test(String(s.termType || "")));
-      });
-      let ltAlertEl = null;
-      if (longTermSites.length > 0) {
-        const ltAlert = document.createElement("div");
-        ltAlert.className = "alert-banner is-warning";
-        ltAlert.style.marginTop = "8px";
-        ltAlert.style.marginBottom = "4px";
-        const ltTitle = document.createElement("div");
-        ltTitle.className = "alert-banner-title";
-        ltTitle.textContent = "长期施工挂起提醒（" + longTermSites.length + " 处 · 需询问进度/是否转场）";
-        ltAlert.appendChild(ltTitle);
-        const ltUl = document.createElement("ul");
-        ltUl.className = "alert-banner-list";
-        longTermSites.forEach(function (s) {
-          const li = document.createElement("li");
-          li.textContent =
-            (s.stake ? s.stake + " " : "") +
-            (s.title || "涉路施工") +
-            (s.contractor ? "（" + s.contractor + "）" : "");
-          ltUl.appendChild(li);
-        });
-        ltAlert.appendChild(ltUl);
-
-        const copyAskBtn = document.createElement("button");
-        copyAskBtn.type = "button";
-        copyAskBtn.className = "btn btn-sm btn-secondary";
-        copyAskBtn.style.marginTop = "6px";
-        copyAskBtn.textContent = "复制询问进度/转场提示";
-        copyAskBtn.addEventListener("click", function () {
-          const msg =
-            "【中班长期施工进度询问】请各长期施工单位回复今日施工进度、明日是否转场及围蔽调整情况：\n" +
-            longTermSites
-              .map(function (s, idx) {
-                return idx + 1 + ". " + (s.stake || "") + " " + (s.title || "") + (s.contractor ? "（" + s.contractor + "）" : "");
-              })
-              .join("\n");
-          App.Utils.copyText(msg).then(function (ok) {
-            App.UI.showToast(ok ? "已复制长期施工询问文案" : "复制失败", ok ? "success" : "error");
-          });
-        });
-        ltAlert.appendChild(copyAskBtn);
-        ltAlertEl = ltAlert;
-      }
-
-      // 中班审核施工计划快捷入口（宽屏左文右按钮，手机端上下堆叠平分宽度）
-      const auditActions = document.createElement("div");
-      auditActions.className = "shift-audit-actions";
-
-      const activeSitesCount = (data.constructionSites || []).filter(function (s) {
-        return s && s.status !== "已结束";
-      }).length;
-      const viewSitesBtn = document.createElement("button");
-      viewSitesBtn.type = "button";
-      viewSitesBtn.className = "btn btn-sm btn-outline";
-      viewSitesBtn.textContent = "查看施工检查 (" + activeSitesCount + ") →";
-      viewSitesBtn.addEventListener("click", function () {
-        activeSubTab = "patrolChecks";
-        App.renderCurrentTab();
-        global.scrollTo(0, 0);
-      });
-
+      const auditBtnRow = document.createElement("div");
+      auditBtnRow.style.cssText = "display:flex;gap:8px;";
       const auditHelperBtn = document.createElement("button");
       auditHelperBtn.type = "button";
       auditHelperBtn.className = "btn btn-sm btn-primary";
-      auditHelperBtn.textContent = "施工审核助手";
+      auditHelperBtn.style.flex = "1";
+      auditHelperBtn.textContent = "施工计划录入";
       auditHelperBtn.addEventListener("click", function () {
         if (App.Modules && App.Modules["construction-audit"] && App.Modules["construction-audit"].openAuditModal) {
           App.Modules["construction-audit"].openAuditModal();
         }
       });
-
-      auditActions.appendChild(auditHelperBtn);
-      auditActions.appendChild(viewSitesBtn);
-      auditBox.appendChild(auditActions);
-      if (ltAlertEl) {
-        auditCard.appendChild(auditBox);
-        auditCard.appendChild(ltAlertEl);
-      } else {
-        auditCard.appendChild(auditBox);
-      }
-      wrap.appendChild(auditCard);
+      auditBtnRow.appendChild(auditHelperBtn);
+      wrap.appendChild(auditBtnRow);
     }
 
     // ==================== 3. 统一的「车辆公里数统计」卡片（选车+接班后自动收起，下班前45分钟展开） ====================
     const managedVehicles = App.getVehicles ? App.getVehicles() : [];
     const primaryPatrol = current.vehicles[0] || {};
     const hasPrimaryReady = Boolean(primaryPatrol.name && String(primaryPatrol.startKm || "").trim() !== "");
-    const inEndWindow = isBeforeShiftEnd45Min(current.shiftKey);
+    // 取消下班前45分钟自动展开（底部交班前已有补齐入口）
     const shouldCollapseKm =
       kmManualOverride === false
         ? true
         : kmManualOverride === true
           ? false
-          : hasPrimaryReady && !inEndWindow;
+          : hasPrimaryReady;
 
     const kmCard = document.createElement("section");
     kmCard.className = "card";
 
     const kmHead = document.createElement("div");
     kmHead.className = "card-header";
+    kmHead.style.flexWrap = "nowrap";
+    kmHead.style.alignItems = "center";
+    kmHead.style.gap = "6px";
     const kmTitleWrap = document.createElement("div");
     kmTitleWrap.className = "km-title-wrap";
+    kmTitleWrap.style.flexShrink = "0";
     const kmTitle = document.createElement("h2");
     kmTitle.className = "card-title";
-    kmTitle.textContent = inEndWindow && hasPrimaryReady ? "当班里程数（已到交班前45分钟）" : "当班里程数";
+    kmTitle.style.whiteSpace = "nowrap";
+    kmTitle.textContent = "当班里程数";
     kmTitleWrap.appendChild(kmTitle);
-    if (shouldCollapseKm) {
-      const autoTip = document.createElement("span");
-      autoTip.className = "text-muted km-auto-tip";
-      autoTip.textContent = "下班前45分钟自动展开";
-      kmTitleWrap.appendChild(autoTip);
-    }
 
     const kmHeadBtns = document.createElement("div");
     kmHeadBtns.className = "badge-row";
+    kmHeadBtns.style.flexWrap = "nowrap";
+    kmHeadBtns.style.gap = "6px";
+    kmHeadBtns.style.justifyContent = "flex-end";
 
     const faultReportBtn = document.createElement("button");
     faultReportBtn.type = "button";
     faultReportBtn.className = "btn btn-sm btn-danger-outline";
+    faultReportBtn.style.whiteSpace = "nowrap";
+    faultReportBtn.style.padding = "5px 8px";
     faultReportBtn.textContent = "记录车辆问题";
     faultReportBtn.addEventListener("click", function () {
       openReportVehicleFaultModal(primaryPatrol.name || "");
@@ -2814,6 +2732,8 @@
     const toggleKmBtn = document.createElement("button");
     toggleKmBtn.type = "button";
     toggleKmBtn.className = "btn btn-sm btn-outline";
+    toggleKmBtn.style.whiteSpace = "nowrap";
+    toggleKmBtn.style.padding = "5px 8px";
     toggleKmBtn.textContent = shouldCollapseKm ? "展开" : "收起";
     toggleKmBtn.addEventListener("click", function () {
       kmManualOverride = shouldCollapseKm ? true : false;
@@ -3329,9 +3249,9 @@
         onClick: function () { activeSubTab = "patrolChecks"; App.renderCurrentTab(); global.scrollTo(0, 0); }
       },
       {
-        label: "发现 / 纠正违法行为",
-        value: sanitizeCount(current.dailySummary.illegalFound, false) + " 宗 / " + sanitizeCount(current.dailySummary.illegalCorrected, false) + " 宗",
-        onClick: function () { tuneDetails.open = true; }
+        label: "发出法律文书",
+        value: effectiveLegalDocs + " 份",
+        onClick: function () { activeSubTab = "compensation"; App.renderCurrentTab(); global.scrollTo(0, 0); }
       },
       {
         label: "整改通知书汇总（施工/停工/服务区）",
@@ -3377,7 +3297,7 @@
     tuneDetails.style.marginTop = "8px";
     tuneDetails.style.marginBottom = "4px";
     const tuneSummary = document.createElement("summary");
-    tuneSummary.textContent = "手动微调（施工 / 违法行为 / 整改通知 / 报修缺陷）";
+    tuneSummary.textContent = "手动微调（施工 / 整改通知 / 报修缺陷）";
     tuneDetails.appendChild(tuneSummary);
 
     const tuneGrid = document.createElement("div");
@@ -3401,28 +3321,6 @@
         value: displayCorrected,
         onChange: function (val) {
           current.dailySummary.constructionCorrected = val;
-          persistDraft();
-        }
-      })
-    );
-    tuneGrid.appendChild(
-      createStatSingleCell({
-        label: "发现违法行为（微调）",
-        unit: "宗",
-        value: current.dailySummary.illegalFound,
-        onChange: function (val) {
-          current.dailySummary.illegalFound = val;
-          persistDraft();
-        }
-      })
-    );
-    tuneGrid.appendChild(
-      createStatSingleCell({
-        label: "纠正违法行为（微调）",
-        unit: "宗",
-        value: current.dailySummary.illegalCorrected,
-        onChange: function (val) {
-          current.dailySummary.illegalCorrected = val;
           persistDraft();
         }
       })
@@ -3996,7 +3894,28 @@
       if (!validateBeforeAction()) {
         return;
       }
-      confirmPatrolMileageIfAbnormal()
+      const mainPatrolVeh = current.vehicles && current.vehicles[0] ? current.vehicles[0] : null;
+      const missingEndKm = Boolean(mainPatrolVeh && !String(mainPatrolVeh.endKm || "").trim());
+      const endKmCheck = missingEndKm
+        ? App.UI.confirmDialog(
+            "未填写交班公里数",
+            "当前主巡查车尚未填写「交班公里数」，本班巡查里程将无法计算！\n建议先补齐后再归档。确认仍要直接归档交班吗？",
+            { confirmText: "仍然归档", danger: true }
+          ).then(function (c1) {
+            if (!c1) return false;
+            return App.UI.confirmDialog(
+              "再次确认归档交班",
+              "请再三确认：未填交班公里数归档后，将无法自动带入下一班接班公里数。\n确定继续归档吗？",
+              { confirmText: "确定归档", danger: true }
+            );
+          })
+        : Promise.resolve(true);
+
+      endKmCheck
+        .then(function (okKm) {
+          if (!okKm) return false;
+          return confirmPatrolMileageIfAbnormal();
+        })
         .then(function (okToProceed) {
           if (!okToProceed) {
             return;

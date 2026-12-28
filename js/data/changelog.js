@@ -9,8 +9,20 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.13";
+  const APP_VERSION = "v2.4.14";
   const CHANGELOG = [
+    {
+      version: "v2.4.14",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "移除低频「发现/纠正违法行为」固定卡片（改以「发出法律文书」卡片占位，违法案件保持在低频折叠项中）",
+        "中班重点提示卡片精简为单个「施工计划录入」按钮（原施工审核助手）",
+        "「当班里程数」顶栏按钮改为单行不换行布局，移除「下班前45分钟自动展开」提示与逻辑",
+        "未填写交班公里数时，点击「归档本班并复制交班报告」新增双重确认提醒防误归档"
+      ]
+    },
     {
       version: "v2.4.13",
       date: "2026-12-28",
