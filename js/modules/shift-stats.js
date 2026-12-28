@@ -374,6 +374,8 @@
     const comps = data && Array.isArray(data.compensations) ? data.compensations : [];
     let amount = 0;
     let cases = 0;
+    let insuranceCases = 0;
+    let insuranceAmount = 0;
 
     comps.forEach(function (rec) {
       if (!rec || typeof rec !== "object") {
@@ -381,23 +383,30 @@
       }
       if (rec.shiftDate === dateStr && rec.shiftKey === shiftKey) {
         cases += 1;
-        amount = App.Utils.roundMoney(amount + sanitizeCount(rec.totalAmount, true));
+        const amt = sanitizeCount(rec.totalAmount, true);
+        amount = App.Utils.roundMoney(amount + amt);
+        if (rec.isInsurance) {
+          insuranceCases += 1;
+          insuranceAmount = App.Utils.roundMoney(insuranceAmount + amt);
+        }
       }
     });
 
     if (cases > 0) {
-      return { amount: amount, cases: cases, hasLinkedRecords: true };
+      return { amount: amount, cases: cases, insuranceCases: insuranceCases, insuranceAmount: insuranceAmount, hasLinkedRecords: true };
     }
 
     if (fallback && (sanitizeCount(fallback.compensationAmount, true) > 0 || sanitizeCount(fallback.compensationCases, false) > 0)) {
       return {
         amount: sanitizeCount(fallback.compensationAmount, true),
         cases: sanitizeCount(fallback.compensationCases, false),
+        insuranceCases: sanitizeCount(fallback.insuranceCases, false),
+        insuranceAmount: sanitizeCount(fallback.insuranceAmount, true),
         hasLinkedRecords: false
       };
     }
 
-    return { amount: 0, cases: 0, hasLinkedRecords: false };
+    return { amount: 0, cases: 0, insuranceCases: 0, insuranceAmount: 0, hasLinkedRecords: false };
   }
 
   /**
@@ -3154,7 +3163,7 @@
       ["其他违章行为", sanitizeCount(ds.otherViolations, false)],
       ["组织宣传", sanitizeCount(ds.publicityEvents, false)],
       ["收回交通设施", sanitizeCount(ds.facilitiesRecovered, false)],
-      ["保险案件宗数", sanitizeCount(ds.insuranceCases, false)],
+      ["保险案件宗数", Math.max(sanitizeCount(ds.insuranceCases, false), linkedComp.insuranceCases || 0)],
       ["发送服务区整改通知", sanitizeCount(ds.serviceAreaNotices, false)],
       ["发送拯救整改通知", sanitizeCount(ds.rescueNotices, false)],
       ["路产赔补偿(宗/元)", linkedComp.cases + "/" + App.Utils.formatMoney(linkedComp.amount)]
@@ -4128,6 +4137,22 @@
       wrap.appendChild(idleStage);
       container.appendChild(wrap);
       return;
+    }
+
+    // ==================== 0. 重大节假日 / 保通模式横幅（默认关闭不占空间） ====================
+    const sqCfgHoliday =
+      App.Storage && typeof App.Storage.loadSquadSettings === "function"
+        ? App.Storage.loadSquadSettings()
+        : null;
+    if (sqCfgHoliday && sqCfgHoliday.holidayMode && sqCfgHoliday.holidayMode.enabled) {
+      const hm = sqCfgHoliday.holidayMode;
+      const hmBanner = App.UI.el("section", { className: "alert-banner is-warning", role: "status", style: { marginBottom: "0" } },
+        App.UI.el("div", { className: "alert-banner-title" },
+          App.UI.el("span", {}, "保通模式 · " + (hm.label || "重大节假日值守"))
+        ),
+        hm.note ? App.UI.el("p", { style: { margin: "4px 0 0", fontSize: "13px", fontWeight: "600" } }, hm.note) : null
+      );
+      wrap.appendChild(hmBanner);
     }
 
     // ==================== 1. 三班次大号切换区、日期（星期几）与内置固定日提醒 ====================
@@ -6184,10 +6209,16 @@
 
     const sumGrid = document.createElement("div");
     sumGrid.className = "auto-stats-grid";
+    const totalAllComps = Array.isArray(data.compensations) ? data.compensations : [];
+    const totalCompClosed = totalAllComps.filter(function (c) { return c && c.claimStatus === "已赔付结案"; }).length;
+    const totalCompRate = totalAllComps.length > 0 ? ((totalCompClosed / totalAllComps.length) * 100).toFixed(0) + "%" : "—";
+    const totalPatrolPeople = filteredHistory.reduce(function (s, h) {
+      return s + 2 + sanitizeCount(h.mobilePeople, false);
+    }, 0);
     [
-      { l: "归档班次", v: filteredHistory.length + " 班" },
+      { l: "归档班次 / 人次", v: filteredHistory.length + " 班 / " + totalPatrolPeople + " 人次" },
       { l: "总巡查里程", v: formatKm(sumKm) + " km" },
-      { l: "路产赔补偿", v: "¥" + App.Utils.formatMoney(sumCompAmt) + " / " + sumCompCases + "宗" },
+      { l: "路产赔补偿 / 结案率", v: "¥" + App.Utils.formatMoney(sumCompAmt) + " / " + totalCompRate },
       { l: "施工/服务区", v: sumSites + " 个 / " + sumSa + " 次" },
       { l: "障碍物/冲卡", v: sumObs + " 处 / " + sumRush + " 次" },
       { l: "事故/法律文书", v: sumAcc + " 宗 / " + sumLegal + " 份" }

@@ -716,6 +716,43 @@
     // 重排布局：先「中队作业资源管理」（内含折叠的基础属性），再折叠的「方向称谓」和「勘验笔录模板」
     body.appendChild(resCard);
     body.appendChild(dirCard);
+
+    // 1.3 重大节假日 / 保通模式开关（平时关闭完全隐藏不占首页空间）
+    const curHoliday = cfg.holidayMode && typeof cfg.holidayMode === "object"
+      ? cfg.holidayMode
+      : { enabled: false, label: "", note: "" };
+    const holidayCard = App.UI.el("div", { className: "card" },
+      App.UI.el("h3", { className: "card-title", style: { marginBottom: "8px" } }, "重大节假日 / 保通模式")
+    );
+    const holidayCb = App.UI.el("input", {
+      type: "checkbox",
+      className: "routine-checkbox",
+      style: { marginTop: "0" },
+      checked: Boolean(curHoliday.enabled)
+    });
+    const holidayToggleRow = App.UI.el("label", { className: "inline-check-row", style: { marginBottom: "8px" } },
+      holidayCb,
+      App.UI.el("span", {}, "开启节假日保通顶部提醒条（平时关闭自动隐藏）")
+    );
+    const holidayLabelInput = App.UI.el("input", {
+      type: "text",
+      className: "form-control",
+      placeholder: "如：元旦保通 / 春运保畅 / 国庆值守",
+      value: curHoliday.label || ""
+    });
+    const holidayNoteInput = App.UI.el("input", {
+      type: "text",
+      className: "form-control",
+      placeholder: "选填：本班重点保通提示，如加密服务区与隧道巡查",
+      value: curHoliday.note || ""
+    });
+    const holidayRow = App.UI.el("div", { className: "form-row-2" },
+      App.UI.createFormGroup("保通名称", holidayLabelInput),
+      App.UI.createFormGroup("重点提示（选填）", holidayNoteInput)
+    );
+    holidayCard.appendChild(holidayToggleRow);
+    holidayCard.appendChild(holidayRow);
+    body.appendChild(holidayCard);
     body.appendChild(tplCard);
 
     // 3. 中队配置包导出 / 导入（仅同步配置与资源，不动个人业务数据）
@@ -828,6 +865,11 @@
         gapNormalKm: Number(gapNormalInput.value),
         gapEmergencyKm: Number(gapEmergencyInput.value),
         exitCountsAsCheck: Boolean(exitCountCb.checked),
+        holidayMode: {
+          enabled: Boolean(holidayCb.checked),
+          label: holidayLabelInput.value.trim(),
+          note: holidayNoteInput.value.trim()
+        },
         directionMapping: {
           ascLabel: ascLabelInput.value.trim() || defDm.ascLabel,
           ascAliases: ascAliasesInput.value.trim(),

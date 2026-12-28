@@ -2727,6 +2727,21 @@
     if (isEmptyList) {
       saveBtn.style.opacity = "0.55";
     }
+
+    const insCheckRow = App.UI.el(
+      "label",
+      { className: "inline-check-row", style: { marginBottom: "8px" } },
+      App.UI.el("input", {
+        type: "checkbox",
+        className: "routine-checkbox",
+        style: { marginTop: "0" },
+        checked: Boolean(draft.isInsurance),
+        onchange: function (e) {
+          draft.isInsurance = Boolean(e.target.checked);
+        }
+      }),
+      App.UI.el("span", {}, "转保险理赔（自动联动新系统「保险案件宗数」）")
+    );
     function doSaveRecord() {
       const calc = calculateTotals(draft.items);
       const validItems = calc.normalizedItems.filter(function (x) {
@@ -2763,6 +2778,9 @@
         postcode: String(draft.postcode || "").trim(),
         idDocIds: Array.isArray(draft.idDocIds) ? draft.idDocIds.slice() : [],
         licenseDocIds: Array.isArray(draft.licenseDocIds) ? draft.licenseDocIds.slice() : [],
+        isInsurance: Boolean(draft.isInsurance),
+        insuranceSettled: Boolean(draft.insuranceSettled),
+        claimStatus: draft.claimStatus === "已赔付结案" ? "已赔付结案" : "待索赔",
         vehicleSceneStatus: draft.vehicleSceneStatus === "offSite" ? "offSite" : "onSite",
         incidentDate: String(draft.incidentDate || "").trim(),
         incidentTimeHHmm: String(draft.incidentTimeHHmm || "").trim(),
@@ -2834,6 +2852,7 @@
 
     actionRow.appendChild(copyBtn);
     actionRow.appendChild(saveBtn);
+    calcCard.appendChild(insCheckRow);
     calcCard.appendChild(actionRow);
 
     const linkHint = document.createElement("div");
@@ -3382,7 +3401,14 @@
           titleWrap.appendChild(linkTag);
         }
         head.appendChild(titleWrap);
-        head.appendChild(App.UI.createBadge("¥ " + App.Utils.formatMoney(rec.totalAmount), "primary"));
+        const badgeWrap = App.UI.el("div", { className: "badge-row" });
+        const isClosed = rec.claimStatus === "已赔付结案";
+        badgeWrap.appendChild(App.UI.createBadge(isClosed ? "已结案" : "待索赔", isClosed ? "success" : "warning"));
+        if (rec.isInsurance) {
+          badgeWrap.appendChild(App.UI.createBadge(rec.insuranceSettled ? "保险已理赔" : "保险理赔中", rec.insuranceSettled ? "success" : "primary"));
+        }
+        badgeWrap.appendChild(App.UI.createBadge("¥ " + App.Utils.formatMoney(rec.totalAmount), "primary"));
+        head.appendChild(badgeWrap);
         card.appendChild(head);
 
         const detailBox = document.createElement("div");
@@ -3547,6 +3573,39 @@
         return;
       }
 
+      // 顶部轻量看板：案件数 / 结案数 / 索赔率 / 结案率 / 保险案件
+      const totalCases = sorted.length;
+      const closedCases = sorted.filter(function (x) { return x && x.claimStatus === "已赔付结案"; }).length;
+      const claimAmt = sorted.reduce(function (sum, x) { return sum + (Number(x.totalAmount) || 0); }, 0);
+      const closedAmt = sorted.reduce(function (sum, x) {
+        return sum + (x && x.claimStatus === "已赔付结案" ? Number(x.totalAmount) || 0 : 0);
+      }, 0);
+      const insList = sorted.filter(function (x) { return x && x.isInsurance; });
+      const insSettled = insList.filter(function (x) { return x && x.insuranceSettled; });
+      const insSettledAmt = insSettled.reduce(function (sum, x) { return sum + (Number(x.totalAmount) || 0); }, 0);
+      const claimRate = totalCases > 0 ? "100" : "0";
+      const closeRate = totalCases > 0 ? ((closedCases / totalCases) * 100).toFixed(1) : "0.0";
+
+      const kpiGrid = App.UI.el("div", { className: "auto-stats-grid", style: { marginBottom: "6px" } },
+        App.UI.el("div", { className: "auto-stat-pill", style: { cursor: "default" } },
+          App.UI.el("span", { className: "auto-stat-label" }, "案件 / 结案"),
+          App.UI.el("strong", { className: "auto-stat-value" }, totalCases + " 宗 / " + closedCases + " 宗")
+        ),
+        App.UI.el("div", { className: "auto-stat-pill", style: { cursor: "default" } },
+          App.UI.el("span", { className: "auto-stat-label" }, "索赔率 / 结案率"),
+          App.UI.el("strong", { className: "auto-stat-value" }, claimRate + "% / " + closeRate + "%")
+        ),
+        App.UI.el("div", { className: "auto-stat-pill", style: { cursor: "default" } },
+          App.UI.el("span", { className: "auto-stat-label" }, "结案金额 / 总额"),
+          App.UI.el("strong", { className: "auto-stat-value" }, "¥" + App.Utils.formatMoney(closedAmt) + " / ¥" + App.Utils.formatMoney(claimAmt))
+        ),
+        App.UI.el("div", { className: "auto-stat-pill", style: { cursor: "default" } },
+          App.UI.el("span", { className: "auto-stat-label" }, "保险 / 已理赔"),
+          App.UI.el("strong", { className: "auto-stat-value" }, insList.length + " 宗 / " + insSettled.length + " 宗（¥" + App.Utils.formatMoney(insSettledAmt) + "）")
+        )
+      );
+      body.appendChild(kpiGrid);
+
       sorted.forEach(function (rec) {
         const card = document.createElement("div");
         card.className = "card";
@@ -3577,7 +3636,14 @@
         titleWrap.appendChild(sub);
 
         head.appendChild(titleWrap);
-        head.appendChild(App.UI.createBadge("¥ " + App.Utils.formatMoney(rec.totalAmount), "primary"));
+        const badgeWrap = App.UI.el("div", { className: "badge-row" });
+        const isClosed = rec.claimStatus === "已赔付结案";
+        badgeWrap.appendChild(App.UI.createBadge(isClosed ? "已结案" : "待索赔", isClosed ? "success" : "warning"));
+        if (rec.isInsurance) {
+          badgeWrap.appendChild(App.UI.createBadge(rec.insuranceSettled ? "保险已理赔" : "保险理赔中", rec.insuranceSettled ? "success" : "primary"));
+        }
+        badgeWrap.appendChild(App.UI.createBadge("¥ " + App.Utils.formatMoney(rec.totalAmount), "primary"));
+        head.appendChild(badgeWrap);
         card.appendChild(head);
 
         if (rec.partyName || rec.partyPhone) {
@@ -3619,6 +3685,34 @@
         const ops = document.createElement("div");
         ops.className = "card-actions";
         ops.style.paddingTop = "6px";
+
+        const toggleCloseBtn = App.UI.el("button", {
+          type: "button",
+          className: rec.claimStatus === "已赔付结案" ? "btn btn-sm btn-outline" : "btn btn-sm btn-primary",
+          onclick: function () {
+            rec.claimStatus = rec.claimStatus === "已赔付结案" ? "待索赔" : "已赔付结案";
+            rec.updatedAt = Date.now();
+            App.commitData();
+            renderList();
+            App.UI.showToast(rec.claimStatus === "已赔付结案" ? "已标记为已赔付结案" : "已恢复为待索赔", "success");
+          }
+        }, rec.claimStatus === "已赔付结案" ? "撤回结案" : "标记结案");
+        ops.appendChild(toggleCloseBtn);
+
+        if (rec.isInsurance) {
+          const toggleInsBtn = App.UI.el("button", {
+            type: "button",
+            className: rec.insuranceSettled ? "btn btn-sm btn-outline" : "btn btn-sm btn-secondary",
+            onclick: function () {
+              rec.insuranceSettled = !rec.insuranceSettled;
+              rec.updatedAt = Date.now();
+              App.commitData();
+              renderList();
+              App.UI.showToast(rec.insuranceSettled ? "已标记为保险已理赔" : "已改为保险理赔中", "success");
+            }
+          }, rec.insuranceSettled ? "取消已理赔" : "标记已理赔");
+          ops.appendChild(toggleInsBtn);
+        }
 
         const copyBtn = document.createElement("button");
         copyBtn.type = "button";

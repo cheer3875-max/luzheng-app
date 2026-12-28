@@ -1822,43 +1822,7 @@
       wrap.appendChild(ksBanner);
     }
 
-    // 1. 顶部置顶强提醒横幅（已逾期 / 即将到期，支持点击直达对应卡片）
-    const urgent = getUrgentIssues(data.issues);
-    if (urgent.overdue.length > 0 || urgent.soon.length > 0) {
-      const banner = document.createElement("section");
-      banner.className = "alert-banner" + (urgent.overdue.length === 0 ? " is-warning" : "");
-
-      const title = document.createElement("div");
-      title.className = "alert-banner-title";
-      const titleText = document.createElement("span");
-      titleText.textContent =
-        urgent.overdue.length > 0
-          ? "预警：有 " + urgent.overdue.length + " 项已逾期" + (urgent.soon.length > 0 ? "，" + urgent.soon.length + " 项即将到期" : "")
-          : "提醒：有 " + urgent.soon.length + " 项即将在24小时内到期";
-      const hintSpan = document.createElement("span");
-      hintSpan.style.fontSize = "12px";
-      hintSpan.style.fontWeight = "500";
-      hintSpan.textContent = "点击直达";
-      title.appendChild(titleText);
-      title.appendChild(hintSpan);
-      banner.appendChild(title);
-
-      const listDiv = document.createElement("div");
-      listDiv.className = "alert-banner-links";
-      urgent.overdue.concat(urgent.soon).slice(0, 5).forEach(function (entry) {
-        const itemBtn = document.createElement("button");
-        itemBtn.type = "button";
-        itemBtn.className = "alert-banner-item-btn";
-        const prefix = entry.item.stake ? "[" + entry.item.stake + "] " : "";
-        itemBtn.textContent = "• " + prefix + entry.item.description + "（" + entry.meta.label + "）";
-        itemBtn.addEventListener("click", function () {
-          focusIssueCard(entry.item.id);
-        });
-        listDiv.appendChild(itemBtn);
-      });
-      banner.appendChild(listDiv);
-      wrap.appendChild(banner);
-    }
+    // 已逾期/即将到期统计已由下方深蓝仪表盘胶囊直显并可一键筛选，移除顶部重复的预警大卡片释放首屏高度
 
     // 2. 顶部融合仪表盘主卡片（深蓝渐变：上半区统计角标 + 下半区交接班快捷按钮）
     const stats = computeStats(data.issues);
@@ -1966,14 +1930,7 @@
     searchInput.placeholder = "搜索事件描述、桩号、备注或进展...";
     searchInput.value = searchKeyword;
 
-    const clipQuickBtn = document.createElement("button");
-    clipQuickBtn.type = "button";
-    clipQuickBtn.className = "btn btn-sm btn-secondary issue-clip-btn";
-    clipQuickBtn.textContent = "剪贴板速录";
-    clipQuickBtn.addEventListener("click", openClipboardQuickIssue);
-
     searchRow.appendChild(searchInput);
-    searchRow.appendChild(clipQuickBtn);
     filterCard.appendChild(searchRow);
 
     // 班组快捷筛选胶囊：全部 / 本班（全局共享状态，与「当班情况」路线分段同步）
@@ -2052,9 +2009,37 @@
     });
     filterCard.appendChild(statusChips);
 
-    // 排序方式紧凑行：按时间 / 按桩号↑ / 按桩号↓
+    const tagSet = new Set();
+    (data.issues || []).forEach(function (it) {
+      getIssueAutoTags(it).forEach(function (t) {
+        tagSet.add(t);
+      });
+    });
+    const availableTags = Array.from(tagSet);
+    if (filterTag !== "全部" && availableTags.indexOf(filterTag) === -1) {
+      filterTag = "全部";
+    }
+
+    let extraFilterCount = 0;
+    if (sortMode !== "time") extraFilterCount += 1;
+    if (filterTag !== "全部") extraFilterCount += 1;
+    if (filterSource !== "全部") extraFilterCount += 1;
+
+    const moreFilterDetails = document.createElement("details");
+    moreFilterDetails.className = "issue-collapse-filter";
+    if (extraFilterCount > 0) {
+      moreFilterDetails.open = true;
+    }
+    const moreFilterSummary = document.createElement("summary");
+    moreFilterSummary.textContent =
+      extraFilterCount > 0
+        ? "更多筛选 / 排序（已选 " + extraFilterCount + " 项）"
+        : "更多筛选 / 排序";
+    moreFilterDetails.appendChild(moreFilterSummary);
+
     const sortChips = document.createElement("div");
     sortChips.className = "chip-scroll-x issue-filter-row";
+    sortChips.style.marginTop = "6px";
     [
       { key: "time", label: "按时间" },
       { key: "stake_asc", label: "按桩号↑" },
@@ -2072,19 +2057,8 @@
       });
       sortChips.appendChild(btn);
     });
-    filterCard.appendChild(sortChips);
+    moreFilterDetails.appendChild(sortChips);
 
-    // 动态分类标签筛选（仅有标签时渲染紧凑单行）
-    const tagSet = new Set();
-    (data.issues || []).forEach(function (it) {
-      getIssueAutoTags(it).forEach(function (t) {
-        tagSet.add(t);
-      });
-    });
-    const availableTags = Array.from(tagSet);
-    if (filterTag !== "全部" && availableTags.indexOf(filterTag) === -1) {
-      filterTag = "全部";
-    }
     if (availableTags.length > 0) {
       const tagChips = document.createElement("div");
       tagChips.className = "chip-scroll-x issue-filter-row";
@@ -2099,23 +2073,11 @@
         });
         tagChips.appendChild(btn);
       });
-      filterCard.appendChild(tagChips);
+      moreFilterDetails.appendChild(tagChips);
     }
-
-    // 折叠来源筛选
-    const sourceDetails = document.createElement("details");
-    sourceDetails.className = "issue-collapse-filter";
-    if (filterSource !== "全部") {
-      sourceDetails.open = true;
-    }
-    const sourceSummary = document.createElement("summary");
-    sourceSummary.textContent =
-      filterSource === "全部" ? "按来源筛选" : "来源：" + filterSource;
-    sourceDetails.appendChild(sourceSummary);
 
     const sourceChips = document.createElement("div");
-    sourceChips.className = "chip-scroll-x";
-    sourceChips.style.marginTop = "6px";
+    sourceChips.className = "chip-scroll-x issue-filter-row";
     ["全部"].concat(SOURCES).concat(["未填来源"]).forEach(function (src) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -2127,8 +2089,8 @@
       });
       sourceChips.appendChild(btn);
     });
-    sourceDetails.appendChild(sourceChips);
-    filterCard.appendChild(sourceDetails);
+    moreFilterDetails.appendChild(sourceChips);
+    filterCard.appendChild(moreFilterDetails);
 
     wrap.appendChild(filterCard);
 
@@ -2218,10 +2180,8 @@
 
     const badges = document.createElement("div");
     badges.className = "badge-row";
+    badges.style.flexShrink = "0";
     badges.appendChild(App.UI.createBadge(displayStatus, getStatusTone(displayStatus)));
-    if (item.source) {
-      badges.appendChild(App.UI.createBadge(item.source, "neutral"));
-    }
 
     head.appendChild(title);
     head.appendChild(badges);
@@ -2277,15 +2237,18 @@
       closedEl.textContent = "闭环：" + App.Utils.formatDateTime(item.closedAt);
       metaRow.appendChild(closedEl);
     }
-    card.appendChild(metaRow);
+
+    if (item.source) {
+      const srcEl = document.createElement("span");
+      srcEl.textContent = "来源：" + item.source;
+      metaRow.appendChild(srcEl);
+    }
 
     if (meta.state !== "none") {
-      const countdownWrap = document.createElement("div");
-      countdownWrap.style.marginTop = "8px";
       const tone = meta.state === "overdue" ? "danger" : meta.state === "soon" ? "warning" : "primary";
-      countdownWrap.appendChild(App.UI.createBadge(meta.label, tone));
-      card.appendChild(countdownWrap);
+      metaRow.appendChild(App.UI.createBadge(meta.label, tone));
     }
+    card.appendChild(metaRow);
 
     if (item.note) {
       const note = document.createElement("p");

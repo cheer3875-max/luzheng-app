@@ -1213,6 +1213,7 @@
       gapEmergencyKm: loc.gapEmergencyKm !== undefined ? loc.gapEmergencyKm : bak.gapEmergencyKm,
       exitCountsAsCheck: loc.exitCountsAsCheck !== undefined ? loc.exitCountsAsCheck : bak.exitCountsAsCheck,
       crewPresets: mergeStringArrays(loc.crewPresets, bak.crewPresets, null),
+      holidayMode: loc.holidayMode && loc.holidayMode.enabled ? loc.holidayMode : Object.assign({}, bak.holidayMode, loc.holidayMode),
       directionMapping: Object.assign({}, bak.directionMapping, loc.directionMapping),
       recordTemplates: Object.assign({}, bak.recordTemplates, loc.recordTemplates)
     };
@@ -1553,6 +1554,11 @@
       gapEmergencyKm: 3,
       exitCountsAsCheck: true,
       crewPresets: ["A班", "B班", "C班"],
+      holidayMode: {
+        enabled: false,
+        label: "",
+        note: ""
+      },
       directionMapping: {
         ascLabel: DEFAULT_DIRECTION_MAPPING.ascLabel,
         ascAliases: DEFAULT_DIRECTION_MAPPING.ascAliases,
@@ -1605,6 +1611,11 @@
       crewPresets: Array.isArray(raw.crewPresets)
         ? normalizeStringArray(raw.crewPresets)
         : def.crewPresets.slice(),
+      holidayMode: {
+        enabled: Boolean(raw.holidayMode && raw.holidayMode.enabled),
+        label: raw.holidayMode && typeof raw.holidayMode.label === "string" ? raw.holidayMode.label.trim() : "",
+        note: raw.holidayMode && typeof raw.holidayMode.note === "string" ? raw.holidayMode.note.trim() : ""
+      },
       directionMapping: {
         ascLabel:
           typeof dm.ascLabel === "string" && dm.ascLabel.trim()
