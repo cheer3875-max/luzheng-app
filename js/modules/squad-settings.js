@@ -1190,6 +1190,75 @@
 
     pkgRow.appendChild(exportPkgBtn);
     pkgRow.appendChild(importPkgBtn);
+    // 快报 / 报修 / 粤运拯救自定义配置卡片
+    const customExtCard = document.createElement("div");
+    customExtCard.className = "card";
+    const customExtTitle = document.createElement("h3");
+    customExtTitle.className = "card-title";
+    customExtTitle.style.marginBottom = "8px";
+    customExtTitle.textContent = "快报、报修与拯救车辆自定义";
+    customExtCard.appendChild(customExtTitle);
+
+    const reportUnitInput = document.createElement("input");
+    reportUnitInput.type = "text";
+    reportUnitInput.className = "form-control";
+    reportUnitInput.placeholder = "如：广贺高速公路路产管理部";
+    reportUnitInput.value = String(cfg.defaultReportUnit || "广贺高速公路路产管理部");
+
+    const repairPrefixInput = document.createElement("input");
+    repairPrefixInput.type = "text";
+    repairPrefixInput.className = "form-control";
+    repairPrefixInput.placeholder = "如：TZS-GH";
+    repairPrefixInput.value = String(cfg.repairNoPrefix || "TZS-GH");
+
+    const extRow1 = document.createElement("div");
+    extRow1.className = "form-row-2";
+    extRow1.appendChild(App.UI.createFormGroup("默认快报单位", reportUnitInput));
+    extRow1.appendChild(App.UI.createFormGroup("报修单号前缀", repairPrefixInput));
+    customExtCard.appendChild(extRow1);
+
+    const repairHandlersInput = document.createElement("input");
+    repairHandlersInput.type = "text";
+    repairHandlersInput.className = "form-control";
+    repairHandlersInput.placeholder = "顿号或逗号分隔，如：赵学君、李欣、熊汝杰";
+    repairHandlersInput.value = String(cfg.repairHandlers !== undefined ? cfg.repairHandlers : "赵学君、李欣、熊汝杰、孟庆安、陈海龙、周波");
+    customExtCard.appendChild(App.UI.createFormGroup("常用养护经办人（事件录入快捷点选）", repairHandlersInput));
+
+    const qrModForDef = App.Modules && App.Modules["quick-report"];
+    const defaultRescueMap = (qrModForDef && qrModForDef.RESCUE_VEHICLES_BY_SQUAD) || {};
+    const curSquadKey = /一中队|1中队/.test(cfg.squadName || "")
+      ? "一中队"
+      : /二中队|2中队/.test(cfg.squadName || "")
+        ? "二中队"
+        : "三中队";
+    const savedRescueMap = cfg.rescueVehiclesBySquad && typeof cfg.rescueVehiclesBySquad === "object"
+      ? cfg.rescueVehiclesBySquad
+      : {};
+    const curRescueObj = savedRescueMap[curSquadKey] || defaultRescueMap[curSquadKey] || { plates: [], crew: "" };
+
+    const rescuePlatesInput = document.createElement("input");
+    rescuePlatesInput.type = "text";
+    rescuePlatesInput.className = "form-control";
+    rescuePlatesInput.placeholder = "顿号或逗号分隔，如：粤R21187、粤R96255";
+    rescuePlatesInput.value = Array.isArray(curRescueObj.plates) ? curRescueObj.plates.join("、") : "";
+
+    const rescueCrewInput = document.createElement("input");
+    rescueCrewInput.type = "text";
+    rescueCrewInput.className = "form-control";
+    rescueCrewInput.placeholder = "如：蓝文锋、肖中秀、李建强";
+    rescueCrewInput.value = String(curRescueObj.crew || "");
+
+    customExtCard.appendChild(App.UI.createFormGroup("本中队粤运拯救车牌（" + curSquadKey + "）", rescuePlatesInput));
+    customExtCard.appendChild(App.UI.createFormGroup("本中队常用拯救人员（选填）", rescueCrewInput));
+
+    const extHint = document.createElement("p");
+    extHint.className = "text-muted";
+    extHint.style.fontSize = "11.5px";
+    extHint.style.margin = "4px 0 0";
+    extHint.textContent = "保存后将自动同步至「一键快报」「事件跟踪 → 报修单号与经办人」。";
+    customExtCard.appendChild(extHint);
+    body.appendChild(customExtCard);
+
     pkgCard.appendChild(importPkgInput);
     pkgCard.appendChild(pkgRow);
     body.appendChild(pkgCard);
@@ -1249,7 +1318,29 @@
           offSite: offSiteTplInput.value.trim() || defTpl.offSite,
           defaultDamageDesc: damageDescInput.value.trim() || defTpl.defaultDamageDesc
         },
-        specialEventTemplates: specialTemplates
+        specialEventTemplates: specialTemplates,
+        defaultReportUnit: reportUnitInput.value.trim() || "广贺高速公路路产管理部",
+        repairNoPrefix: repairPrefixInput.value.trim().toUpperCase().replace(/-+$/, "") || "TZS-GH",
+        repairHandlers: repairHandlersInput.value.trim(),
+        rescueVehiclesBySquad: (function () {
+          const base = Object.assign({}, savedRescueMap);
+          const platesArr = rescuePlatesInput.value
+            .split(/[、,，\s]+/)
+            .map(function (s) { return s.trim().toUpperCase(); })
+            .filter(Boolean);
+          const activeKey = /一中队|1中队/.test(nameInput.value || "")
+            ? "一中队"
+            : /二中队|2中队/.test(nameInput.value || "")
+              ? "二中队"
+              : "三中队";
+          if (platesArr.length > 0 || rescueCrewInput.value.trim()) {
+            base[activeKey] = {
+              plates: platesArr,
+              crew: rescueCrewInput.value.trim()
+            };
+          }
+          return Object.keys(base).length > 0 ? base : null;
+        })()
       };
       if (App.Storage && App.Storage.saveSquadSettings) {
         App.Storage.saveSquadSettings(next);

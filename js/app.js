@@ -21,8 +21,20 @@
   // 应用统一版本号（遵循语义化版本：大版本 X.0.0 / 中版本 X.Y.0 / 小版本 X.Y.Z，与 sw.js CACHE_NAME 保持同步）
   // major: true（或 type: "major"）= 大版本更新（首次升级后弹一次 What's New 提醒）；minor/patch 不弹窗
   const LAST_SEEN_VERSION_KEY = "luzheng_last_seen_version";
-  const APP_VERSION = "v2.1.2";
+  const APP_VERSION = "v2.2.0";
   const CHANGELOG = [
+    {
+      version: "v2.2.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "「中队与路段设置」新增自定义项：默认快报单位、报修单号前缀、常用养护经办人快捷标签、本中队粤运拯救车牌与常用人员",
+        "「一键快报」接入默认快报单位、自定义拯救车牌及「特殊事件描述模板」一键填入胶囊",
+        "「事件跟踪」新增「未修复报修 / 已催修」快捷筛选、养护经办人点选标签，以及路产损坏事件卡片「去算赔补偿 ›」直达按钮",
+        "「设置 → 备份/恢复」导出胶囊显示实时条数预估；「路政智能分析与汇报引擎」新增「导出 Markdown」文件按钮"
+      ]
+    },
     {
       version: "v2.1.2",
       date: "2026-12-28",
@@ -1591,11 +1603,20 @@
 
     // 按模块选择导出范围（全部 / 事件跟踪 / 当班情况 / 通讯录）
     let exportScope = "all";
+    const cLocalCountObj = readLocalJsonSafe("luzheng_company_contacts_local_v1");
+    const cLocalCount = cLocalCountObj && Array.isArray(cLocalCountObj.members) ? cLocalCountObj.members.length : 0;
+    const issuesCount = Array.isArray(state.data.issues) ? state.data.issues.length : 0;
+    const shiftCount =
+      (Array.isArray(state.data.shiftHistory) ? state.data.shiftHistory.length : 0) +
+      (Array.isArray(state.data.constructionSites) ? state.data.constructionSites.length : 0) +
+      (Array.isArray(state.data.compensations) ? state.data.compensations.length : 0);
+    const contactsCount = (Array.isArray(state.data.contacts) ? state.data.contacts.length : 0) + cLocalCount;
+
     const EXPORT_SCOPES = [
       { key: "all", label: "全部数据", btnText: "导出全部数据为 JSON", fileTag: "备份" },
-      { key: "issues", label: "事件跟踪", btnText: "仅导出「事件跟踪」为 JSON", fileTag: "事件跟踪" },
-      { key: "shift", label: "当班情况", btnText: "仅导出「当班情况」为 JSON", fileTag: "当班情况" },
-      { key: "contacts", label: "通讯录", btnText: "仅导出「通讯录」为 JSON", fileTag: "通讯录" }
+      { key: "issues", label: "事件跟踪" + (issuesCount > 0 ? " (" + issuesCount + ")" : ""), btnText: "仅导出「事件跟踪」为 JSON", fileTag: "事件跟踪" },
+      { key: "shift", label: "当班情况" + (shiftCount > 0 ? " (" + shiftCount + ")" : ""), btnText: "仅导出「当班情况」为 JSON", fileTag: "当班情况" },
+      { key: "contacts", label: "通讯录" + (contactsCount > 0 ? " (" + contactsCount + ")" : ""), btnText: "仅导出「通讯录」为 JSON", fileTag: "通讯录" }
     ];
 
     const scopeWrap = document.createElement("div");

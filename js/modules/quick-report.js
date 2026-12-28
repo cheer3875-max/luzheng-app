@@ -189,16 +189,29 @@
 
   function getOrderedRescueVehicles(squadName) {
     const raw = String(squadName || "").trim();
-    const matchedKey = Object.keys(RESCUE_VEHICLES_BY_SQUAD).find(function (k) {
+    const sqCfg = App.Storage && typeof App.Storage.loadSquadSettings === "function" ? App.Storage.loadSquadSettings() : {};
+    const customMap = sqCfg && sqCfg.rescueVehiclesBySquad && typeof sqCfg.rescueVehiclesBySquad === "object"
+      ? sqCfg.rescueVehiclesBySquad
+      : {};
+    const mergedMap = {};
+    Object.keys(RESCUE_VEHICLES_BY_SQUAD).forEach(function (k) {
+      const def = RESCUE_VEHICLES_BY_SQUAD[k];
+      const ov = customMap[k];
+      mergedMap[k] = {
+        plates: ov && Array.isArray(ov.plates) && ov.plates.length > 0 ? ov.plates.slice() : def.plates.slice(),
+        crew: ov && typeof ov.crew === "string" && ov.crew.trim() ? ov.crew.trim() : def.crew
+      };
+    });
+    const matchedKey = Object.keys(mergedMap).find(function (k) {
       return raw.indexOf(k) !== -1;
     }) || "三中队";
-    const localPlates = RESCUE_VEHICLES_BY_SQUAD[matchedKey].plates.slice();
+    const localPlates = mergedMap[matchedKey].plates.slice();
     const localSet = new Set(localPlates);
     const supportPlates = [];
     const seenSup = new Set();
-    Object.keys(RESCUE_VEHICLES_BY_SQUAD).forEach(function (k) {
+    Object.keys(mergedMap).forEach(function (k) {
       if (k === matchedKey) return;
-      RESCUE_VEHICLES_BY_SQUAD[k].plates.forEach(function (p) {
+      mergedMap[k].plates.forEach(function (p) {
         if (!localSet.has(p) && !seenSup.has(p)) {
           seenSup.add(p);
           supportPlates.push({ plate: p, squad: k });
@@ -208,7 +221,7 @@
     return {
       squadKey: matchedKey,
       localPlates: localPlates,
-      localCrew: RESCUE_VEHICLES_BY_SQUAD[matchedKey].crew,
+      localCrew: mergedMap[matchedKey].crew,
       supportPlates: supportPlates
     };
   }
@@ -602,7 +615,7 @@
     const unitIn = document.createElement("input");
     unitIn.type = "text";
     unitIn.className = "form-control";
-    unitIn.value = (draft && draft.unit) || "广贺高速公路路产管理部";
+    unitIn.value = (draft && draft.unit) || (sqCfg && sqCfg.defaultReportUnit) || "广贺高速公路路产管理部";
 
     const squadIn = document.createElement("input");
     squadIn.type = "text";
@@ -1117,7 +1130,32 @@
     r5.appendChild(App.UI.createFormGroup("封闭车道", closedLaneIn));
     host.appendChild(r5);
     host.appendChild(App.UI.createFormGroup("到场班组及人员（选填）", arrivePeopleIn));
-    host.appendChild(App.UI.createFormGroup("经现场了解", sceneInfoIn));
+    const specialTpls = Array.isArray(sqCfg && sqCfg.specialEventTemplates)
+      ? sqCfg.specialEventTemplates.filter(function (t) { return t && t.title && t.text; })
+      : [];
+    const sceneGroup = App.UI.createFormGroup("经现场了解", sceneInfoIn);
+    if (specialTpls.length > 0) {
+      const tplChipRow = document.createElement("div");
+      tplChipRow.className = "chip-scroll-x";
+      tplChipRow.style.marginBottom = "6px";
+      specialTpls.forEach(function (tpl) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "quick-tag-btn";
+        b.style.flexShrink = "0";
+        b.style.whiteSpace = "nowrap";
+        b.textContent = "模板：" + tpl.title;
+        b.addEventListener("click", function () {
+          const cur = sceneInfoIn.value.trim();
+          sceneInfoIn.value = cur ? cur + "\n" + tpl.text : tpl.text;
+          refresh();
+          App.UI.showToast("已填入模板「" + tpl.title + "」", "success");
+        });
+        tplChipRow.appendChild(b);
+      });
+      sceneGroup.insertBefore(tplChipRow, sceneInfoIn);
+    }
+    host.appendChild(sceneGroup);
 
     const tlGroup = document.createElement("div");
     tlGroup.className = "form-group";

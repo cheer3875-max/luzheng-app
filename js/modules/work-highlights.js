@@ -1582,6 +1582,28 @@
       footer.appendChild(btn);
     });
 
+    const exportMdBtn = document.createElement("button");
+    exportMdBtn.type = "button";
+    exportMdBtn.className = "btn btn-sm btn-outline";
+    exportMdBtn.textContent = "导出 Markdown";
+    exportMdBtn.addEventListener("click", function () {
+      if (!currentReport) return;
+      const md = buildExportText(currentReport, "formal", { sanitize: sanitizeEnabled });
+      const aiMd = buildExportText(currentReport, "ai", { sanitize: sanitizeEnabled });
+      const fullMd = md + "\n\n---\n\n" + aiMd;
+      const fileTag = currentReport.mode === "month" ? currentReport.monthKey : "近6班";
+      const fileName = "路政智能分析汇报-" + fileTag + (sanitizeEnabled ? "-脱敏版" : "") + ".md";
+      if (App.Utils && typeof App.Utils.triggerBlobDownload === "function") {
+        App.Utils.triggerBlobDownload(fullMd, fileName, "text/markdown;charset=utf-8");
+        App.UI.showToast("已导出 Markdown 汇报快照：" + fileName, "success");
+      } else {
+        App.Utils.copyText(fullMd).then(function () {
+          App.UI.showToast("已复制 Markdown 汇报内容", "success");
+        });
+      }
+    });
+    footer.appendChild(exportMdBtn);
+
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "btn btn-sm btn-outline";

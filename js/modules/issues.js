@@ -481,6 +481,10 @@
         matchStatus = isDueToday(item, now);
       } else if (status === "已归档待修") {
         matchStatus = !isClosedStatus(item.status) && Boolean(item.archivedInRoute);
+      } else if (status === "未修复报修") {
+        matchStatus = !isClosedStatus(item.status) && Boolean(item.countAsDefectReport || item.repairNo);
+      } else if (status === "已催修") {
+        matchStatus = !isClosedStatus(item.status) && Boolean(item.isUrge);
       } else if (status !== "全部") {
         matchStatus = item.status === status;
       }
@@ -661,7 +665,9 @@
       const safe = isNaN(d.getTime()) ? new Date() : d;
       ymd = String(safe.getFullYear()) + String(safe.getMonth() + 1).padStart(2, "0") + String(safe.getDate()).padStart(2, "0");
     }
-    const prefix = "TZS-GH-" + ymd + "-";
+    const sqCfg = App.Storage && typeof App.Storage.loadSquadSettings === "function" ? App.Storage.loadSquadSettings() : {};
+    const noPrefix = String(sqCfg.repairNoPrefix || "TZS-GH").trim().toUpperCase().replace(/-+$/, "") || "TZS-GH";
+    const prefix = noPrefix + "-" + ymd + "-";
     let maxSeq = 0;
     (Array.isArray(issues) ? issues : []).forEach(function (item) {
       const no = String((item && item.repairNo) || "").trim().toUpperCase();
@@ -1918,6 +1924,34 @@
       App.UI.createFormGroup("养护经办人（选填）", repairHandlerInput)
     );
     repairMetaBox.appendChild(repRow2);
+    const sqCfgForHandlers = App.Storage && typeof App.Storage.loadSquadSettings === "function" ? App.Storage.loadSquadSettings() : {};
+    const handlerList = String(
+      sqCfgForHandlers.repairHandlers !== undefined
+        ? sqCfgForHandlers.repairHandlers
+        : "赵学君、李欣、熊汝杰、孟庆安、陈海龙、周波"
+    )
+      .split(/[、,，\s]+/)
+      .map(function (s) { return s.trim(); })
+      .filter(Boolean);
+    if (handlerList.length > 0) {
+      const hRow = document.createElement("div");
+      hRow.className = "chip-scroll-x";
+      hRow.style.marginTop = "2px";
+      handlerList.forEach(function (name) {
+        const hb = document.createElement("button");
+        hb.type = "button";
+        hb.className = "quick-tag-btn";
+        hb.style.flexShrink = "0";
+        hb.style.whiteSpace = "nowrap";
+        hb.textContent = name;
+        hb.addEventListener("click", function () {
+          repairHandlerInput.value = name;
+          repairHandlerManuallyEdited = true;
+        });
+        hRow.appendChild(hb);
+      });
+      repairMetaBox.appendChild(hRow);
+    }
     repairMetaBox.appendChild(App.UI.el("label", { className: "inline-check-row", style: { marginBottom: "0" } },
       urgeCb,
       App.UI.el("span", {}, "标记为催修（导出 L 列自动填「是/ 原报修单号」）")
@@ -2649,9 +2683,15 @@
     const archivedCount = (data.issues || []).filter(function (it) {
       return it && !isClosedStatus(it.status) && Boolean(it.archivedInRoute);
     }).length;
+    const unfixedRepairCount = (data.issues || []).filter(function (it) {
+      return it && !isClosedStatus(it.status) && Boolean(it.countAsDefectReport || it.repairNo);
+    }).length;
+    const urgeCount = (data.issues || []).filter(function (it) {
+      return it && !isClosedStatus(it.status) && Boolean(it.isUrge);
+    }).length;
     const statusChips = document.createElement("div");
     statusChips.className = "chip-scroll-x issue-filter-row";
-    const statusOptions = ["未闭环", "已逾期", "待处理", "跟进中", "已归档待修", "已闭环", "全部"];
+    const statusOptions = ["未闭环", "已逾期", "未修复报修", "已催修", "待处理", "跟进中", "已归档待修", "已闭环", "全部"];
     if (filterStatus === "今日到期") {
       statusOptions.splice(2, 0, "今日到期");
     }
@@ -2659,13 +2699,17 @@
       const btn = document.createElement("button");
       btn.type = "button";
       let extraCls = "";
-      if (st === "已逾期") {
+      if (st === "已逾期" || st === "已催修") {
         extraCls = " chip-btn-danger";
-      } else if (st === "今日到期") {
+      } else if (st === "今日到期" || st === "未修复报修") {
         extraCls = " chip-btn-warning";
       }
       btn.className = "chip-btn" + extraCls + (filterStatus === st ? " is-active" : "");
-      btn.textContent = st === "已归档待修" && archivedCount > 0 ? "已归档待修 (" + archivedCount + ")" : st;
+      let labelText = st;
+      if (st === "已归档待修" && archivedCount > 0) labelText = "已归档待修 (" + archivedCount + ")";
+      else if (st === "未修复报修" && unfixedRepairCount > 0) labelText = "未修复报修 (" + unfixedRepairCount + ")";
+      else if (st === "已催修" && urgeCount > 0) labelText = "已催修 (" + urgeCount + ")";
+      btn.textContent = labelText;
       btn.addEventListener("click", function () {
         filterStatus = st;
         App.renderCurrentTab();
@@ -3207,6 +3251,22 @@
         }
       }, "续报/完善快报");
       actions.appendChild(continueReportBtn);
+    }
+
+    const hasRoadDamage =
+      Boolean(item.quickReportDraft) ||
+      /路产受损|路产损坏|损坏路产|赔补偿|交通事故/.test([item.description, item.note].filter(Boolean).join(" "));
+    if (hasRoadDamage && App.Modules && App.Modules["shift-stats"] && typeof App.Modules["shift-stats"].openCompensationTab === "function") {
+      const goCompBtn = App.UI.el("button", {
+        type: "button",
+        className: "btn btn-sm btn-secondary",
+        onclick: function () {
+          const rawStake = (item.quickReportDraft && item.quickReportDraft.stake) || item.stake || "";
+          const rawDir = (item.quickReportDraft && item.quickReportDraft.direction) || "";
+          App.Modules["shift-stats"].openCompensationTab({ stake: rawStake, direction: rawDir });
+        }
+      }, "去算赔补偿 ›");
+      actions.appendChild(goCompBtn);
     }
 
     const editBtn = document.createElement("button");

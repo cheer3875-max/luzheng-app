@@ -7353,6 +7353,15 @@
     loadDutyStatus: loadDutyStatus,
     saveDutyStatus: saveDutyStatus,
     openNewsIdeasView: openNewsIdeasView,
-    closeNewsIdeasView: closeNewsIdeasView
+    closeNewsIdeasView: closeNewsIdeasView,
+    openCompensationTab: function () {
+      activeSubTab = "compensation";
+      if (typeof App.switchTab === "function") {
+        App.switchTab("shift-stats");
+      } else if (typeof App.renderCurrentTab === "function") {
+        App.renderCurrentTab();
+      }
+      if (global.scrollTo) global.scrollTo(0, 0);
+    }
   };
 })(window);

@@ -1573,7 +1573,11 @@
         onSite: DEFAULT_RECORD_TEMPLATES.onSite,
         offSite: DEFAULT_RECORD_TEMPLATES.offSite,
         defaultDamageDesc: DEFAULT_RECORD_TEMPLATES.defaultDamageDesc
-      }
+      },
+      defaultReportUnit: "广贺高速公路路产管理部",
+      repairNoPrefix: "TZS-GH",
+      repairHandlers: "赵学君、李欣、熊汝杰、孟庆安、陈海龙、周波",
+      rescueVehiclesBySquad: null
     };
   }
 
@@ -1658,7 +1662,19 @@
         ? raw.specialEventTemplates
             .filter(function (t) { return t && typeof t === "object" && String(t.title || "").trim() && String(t.text || "").trim(); })
             .map(function (t, i) { return { id: String(t.id || ("se_" + i)), title: String(t.title).trim(), text: String(t.text).trim() }; })
-        : undefined
+        : undefined,
+      defaultReportUnit: typeof raw.defaultReportUnit === "string" && raw.defaultReportUnit.trim()
+        ? raw.defaultReportUnit.trim()
+        : def.defaultReportUnit,
+      repairNoPrefix: typeof raw.repairNoPrefix === "string" && raw.repairNoPrefix.trim()
+        ? raw.repairNoPrefix.trim().toUpperCase().replace(/-+$/, "")
+        : def.repairNoPrefix,
+      repairHandlers: typeof raw.repairHandlers === "string"
+        ? raw.repairHandlers.trim()
+        : def.repairHandlers,
+      rescueVehiclesBySquad: raw.rescueVehiclesBySquad && typeof raw.rescueVehiclesBySquad === "object" && !Array.isArray(raw.rescueVehiclesBySquad)
+        ? raw.rescueVehiclesBySquad
+        : null
     };
   }
 
