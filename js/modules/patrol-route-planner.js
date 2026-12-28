@@ -139,19 +139,26 @@
       return null;
     }
     const list = Array.isArray(keyStakes) ? keyStakes : loadKeyStakes();
-    // 1. 优先精准匹配重要桩号名称（或兼容“收费站/站”后缀差异，如“黄田收费站”匹配“黄田站”）
+    const searchPools = [list];
+    if (Array.isArray(DEFAULT_KEY_STAKES) && DEFAULT_KEY_STAKES.length > 0 && list !== DEFAULT_KEY_STAKES) {
+      searchPools.push(DEFAULT_KEY_STAKES);
+    }
+    // 1. 优先精准匹配重要桩号名称（或兼容“收费站/站”后缀差异，如“黄田收费站”匹配“黄田站”）；若本地桩号库为空或缺失核心节点，自动兜底匹配默认桩号库
     const normNodeText = text.replace(/(收费站|站)$/, "");
-    for (let i = 0; i < list.length; i += 1) {
-      const item = list[i];
-      const normItemName = String(item.name || "").replace(/(收费站|站)$/, "");
-      if (
-        text === item.name ||
-        text.indexOf(item.name) === 0 ||
-        (normNodeText && normItemName && normNodeText === normItemName)
-      ) {
-        const km = parseExactStake(item.stake);
-        if (km !== null) {
-          return { km: km, label: item.name + " " + formatExactStake(km), name: item.name };
+    for (let p = 0; p < searchPools.length; p += 1) {
+      const pool = searchPools[p];
+      for (let i = 0; i < pool.length; i += 1) {
+        const item = pool[i];
+        const normItemName = String(item.name || "").replace(/(收费站|站)$/, "");
+        if (
+          text === item.name ||
+          text.indexOf(item.name) === 0 ||
+          (normNodeText && normItemName && normNodeText === normItemName)
+        ) {
+          const km = parseExactStake(item.stake);
+          if (km !== null) {
+            return { km: km, label: item.name + " " + formatExactStake(km), name: item.name };
+          }
         }
       }
     }
@@ -1635,7 +1642,9 @@
     }
     const plan = planRouteLegs(activeRoute.start, activeRoute.turn, activeRoute.end, {
       turn2Raw: activeRoute.turn2,
-      includeNormalCz: routeIncludeNormalCz
+      includeNormalCz: routeIncludeNormalCz,
+      rainMode: routeRainMode,
+      holidayMode: routeHolidayMode
     });
     let cCount = 0;
     let eCount = 0;

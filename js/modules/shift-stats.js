@@ -2291,6 +2291,9 @@
       mergedBar.className = "shift-locked-merged-bar";
 
       const pcMod = App.Modules && App.Modules["patrol-checks"];
+      if (current.crewName && String(current.crewName).trim() !== loadLastCrewName()) {
+        saveLastCrewName(current.crewName);
+      }
       const activeRouteInfo =
         pcMod && typeof pcMod.getActiveRouteSummary === "function" ? pcMod.getActiveRouteSummary() : null;
 

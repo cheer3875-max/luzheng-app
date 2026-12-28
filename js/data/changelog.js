@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.3.7";
+  const APP_VERSION = "v2.3.8";
   const CHANGELOG = [
+    {
+      version: "v2.3.8",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "修复「当班情况」路线摘要与「事件跟踪」未联动导致显示「施工 0 · 事件 0」的问题：resolveRouteNode 新增默认核心桩号库兜底匹配，当班锁定态自动同步当前班组至全局筛选键 luzheng_last_crew_name_v1",
+        "统一 getActiveRouteSummary() 与路线规划面板的场景开关参数（雨天防汛/节假日）"
+      ]
+    },
     {
       version: "v2.3.7",
       date: "2026-12-28",
