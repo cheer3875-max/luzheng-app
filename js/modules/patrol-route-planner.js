@@ -1950,28 +1950,34 @@
           return routePlannerTab === "construction" ? wp.kind === "construction" : wp.kind !== "construction";
         });
 
+        // 精简分段标题：去除冗余桩号，手机单行展示更省空间
+        const fromShort = String(leg.fromLabel || "").replace(/\s*K\d+(?:\+\d+)?/gi, "").trim();
+        const toShort = String(leg.toLabel || "").replace(/\s*K\d+(?:\+\d+)?/gi, "").trim();
+
         const legCard = document.createElement("div");
         legCard.className = "route-leg-block";
+        if (filteredPoints.length === 0) {
+          legCard.style.padding = "7px 10px";
+          legCard.style.opacity = "0.72";
+        }
 
         const legHead = document.createElement("div");
         legHead.className = "route-leg-head";
+        if (filteredPoints.length === 0) {
+          legHead.style.marginBottom = "0";
+        }
         const legTitle = document.createElement("strong");
+        legTitle.style.fontSize = "13px";
         legTitle.textContent =
-          leg.label + " · " + leg.direction + "（" + leg.fromLabel + " " + leg.orderSymbol + " " + leg.toLabel + "）";
+          leg.label + " · " + leg.direction + "（" + fromShort + " " + leg.orderSymbol + " " + toShort + "）";
         const legCount = App.UI.createBadge(filteredPoints.length + " 处", filteredPoints.length > 0 ? "primary" : "neutral");
         legHead.appendChild(legTitle);
         legHead.appendChild(legCount);
         legCard.appendChild(legHead);
 
         if (filteredPoints.length === 0) {
-          const emptyP = document.createElement("div");
-          emptyP.className = "text-muted";
-          emptyP.style.padding = "6px 2px";
-          emptyP.textContent =
-            routePlannerTab === "construction"
-              ? "本段路线内暂无在施/待查施工点。"
-              : "本段路线内暂无待处理事件或待查建控区。";
-          legCard.appendChild(emptyP);
+          resultBox.appendChild(legCard);
+          return;
         } else {
           filteredPoints.forEach(function (wp) {
             const item = document.createElement("div");

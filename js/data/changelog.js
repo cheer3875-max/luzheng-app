@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.15";
+  const APP_VERSION = "v2.4.16";
   const CHANGELOG = [
+    {
+      version: "v2.4.16",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "优化当班巡查路线分段空间利用率：精简分段标题（去掉冗余长桩号），0 处分段自动压缩为单行紧凑条且去掉空占位文案",
+        "中班「施工计划录入」按钮并入当班班次卡片右侧空白处（与「修改」同行），不再单独占一行"
+      ]
+    },
     {
       version: "v2.4.15",
       date: "2026-12-28",

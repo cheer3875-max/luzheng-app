@@ -2474,6 +2474,20 @@
       });
       rightWrap.appendChild(unlockBtn);
 
+      if (current.shiftKey === "middle") {
+        const auditInlineBtn = document.createElement("button");
+        auditInlineBtn.type = "button";
+        auditInlineBtn.className = "btn btn-sm btn-primary";
+        auditInlineBtn.style.whiteSpace = "nowrap";
+        auditInlineBtn.textContent = "施工计划录入";
+        auditInlineBtn.addEventListener("click", function () {
+          if (App.Modules && App.Modules["construction-audit"] && App.Modules["construction-audit"].openAuditModal) {
+            App.Modules["construction-audit"].openAuditModal();
+          }
+        });
+        rightWrap.appendChild(auditInlineBtn);
+      }
+
       mergedBar.appendChild(toggleLeftBtn);
       mergedBar.appendChild(rightWrap);
       shiftCard.appendChild(mergedBar);
@@ -2666,23 +2680,7 @@
       return;
     }
 
-    // ==================== 2. 中班专属精简入口：「施工计划录入」（原施工审核助手） ====================
-    if (current.shiftKey === "middle") {
-      const auditBtnRow = document.createElement("div");
-      auditBtnRow.style.cssText = "display:flex;gap:8px;";
-      const auditHelperBtn = document.createElement("button");
-      auditHelperBtn.type = "button";
-      auditHelperBtn.className = "btn btn-sm btn-primary";
-      auditHelperBtn.style.flex = "1";
-      auditHelperBtn.textContent = "施工计划录入";
-      auditHelperBtn.addEventListener("click", function () {
-        if (App.Modules && App.Modules["construction-audit"] && App.Modules["construction-audit"].openAuditModal) {
-          App.Modules["construction-audit"].openAuditModal();
-        }
-      });
-      auditBtnRow.appendChild(auditHelperBtn);
-      wrap.appendChild(auditBtnRow);
-    }
+    // 中班「施工计划录入」已并入上方班次锁定栏右侧空白处，此处不再重复占行
 
     // ==================== 3. 统一的「车辆公里数统计」卡片（选车+接班后自动收起，下班前45分钟展开） ====================
     const managedVehicles = App.getVehicles ? App.getVehicles() : [];
