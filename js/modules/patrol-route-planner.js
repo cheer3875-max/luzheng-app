@@ -1744,6 +1744,10 @@
 
     const body = document.createElement("div");
     body.className = "shift-route-body";
+    if (isEmbedded) {
+      body.style.paddingTop = "6px";
+      body.style.marginTop = "0";
+    }
 
     // 1. 固定路线大号切换按钮栏（仅未锁定时显示；锁定态隐藏以节省空间，需切换可点卡片「修改」或「路线设置」）
     if (routes.length > 0 && !isLocked) {
@@ -1901,7 +1905,8 @@
     // 3. 分模块切换（「施工」 / 「事件跟踪」）与分段顺路列表，避免报修过多造成页面臃肿
     const resultBox = document.createElement("div");
     resultBox.className = "section-stack";
-    resultBox.style.marginTop = "10px";
+    resultBox.style.marginTop = isLocked ? "2px" : "8px";
+    resultBox.style.gap = "8px";
 
     if (!initialPlan.hasValidRoute) {
       const quickDemoBtn = document.createElement("button");
@@ -2012,10 +2017,6 @@
             const sBadge = App.UI.createBadge(wp.stakeLabel, "primary");
             sBadge.classList.add("route-stake-pill");
             topRow.appendChild(sBadge);
-            const locInfo = describeStakeLocation(wp.stakeLabel, keyStakes);
-            if (locInfo && locInfo.badgeLabel) {
-              topRow.appendChild(App.UI.createBadge(locInfo.badgeLabel, "neutral"));
-            }
             if (wp.kind === "construction") {
               const stBadge = (_pc().getDisplayStatusBadge ? _pc().getDisplayStatusBadge(wp.raw) : { label: "", tone: "neutral" });
               topRow.appendChild(App.UI.createBadge(stBadge.label, stBadge.tone));

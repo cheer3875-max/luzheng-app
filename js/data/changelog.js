@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.12";
+  const APP_VERSION = "v2.5.13";
   const CHANGELOG = [
+    {
+      version: "v2.5.13",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "精简当班路线卡片：移除冗余路段区间胶囊（如「肇庆佛山分界点 ↔ 唐家互通」），保留桩号、状态、内容与时段等关键信息",
+        "收紧「施工 / 事件跟踪」切换条与上方蓝色班次卡片间距，进一步提升首屏利用率"
+      ]
+    },
     {
       version: "v2.5.12",
       date: "2026-12-29",
