@@ -4535,30 +4535,6 @@
       ideaQuickBtn.addEventListener("click", openNewsIdeasView);
       headOps.appendChild(ideaQuickBtn);
 
-      if (hasDraftContent(current)) {
-        const clearDraftBtn = document.createElement("button");
-        clearDraftBtn.type = "button";
-        clearDraftBtn.className = "btn btn-sm btn-ghost-subtle";
-        clearDraftBtn.textContent = "清空草稿";
-        clearDraftBtn.addEventListener("click", function () {
-          App.UI.confirmDialog("清空当前草稿", "将重置当前未保存的所有当班输入内容，是否继续？", {
-            confirmText: "确认清空",
-            danger: true
-          }).then(function (confirmed) {
-            if (!confirmed) {
-              return;
-            }
-            draft = createDraft(current.shiftKey);
-            if (App.Storage && App.Storage.clearShiftDraft) {
-              App.Storage.clearShiftDraft();
-            }
-            App.renderCurrentTab();
-            App.UI.showToast("已清空当前当班草稿", "info");
-          });
-        });
-        headOps.appendChild(clearDraftBtn);
-      }
-
       shiftHead.appendChild(headOps);
     }
     shiftCard.appendChild(shiftHead);
@@ -5485,11 +5461,12 @@
     counterHead.appendChild(copyChecklistBtn);
     counterCard.appendChild(counterHead);
 
-    // 4.0 顶部核心/自动联动汇总区（隐藏每日事件与检查服务区，仅保留需一眼看到的核心项）
+    // 4.0 顶部核心/自动联动汇总区（展示路产赔补偿、事故、检查服务区及各类通知书）
     const linkedCorrected = computeLinkedConstructionCorrected(current.date, current.shiftKey);
     const displayCorrected = Math.max(sanitizeCount(current.dailySummary.constructionCorrected, false), linkedCorrected);
     const effectiveLegalDocs = getEffectiveLegalDocs(current.dailySummary, linkedComp.cases);
     const effAccTop = getEffectiveAccidentStats(current.dailySummary, linkedComp.cases);
+    const saChecksTop = getAutoServiceAreaChecks(current.date, current.shiftKey);
     // 实时同步草稿显示值（确保折叠角标与导出一致）
     current.dailySummary.legalDocsIssued = effectiveLegalDocs;
 
@@ -5497,7 +5474,7 @@
     autoGrid.className = "auto-stats-grid sys23-top-grid";
     autoGrid.style.gridTemplateColumns = "repeat(2, minmax(0, 1fr))";
 
-    // 顶部自动联动汇总区：金额+宗数最长的「路产赔补偿」通栏置顶，下方 4 项组成 2×2 对称网格
+    // 顶部自动联动汇总区：「路产赔补偿」通栏置顶，下方展示核心联动指标
     [
       {
         label: "路产赔补偿",
@@ -5509,6 +5486,11 @@
         label: "事故（宗）",
         value: effAccTop.total + " 宗",
         onClick: function () { activeSubTab = "compensation"; App.renderCurrentTab(); global.scrollTo(0, 0); }
+      },
+      {
+        label: "检查服务区（自动）",
+        value: saChecksTop + " 次",
+        onClick: function () { activeSubTab = "patrolChecks"; App.renderCurrentTab(); global.scrollTo(0, 0); }
       },
       {
         label: "开施工整改通知书",

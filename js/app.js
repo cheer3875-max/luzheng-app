@@ -18,11 +18,173 @@
   // 定期备份提醒阈值（7 天，贴合值班手机单机流转安全留档节奏）
   const BACKUP_REMINDER_DAYS = 7;
 
-  // 应用统一版本号（与 sw.js CACHE_NAME 尾号保持同步，每次迭代仅需同步递增并向 CHANGELOG 顶部追加）
-  // major: true（或 type: "major"）= 大版本更新（首次升级后弹一次 What's New 提醒）；minor = 小版本更新（不弹窗）
+  // 应用统一版本号（遵循语义化版本：大版本 X.0.0 / 中版本 X.Y.0 / 小版本 X.Y.Z，与 sw.js CACHE_NAME 保持同步）
+  // major: true（或 type: "major"）= 大版本更新（首次升级后弹一次 What's New 提醒）；minor/patch 不弹窗
   const LAST_SEEN_VERSION_KEY = "luzheng_last_seen_version";
-  const APP_VERSION = "v1.166.0";
+  const APP_VERSION = "v2.1.0";
   const CHANGELOG = [
+    {
+      version: "v2.1.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "「设置 → 备份/恢复」新增按模块选择导出：支持「全部数据 / 事件跟踪 / 当班情况 / 通讯录」一键分模块导出 JSON",
+        "导出「通讯录」自动附带本地公司通讯录、自定义修改与中队班组配置，换机增量导入一步还原"
+      ]
+    },
+    {
+      version: "v2.0.3",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "修复「事件跟踪」卡片备注重复显示「备注：备注：」的问题；无归属班组/已调动人员的记录不再显示班组徽章",
+        "优化 9-12 月报修导入包：含「预算不足/列入专项/暂不处理」的记录自动标记为「已归档待修」，已调动人员不挂班组"
+      ]
+    },
+    {
+      version: "v2.0.2",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "通讯录「中队班组」按一班至四班更新责任路段与隧道（补齐四班罗志锋班组 K2658+639-K2672+000 · 大崛岭2号隧道、英兴隧道），并移除「专项任务」字段与展示"
+      ]
+    },
+    {
+      version: "v2.0.1",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "扩充「事件跟踪」报修自动分类标签：新增「声屏障/隔音屏」「黄闪灯」「防撞桶/防撞垫」「防坠绳/防抛网」「绿化/遮挡」「盖板/排水槽」，完善「百米桩/防眩网/诱导牌/拥包/隆起」识别，适配 GH-LZ-5-006 报修登记表导入与路产汇总统计"
+      ]
+    },
+    {
+      version: "v2.0.0",
+      date: "2026-12-28",
+      type: "major",
+      major: true,
+      items: [
+        "【重大升级】「工作亮点分析」升级为「路政智能分析与汇报引擎」：2 列 KPI 网格、5 大本地诊断（热点聚类 / 超期催办 / 施工画像 / CSS+SVG 图表 / 数据自检）、结论规则引擎及 4 套脱敏导出模板",
+        "【一键快报全面升级】正式快报支持大群初报智能粘贴识别、全线桩号自动推算区间站段与属地、粤运拯救本中队优先/跨中队支援选车、自定义多行处置节点，以及「事件跟踪 → 续报/完善快报」原位更新闭环",
+        "【安全与效率】公司通讯录改为纯本地导入防外泄；支持过期未进场施工自动归档、值班手机模式密码锁与班次归档防混"
+      ]
+    },
+    {
+      version: "v1.175.1",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "「正式快报」处置时间轴节点默认改为空列表（不再预填交警/拯救默认条目），新增「+ 添加自定义节点」按钮与多行「自定义处置动态」输入框（支持直接手写或粘贴多行到场/处置语句，并随草稿保存）"
+      ]
+    },
+    {
+      version: "v1.175.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "打通「一键快报 → 事件跟踪 → 续报/完善快报」闭环：转入事件跟踪时自动保存完整结构化草稿（日期、桩号、区间站段、属地、时间轴、涉事车辆及路产明细），并修复正式模式下转入事件描述错误读取简明输入框的问题",
+        "「事件跟踪」卡片新增「续报/完善快报」按钮，点开直接回填上次内容继续追加处置节点或修改调查信息，保存后原位更新并复制最新快报（不重复新建事件）"
+      ]
+    },
+    {
+      version: "v1.174.2",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "优化「正式快报」智能粘贴识别与预览拼接：自动提取日期时间、挂车组合（如粤F98325（粤F8159挂））、货物与总重、损坏路产明细，补全「小型轿车/轻型厢式货车」等车型识别，并消除「经现场了解：经了解…」及日期桩号/路产明细重复"
+      ]
+    },
+    {
+      version: "v1.174.1",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "修复「一键快报」弹窗打开时因变量名拼写错误（quickParseWrap → quickPasteWrap）导致点击无反应的 bug"
+      ]
+    },
+    {
+      version: "v1.174.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "「正式快报」填写桩号或智能粘贴初报后，自动按二广高速 G55 全线桩号库识别并填入「区间站段」（随方向自动排序）和「属地」（含肇庆/佛山 K2699+100 分界）"
+      ]
+    },
+    {
+      version: "v1.173.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "录入广东粤运交通拯救有限公司一/二/三中队拯救车牌与常用拯救班组人员",
+        "「正式快报」新增拯救车牌快捷选择：默认优先显示本中队车辆，一键展开「其他中队支援」选调跨中队拯救车"
+      ]
+    },
+    {
+      version: "v1.172.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "「正式快报（一般事故）」顶部新增「智能粘贴识别」框：粘贴大群初报消息自动识别并填入方向、桩号、车道位置、路产损坏、多辆涉事车（车牌+车型+伤亡）与处置动态节点"
+      ]
+    },
+    {
+      version: "v1.171.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "修复「正式快报 → 接报巡查人员」自动带入：直接读取当前接班班组（如潘晓东班组）并自动填入该班组全部成员姓名"
+      ]
+    },
+    {
+      version: "v1.170.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "补齐施工日期过期校验：报备日期早于今天且从未进场的施工点，自动归档为「已过期（自动归档）」，不再混入今日巡查路线与在施列表（已进场未撤场的仍保留跟进移交）"
+      ]
+    },
+    {
+      version: "v1.169.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "移除「清空草稿」按钮（所有当班数据默认实时保存，仅在归档后清空，防止误操作丢失）",
+        "在「当班数据统计」顶部自动汇总区恢复显示「检查服务区（自动）」次数"
+      ]
+    },
+    {
+      version: "v1.168.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "参考全部 5 份《广贺高速一般事故信息快报》PDF 完善正式快报模板：新增区间站段、路产损坏字段，扩充 18 个高频处置时间轴快捷节点（含救出被困人员、勘验完毕、吊正事故车、确认伤亡、殡葬车到达等）",
+        "「经现场调查」升级为多车结构化录入（车牌/车型/入口时间站名/总重/货物/人数/伤亡），一键自动编号排版"
+      ]
+    },
+    {
+      version: "v1.167.0",
+      date: "2026-12-28",
+      type: "major",
+      major: true,
+      items: [
+        "「一键快报」新增《广贺高速一般事故信息快报》正式模板（默认选中）：完整对齐接报段、到场围蔽段、处置时间轴节点（支持快捷一键追加交警/拯救/120/消防/养护/解封）与「经现场调查」自动编号",
+        "保留原有「简明群快报」模式，顶部双 Tab 一键切换"
+      ]
+    },
     {
       version: "v1.166.0",
       date: "2026-12-28",
@@ -1408,29 +1570,150 @@
     backupNotice.textContent = backupStatus.label;
     body.appendChild(backupNotice);
 
+    // 按模块选择导出范围（全部 / 事件跟踪 / 当班情况 / 通讯录）
+    let exportScope = "all";
+    const EXPORT_SCOPES = [
+      { key: "all", label: "全部数据", btnText: "导出全部数据为 JSON", fileTag: "备份" },
+      { key: "issues", label: "事件跟踪", btnText: "仅导出「事件跟踪」为 JSON", fileTag: "事件跟踪" },
+      { key: "shift", label: "当班情况", btnText: "仅导出「当班情况」为 JSON", fileTag: "当班情况" },
+      { key: "contacts", label: "通讯录", btnText: "仅导出「通讯录」为 JSON", fileTag: "通讯录" }
+    ];
+
+    const scopeWrap = document.createElement("div");
+    scopeWrap.style.display = "flex";
+    scopeWrap.style.flexWrap = "wrap";
+    scopeWrap.style.gap = "6px";
+    scopeWrap.style.alignItems = "center";
+
+    const scopeLabel = document.createElement("span");
+    scopeLabel.className = "text-muted";
+    scopeLabel.style.fontSize = "12px";
+    scopeLabel.style.fontWeight = "600";
+    scopeLabel.style.width = "100%";
+    scopeLabel.textContent = "选择导出范围：";
+    scopeWrap.appendChild(scopeLabel);
+
     const exportBtn = document.createElement("button");
     exportBtn.type = "button";
     exportBtn.className = "btn btn-primary btn-block";
-    exportBtn.textContent = "导出全部数据为 JSON";
+    exportBtn.textContent = EXPORT_SCOPES[0].btnText;
+
+    function renderScopePills() {
+      Array.from(scopeWrap.querySelectorAll("button[data-scope]")).forEach(function (b) {
+        b.remove();
+      });
+      EXPORT_SCOPES.forEach(function (sc) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.dataset.scope = sc.key;
+        b.className = "btn btn-sm " + (exportScope === sc.key ? "btn-primary" : "btn-outline");
+        b.style.flex = "1";
+        b.style.minWidth = "72px";
+        b.textContent = sc.label;
+        b.addEventListener("click", function () {
+          exportScope = sc.key;
+          exportBtn.textContent = sc.btnText;
+          renderScopePills();
+        });
+        scopeWrap.appendChild(b);
+      });
+    }
+    renderScopePills();
+
+    function readLocalJsonSafe(key) {
+      try {
+        const raw = global.localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : null;
+      } catch (_) {
+        return null;
+      }
+    }
+
     exportBtn.addEventListener("click", function () {
-      const payload = App.Storage.buildBackupPayload(
-        state.data,
-        state.quickTags,
-        App.getShiftReminders(),
-        App.getVehicles(),
-        App.getWeekdayReminders(),
-        App.getServiceAreas()
-      );
-      const filename = "路政工作台备份-" + App.Utils.formatDateOnly(new Date()) + ".json";
+      const scMeta = EXPORT_SCOPES.find(function (x) { return x.key === exportScope; }) || EXPORT_SCOPES[0];
+      let payload;
+      if (exportScope === "all") {
+        payload = App.Storage.buildBackupPayload(
+          state.data,
+          state.quickTags,
+          App.getShiftReminders(),
+          App.getVehicles(),
+          App.getWeekdayReminders(),
+          App.getServiceAreas()
+        );
+        payload.exportScope = "all";
+        const cLocal = readLocalJsonSafe("luzheng_company_contacts_local_v1");
+        const cOver = readLocalJsonSafe("luzheng_company_contact_overrides_v1");
+        const cTeams = readLocalJsonSafe("luzheng_team_groups_v1");
+        if (cLocal || cOver || cTeams) {
+          payload.contactsExtras = {
+            companyContactsLocal: cLocal,
+            companyContactOverrides: cOver,
+            teamGroups: cTeams
+          };
+        }
+      } else {
+        const emptyData = App.Storage.createEmptyData();
+        if (exportScope === "issues") {
+          emptyData.issues = Array.isArray(state.data.issues) ? state.data.issues : [];
+          payload = {
+            app: "luzheng-workbench",
+            version: 1,
+            exportScope: "issues",
+            exportedAt: new Date().toISOString(),
+            data: emptyData,
+            quickTags: state.quickTags || []
+          };
+        } else if (exportScope === "shift") {
+          emptyData.shiftHistory = Array.isArray(state.data.shiftHistory) ? state.data.shiftHistory : [];
+          emptyData.shiftLogs = Array.isArray(state.data.shiftLogs) ? state.data.shiftLogs : [];
+          emptyData.constructionSites = Array.isArray(state.data.constructionSites) ? state.data.constructionSites : [];
+          emptyData.serviceAreaLogs = Array.isArray(state.data.serviceAreaLogs) ? state.data.serviceAreaLogs : [];
+          emptyData.compensations = Array.isArray(state.data.compensations) ? state.data.compensations : [];
+          emptyData.priceMemory = Array.isArray(state.data.priceMemory) ? state.data.priceMemory : [];
+          emptyData.lastCompensationPlate = state.data.lastCompensationPlate || "";
+          emptyData.vehicleMemory = Array.isArray(state.data.vehicleMemory) ? state.data.vehicleMemory : [];
+          emptyData.tunnelChecks = Array.isArray(state.data.tunnelChecks) ? state.data.tunnelChecks : [];
+          emptyData.newsIdeas = Array.isArray(state.data.newsIdeas) ? state.data.newsIdeas : [];
+          payload = {
+            app: "luzheng-workbench",
+            version: 1,
+            exportScope: "shift",
+            exportedAt: new Date().toISOString(),
+            data: emptyData,
+            shiftReminders: App.getShiftReminders(),
+            vehicles: App.getVehicles(),
+            serviceAreas: App.getServiceAreas(),
+            compQuickTags: App.Storage.loadCompQuickTags ? App.Storage.loadCompQuickTags() : []
+          };
+        } else {
+          // contacts
+          emptyData.contacts = Array.isArray(state.data.contacts) ? state.data.contacts : [];
+          emptyData.contactCategories = Array.isArray(state.data.contactCategories) ? state.data.contactCategories : [];
+          payload = {
+            app: "luzheng-workbench",
+            version: 1,
+            exportScope: "contacts",
+            exportedAt: new Date().toISOString(),
+            data: emptyData,
+            contactsExtras: {
+              companyContactsLocal: readLocalJsonSafe("luzheng_company_contacts_local_v1"),
+              companyContactOverrides: readLocalJsonSafe("luzheng_company_contact_overrides_v1"),
+              teamGroups: readLocalJsonSafe("luzheng_team_groups_v1")
+            }
+          };
+        }
+      }
+      const filename = "路政工作台-" + scMeta.fileTag + "-" + App.Utils.formatDateOnly(new Date()) + ".json";
       App.Utils.triggerBlobDownload(JSON.stringify(payload, null, 2), filename, "application/json;charset=utf-8");
-      if (App.Storage && App.Storage.saveLastBackupAt) {
+      if (exportScope === "all" && App.Storage && App.Storage.saveLastBackupAt) {
         App.Storage.saveLastBackupAt(Date.now());
       }
       updateBackupReminderDot();
       const latestSt = getBackupReminderStatus();
-      backupNotice.className = "backup-status-ok";
+      backupNotice.className = latestSt.needRemind ? "alert-banner is-warning" : "backup-status-ok";
       backupNotice.textContent = latestSt.label;
-      App.UI.showToast("已导出全部数据备份文件", "success");
+      App.UI.showToast("已导出「" + scMeta.label + "」JSON 文件", "success");
     });
 
     const importModeGroup = document.createElement("div");
@@ -1482,6 +1765,7 @@
     tip.style.margin = "0";
     tip.textContent = "说明：JSON 备份仅导出纯文字数据（体积小、秒导出），建议定期备份至手机或电脑。";
 
+    body.appendChild(scopeWrap);
     body.appendChild(exportBtn);
     body.appendChild(importModeGroup);
     body.appendChild(importBtn);
@@ -1658,7 +1942,25 @@
         const reader = new FileReader();
         reader.onload = function () {
           try {
-            const parsed = App.Storage.parseBackupPayload(String(reader.result || ""));
+            const rawText = String(reader.result || "");
+            let rawObj = null;
+            try { rawObj = JSON.parse(rawText); } catch (_) {}
+            const parsed = App.Storage.parseBackupPayload(rawText);
+            const restoreContactsExtras = function () {
+              const ex = rawObj && rawObj.contactsExtras;
+              if (!ex || typeof ex !== "object") return;
+              try {
+                if (ex.companyContactsLocal && typeof ex.companyContactsLocal === "object") {
+                  global.localStorage.setItem("luzheng_company_contacts_local_v1", JSON.stringify(ex.companyContactsLocal));
+                }
+                if (ex.companyContactOverrides && typeof ex.companyContactOverrides === "object") {
+                  global.localStorage.setItem("luzheng_company_contact_overrides_v1", JSON.stringify(ex.companyContactOverrides));
+                }
+                if (Array.isArray(ex.teamGroups) && ex.teamGroups.length > 0) {
+                  global.localStorage.setItem("luzheng_team_groups_v1", JSON.stringify(ex.teamGroups));
+                }
+              } catch (_) {}
+            };
             if (importMode === "merge" && typeof App.Storage.mergeBackupPayload === "function") {
               const merged = App.Storage.mergeBackupPayload(
                 {
@@ -1693,6 +1995,7 @@
                 App.Storage.saveSquadSettings(merged.squadSettings);
               }
               App.Storage.saveWeekdayReminders(state.weekdayReminders);
+              restoreContactsExtras();
               updateUrgentBadge();
               updateBackupReminderDot();
               App.renderCurrentTab();
@@ -1706,7 +2009,9 @@
             }
             App.UI.confirmDialog(
               "确认全量覆盖恢复",
-              "全量覆盖将清空当前全部本地数据并替换为所选 JSON 文件内容，是否继续？",
+              (rawObj && rawObj.exportScope && rawObj.exportScope !== "all"
+                ? "检测到该文件为单模块导出包，建议改用「增量合并恢复」。全量覆盖将清空当前全部本地数据，是否继续？"
+                : "全量覆盖将清空当前全部本地数据并替换为所选 JSON 文件内容，是否继续？"),
               { confirmText: "确认覆盖恢复", danger: true }
             ).then(function (confirmed) {
               if (!confirmed) {
@@ -1731,6 +2036,7 @@
               if (App.Storage.saveSquadSettings && parsed.squadSettings) {
                 App.Storage.saveSquadSettings(parsed.squadSettings);
               }
+              restoreContactsExtras();
               App.Storage.saveWeekdayReminders(state.weekdayReminders);
               updateUrgentBadge();
               updateBackupReminderDot();

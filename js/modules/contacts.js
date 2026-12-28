@@ -537,25 +537,15 @@
 
   const TEAM_GROUPS_KEY = "luzheng_squad_team_groups_v1";
 
-  // 三中队默认班组分组（源于《广贺路政大队（三）中队排班表 2027年1月》）
+  // 三中队默认班组分组（辖区起止桩号：K2658+639-K2706+872，按一班至四班排序）
   const DEFAULT_TEAM_GROUPS = [
-    {
-      id: "tg_3_lz",
-      squad: "路政三中队",
-      name: "罗志锋班组",
-      leader: "罗志锋",
-      members: ["罗志锋", "莫真科", "张博文"],
-      stakeRange: "",
-      task: "服务区月度考核+适老化月度检查"
-    },
     {
       id: "tg_3_qd",
       squad: "路政三中队",
       name: "钱大勋班组",
       leader: "钱大勋",
       members: ["钱大勋", "杨佳琪", "何兴杰"],
-      stakeRange: "K2695-K2706+872 · 马头塘隧道",
-      task: "路养联巡（日巡+夜巡）"
+      stakeRange: "K2695-K2706+872 · 马头塘隧道"
     },
     {
       id: "tg_3_px",
@@ -563,8 +553,7 @@
       name: "潘晓东班组",
       leader: "潘晓东",
       members: ["潘晓东", "郑锦乾", "邓世铭"],
-      stakeRange: "K2682+000-K2695+000 · 下布隧道",
-      task: "高速公路广告监督检查表"
+      stakeRange: "K2682+000-K2695+000 · 下布隧道"
     },
     {
       id: "tg_3_ly",
@@ -572,8 +561,15 @@
       name: "罗业友班组",
       leader: "罗业友",
       members: ["罗业友", "曾盛山", "温家诚"],
-      stakeRange: "K2672+000-K2682+000 · 大崛岭1号隧道",
-      task: "车辆救援服务单位考核表"
+      stakeRange: "K2672+000-K2682+000 · 大崛岭1号隧道"
+    },
+    {
+      id: "tg_3_lz",
+      squad: "路政三中队",
+      name: "罗志锋班组",
+      leader: "罗志锋",
+      members: ["罗志锋", "莫真科", "张博文"],
+      stakeRange: "K2658+639-K2672+000 · 大崛岭2号隧道、英兴隧道"
     }
   ];
 
@@ -583,7 +579,15 @@
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) {
-          return parsed;
+          // 兼容旧缓存：若默认班组缺少责任路段，自动补齐最新默认路段
+          const defMap = {};
+          DEFAULT_TEAM_GROUPS.forEach(function (d) { defMap[d.id] = d; });
+          return parsed.map(function (g) {
+            if (g && g.id && defMap[g.id] && !String(g.stakeRange || "").trim()) {
+              return Object.assign({}, g, { stakeRange: defMap[g.id].stakeRange });
+            }
+            return g;
+          });
         }
       }
     } catch (_) {}
@@ -655,13 +659,6 @@
     stakeInput.value = isEdit ? String(group.stakeRange || "") : "";
     form.appendChild(App.UI.createFormGroup("责任路段 / 隧道（选填）", stakeInput));
 
-    const taskInput = document.createElement("input");
-    taskInput.type = "text";
-    taskInput.className = "form-control";
-    taskInput.placeholder = "如：高速公路广告监督检查表";
-    taskInput.value = isEdit ? String(group.task || "") : "";
-    form.appendChild(App.UI.createFormGroup("专项任务（选填）", taskInput));
-
     const footer = document.createElement("div");
     footer.className = "modal-footer-row";
     if (isEdit) {
@@ -726,8 +723,7 @@
         name: gName,
         leader: leaderInput.value.trim() || rawMembers[0],
         members: rawMembers,
-        stakeRange: stakeInput.value.trim(),
-        task: taskInput.value.trim()
+        stakeRange: stakeInput.value.trim()
       };
       if (isEdit) {
         const idx = list.findIndex(function (x) { return x.id === group.id; });
@@ -868,7 +864,6 @@
         }).join("、");
         const parts = ["【" + (g.squad ? g.squad + " · " : "") + g.name + "】", "成员：" + memberLines];
         if (g.stakeRange) parts.push("责任路段：" + g.stakeRange);
-        if (g.task) parts.push("专项任务：" + g.task);
         App.Utils.copyText(parts.join("\n")).then(function (ok) {
           App.UI.showToast(ok ? "已复制班组信息" : "复制失败", ok ? "success" : "error");
         });
@@ -887,19 +882,12 @@
       top.appendChild(actWrap);
       card.appendChild(top);
 
-      if (g.stakeRange || g.task) {
+      if (g.stakeRange) {
         const meta = document.createElement("div");
         meta.className = "team-group-meta";
-        if (g.stakeRange) {
-          const sEl = document.createElement("div");
-          sEl.textContent = "路段：" + g.stakeRange;
-          meta.appendChild(sEl);
-        }
-        if (g.task) {
-          const tEl = document.createElement("div");
-          tEl.textContent = "任务：" + g.task;
-          meta.appendChild(tEl);
-        }
+        const sEl = document.createElement("div");
+        sEl.textContent = "路段：" + g.stakeRange;
+        meta.appendChild(sEl);
         card.appendChild(meta);
       }
 

@@ -171,8 +171,14 @@
     { label: "伸缩缝", pattern: /伸缩缝/ },
     { label: "泄水孔", pattern: /泄水孔|泄水空/ },
     { label: "隧道壁/瓷砖", pattern: /隧道壁|瓷砖|防火板|饰面砖/ },
-    { label: "交安标志", pattern: /标志牌|标牌|轮廓标|百米牌|里程碑|防眩板|警示牌/ },
-    { label: "坑槽", pattern: /坑槽/ },
+    { label: "交安标志", pattern: /标志牌|标牌|轮廓标|百米牌|百米桩|里程碑|防眩板|防眩网|警示牌|诱导牌/ },
+    { label: "声屏障/隔音屏", pattern: /声屏障|隔音屏/ },
+    { label: "黄闪灯", pattern: /黄闪灯/ },
+    { label: "防撞桶/防撞垫", pattern: /防撞桶|沙桶|防撞垫|水马/ },
+    { label: "防坠绳/防抛网", pattern: /防坠绳|防抛网/ },
+    { label: "绿化/遮挡", pattern: /树木遮挡|杂草|修剪/ },
+    { label: "盖板/排水槽", pattern: /盖板|排水槽|排水通道|排水孔|锥坡/ },
+    { label: "坑槽", pattern: /坑槽|拥包|隆起|裂缝/ },
     { label: "自然损坏", pattern: /自然损坏|自然老化|老化|锈蚀|腐蚀/ },
     { label: "脱落", pattern: /脱落|松动|剥落/ },
     { label: "堵塞", pattern: /堵塞|淤堵|阻塞/ },
@@ -598,7 +604,7 @@
     const stakePart = item.stake ? "桩号：" + item.stake + " ｜ " : "";
     const extras = [];
     if (item.note && String(item.note).trim()) {
-      extras.push("备注：" + String(item.note).trim().replace(/\r?\n/g, " "));
+      extras.push("备注：" + String(item.note).trim().replace(/^(?:备注[：:]\s*)+/, "").replace(/\r?\n/g, " "));
     }
     const logs = normalizeProgressLogs(item.progressLogs);
     if (logs.length > 0) {
@@ -2861,11 +2867,11 @@
     const tagRow = document.createElement("div");
     tagRow.className = "badge-row";
     tagRow.style.marginTop = "6px";
-    // 显式展示「归属班组」徽章（历史旧数据无 shiftTeam 时标示「未分配」）
+    // 仅在有归属班组时展示班组徽章（已调动人员或无归属班组的不显示班组）
     const teamLabel = String(item.shiftTeam || "").trim();
-    tagRow.appendChild(
-      App.UI.createBadge(teamLabel || "未分配", teamLabel ? "primary" : "neutral")
-    );
+    if (teamLabel) {
+      tagRow.appendChild(App.UI.createBadge(teamLabel, "primary"));
+    }
     if (locDesc && locDesc.badgeLabel) {
       const locBadge = App.UI.createBadge(locDesc.badgeLabel, "primary");
       locBadge.classList.add("issue-loc-badge");
@@ -2916,10 +2922,13 @@
     card.appendChild(metaRow);
 
     if (item.note) {
-      const note = document.createElement("p");
-      note.className = "card-note";
-      note.textContent = "备注：" + item.note;
-      card.appendChild(note);
+      const cleanNote = String(item.note).trim().replace(/^(?:备注[：:]\s*)+/, "");
+      if (cleanNote) {
+        const note = document.createElement("p");
+        note.className = "card-note";
+        note.textContent = "备注：" + cleanNote;
+        card.appendChild(note);
+      }
     }
 
     // 跟进进展时间线展示（支持每条随时编辑 / 删除）
@@ -3182,6 +3191,22 @@
         }
       }, "复制表行");
       actions.appendChild(copyRowBtn);
+    }
+
+    if (item.quickReportDraft && App.Modules && App.Modules["quick-report"] && typeof App.Modules["quick-report"].openQuickReportModal === "function") {
+      const continueReportBtn = App.UI.el("button", {
+        type: "button",
+        className: "btn btn-sm btn-secondary",
+        onclick: function () {
+          App.Modules["quick-report"].openQuickReportModal({
+            existingIssue: item,
+            draft: item.quickReportDraft,
+            stake: item.quickReportDraft.stake || item.stake || "",
+            direction: item.quickReportDraft.direction || ""
+          });
+        }
+      }, "续报/完善快报");
+      actions.appendChild(continueReportBtn);
     }
 
     const editBtn = document.createElement("button");

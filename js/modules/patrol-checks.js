@@ -63,6 +63,19 @@
     return getFuturePlanKind(site) !== "none";
   }
 
+  /**
+   * 判断施工点报备日期是否严格早于今天（过期计划）。
+   * 仅用于自动归档「从未进场」的过期报备；已进场未撤场的施工必须保留移交跟进。
+   * @param {object} site - 施工点对象
+   * @returns {boolean}
+   */
+  function isPastConstructionSite(site) {
+    const siteDate = extractConstructionDateStr(site);
+    if (!siteDate) return false;
+    const today = App.Utils.formatDateOnly(new Date());
+    return siteDate < today;
+  }
+
   function getEntryStatus(site) {
     if (!site) return "未进场";
     if (site.entryStatus === "不进场") return "不进场";
@@ -86,6 +99,9 @@
     const entry = getEntryStatus(site);
     const exit = getExitStatus(site);
     if (exit === "未进场（已归档）" || site.entryStatus === "不进场") {
+      if (site.noEntryReason === "已过期自动归档") {
+        return { label: "已过期（自动归档）", tone: "neutral" };
+      }
       return { label: "未进场（已归档）", tone: "neutral" };
     }
     if (exit === "已撤场") {
@@ -565,7 +581,10 @@
     if (!Array.isArray(data.constructionSites)) {
       data.constructionSites = [];
     }
-    // 自动纠偏：未来日期（如明日 2026/12/27）且无用户手动确认进场标记的记录，强制恢复为「未进场」
+    // 自动纠偏：
+    // 1）未来日期（如明日）且无用户手动确认进场标记 → 强制恢复为「未进场」
+    // 2）已过期日期（严格早于今天）且从未进场 → 自动归档为「不进场（已过期自动归档）」，不干扰今日施工与巡查路线
+    let autoArchivedAny = false;
     data.constructionSites.forEach(function (s) {
       if (!s || typeof s !== "object") return;
       if (s.status === "已结束" || s.exitStatus === "已撤场" || s.entryStatus === "不进场") return;
@@ -574,8 +593,17 @@
         if (s.status === "在施") {
           s.status = "未进场";
         }
+      } else if (isPastConstructionSite(s) && getEntryStatus(s) !== "已进场" && !s.manualEnteredAt) {
+        s.entryStatus = "不进场";
+        s.status = "已结束";
+        s.noEntryReason = "已过期自动归档";
+        s.updatedAt = Date.now();
+        autoArchivedAny = true;
       }
     });
+    if (autoArchivedAny && App.Storage && typeof App.Storage.saveData === "function") {
+      try { App.Storage.saveData(data); } catch (_) {}
+    }
     return data.constructionSites;
   }
 
