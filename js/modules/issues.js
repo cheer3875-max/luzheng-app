@@ -111,7 +111,7 @@
   }
 
   function getActiveTeamFilter() {
-    return typeof App.getGlobalTeamFilter === "function" ? App.getGlobalTeamFilter() : "ALL";
+    return typeof App.getGlobalTeamFilter === "function" ? App.getGlobalTeamFilter() : "CURRENT";
   }
 
   function setActiveTeamFilter(mode) {
@@ -803,6 +803,29 @@
    */
   function buildRepairTableRowTsv(item, seq) {
     return buildRepairTableRowFields(item, seq).join("\t");
+  }
+
+  /**
+   * 生成简洁的报修发群文本（如：【三中队报修】方向桩号，内容。单号：TZS-GH-XXXX @经办人）。
+   * @param {object} item - 报修事件对象
+   * @returns {string}
+   */
+  function buildRepairGroupText(item) {
+    const sqCfg = App.Storage && typeof App.Storage.loadSquadSettings === "function" ? App.Storage.loadSquadSettings() : {};
+    const squadName = String((item && item.squadName) || sqCfg.squadName || "三中队").trim();
+    const loc = String(getIssueDirectionAndStake(item) || "").trim();
+    let desc = String((item && item.description) || "").replace(/\s+/g, " ").trim().replace(/[。；;]+$/, "");
+    if (loc && desc.indexOf(loc) === 0) {
+      desc = desc.slice(loc.length).replace(/^[，,：:\s]+/, "");
+    }
+    const header = "【" + squadName + "报修" + (item && item.isUrge ? "·催修" : "") + "】";
+    const body = [loc, desc].filter(Boolean).join("，");
+    const repairNo = String((item && item.repairNo) || "").trim();
+    const handler = String((item && item.repairHandler) || "").trim();
+    const parts = [header + (body ? body + "。" : "")];
+    if (repairNo) parts.push("单号：" + repairNo);
+    if (handler) parts.push("@" + handler);
+    return parts.join(" ");
   }
 
   /**
@@ -2470,6 +2493,272 @@
    * @param {HTMLElement} container - 主内容挂载容器
    * @returns {void}
    */
+  /**
+   * 弹出「未闭环事件占比图」弹窗（纯 SVG 环形图 + 水平比例条，支持按类型 / 按班组 / 按方向一键切换）。
+   * 点击分类项可直接筛选对应事件，并支持一键复制占比汇总文本。
+   * @param {Array<object>} scopedIssues - 当前班组范围的事件数组
+   * @param {Array<object>} allIssues - 全量事件数组
+   * @param {string} scopeLabel - 当前范围说明（如 "本班：潘晓东班组" / "全部班组"）
+   */
+  function openOpenIssuesRatioModal(scopedIssues, allIssues, scopeLabel) {
+    const COLORS = ["#2563EB", "#F59E0B", "#10B981", "#EF4444", "#8B5CF6", "#06B6D4", "#EC4899", "#F97316", "#64748B"];
+    const SUB_CATS = [
+      "护栏", "隔离栅/编织网", "坑槽", "交安标志", "声屏障/隔音屏",
+      "防撞桶/防撞垫", "盖板/排水槽", "防坠绳/防抛网", "黄闪灯",
+      "排水设施", "伸缩缝", "泄水孔", "隧道壁/瓷砖", "绿化/遮挡",
+      "交通事故", "涉路施工", "撞障碍物"
+    ];
+
+    let activeDim = "type"; // "type" | "team" | "dir"
+
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    const dimBar = document.createElement("div");
+    dimBar.className = "comp-mode-switch";
+    body.appendChild(dimBar);
+
+    const chartWrap = document.createElement("div");
+    chartWrap.className = "section-stack";
+    body.appendChild(chartWrap);
+
+    function getOpenList(list) {
+      return (Array.isArray(list) ? list : []).filter(function (it) {
+        return it && !isClosedStatus(it.status);
+      });
+    }
+
+    function computeSlices() {
+      const sourceList = activeDim === "team" ? getOpenList(allIssues) : getOpenList(scopedIssues);
+      const map = {};
+      sourceList.forEach(function (it) {
+        let key = "其他事项";
+        if (activeDim === "type") {
+          const tags = getIssueAutoTags(it);
+          const hit = SUB_CATS.find(function (c) { return tags.indexOf(c) !== -1; });
+          key = hit || (tags[0] && tags[0] !== "广州方向" && tags[0] !== "广西方向" && tags[0] !== "双向" ? tags[0] : "其他设施/事项");
+        } else if (activeDim === "team") {
+          key = String(it.shiftTeam || "").trim() || "无归属/已调动";
+        } else {
+          const txt = [it.stake, it.description].filter(Boolean).join(" ");
+          if (/双向|双方向|双幅/.test(txt)) key = "双向";
+          else if (/广州方向|上行|南行/.test(txt)) key = "广州方向";
+          else if (/广西方向|下行|北行|怀集方向/.test(txt)) key = "广西方向";
+          else key = "未标方向";
+        }
+        map[key] = (map[key] || 0) + 1;
+      });
+      const total = sourceList.length;
+      const items = Object.keys(map)
+        .map(function (k) {
+          return { label: k, count: map[k], pct: total > 0 ? Math.round((map[k] / total) * 1000) / 10 : 0 };
+        })
+        .sort(function (a, b) { return b.count - a.count; });
+      return { total: total, items: items };
+    }
+
+    let currentSlices = { total: 0, items: [] };
+
+    function renderChart() {
+      dimBar.textContent = "";
+      [
+        { key: "type", label: "按类型占比" },
+        { key: "team", label: "按班组对比" },
+        { key: "dir", label: "按方向分布" }
+      ].forEach(function (d) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "comp-mode-btn" + (activeDim === d.key ? " is-active" : "");
+        b.textContent = d.label;
+        b.addEventListener("click", function () {
+          activeDim = d.key;
+          renderChart();
+        });
+        dimBar.appendChild(b);
+      });
+
+      currentSlices = computeSlices();
+      chartWrap.textContent = "";
+
+      const subTip = document.createElement("div");
+      subTip.className = "text-muted";
+      subTip.style.fontSize = "12px";
+      subTip.textContent =
+        "统计范围：" +
+        (activeDim === "team" ? "全中队未闭环事件" : scopeLabel) +
+        " · 共 " +
+        currentSlices.total +
+        " 项";
+      chartWrap.appendChild(subTip);
+
+      if (currentSlices.total === 0) {
+        chartWrap.appendChild(App.UI.createEmptyState("当前无未闭环事件", "太棒了，当前范围内所有事件均已闭环！"));
+        return;
+      }
+
+      const ns = "http://www.w3.org/2000/svg";
+      const svgBox = document.createElement("div");
+      svgBox.style.display = "flex";
+      svgBox.style.justifyContent = "center";
+      svgBox.style.padding = "6px 0";
+
+      const svg = document.createElementNS(ns, "svg");
+      svg.setAttribute("viewBox", "0 0 180 180");
+      svg.setAttribute("width", "176");
+      svg.setAttribute("height", "176");
+
+      const r = 64;
+      const cx = 90;
+      const cy = 90;
+      const circ = 2 * Math.PI * r;
+      let accOffset = 0;
+
+      currentSlices.items.forEach(function (item, idx) {
+        const frac = item.count / currentSlices.total;
+        const dashLen = frac * circ;
+        const circle = document.createElementNS(ns, "circle");
+        circle.setAttribute("cx", String(cx));
+        circle.setAttribute("cy", String(cy));
+        circle.setAttribute("r", String(r));
+        circle.setAttribute("fill", "none");
+        circle.setAttribute("stroke", COLORS[idx % COLORS.length]);
+        circle.setAttribute("stroke-width", "24");
+        circle.setAttribute("stroke-dasharray", dashLen.toFixed(2) + " " + (circ - dashLen).toFixed(2));
+        circle.setAttribute("stroke-dashoffset", (-accOffset).toFixed(2));
+        circle.setAttribute("transform", "rotate(-90 90 90)");
+        svg.appendChild(circle);
+        accOffset += dashLen;
+      });
+
+      const centerNum = document.createElementNS(ns, "text");
+      centerNum.setAttribute("x", "90");
+      centerNum.setAttribute("y", "88");
+      centerNum.setAttribute("text-anchor", "middle");
+      centerNum.setAttribute("font-size", "26");
+      centerNum.setAttribute("font-weight", "800");
+      centerNum.setAttribute("fill", "var(--text-main, #0F172A)");
+      centerNum.textContent = String(currentSlices.total);
+      svg.appendChild(centerNum);
+
+      const centerLbl = document.createElementNS(ns, "text");
+      centerLbl.setAttribute("x", "90");
+      centerLbl.setAttribute("y", "108");
+      centerLbl.setAttribute("text-anchor", "middle");
+      centerLbl.setAttribute("font-size", "11.5");
+      centerLbl.setAttribute("fill", "var(--text-sub, #64748B)");
+      centerLbl.textContent = "未闭环(项)";
+      svg.appendChild(centerLbl);
+
+      svgBox.appendChild(svg);
+      chartWrap.appendChild(svgBox);
+
+      const listCard = document.createElement("div");
+      listCard.className = "card";
+      listCard.style.padding = "10px 12px";
+
+      currentSlices.items.forEach(function (item, idx) {
+        const color = COLORS[idx % COLORS.length];
+        const row = document.createElement("div");
+        row.style.padding = "6px 0";
+        row.style.borderBottom = idx < currentSlices.items.length - 1 ? "1px dashed var(--border, #E2E8F0)" : "none";
+        if (activeDim === "type" && SUB_CATS.indexOf(item.label) !== -1) {
+          row.style.cursor = "pointer";
+          row.title = "点击筛选该类型事件";
+          row.addEventListener("click", function () {
+            filterStatus = "未闭环";
+            filterTag = item.label;
+            close();
+            App.renderCurrentTab();
+            App.UI.showToast("已筛选未闭环「" + item.label + "」", "info");
+          });
+        }
+
+        const top = document.createElement("div");
+        top.style.display = "flex";
+        top.style.justifyContent = "space-between";
+        top.style.alignItems = "center";
+        top.style.fontSize = "13px";
+        top.style.marginBottom = "4px";
+
+        const left = document.createElement("span");
+        left.style.display = "inline-flex";
+        left.style.alignItems = "center";
+        left.style.gap = "6px";
+        left.style.fontWeight = "600";
+        const dot = document.createElement("span");
+        dot.style.width = "10px";
+        dot.style.height = "10px";
+        dot.style.borderRadius = "999px";
+        dot.style.background = color;
+        dot.style.display = "inline-block";
+        left.appendChild(dot);
+        left.appendChild(document.createTextNode(item.label));
+
+        const right = document.createElement("strong");
+        right.style.fontSize = "12.5px";
+        right.textContent = item.count + " 项（" + item.pct + "%）";
+
+        top.appendChild(left);
+        top.appendChild(right);
+
+        const track = document.createElement("div");
+        track.style.height = "6px";
+        track.style.borderRadius = "999px";
+        track.style.background = "var(--bg-subtle, #E2E8F0)";
+        track.style.overflow = "hidden";
+        const fill = document.createElement("div");
+        fill.style.height = "100%";
+        fill.style.width = Math.max(4, Math.round(item.pct)) + "%";
+        fill.style.borderRadius = "999px";
+        fill.style.background = color;
+        track.appendChild(fill);
+
+        row.appendChild(top);
+        row.appendChild(track);
+        listCard.appendChild(row);
+      });
+      chartWrap.appendChild(listCard);
+    }
+
+    const footer = document.createElement("div");
+    footer.className = "modal-footer-row";
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "btn btn-secondary";
+    copyBtn.textContent = "复制占比汇总";
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "btn btn-outline";
+    closeBtn.textContent = "关闭";
+    footer.appendChild(copyBtn);
+    footer.appendChild(closeBtn);
+
+    const close = App.UI.openModal({
+      title: "未闭环事件占比分析",
+      bodyEl: body,
+      footerEl: footer
+    });
+
+    renderChart();
+    closeBtn.addEventListener("click", close);
+    copyBtn.addEventListener("click", function () {
+      if (currentSlices.total === 0) {
+        App.UI.showToast("当前无未闭环数据可复制", "info");
+        return;
+      }
+      const dimName = activeDim === "type" ? "按类型" : activeDim === "team" ? "按班组" : "按方向";
+      const lines = [
+        "【未闭环事件占比统计（" + dimName + " · 共 " + currentSlices.total + " 项）】"
+      ];
+      currentSlices.items.forEach(function (it, i) {
+        lines.push((i + 1) + ". " + it.label + "：" + it.count + " 项（" + it.pct + "%）");
+      });
+      App.Utils.copyText(lines.join("\n")).then(function (ok) {
+        App.UI.showToast(ok ? "已复制占比汇总文本" : "复制失败", ok ? "success" : "error");
+      });
+    });
+  }
+
   function render(container) {
     const data = App.getData();
     const wrap = document.createElement("div");
@@ -2499,8 +2788,17 @@
 
     // 已逾期/即将到期统计已由下方深蓝仪表盘胶囊直显并可一键筛选，移除顶部重复的预警大卡片释放首屏高度
 
+    // 按当前班组范围计算顶部仪表盘与筛选胶囊统计（本班 / 全部班组严格与下方列表保持一致）
+    const curTeam = getCurrentShiftTeam();
+    const curTeamFilter = getActiveTeamFilter();
+    const teamScopedIssues = curTeamFilter === "ALL"
+      ? (data.issues || [])
+      : (data.issues || []).filter(function (it) {
+          return it && String(it.shiftTeam || "").trim() === curTeam;
+        });
+
     // 2. 顶部融合仪表盘主卡片（深蓝渐变：上半区统计角标 + 下半区交接班快捷按钮）
-    const stats = computeStats(data.issues);
+    const stats = computeStats(teamScopedIssues);
     const heroCard = document.createElement("section");
     heroCard.className = "issue-hero-dashboard";
     heroCard.setAttribute("aria-label", "事件跟踪仪表盘");
@@ -2519,9 +2817,10 @@
     mainNum.textContent = String(stats.open);
     mainStatBtn.appendChild(mainLabel);
     mainStatBtn.appendChild(mainNum);
+    mainStatBtn.title = "点击查看未闭环事件占比图";
     mainStatBtn.addEventListener("click", function () {
-      filterStatus = "未闭环";
-      App.renderCurrentTab();
+      const scopeDesc = curTeamFilter === "ALL" ? "全部班组" : "本班：" + curTeam;
+      openOpenIssuesRatioModal(teamScopedIssues, data.issues || [], scopeDesc);
     });
 
     const subPills = document.createElement("div");
@@ -2562,7 +2861,7 @@
     copySummaryBtn.className = "issue-hero-action-btn";
     copySummaryBtn.textContent = "复制未闭环汇总";
     copySummaryBtn.addEventListener("click", function () {
-      const text = buildOpenIssuesReport(data.issues);
+      const text = buildOpenIssuesReport(teamScopedIssues);
       if (!text) {
         App.UI.showToast("当前没有未闭环事件", "info");
         return;
@@ -2632,61 +2931,13 @@
     searchRow.appendChild(searchInput);
     filterCard.appendChild(searchRow);
 
-    // 班组快捷筛选胶囊：全部 / 本班（全局共享状态，与「当班情况」路线分段同步）
-    const curTeam = getCurrentShiftTeam();
-    const curTeamFilter = getActiveTeamFilter();
-    const teamRow = document.createElement("div");
-    teamRow.className = "chip-scroll-x issue-filter-row";
-    [
-      { key: "ALL", label: "全部班组" },
-      { key: "CURRENT", label: "本班（" + curTeam + "）" }
-    ].forEach(function (tOpt) {
-      const tBtn = document.createElement("button");
-      tBtn.type = "button";
-      tBtn.className = "chip-btn" + (curTeamFilter === tOpt.key ? " is-active" : "");
-      tBtn.textContent = tOpt.label;
-      tBtn.addEventListener("click", function () {
-        setActiveTeamFilter(tOpt.key);
-        App.renderCurrentTab();
-      });
-      teamRow.appendChild(tBtn);
-    });
-    const unassignedIssues = (data.issues || []).filter(function (it) {
-      return it && !String(it.shiftTeam || "").trim();
-    });
-    if (unassignedIssues.length > 0) {
-      const assignBtn = document.createElement("button");
-      assignBtn.type = "button";
-      assignBtn.className = "chip-btn";
-      assignBtn.style.borderStyle = "dashed";
-      assignBtn.textContent = "批量归入本班（" + unassignedIssues.length + "）";
-      assignBtn.addEventListener("click", function () {
-        App.UI.confirmDialog(
-          "批量归入本班",
-          "确认将当前 " + unassignedIssues.length + " 条「未分配」历史事件统一归属到「" + curTeam + "」吗？",
-          { confirmText: "确认归入" }
-        ).then(function (confirmed) {
-          if (!confirmed) return;
-          const nowTs = Date.now();
-          unassignedIssues.forEach(function (it) {
-            it.shiftTeam = curTeam;
-            it.updatedAt = nowTs;
-          });
-          App.commitData();
-          App.UI.showToast("已将 " + unassignedIssues.length + " 条未分配事件归入「" + curTeam + "」", "success");
-        });
-      });
-      teamRow.appendChild(assignBtn);
-    }
-    filterCard.appendChild(teamRow);
-
-    const archivedCount = (data.issues || []).filter(function (it) {
+    const archivedCount = teamScopedIssues.filter(function (it) {
       return it && !isClosedStatus(it.status) && Boolean(it.archivedInRoute);
     }).length;
-    const unfixedRepairCount = (data.issues || []).filter(function (it) {
+    const unfixedRepairCount = teamScopedIssues.filter(function (it) {
       return it && !isClosedStatus(it.status) && Boolean(it.countAsDefectReport || it.repairNo);
     }).length;
-    const urgeCount = (data.issues || []).filter(function (it) {
+    const urgeCount = teamScopedIssues.filter(function (it) {
       return it && !isClosedStatus(it.status) && Boolean(it.isUrge);
     }).length;
     const statusChips = document.createElement("div");
@@ -2740,11 +2991,56 @@
       moreFilterDetails.open = true;
     }
     const moreFilterSummary = document.createElement("summary");
+    const teamTagText = curTeamFilter === "ALL" ? "全部班组" : "本班：" + curTeam;
     moreFilterSummary.textContent =
-      extraFilterCount > 0
-        ? "更多筛选 / 排序（已选 " + extraFilterCount + " 项）"
-        : "更多筛选 / 排序";
+      "更多筛选 / 排序 · " + teamTagText + (extraFilterCount > 0 ? "（+" + extraFilterCount + "）" : "");
     moreFilterDetails.appendChild(moreFilterSummary);
+
+    const teamInMoreRow = document.createElement("div");
+    teamInMoreRow.className = "chip-scroll-x issue-filter-row";
+    teamInMoreRow.style.marginTop = "6px";
+    [
+      { key: "CURRENT", label: "本班（" + curTeam + "）" },
+      { key: "ALL", label: "全部班组" }
+    ].forEach(function (tOpt) {
+      const tBtn = document.createElement("button");
+      tBtn.type = "button";
+      tBtn.className = "chip-btn" + (curTeamFilter === tOpt.key ? " is-active" : "");
+      tBtn.textContent = tOpt.label;
+      tBtn.addEventListener("click", function () {
+        setActiveTeamFilter(tOpt.key);
+        App.renderCurrentTab();
+      });
+      teamInMoreRow.appendChild(tBtn);
+    });
+    const unassignedIssues = (data.issues || []).filter(function (it) {
+      return it && !String(it.shiftTeam || "").trim();
+    });
+    if (unassignedIssues.length > 0) {
+      const assignBtn = document.createElement("button");
+      assignBtn.type = "button";
+      assignBtn.className = "chip-btn";
+      assignBtn.style.borderStyle = "dashed";
+      assignBtn.textContent = "批量归入本班（" + unassignedIssues.length + "）";
+      assignBtn.addEventListener("click", function () {
+        App.UI.confirmDialog(
+          "批量归入本班",
+          "确认将当前 " + unassignedIssues.length + " 条无归属班组的历史事件统一归属到「" + curTeam + "」吗？",
+          { confirmText: "确认归入" }
+        ).then(function (confirmed) {
+          if (!confirmed) return;
+          const nowTs = Date.now();
+          unassignedIssues.forEach(function (it) {
+            it.shiftTeam = curTeam;
+            it.updatedAt = nowTs;
+          });
+          App.commitData();
+          App.UI.showToast("已将 " + unassignedIssues.length + " 条事件归入「" + curTeam + "」", "success");
+        });
+      });
+      teamInMoreRow.appendChild(assignBtn);
+    }
+    moreFilterDetails.appendChild(teamInMoreRow);
 
     const sortChips = document.createElement("div");
     sortChips.className = "chip-scroll-x issue-filter-row";
@@ -2785,20 +3081,6 @@
       moreFilterDetails.appendChild(tagChips);
     }
 
-    const sourceChips = document.createElement("div");
-    sourceChips.className = "chip-scroll-x issue-filter-row";
-    ["全部"].concat(SOURCES).concat(["未填来源"]).forEach(function (src) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "chip-btn" + (filterSource === src ? " is-active" : "");
-      btn.textContent = src === "全部" ? "全部来源" : src;
-      btn.addEventListener("click", function () {
-        filterSource = src;
-        App.renderCurrentTab();
-      });
-      sourceChips.appendChild(btn);
-    });
-    moreFilterDetails.appendChild(sourceChips);
     filterCard.appendChild(moreFilterDetails);
 
     wrap.appendChild(filterCard);
@@ -2911,9 +3193,9 @@
     const tagRow = document.createElement("div");
     tagRow.className = "badge-row";
     tagRow.style.marginTop = "6px";
-    // 仅在有归属班组时展示班组徽章（已调动人员或无归属班组的不显示班组）
+    // 仅在「全部班组」视图下展示归属班组徽章（已筛选本班时不再重复显示）
     const teamLabel = String(item.shiftTeam || "").trim();
-    if (teamLabel) {
+    if (teamLabel && getActiveTeamFilter() === "ALL") {
       tagRow.appendChild(App.UI.createBadge(teamLabel, "primary"));
     }
     if (locDesc && locDesc.badgeLabel) {
@@ -2921,7 +3203,11 @@
       locBadge.classList.add("issue-loc-badge");
       tagRow.appendChild(locBadge);
     }
+    const stakeStrForDedup = String(item.stake || "");
     itemTags.forEach(function (tg) {
+      if ((tg === "广州方向" || tg === "广西方向" || tg === "双向") && stakeStrForDedup.indexOf(tg) !== -1) {
+        return;
+      }
       tagRow.appendChild(App.UI.createBadge(tg, getAutoTagTone(tg)));
     });
     card.appendChild(tagRow);
@@ -2936,7 +3222,8 @@
     }
 
     const createdEl = document.createElement("span");
-    createdEl.textContent = "录入：" + App.Utils.formatDateTime(item.createdAt);
+    const firstRegTime = (item.repairDate && String(item.repairDate).trim()) || App.Utils.formatDateTime(item.createdAt);
+    createdEl.textContent = "初次登记：" + firstRegTime;
     metaRow.appendChild(createdEl);
 
     if (item.remindAt && !closed) {
@@ -2951,12 +3238,6 @@
       closedEl.style.fontWeight = "600";
       closedEl.textContent = "闭环：" + App.Utils.formatDateTime(item.closedAt);
       metaRow.appendChild(closedEl);
-    }
-
-    if (item.source) {
-      const srcEl = document.createElement("span");
-      srcEl.textContent = "来源：" + item.source;
-      metaRow.appendChild(srcEl);
     }
 
     if (meta.state !== "none" && meta.state !== "overdue") {
@@ -3224,6 +3505,18 @@
     actions.appendChild(copyBtn);
 
     if (item.countAsDefectReport || item.repairNo) {
+      const copyGroupBtn = App.UI.el("button", {
+        type: "button",
+        className: "btn btn-sm btn-primary",
+        onclick: function () {
+          const msg = buildRepairGroupText(item);
+          App.Utils.copyText(msg).then(function (ok) {
+            App.UI.showToast(ok ? "已复制报修发群文本（含单号）" : "复制失败", ok ? "success" : "error");
+          });
+        }
+      }, "发群");
+      actions.appendChild(copyGroupBtn);
+
       const copyRowBtn = App.UI.el("button", {
         type: "button",
         className: "btn btn-sm btn-secondary",
