@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.14";
+  const APP_VERSION = "v2.4.15";
   const CHANGELOG = [
+    {
+      version: "v2.4.15",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "执勤锁定态展开路线详情时隐藏「路线一 / 路线二」大号切换卡片，直接展示重点桩号/路线设置/施工与事件列表，节省手机首屏空间"
+      ]
+    },
     {
       version: "v2.4.14",
       date: "2026-12-28",

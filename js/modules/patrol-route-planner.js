@@ -1737,8 +1737,8 @@
     const body = document.createElement("div");
     body.className = "shift-route-body";
 
-    // 1. 固定路线大号切换按钮栏
-    if (routes.length > 0) {
+    // 1. 固定路线大号切换按钮栏（仅未锁定时显示；锁定态隐藏以节省空间，需切换可点卡片「修改」或「路线设置」）
+    if (routes.length > 0 && !isLocked) {
       const routeBtnGrid = document.createElement("div");
       routeBtnGrid.className = "preset-route-grid";
       routes.forEach(function (r) {
@@ -1777,7 +1777,7 @@
         routeBtnGrid.appendChild(btn);
       });
       body.appendChild(routeBtnGrid);
-    } else {
+    } else if (routes.length === 0) {
       const emptyTip = document.createElement("div");
       emptyTip.className = "text-muted";
       emptyTip.style.marginBottom = "8px";
