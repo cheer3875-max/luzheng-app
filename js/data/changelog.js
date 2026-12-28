@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.16";
+  const APP_VERSION = "v2.4.17";
   const CHANGELOG = [
+    {
+      version: "v2.4.17",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "精简「当班里程数」顶栏：移除「车辆设置」按钮，「记录车辆问题」改为「报修」，「+ 新增机动班车辆」改为「+ 机动」，全部单行整齐排布不再竖排挤压",
+        "班次卡片的「详情 ▾ / 收起 ▴」移至右侧按钮行最右空白处，省出一行高度"
+      ]
+    },
     {
       version: "v2.4.16",
       date: "2026-12-28",

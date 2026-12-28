@@ -2442,7 +2442,6 @@
       hintSpan.appendChild(hintMobile);
 
       toggleLeftBtn.appendChild(infoSpan);
-      toggleLeftBtn.appendChild(hintSpan);
       toggleLeftBtn.addEventListener("click", function () {
         lockedRouteExpanded = !lockedRouteExpanded;
         App.renderCurrentTab();
@@ -2450,6 +2449,7 @@
 
       const rightWrap = document.createElement("div");
       rightWrap.className = "shift-locked-right";
+      rightWrap.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;width:100%;";
 
       if (activeRouteInfo) {
         rightWrap.appendChild(
@@ -2487,6 +2487,17 @@
         });
         rightWrap.appendChild(auditInlineBtn);
       }
+
+      const routeFoldChip = document.createElement("button");
+      routeFoldChip.type = "button";
+      routeFoldChip.className = "btn btn-sm btn-ghost-subtle";
+      routeFoldChip.style.cssText = "margin-left:auto;white-space:nowrap;";
+      routeFoldChip.textContent = lockedRouteExpanded ? "收起 ▴" : "详情 ▾";
+      routeFoldChip.addEventListener("click", function () {
+        lockedRouteExpanded = !lockedRouteExpanded;
+        App.renderCurrentTab();
+      });
+      rightWrap.appendChild(routeFoldChip);
 
       mergedBar.appendChild(toggleLeftBtn);
       mergedBar.appendChild(rightWrap);
@@ -2722,7 +2733,7 @@
     faultReportBtn.className = "btn btn-sm btn-danger-outline";
     faultReportBtn.style.whiteSpace = "nowrap";
     faultReportBtn.style.padding = "5px 8px";
-    faultReportBtn.textContent = "记录车辆问题";
+    faultReportBtn.textContent = "报修";
     faultReportBtn.addEventListener("click", function () {
       openReportVehicleFaultModal(primaryPatrol.name || "");
     });
@@ -2738,18 +2749,12 @@
       App.renderCurrentTab();
     });
 
-    const vehSettingBtn = document.createElement("button");
-    vehSettingBtn.type = "button";
-    vehSettingBtn.className = "btn btn-sm btn-outline";
-    vehSettingBtn.textContent = "车辆设置（" + managedVehicles.length + "）";
-    vehSettingBtn.addEventListener("click", function () {
-      openVehicleManagerModal();
-    });
-
     const addVehicleBtn = document.createElement("button");
     addVehicleBtn.type = "button";
     addVehicleBtn.className = "btn btn-sm btn-primary";
-    addVehicleBtn.textContent = "+ 新增机动班车辆";
+    addVehicleBtn.style.whiteSpace = "nowrap";
+    addVehicleBtn.style.padding = "5px 8px";
+    addVehicleBtn.textContent = "+ 机动";
     addVehicleBtn.addEventListener("click", function () {
       current.vehicles.push(createVehicleEntry("", "mobile"));
       kmManualOverride = true;
@@ -2760,7 +2765,6 @@
     kmHeadBtns.appendChild(faultReportBtn);
     kmHeadBtns.appendChild(toggleKmBtn);
     if (!shouldCollapseKm) {
-      kmHeadBtns.appendChild(vehSettingBtn);
       kmHeadBtns.appendChild(addVehicleBtn);
     }
     kmHead.appendChild(kmTitleWrap);
