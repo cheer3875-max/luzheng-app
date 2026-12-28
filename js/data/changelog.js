@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.1";
+  const APP_VERSION = "v2.5.2";
   const CHANGELOG = [
+    {
+      version: "v2.5.2",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "交接班复制格式首行改为单行紧凑格式：「当班数据 2026-12-28 中班 粤HCF410，公里数650」，去掉冗余分隔标题，直接紧跟各项非零数据与非空备注"
+      ]
+    },
     {
       version: "v2.5.1",
       date: "2026-12-29",

@@ -1646,31 +1646,24 @@
     const ds = normalizeDailySummary(rec);
     const linkedComp = getLinkedCompensationTotals(dateStr, rec.shiftKey || shiftMeta.key, ds);
 
-    const lines = [
-      "【路政交接班】",
-      "日期：" + dateStr + (weekday ? "（" + weekday + "）" : "") + " " + shiftMeta.name + "（" + shiftMeta.timeRange + "）"
-    ];
-
-    // 仅输出巡查车辆与公里数（不输出机动班车辆/人次/趟次）
-    mileage.entries.forEach(function (entry, idx) {
+    // 单行紧凑开头：当班数据 YYYY-MM-DD 班次 车牌，公里数XXX
+    const mainEntry = mileage.entries && mileage.entries[0] ? mileage.entries[0] : null;
+    const mainVehName = mainEntry && mainEntry.vehicle && mainEntry.vehicle.name ? String(mainEntry.vehicle.name).trim() : "";
+    const mainKmPart =
+      mainEntry && mainEntry.distance > 0
+        ? "，公里数" + formatKm(mainEntry.distance)
+        : mainEntry && mainEntry.vehicle && String(mainEntry.vehicle.startKm || "").trim()
+          ? "，接班" + String(mainEntry.vehicle.startKm).trim()
+          : "";
+    const headParts = ["当班数据", dateStr, shiftMeta.name];
+    if (mainVehName) headParts.push(mainVehName);
+    const lines = [headParts.join(" ") + mainKmPart];
+    // 若有多台巡查车则补充后续巡查车（不输出机动班）
+    mileage.entries.slice(1).forEach(function (entry, idx) {
       const v = entry.vehicle || {};
-      const label = v.name || "车辆" + (idx + 1);
-      if (entry.hasRange) {
-        lines.push(
-          "巡查车辆[" +
-            label +
-            "]：" +
-            formatKm(entry.distance) +
-            " 公里（接班 " +
-            v.startKm +
-            " → 交班 " +
-            v.endKm +
-            "）"
-        );
-      } else if (entry.distance > 0) {
-        lines.push("巡查车辆[" + label + "]：" + formatKm(entry.distance) + " 公里");
-      } else if (v.name && String(v.startKm || "").trim()) {
-        lines.push("巡查车辆[" + label + "]：接班 " + v.startKm + " km");
+      const label = v.name || "巡查车" + (idx + 2);
+      if (entry.distance > 0) {
+        lines.push(label + "，公里数" + formatKm(entry.distance));
       }
     });
 
@@ -1730,7 +1723,6 @@
     }
 
     if (statLines.length > 0) {
-      lines.push("—— 当班数据统计 ——");
       statLines.forEach(function (l) {
         lines.push(l);
       });
