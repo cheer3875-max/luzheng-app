@@ -2558,7 +2558,7 @@
         chosenBadgeRow.appendChild(App.UI.createBadge(chosenShift.name + "（" + chosenShift.timeRange + "）", "neutral"));
       }
       shiftCard.appendChild(chosenBadgeRow);
-    } else if (!isShiftLocked || crewEditUnlocked) {
+    } else if (dutyStatus !== "active" || crewEditUnlocked) {
       shiftCard.appendChild(crewRow);
     }
 

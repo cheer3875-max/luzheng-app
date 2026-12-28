@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.8";
+  const APP_VERSION = "v2.5.9";
   const CHANGELOG = [
+    {
+      version: "v2.5.9",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "紧急修复 v2.5.7/v2.5.8 在执勤态触发「Cannot access 'isShiftLocked' before initialization」的渲染报错"
+      ]
+    },
     {
       version: "v2.5.8",
       date: "2026-12-29",
