@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.6";
+  const APP_VERSION = "v2.5.7";
   const CHANGELOG = [
+    {
+      version: "v2.5.7",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "执勤锁定态隐藏重复的「当前班组 / 记录人」行（班组信息已集中显示在下方蓝色班次卡片中，点「修改」即可调整），再省出一整行空间"
+      ]
+    },
     {
       version: "v2.5.6",
       date: "2026-12-29",
