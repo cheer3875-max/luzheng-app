@@ -97,6 +97,10 @@
     }
   }
 
+  function getDefaultPatrolStats(shiftKey) {
+    return shiftKey === "morning" ? { people: 4, trips: 2 } : { people: 2, trips: 1 };
+  }
+
   /**
    * 合并新版归档台账（shiftHistory）与旧版班次日志（shiftLogs），自动按 ID 去重并补齐统一字段。
    * @param {object} data - 全局业务数据
@@ -121,6 +125,7 @@
           vehicles: normalizeVehicles(lg),
           totalDistance: lKm,
           mobilePeople: sanitizeCount(lg.mobilePeople, false),
+          mobileTrips: sanitizeCount(lg.mobileTrips, false),
           dailySummary: lDs,
           stats23: buildShiftHistoryStats23(lg, lDs, lComp, lKm),
           obstacleHits: normalizeObstacleHits(lg.obstacleHits),
@@ -1148,6 +1153,7 @@
       shiftLocked: false,
       vehicles: [createVehicleEntry("", "patrol")],
       mobilePeople: 0,
+      mobileTrips: 0,
       dailySummary: createEmptyDailySummary(),
       obstacleHits: [],
       rushGateLogs: [],
@@ -1411,6 +1417,7 @@
       shiftLocked: Boolean(raw.shiftLocked),
       vehicles: vehicles,
       mobilePeople: sanitizeCount(raw.mobilePeople, false),
+      mobileTrips: sanitizeCount(raw.mobileTrips, false),
       dailySummary: normalizeDailySummary(raw),
       obstacleHits: normalizeObstacleHits(raw.obstacleHits),
       rushGateLogs: normalizeRushGateLogs(raw.rushGateLogs),
@@ -1488,9 +1495,23 @@
       }
     });
 
-    if (people > 0) {
-      lines.push("机动班人数：" + people + " 人");
-    }
+    const basePatrol = getDefaultPatrolStats(rec.shiftKey);
+    const trips = sanitizeCount(rec.mobileTrips, false);
+    const totalPeople = basePatrol.people + people;
+    const totalTrips = basePatrol.trips + trips;
+    lines.push(
+      "出勤人次/趟次：共 " +
+        totalPeople +
+        " 人次 / " +
+        totalTrips +
+        " 趟次（巡查班 " +
+        basePatrol.people +
+        "人/" +
+        basePatrol.trips +
+        "趟" +
+        (people > 0 || trips > 0 ? " + 机动班 " + people + "人/" + trips + "趟" : "") +
+        "）"
+    );
 
     // 仅输出行驶里程 > 0 的机动班车辆
     mileage.mobileEntries.forEach(function (entry, idx) {
@@ -2859,13 +2880,52 @@
       wrap.appendChild(kmCard);
     } else {
 
-    // 卡片顶部保留「机动班人数」输入项
-    const mobilePeopleRow = createCounterRow("机动班人数（人）", current.mobilePeople, function (val) {
+    const basePatrolStats = getDefaultPatrolStats(current.shiftKey);
+    const mobilePeopleVal = sanitizeCount(current.mobilePeople, false);
+    const mobileTripsVal = sanitizeCount(current.mobileTrips, false);
+
+    // 卡片顶部：机动班人次 + 机动班趟次 + 含巡查班合计实时汇总
+    const mobilePeopleRow = createCounterRow("机动班人次（人）", mobilePeopleVal, function (val) {
       current.mobilePeople = val;
+      refreshAttendanceSummary();
       persistDraft();
     });
-    mobilePeopleRow.style.marginBottom = "12px";
+    mobilePeopleRow.style.marginBottom = "8px";
     kmCard.appendChild(mobilePeopleRow);
+
+    const mobileTripsRow = createCounterRow("机动班趟次（趟）", mobileTripsVal, function (val) {
+      current.mobileTrips = val;
+      refreshAttendanceSummary();
+      persistDraft();
+    });
+    mobileTripsRow.style.marginBottom = "8px";
+    kmCard.appendChild(mobileTripsRow);
+
+    const attendanceSummary = document.createElement("div");
+    attendanceSummary.style.cssText =
+      "padding:8px 10px;margin-bottom:12px;border-radius:var(--radius-sm);border:1px solid var(--primary-border);background:var(--primary-soft);font-size:12px;color:var(--text-main);font-weight:600;line-height:1.5;";
+    function refreshAttendanceSummary() {
+      const mP = sanitizeCount(current.mobilePeople, false);
+      const mT = sanitizeCount(current.mobileTrips, false);
+      const totP = basePatrolStats.people + mP;
+      const totT = basePatrolStats.trips + mT;
+      attendanceSummary.textContent =
+        "本班合计：" +
+        totP +
+        " 人次 / " +
+        totT +
+        " 趟次（巡查班默认 " +
+        basePatrolStats.people +
+        "人/" +
+        basePatrolStats.trips +
+        "趟 + 机动班 " +
+        mP +
+        "人/" +
+        mT +
+        "趟）";
+    }
+    refreshAttendanceSummary();
+    kmCard.appendChild(attendanceSummary);
 
     const patrolSubVal = document.createElement("strong");
     patrolSubVal.className = "km-summary-num";
@@ -3961,6 +4021,7 @@
               vehicles: cleanedAll,
               totalDistance: mileageSummary.total,
               mobilePeople: sanitizeCount(current.mobilePeople, false),
+              mobileTrips: sanitizeCount(current.mobileTrips, false),
               dailySummary: ds,
               stats23: stats23,
               obstacleHits: normalizeObstacleHits(current.obstacleHits),
@@ -4234,10 +4295,15 @@
     const totalCompClosed = totalAllComps.filter(function (c) { return c && c.claimStatus === "已赔付结案"; }).length;
     const totalCompRate = totalAllComps.length > 0 ? ((totalCompClosed / totalAllComps.length) * 100).toFixed(0) + "%" : "—";
     const totalPatrolPeople = filteredHistory.reduce(function (s, h) {
-      return s + 2 + sanitizeCount(h.mobilePeople, false);
+      const bp = getDefaultPatrolStats(h.shiftKey);
+      return s + bp.people + sanitizeCount(h.mobilePeople, false);
+    }, 0);
+    const totalPatrolTrips = filteredHistory.reduce(function (s, h) {
+      const bp = getDefaultPatrolStats(h.shiftKey);
+      return s + bp.trips + sanitizeCount(h.mobileTrips, false);
     }, 0);
     [
-      { l: "归档班次 / 人次", v: filteredHistory.length + " 班 / " + totalPatrolPeople + " 人次" },
+      { l: "归档班次 / 人次 / 趟次", v: filteredHistory.length + " 班 / " + totalPatrolPeople + " 人次 / " + totalPatrolTrips + " 趟" },
       { l: "总巡查里程", v: formatKm(sumKm) + " km" },
       { l: "路产赔补偿 / 结案率", v: "¥" + App.Utils.formatMoney(sumCompAmt) + " / " + totalCompRate },
       { l: "施工/服务区", v: sumSites + " 个 / " + sumSa + " 次" },

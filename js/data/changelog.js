@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.10";
+  const APP_VERSION = "v2.4.11";
   const CHANGELOG = [
+    {
+      version: "v2.4.11",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "机动班统计升级为「人次 + 趟次」双计数器，并实时叠加巡查班默认值（早班 4 人/2 趟，中/晚班 2 人/1 趟）展示本班总人次/总趟次，同步更新交接文案与历史归档汇总"
+      ]
+    },
     {
       version: "v2.4.10",
       date: "2026-12-28",
