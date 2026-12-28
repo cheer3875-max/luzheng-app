@@ -313,8 +313,30 @@
       rows.push(curRow);
     }
 
+    // 合并从微信/WPS粘贴时未加双引号的单元格内换行（如 “2026/12/28-\n2026/12/29”、“张博\n13756424302”）
+    const mergedRows = [];
+    for (let r = 0; r < rows.length; r += 1) {
+      const cur = rows[r];
+      const firstTrim = String(cur[0] || "").trim();
+      const startsNewRecord = /^\d{1,4}$/.test(firstTrim) && cur.length >= 2;
+      if (mergedRows.length > 0 && !startsNewRecord) {
+        const prev = mergedRows[mergedRows.length - 1];
+        const prevIsShort = prev.length < 19;
+        const prevEndsWithDash = /[-–—/]\s*$/.test(String(prev[prev.length - 1] || ""));
+        const curStartsWithDateOrPhone = /^(?:\d{4}[/\-]\d{1,2}|1\d{10}|\d{1,2}:\d{2})/.test(firstTrim);
+        if (prevIsShort && (prevEndsWithDash || curStartsWithDateOrPhone || prev.length + cur.length - 1 <= 20)) {
+          prev[prev.length - 1] = String(prev[prev.length - 1] || "").trim() + " " + String(cur[0] || "").trim();
+          for (let c = 1; c < cur.length; c += 1) {
+            prev.push(cur[c]);
+          }
+          continue;
+        }
+      }
+      mergedRows.push(cur);
+    }
+
     const items = [];
-    rows.forEach(function (cols, idx) {
+    mergedRows.forEach(function (cols, idx) {
       if (cols.length < 10) {
         return;
       }
@@ -610,6 +632,56 @@
         }
       }
     }
+
+    // 7. 逐条录入模式：同时与已保存的在施/计划占道施工比对间距与重叠冲突
+    const existingSites = (App.getData && App.getData().constructionSites) || [];
+    const pcMod = App.Modules && App.Modules["patrol-checks"];
+    const squadCfgAll = getSquadCfg();
+    const normalGapAll = Number.isFinite(Number(squadCfgAll.gapNormalKm)) ? Number(squadCfgAll.gapNormalKm) : 5;
+    const emergencyGapAll = Number.isFinite(Number(squadCfgAll.gapEmergencyKm)) ? Number(squadCfgAll.gapEmergencyKm) : 3;
+    results.forEach(function (a) {
+      if (!a.range || !a.inJurisdiction) return;
+      if (/移动/.test(a.termType) && a.range.maxKm - a.range.minKm > 15) return;
+      existingSites.forEach(function (s) {
+        if (!s || s.status === "已结束" || s.entryStatus === "不进场") return;
+        if (pcMod && typeof pcMod.isNonLaneWork === "function" && pcMod.isNonLaneWork(s)) return;
+        if (s.isNonLane === true || s.jobCategory === "nonLane") return;
+        // 跳过自身同一条记录（桩号与内容完全相同）
+        const sStakeNorm = String(s.stake || "").replace(/\s+/g, "").toUpperCase();
+        const aStakeNorm = String(a.stakeArea || "").replace(/\s+/g, "").toUpperCase();
+        if (sStakeNorm && sStakeNorm === aStakeNorm && String(s.title || "").trim() === String(a.content || "").trim()) {
+          return;
+        }
+        const bRange = parseStakeRange(s.stake || "");
+        if (!bRange) return;
+        const bDir = normalizeAuditDirection(s.direction || "");
+        const sameDir = a.direction === bDir || a.direction === "双向" || bDir === "双向";
+        if (!sameDir) return;
+        // 提取已有施工的时段（若有）进行重叠判断
+        const bSched = String(s.schedule || "");
+        const bTimeMatch = bSched.match(/\d{1,2}\s*[:：]\s*\d{2}\s*[-–—~～]\s*\d{1,2}\s*[:：]\s*\d{2}/);
+        if (bTimeMatch) {
+          const bTimeInfo = parseTimeSlot(bTimeMatch[0]);
+          if (!isTimeOverlap(a.timeInfo, bTimeInfo)) return;
+        }
+        let gapKm = 0;
+        if (a.range.maxKm < bRange.minKm) gapKm = bRange.minKm - a.range.maxKm;
+        else if (bRange.maxKm < a.range.minKm) gapKm = a.range.minKm - bRange.maxKm;
+        else gapKm = 0;
+        const bEmerg = /抢修|应急/.test(String(s.termType || "") + " " + String(s.title || ""));
+        const reqKm = a.isEmergencyRepair || bEmerg ? emergencyGapAll : normalGapAll;
+        if (gapKm < reqKm) {
+          const gapText = gapKm === 0 ? "区间重叠" : "仅隔 " + gapKm.toFixed(2) + " km";
+          const ruleText = reqKm === emergencyGapAll && (a.isEmergencyRepair || bEmerg)
+            ? "抢修类要求≥" + emergencyGapAll + "km"
+            : "常规要求≥" + normalGapAll + "km";
+          const msg = "与已登记施工「" + (s.stake || "") + " " + (s.title || "") + "」" + gapText + "（" + ruleText + "）";
+          if (a.errors.indexOf(msg) === -1) {
+            a.errors.push(msg);
+          }
+        }
+      });
+    });
 
     return results;
   }

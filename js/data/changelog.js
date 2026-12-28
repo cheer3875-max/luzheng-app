@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.21";
+  const APP_VERSION = "v2.4.22";
   const CHANGELOG = [
+    {
+      version: "v2.4.22",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "修复「施工计划录入（原审核助手）」construction-audit.js 解析器同样未合并无引号单元格换行（如 “2026/12/28-\\n2026/12/29”、“张博\\n13756424302”）导致该条施工识别错位失败的问题",
+        "「施工计划录入」支持逐条录入时自动与系统内已登记占道施工校验同方向间距与重叠冲突（常规 ≥5km，抢修 ≥3km）"
+      ]
+    },
     {
       version: "v2.4.21",
       date: "2026-12-28",
