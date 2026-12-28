@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.17";
+  const APP_VERSION = "v2.4.18";
   const CHANGELOG = [
+    {
+      version: "v2.4.18",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "报修事件「一键闭环」后弹窗提醒前往在线表格填写相关资料，并提供「复制表行」快捷按钮",
+        "「当班情况」交班归档按钮上方新增提示条：若今日有已闭环报修，自动提醒填写在线表格"
+      ]
+    },
     {
       version: "v2.4.17",
       date: "2026-12-28",

@@ -3888,6 +3888,22 @@
       actionRow.appendChild(quickEndRow);
     }
 
+    const closedTodayRepairs = ((data && Array.isArray(data.issues) && data.issues) || []).filter(function (it) {
+      if (!it || (it.status !== "已闭环" && it.status !== "已销号")) return false;
+      if (!it.countAsDefectReport && !it.repairNo) return false;
+      const closedTs = Number(it.closedAt) || 0;
+      if (!closedTs) return false;
+      return App.Utils.formatDateOnly(new Date(closedTs)) === current.date;
+    });
+    if (closedTodayRepairs.length > 0) {
+      const repRemindBanner = document.createElement("div");
+      repRemindBanner.className = "alert-banner is-warning";
+      repRemindBanner.style.cssText = "margin:0;padding:8px 12px;font-size:13px;font-weight:600;";
+      repRemindBanner.textContent =
+        "提醒：今日已闭环 " + closedTodayRepairs.length + " 条报修，请记得前往在线表格填写相关资料";
+      actionRow.appendChild(repRemindBanner);
+    }
+
     const archiveCopyBtn = document.createElement("button");
     archiveCopyBtn.type = "button";
     archiveCopyBtn.className = "btn btn-primary btn-block";

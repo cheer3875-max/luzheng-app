@@ -2351,7 +2351,27 @@
         item.closedAt = now;
         item.updatedAt = now;
         App.commitData();
-        App.UI.showToast("已一键闭环并记录办结时间", "success");
+        const isRepair = Boolean(item.countAsDefectReport || item.repairNo);
+        if (isRepair && App.UI && typeof App.UI.confirmDialog === "function") {
+          const summaryLine = [item.repairNo ? "单号：" + item.repairNo : "", item.stake || "", item.description || ""]
+            .filter(Boolean)
+            .join(" · ");
+          App.UI.confirmDialog(
+            "报修已闭环 · 请填在线表格",
+            "该条报修已标记闭环，请记得前往在线表格填写相关资料。\n\n" + summaryLine,
+            { confirmText: "复制表行", cancelText: "稍后再填" }
+          ).then(function (ok) {
+            if (ok && typeof buildRepairTableRowTsv === "function") {
+              App.Utils.copyText(buildRepairTableRowTsv(item, 1)).then(function (copied) {
+                App.UI.showToast(copied ? "已复制 WPS 12 列报修表行，直接粘贴即可" : "复制失败，请手动复制", copied ? "success" : "warning");
+              });
+            }
+          });
+        } else if (isRepair) {
+          App.UI.showToast("报修已闭环！请记得前往在线表格填写相关资料", "warning");
+        } else {
+          App.UI.showToast("已一键闭环并记录办结时间", "success");
+        }
       });
       actions.appendChild(doneBtn);
     } else {
