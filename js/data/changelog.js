@@ -9,8 +9,44 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.3.1";
+  const APP_VERSION = "v2.3.5";
   const CHANGELOG = [
+    {
+      version: "v2.3.5",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "第三轮模块精简瘦身：再拆出 5 个独立子模块（shift-crew / patrol-paste-modal / compensation-tags / compensation-saved-records / issues-ratio-modal）并合并服务区视图至 patrol-service-areas.js；patrol-checks.js 累计瘦身 61%、shift-stats.js 瘦身 41%"
+      ]
+    },
+    {
+      version: "v2.3.4",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "第二轮模块精简瘦身：再拆出 5 个独立子模块（shift-obstacles-rush / patrol-construction-summary / patrol-service-areas / patrol-rectify-pdf / issues-submodals），patrol-checks.js 累计瘦身 53%、shift-stats.js 累计瘦身 39%，功能与数据 100% 兼容"
+      ]
+    },
+    {
+      version: "v2.3.3",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "代码结构深度瘦身：新增 5 个独立子模块（shift-range-summary / shift-weekday-reminders / patrol-route-planner / issues-repair-tools / compensation-timeline），4 大核心文件累计精简逾 5,400 行，功能与数据 100% 向后兼容"
+      ]
+    },
+    {
+      version: "v2.3.2",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "代码结构轻量重构：将巡查车辆管理、车辆故障报修与里程计算引擎（约 1,300 行）从 shift-stats.js 独立拆出至 js/modules/shift-vehicles.js，shift-stats.js 瘦身 17%，零功能变动"
+      ]
+    },
     {
       version: "v2.3.1",
       date: "2026-12-28",

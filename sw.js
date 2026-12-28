@@ -1,5 +1,5 @@
 // 每次更新静态文件或标准数据时递增版本号，触发客户端平滑清理旧缓存
-const CACHE_NAME = "luzheng-workbench-cache-v2.3.1";
+const CACHE_NAME = "luzheng-workbench-cache-v2.3.5";
 
 const CORE_ASSETS = [
   "./",
@@ -23,7 +23,13 @@ const CORE_ASSETS = [
   "./js/data/compensation-standards.js",
   "./js/data/stake-library.js",
   "./js/data/changelog.js",
+  "./js/modules/issues-repair-tools.js",
+  "./js/modules/issues-submodals.js",
+  "./js/modules/issues-ratio-modal.js",
   "./js/modules/issues.js",
+  "./js/modules/compensation-tags.js",
+  "./js/modules/compensation-saved-records.js",
+  "./js/modules/compensation-timeline.js",
   "./js/modules/compensation.js",
   "./js/modules/control-zone.js",
   "./js/modules/under-bridge.js",
@@ -31,8 +37,18 @@ const CORE_ASSETS = [
   "./js/modules/routine.js",
   "./js/modules/contacts.js",
   "./js/modules/wps-parser.js",
+  "./js/modules/patrol-route-planner.js",
+  "./js/modules/patrol-construction-summary.js",
+  "./js/modules/patrol-service-areas.js",
+  "./js/modules/patrol-paste-modal.js",
+  "./js/modules/patrol-rectify-pdf.js",
   "./js/modules/patrol-checks.js",
   "./js/modules/construction-audit.js",
+  "./js/modules/shift-vehicles.js",
+  "./js/modules/shift-crew.js",
+  "./js/modules/shift-obstacles-rush.js",
+  "./js/modules/shift-weekday-reminders.js",
+  "./js/modules/shift-range-summary.js",
   "./js/modules/shift-stats.js",
   "./js/modules/work-highlights.js",
   "./js/modules/quick-report.js",
