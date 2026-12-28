@@ -4,6 +4,11 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
 
   const DIRECTIONS = ["广州方向", "广西方向", "双向"];
+  let activeView = "construction";
+  let siteFilter = "active"; // "active"（在施+待整改） | "planned"（待进场/计划） | "rectify"（待整改） | "ended"（已结束）
+  let onlyMySquad = true; // 默认仅看本中队辖区桩号范围内的施工点
+  let nonLaneExpanded = false; // 「不占道 / 移动作业（备查）」默认折叠
+  let nonLaneKeyword = "";
   // 全局小设置：撤场核查是否计入当班「检查施工点」次数（默认开启，贴合三中队；其他中队可关闭）
   const EXIT_COUNT_STORAGE_KEY = "luzheng_construction_exit_counts_v1";
 

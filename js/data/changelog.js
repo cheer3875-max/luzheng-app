@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.3.5";
+  const APP_VERSION = "v2.3.6";
   const CHANGELOG = [
+    {
+      version: "v2.3.6",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "紧急修复 v2.3.5 模块拆分后 patrol-checks.js 遗漏 activeView 等 5 个状态变量导致的白屏问题",
+        "「事件占比分析」弹窗新增「闭环对比」环形图（已闭环 vs 未闭环占比与闭环率），并修复手机端手指在图表上滑动卡顿的问题（开启 touch-action: pan-y 与 SVG 穿透滚动）"
+      ]
+    },
     {
       version: "v2.3.5",
       date: "2026-12-28",

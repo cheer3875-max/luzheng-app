@@ -34,17 +34,22 @@
       "交通事故", "涉路施工", "撞障碍物"
     ];
 
-    let activeDim = "type"; // "type" | "team" | "dir"
+    let activeDim = "status"; // "status" | "type" | "team" | "dir"
 
     const body = document.createElement("div");
     body.className = "section-stack";
+    body.style.touchAction = "pan-y";
+    body.style.webkitOverflowScrolling = "touch";
+    body.style.overscrollBehavior = "contain";
 
     const dimBar = document.createElement("div");
     dimBar.className = "comp-mode-switch";
+    dimBar.style.flexWrap = "nowrap";
     body.appendChild(dimBar);
 
     const chartWrap = document.createElement("div");
     chartWrap.className = "section-stack";
+    chartWrap.style.touchAction = "pan-y";
     body.appendChild(chartWrap);
 
     function getOpenList(list) {
@@ -53,7 +58,38 @@
       });
     }
 
+    function getClosedList(list) {
+      return (Array.isArray(list) ? list : []).filter(function (it) {
+        return it && _isClosed(it.status);
+      });
+    }
+
     function computeSlices() {
+      if (activeDim === "status") {
+        const validScoped = (Array.isArray(scopedIssues) ? scopedIssues : []).filter(Boolean);
+        const closedCnt = getClosedList(validScoped).length;
+        const openCnt = getOpenList(validScoped).length;
+        const totalAll = closedCnt + openCnt;
+        const items = [];
+        if (closedCnt > 0 || openCnt === 0) {
+          items.push({
+            label: "已闭环",
+            count: closedCnt,
+            pct: totalAll > 0 ? Math.round((closedCnt / totalAll) * 1000) / 10 : 0,
+            color: "#10B981"
+          });
+        }
+        if (openCnt > 0 || closedCnt === 0) {
+          items.push({
+            label: "未闭环",
+            count: openCnt,
+            pct: totalAll > 0 ? Math.round((openCnt / totalAll) * 1000) / 10 : 0,
+            color: "#F59E0B"
+          });
+        }
+        return { total: totalAll, closedCnt: closedCnt, openCnt: openCnt, items: items };
+      }
+
       const sourceList = activeDim === "team" ? getOpenList(allIssues) : getOpenList(scopedIssues);
       const map = {};
       sourceList.forEach(function (it) {
@@ -87,13 +123,16 @@
     function renderChart() {
       dimBar.textContent = "";
       [
-        { key: "type", label: "按类型占比" },
-        { key: "team", label: "按班组对比" },
-        { key: "dir", label: "按方向分布" }
+        { key: "status", label: "闭环对比" },
+        { key: "type", label: "类型占比" },
+        { key: "team", label: "班组对比" },
+        { key: "dir", label: "方向分布" }
       ].forEach(function (d) {
         const b = document.createElement("button");
         b.type = "button";
         b.className = "comp-mode-btn" + (activeDim === d.key ? " is-active" : "");
+        b.style.fontSize = "12px";
+        b.style.padding = "7px 4px";
         b.textContent = d.label;
         b.addEventListener("click", function () {
           activeDim = d.key;
@@ -110,14 +149,19 @@
       subTip.style.fontSize = "12px";
       subTip.textContent =
         "统计范围：" +
-        (activeDim === "team" ? "全中队未闭环事件" : scopeLabel) +
+        (activeDim === "team" ? "全中队未闭环事件" : activeDim === "status" ? scopeLabel + "（全部状态）" : scopeLabel + "（未闭环）") +
         " · 共 " +
         currentSlices.total +
         " 项";
       chartWrap.appendChild(subTip);
 
       if (currentSlices.total === 0) {
-        chartWrap.appendChild(App.UI.createEmptyState("当前无未闭环事件", "太棒了，当前范围内所有事件均已闭环！"));
+        chartWrap.appendChild(
+          App.UI.createEmptyState(
+            activeDim === "status" ? "暂无事件数据" : "当前无未闭环事件",
+            activeDim === "status" ? "录入或导入事件后将自动显示已闭环与未闭环占比。" : "太棒了，当前范围内所有事件均已闭环！"
+          )
+        );
         return;
       }
 
@@ -126,11 +170,13 @@
       svgBox.style.display = "flex";
       svgBox.style.justifyContent = "center";
       svgBox.style.padding = "6px 0";
+      svgBox.style.touchAction = "pan-y";
 
       const svg = document.createElementNS(ns, "svg");
       svg.setAttribute("viewBox", "0 0 180 180");
-      svg.setAttribute("width", "176");
-      svg.setAttribute("height", "176");
+      svg.setAttribute("width", "172");
+      svg.setAttribute("height", "172");
+      svg.style.pointerEvents = "none";
 
       const r = 64;
       const cx = 90;
@@ -146,7 +192,7 @@
         circle.setAttribute("cy", String(cy));
         circle.setAttribute("r", String(r));
         circle.setAttribute("fill", "none");
-        circle.setAttribute("stroke", COLORS[idx % COLORS.length]);
+        circle.setAttribute("stroke", item.color || COLORS[idx % COLORS.length]);
         circle.setAttribute("stroke-width", "24");
         circle.setAttribute("stroke-dasharray", dashLen.toFixed(2) + " " + (circ - dashLen).toFixed(2));
         circle.setAttribute("stroke-dashoffset", (-accOffset).toFixed(2));
@@ -155,14 +201,19 @@
         accOffset += dashLen;
       });
 
+      const closeRatePct =
+        activeDim === "status" && currentSlices.total > 0
+          ? Math.round((currentSlices.closedCnt / currentSlices.total) * 100)
+          : 0;
+
       const centerNum = document.createElementNS(ns, "text");
       centerNum.setAttribute("x", "90");
       centerNum.setAttribute("y", "88");
       centerNum.setAttribute("text-anchor", "middle");
-      centerNum.setAttribute("font-size", "26");
+      centerNum.setAttribute("font-size", activeDim === "status" ? "24" : "26");
       centerNum.setAttribute("font-weight", "800");
       centerNum.setAttribute("fill", "var(--text-main, #0F172A)");
-      centerNum.textContent = String(currentSlices.total);
+      centerNum.textContent = activeDim === "status" ? closeRatePct + "%" : String(currentSlices.total);
       svg.appendChild(centerNum);
 
       const centerLbl = document.createElementNS(ns, "text");
@@ -171,7 +222,7 @@
       centerLbl.setAttribute("text-anchor", "middle");
       centerLbl.setAttribute("font-size", "11.5");
       centerLbl.setAttribute("fill", "var(--text-sub, #64748B)");
-      centerLbl.textContent = "未闭环(项)";
+      centerLbl.textContent = activeDim === "status" ? "闭环率" : "未闭环(项)";
       svg.appendChild(centerLbl);
 
       svgBox.appendChild(svg);
@@ -180,9 +231,10 @@
       const listCard = document.createElement("div");
       listCard.className = "card";
       listCard.style.padding = "10px 12px";
+      listCard.style.touchAction = "pan-y";
 
       currentSlices.items.forEach(function (item, idx) {
-        const color = COLORS[idx % COLORS.length];
+        const color = item.color || COLORS[idx % COLORS.length];
         const row = document.createElement("div");
         row.style.padding = "6px 0";
         row.style.borderBottom = idx < currentSlices.items.length - 1 ? "1px dashed var(--border, #E2E8F0)" : "none";
@@ -270,9 +322,16 @@
         App.UI.showToast("当前无未闭环数据可复制", "info");
         return;
       }
-      const dimName = activeDim === "type" ? "按类型" : activeDim === "team" ? "按班组" : "按方向";
+      const dimName =
+        activeDim === "status"
+          ? "已闭环 vs 未闭环"
+          : activeDim === "type"
+            ? "按类型"
+            : activeDim === "team"
+              ? "按班组"
+              : "按方向";
       const lines = [
-        "【未闭环事件占比统计（" + dimName + " · 共 " + currentSlices.total + " 项）】"
+        "【事件占比统计（" + dimName + " · 共 " + currentSlices.total + " 项）】"
       ];
       currentSlices.items.forEach(function (it, i) {
         lines.push((i + 1) + ". " + it.label + "：" + it.count + " 项（" + it.pct + "%）");
