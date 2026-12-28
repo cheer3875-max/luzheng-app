@@ -900,7 +900,7 @@
     const plus2hBtn = document.createElement("button");
     plus2hBtn.type = "button";
     plus2hBtn.className = "btn btn-primary btn-block";
-    plus2hBtn.textContent = "顺延 +2小时";
+    plus2hBtn.textContent = "推迟 +2小时";
 
     const shiftEndBtn = document.createElement("button");
     shiftEndBtn.type = "button";
@@ -917,12 +917,12 @@
     const tomorrowBtn = document.createElement("button");
     tomorrowBtn.type = "button";
     tomorrowBtn.className = "btn btn-outline btn-block";
-    tomorrowBtn.textContent = "顺延至明天此时";
+    tomorrowBtn.textContent = "改期至明天此时";
 
     const plus3dBtn = document.createElement("button");
     plus3dBtn.type = "button";
     plus3dBtn.className = "btn btn-outline btn-block";
-    plus3dBtn.textContent = "顺延 +3天";
+    plus3dBtn.textContent = "推迟 +3天";
 
     plusRow2.appendChild(tomorrowBtn);
     plusRow2.appendChild(plus3dBtn);
@@ -947,7 +947,7 @@
     footer.appendChild(applyCustomBtn);
 
     const close = App.UI.openModal({
-      title: "快捷顺延提醒",
+      title: "改期提醒",
       bodyEl: body,
       footerEl: footer
     });
@@ -2176,7 +2176,13 @@
 
     const title = document.createElement("h3");
     title.className = "card-title";
-    title.textContent = item.description;
+    if (meta.state === "overdue") {
+      const ovBadge = App.UI.createBadge(meta.label, "danger");
+      ovBadge.style.marginRight = "6px";
+      ovBadge.style.verticalAlign = "middle";
+      title.appendChild(ovBadge);
+    }
+    title.appendChild(document.createTextNode(item.description || ""));
 
     const badges = document.createElement("div");
     badges.className = "badge-row";
@@ -2244,8 +2250,8 @@
       metaRow.appendChild(srcEl);
     }
 
-    if (meta.state !== "none") {
-      const tone = meta.state === "overdue" ? "danger" : meta.state === "soon" ? "warning" : "primary";
+    if (meta.state !== "none" && meta.state !== "overdue") {
+      const tone = meta.state === "soon" ? "warning" : "primary";
       metaRow.appendChild(App.UI.createBadge(meta.label, tone));
     }
     card.appendChild(metaRow);
@@ -2469,7 +2475,7 @@
       const postponeBtn = document.createElement("button");
       postponeBtn.type = "button";
       postponeBtn.className = "btn btn-sm btn-outline";
-      postponeBtn.textContent = "顺延";
+      postponeBtn.textContent = "改期";
       postponeBtn.addEventListener("click", function () {
         openPostponeModal(item);
       });
@@ -2504,18 +2510,6 @@
       });
     });
     actions.appendChild(copyBtn);
-
-    if (item.remindAt) {
-      const icsBtn = document.createElement("button");
-      icsBtn.type = "button";
-      icsBtn.className = "btn btn-sm btn-outline";
-      icsBtn.textContent = "日历(.ics)";
-      icsBtn.addEventListener("click", function () {
-        const ok = App.Utils.downloadIssueIcs(item);
-        App.UI.showToast(ok ? "已生成日历提醒文件 (.ics)" : "提醒时间无效，无法导出", ok ? "success" : "error");
-      });
-      actions.appendChild(icsBtn);
-    }
 
     const editBtn = document.createElement("button");
     editBtn.type = "button";
