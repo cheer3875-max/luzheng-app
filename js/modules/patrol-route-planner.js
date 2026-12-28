@@ -7,6 +7,7 @@
 
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   function _pc() { return (App.Modules && App.Modules["patrol-checks"]) || {}; }
+  function collectRouteWaypoints(opts) { return _pc().collectRouteWaypoints ? _pc().collectRouteWaypoints(opts) : []; }
 
   const ROUTE_STORAGE_KEY = "luzheng_patrol_route_v1";
   const PRESET_ROUTES_STORAGE_KEY = "luzheng_preset_routes_v1";
@@ -14,6 +15,9 @@
   let routePlannerExpanded = false;
   let routePlannerTab = "construction"; // "construction"（施工） | "events"（事件跟踪与其他）
   let activeRouteId = "";
+  let routeIncludeNormalCz = false;
+  let routeRainMode = false;
+  let routeHolidayMode = false;
 
   // 三中队参考固定路线（仅在用户点击「一键导入参考路线」时写入，支持自由改名与调整节点）
   const DEFAULT_PRESET_ROUTES = [

@@ -8,6 +8,10 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   function _ss() { return (App.Modules && App.Modules["shift-stats"]) || {}; }
   function _sv() { return (App.Modules && App.Modules["shift-vehicles"]) || {}; }
+  function _sor() { return (App.Modules && App.Modules["shift-obstacles-rush"]) || {}; }
+  function normalizeObstacleHits(list) { return _sor().normalizeObstacleHits ? _sor().normalizeObstacleHits(list) : (Array.isArray(list) ? list : []); }
+  function getEffectiveAccidentStats(ds, compCases) { return _ss().getEffectiveAccidentStats ? _ss().getEffectiveAccidentStats(ds, compCases) : { total: Number(ds && ds.accidentTotal) || 0, roadDamage: Number(ds && ds.accidentRoadDamage) || 0 }; }
+  function getEffectiveLegalDocs(ds, compCases) { return _ss().getEffectiveLegalDocs ? _ss().getEffectiveLegalDocs(ds, compCases) : (Number(ds && ds.legalDocsIssued) || 0); }
   function _fmtKm(v) { return _sv().formatKm ? _sv().formatKm(v) : String(Math.round((Number(v) || 0) * 10) / 10); }
 
   /**

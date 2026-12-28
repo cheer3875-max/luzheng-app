@@ -3052,6 +3052,8 @@
     calculateTotals: calculateTotals,
     detectPricingType: detectPricingType,
     buildReportText: buildReportText,
+    createDocThumbGrid: createDocThumbGrid,
+    getTargetShiftContext: getTargetShiftContext,
     formatAreaFormula: formatAreaFormula,
     formatVolumeFormula: formatVolumeFormula,
     addEmptyItem: addEmptyItem,

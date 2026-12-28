@@ -6,6 +6,7 @@
   "use strict";
 
   const App = (global.LuzhengApp = global.LuzhengApp || {});
+  const expandedArchiveSiteIds = new Set();
   function shortNow(d) {
     const dt = d instanceof Date ? d : new Date();
     return String(dt.getMonth() + 1).padStart(2, "0") + "-" + String(dt.getDate()).padStart(2, "0") + " " + String(dt.getHours()).padStart(2, "0") + ":" + String(dt.getMinutes()).padStart(2, "0");

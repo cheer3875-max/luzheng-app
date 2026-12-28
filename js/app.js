@@ -484,7 +484,33 @@
     main.textContent = "";
     const mod = App.Modules && App.Modules[state.activeTab];
     if (mod && typeof mod.render === "function") {
-      mod.render(main);
+      try {
+        mod.render(main);
+      } catch (err) {
+        console.error("[renderCurrentTab]", state.activeTab, err);
+        const card = document.createElement("div");
+        card.className = "card";
+        card.style.cssText = "margin:16px;padding:16px;border:1px solid var(--danger,#dc2626);background:rgba(220,38,38,0.06);color:var(--text-primary);";
+        const title = document.createElement("div");
+        title.style.cssText = "font-weight:700;color:var(--danger,#dc2626);margin-bottom:6px;";
+        title.textContent = "页面渲染异常（" + state.activeTab + " · " + APP_VERSION + "）";
+        const msg = document.createElement("div");
+        msg.style.cssText = "font-size:13px;word-break:break-all;margin-bottom:10px;";
+        msg.textContent = (err && err.message) ? String(err.message) : String(err);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-sm btn-primary";
+        btn.textContent = "刷新重试";
+        btn.addEventListener("click", function () {
+          if (global.location && typeof global.location.reload === "function") {
+            global.location.reload();
+          }
+        });
+        card.appendChild(title);
+        card.appendChild(msg);
+        card.appendChild(btn);
+        main.appendChild(card);
+      }
     }
 
     App.updateFabState();

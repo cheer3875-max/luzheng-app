@@ -7,6 +7,8 @@
 
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   function _comp() { return (App.Modules && App.Modules.compensation) || {}; }
+  function getTargetShiftContext() { return _comp().getTargetShiftContext ? _comp().getTargetShiftContext() : { date: "", shiftKey: "morning", shiftName: "早班" }; }
+  function buildReportText(record) { return _comp().buildReportText ? _comp().buildReportText(record) : ""; }
 
   /**
    * 套用「中队与路段自定义设置」中的勘验笔录模板生成笔录文本。

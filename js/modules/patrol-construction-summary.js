@@ -11,6 +11,7 @@
   function getShiftCtx() { return _pc().getShiftCtx ? _pc().getShiftCtx() : { date: "", shiftKey: "morning", shiftName: "早班" }; }
   function getEntryStatus(s) { return _pc().getEntryStatus ? _pc().getEntryStatus(s) : "未进场"; }
   function getExitStatus(s) { return _pc().getExitStatus ? _pc().getExitStatus(s) : "未撤场"; }
+  function normalizeDirection(raw) { return _pc().normalizeDirection ? _pc().normalizeDirection(raw) : String(raw || ""); }
 
   /**
    * 提取施工点“YYYY-MM-DD”日期字符串（用于当日/月度汇总归类）。

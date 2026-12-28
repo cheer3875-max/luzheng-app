@@ -19,6 +19,12 @@
   function persistDraft(opts) {
     if (_ss().persistDraft) _ss().persistDraft(opts);
   }
+  function sanitizeCount(raw, allowDecimal) {
+    if (_ss().sanitizeCount) return _ss().sanitizeCount(raw, allowDecimal);
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0) return 0;
+    return allowDecimal ? Math.round(n * 100) / 100 : Math.floor(n);
+  }
 
   /**
    * 生成车辆撞障碍物标准记录话术。

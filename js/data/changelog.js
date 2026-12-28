@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.3.6";
+  const APP_VERSION = "v2.3.7";
   const CHANGELOG = [
+    {
+      version: "v2.3.7",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "彻底修复模块拆解后遗留的 10 处跨文件函数调用报错（含 patrol-route-planner 的 collectRouteWaypoints 导致当班执勤页白屏，以及 shift-vehicles / shift-obstacles-rush / shift-range-summary / patrol-construction-summary / compensation-* 对应引用）",
+        "新增页面渲染异常保护边界（Error Boundary）：后续若任意模块渲染异常将直接展示报错信息与「刷新重试」按钮，不再静默白屏"
+      ]
+    },
     {
       version: "v2.3.6",
       date: "2026-12-28",

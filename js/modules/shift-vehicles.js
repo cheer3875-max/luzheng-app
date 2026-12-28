@@ -6,6 +6,8 @@
   "use strict";
 
   const App = (global.LuzhengApp = global.LuzhengApp || {});
+  function _ss() { return (App.Modules && App.Modules["shift-stats"]) || {}; }
+  function getSortedLogs(logs) { return _ss().getSortedLogs ? _ss().getSortedLogs(logs) : (Array.isArray(logs) ? logs.slice() : []); }
 
   /**
    * 创建单条空白车辆里程记录（支持巡查班 / 机动班切换）。

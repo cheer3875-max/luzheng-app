@@ -7,6 +7,9 @@
 
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   function _comp() { return (App.Modules && App.Modules.compensation) || {}; }
+  function createDocThumbGrid(docIds, categoryLabel, onDelete) {
+    return _comp().createDocThumbGrid ? _comp().createDocThumbGrid(docIds, categoryLabel, onDelete) : document.createElement("div");
+  }
 
   /**
    * 打开「已保存赔补偿记录」弹窗（按时间倒序展示，支持查看/复制明细、载入继续编辑、删除并同步当班统计及法律文书）。
