@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.4";
+  const APP_VERSION = "v2.5.5";
   const CHANGELOG = [
+    {
+      version: "v2.5.5",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "班次顺序调整为按自然日先后排列：晚班（00:00–08:00）→ 早班（08:00–16:00）→ 中班（16:00–24:00）",
+        "隐藏「当班情况」页面右下角悬浮「+」按钮，避免遮挡按钮与统计项"
+      ]
+    },
     {
       version: "v2.5.4",
       date: "2026-12-29",
