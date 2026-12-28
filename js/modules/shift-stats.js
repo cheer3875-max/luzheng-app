@@ -2415,30 +2415,17 @@
       }
     }
 
-    // 固定日提醒改为紧凑胶囊行（按当前班次过滤，点击弹出设置）
-    if (fixedDayReminder) {
+    // 固定日提醒改为紧凑胶囊行（按当前班次过滤；点开详情后隐藏，且不再重复显示「固定日设置」按钮）
+    if (fixedDayReminder && !lockedRouteExpanded) {
       const capRow = document.createElement("div");
       capRow.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;";
       fixedDayReminder.items.forEach(function (txt) {
-        const cap = document.createElement("button");
-        cap.type = "button";
+        const cap = document.createElement("span");
         cap.className = "chip-btn";
-        cap.style.cssText = "font-size:12px;padding:4px 10px;border-color:var(--warning-border);background:var(--warning-bg);color:var(--warning);font-weight:600;";
+        cap.style.cssText = "font-size:12px;padding:4px 10px;border-color:var(--warning-border);background:var(--warning-bg);color:var(--warning);font-weight:600;cursor:default;";
         cap.textContent = fixedDayReminder.weekdayLabel.replace("星期", "周") + " · " + txt;
-        cap.addEventListener("click", function () {
-          openWeekdayReminderModal(fixedDayReminder.dayKey);
-        });
         capRow.appendChild(cap);
       });
-      const cfgChip = document.createElement("button");
-      cfgChip.type = "button";
-      cfgChip.className = "chip-btn";
-      cfgChip.style.cssText = "font-size:12px;padding:4px 10px;";
-      cfgChip.textContent = "固定日设置";
-      cfgChip.addEventListener("click", function () {
-        openWeekdayReminderModal(fixedDayReminder.dayKey);
-      });
-      capRow.appendChild(cfgChip);
       shiftCard.appendChild(capRow);
     }
 

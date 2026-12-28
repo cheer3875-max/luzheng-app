@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.6";
+  const APP_VERSION = "v2.4.7";
   const CHANGELOG = [
+    {
+      version: "v2.4.7",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "精简当班卡片固定日提醒胶囊：点开路线详情后自动隐藏，并移除重复的「固定日设置」按钮（统一在中队设置内维护）"
+      ]
+    },
     {
       version: "v2.4.6",
       date: "2026-12-28",
