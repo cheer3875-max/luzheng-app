@@ -1617,7 +1617,41 @@
   }
 
   /**
-   * 根据施工报备的封闭车道文本智能推断封闭与可通行车道（基于三车道+紧急停车带）。
+   * 从桩号区间中按方向选取「上游过渡区第一个锥头」桩号：
+   * - 广州方向（升序）：取最小桩号（如 K2700+500-K2705+500 → K2700+500）
+   * - 广西方向（降序）：取最大桩号（如 K2700+500-K2705+500 → K2705+500）
+   * @param {string} stakeRaw - 原始桩号或桩号区间
+   * @param {string} direction - 行车方向
+   * @returns {string}
+   */
+  function pickUpstreamConeStake(stakeRaw, direction) {
+    const raw = String(stakeRaw || "").trim();
+    if (!raw) return "";
+    const matches = [];
+    const re = /[kK]\s*(\d{1,5})(?:\s*\+\s*(\d{1,4}))?/g;
+    let m;
+    while ((m = re.exec(raw))) {
+      const km = Number(m[1]);
+      const meters = m[2] ? Number(m[2]) : 0;
+      if (Number.isFinite(km) && Number.isFinite(meters)) {
+        const totalM = km * 1000 + meters;
+        const label = "K" + km + "+" + String(meters).padStart(3, "0");
+        matches.push({ totalM: totalM, label: label });
+      }
+    }
+    if (matches.length >= 2) {
+      const dir = normalizeDirection(direction || "");
+      const isDesc = /广西|怀集|下行/.test(dir);
+      matches.sort(function (a, b) {
+        return isDesc ? b.totalM - a.totalM : a.totalM - b.totalM;
+      });
+      return matches[0].label;
+    }
+    return matches.length === 1 ? matches[0].label : raw;
+  }
+
+  /**
+   * 根据施工报备的封闭车道文本智能推断封闭与可通行车道（兼容 3/4 车道 + 紧急停车带）。
    * @param {object} site - 施工点对象（优先读 site.lanes，为空时兜底从 title/note 识别）
    * @returns {{closedText: string, openText: string}}
    */
@@ -1628,7 +1662,6 @@
           [siteOrLanes.title, siteOrLanes.note].filter(Boolean).join(" ")
         : String(siteOrLanes || "").trim();
     const raw = rawFromSite.trim();
-    const allLanes = ["第一车道", "第二车道", "第三车道", "紧急停车带"];
     if (!raw || /不占道|无占道/.test(raw)) {
       return { closedText: raw, openText: "各车道正常通行" };
     }
@@ -1636,7 +1669,13 @@
     if (/第一车道|第?一车道|超车道|左侧车道|1车道|[（(]1[）)]/.test(raw)) closed.push("第一车道");
     if (/第二车道|第?二车道|中间车道|2车道|[（(]2[）)]/.test(raw)) closed.push("第二车道");
     if (/第三车道|第?三车道|慢车道|3车道|[（(]3[）)]/.test(raw)) closed.push("第三车道");
+    const hasFourth = /第四车道|第?四车道|4车道|[（(]4[）)]/.test(raw);
+    if (hasFourth) closed.push("第四车道");
     if (/紧急停车带|应急车道|硬路肩|路肩/.test(raw)) closed.push("紧急停车带");
+
+    const allLanes = hasFourth
+      ? ["第一车道", "第二车道", "第三车道", "第四车道", "紧急停车带"]
+      : ["第一车道", "第二车道", "第三车道", "紧急停车带"];
 
     let closedText = raw;
     let openText = "";
@@ -1728,7 +1767,7 @@
     // 提取纯施工单位名称（去除“安全员:xxx 电话”等尾部备注）
     const cleanContractor = extractCleanCompanyName(s.contractor);
     const dirText = s.direction ? normalizeDirection(s.direction) : "";
-    const stakeText = String(s.stake || "").trim();
+    const stakeText = pickUpstreamConeStake(s.stake, dirText);
     const workTitle = String(s.title || "涉路").trim().replace(/施工现场$/, "").replace(/施工$/, "");
 
     function rebuildPreview() {

@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.11";
+  const APP_VERSION = "v2.4.12";
   const CHANGELOG = [
+    {
+      version: "v2.4.12",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "修复顶部「施工/服务区 (N)」Tab 角标仍计入不占道施工的问题（改用 isNonLaneWork 统一过滤，仅统计占道施工）",
+        "施工检查发群信息桩号自动取「上游过渡区第一个锥头」桩号（广州方向取最小桩号、广西方向取最大桩号），并新增「第四车道 / 四车道」识别"
+      ]
+    },
     {
       version: "v2.4.11",
       date: "2026-12-28",

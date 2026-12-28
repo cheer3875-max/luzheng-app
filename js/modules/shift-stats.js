@@ -1898,8 +1898,16 @@
 
     const rawDataForTab = App.getData ? App.getData() : {};
     const pcModForTab = App.Modules && App.Modules["patrol-checks"];
-    const activeConstructionCount = (Array.isArray(rawDataForTab.constructionSites) ? rawDataForTab.constructionSites : []).filter(function (s) {
-      if (!s || s.status === "已结束" || s.entryStatus === "不进场" || s.category === "不占道备查") return false;
+    const tabSiteList =
+      pcModForTab && typeof pcModForTab.getConstructionSites === "function"
+        ? pcModForTab.getConstructionSites()
+        : Array.isArray(rawDataForTab.constructionSites)
+          ? rawDataForTab.constructionSites
+          : [];
+    const activeConstructionCount = tabSiteList.filter(function (s) {
+      if (!s || s.status === "已结束" || s.entryStatus === "不进场") return false;
+      if (pcModForTab && typeof pcModForTab.isNonLaneWork === "function" && pcModForTab.isNonLaneWork(s)) return false;
+      if (s.category === "不占道备查" || s.isNonLane === true || s.jobCategory === "nonLane") return false;
       if (pcModForTab && typeof pcModForTab.isPastConstructionSite === "function" && pcModForTab.isPastConstructionSite(s)) return false;
       return true;
     }).length;
