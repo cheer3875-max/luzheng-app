@@ -2165,11 +2165,7 @@
       crewSelect.appendChild(customOpt);
     }
     crewSelect.value = current.crewName || crewPresets[0];
-    // 已在待接班首页选定班组，进入开班/修改页后固定班组（如需更换请点「返回」重新选择）
-    crewSelect.disabled = true;
-    crewSelect.style.opacity = "0.78";
-    crewSelect.style.cursor = "not-allowed";
-    crewSelect.title = "如需更换班组，请点击「返回」到待接班页重新选择";
+    crewSelect.title = "可直接切换当前班组（不重置本班已录数据）";
 
     crewSelect.addEventListener("change", function () {
       if (crewSelect.value === "__CUSTOM__") {
@@ -2179,9 +2175,15 @@
         });
         return;
       }
-      current.crewName = crewSelect.value;
+      const nextCrew = crewSelect.value;
+      if (nextCrew === current.crewName) {
+        return;
+      }
+      current.crewName = nextCrew;
       saveLastCrewName(current.crewName);
-      persistDraft();
+      persistDraft({ silent: true });
+      App.UI.showToast("已切换当前班组为「" + nextCrew + "」", "success");
+      App.renderCurrentTab();
     });
 
     crewRow.appendChild(crewLbl);

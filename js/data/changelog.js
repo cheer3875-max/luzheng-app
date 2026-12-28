@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.1";
+  const APP_VERSION = "v2.4.2";
   const CHANGELOG = [
+    {
+      version: "v2.4.2",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "解锁当班页面「当前班组 / 记录人」下拉切换：上到一半选错班组可直接修改，不重置已录数据，并同步更新班次卡片、沿线事件与事件跟踪筛选（值班手机模式下仍锁定班组名单维护）"
+      ]
+    },
     {
       version: "v2.4.1",
       date: "2026-12-28",
