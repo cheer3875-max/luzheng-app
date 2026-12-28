@@ -223,7 +223,7 @@
       jurisdictionMin: DEFAULT_JURISDICTION.min,
       jurisdictionMax: DEFAULT_JURISDICTION.max,
       speedLimit: 120,
-      tunnelSpeedLimit: 80,
+      tunnelSpeedLimit: 100,
       gapNormalKm: 5,
       gapEmergencyKm: 3
     };

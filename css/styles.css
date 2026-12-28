@@ -3933,6 +3933,23 @@ body,
   margin-top: 6px;
 }
 
+.quick-stake-bar .quick-tag-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.repair-auto-hint {
+  width: 100%;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--primary-dark);
+  font-weight: 600;
+}
+
+[data-theme="dark"] .repair-auto-hint {
+  color: #7DD3FC;
+}
+
 .quick-tag-btn.is-dir {
   font-weight: 700;
   color: var(--primary-dark);
@@ -5255,4 +5272,273 @@ body,
 
 [data-theme="dark"] .duty-idle-link-sep {
   color: #475569;
+}
+
+/* 公司通讯录：路政大队置顶展开，其他部门折叠收起 */
+.company-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 0;
+}
+
+.company-section-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.company-lz-card {
+  padding: 10px 12px;
+}
+
+.company-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+}
+
+.company-dept-details {
+  padding: 0;
+  overflow: hidden;
+}
+
+.company-dept-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--text-main);
+  user-select: none;
+}
+
+.company-dept-summary::-webkit-details-marker {
+  display: none;
+}
+
+.company-dept-summary::after {
+  content: "▼";
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-left: 6px;
+  transition: transform 0.2s ease;
+}
+
+.company-dept-details[open] .company-dept-summary {
+  border-bottom: 1px solid var(--border);
+}
+
+.company-dept-details[open] .company-dept-summary::after {
+  transform: rotate(180deg);
+}
+
+.company-dept-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.company-dept-count {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.company-member-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.company-dept-details .company-member-list {
+  padding: 0 12px;
+}
+
+.company-member-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.company-member-row:last-child {
+  border-bottom: none;
+}
+
+.company-member-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.company-member-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-main);
+  margin-right: 6px;
+}
+
+.company-member-role {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.company-member-phone {
+  font-size: 13px;
+  color: var(--primary);
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.company-member-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.company-member-actions .btn-sm {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+[data-theme="dark"] .company-member-phone {
+  color: #7DD3FC;
+}
+
+/* 中队班组人员分组卡片 */
+.team-group-card {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.team-group-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.team-group-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.team-group-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.team-group-meta {
+  font-size: 12px;
+  color: var(--text-sub);
+  line-height: 1.5;
+}
+
+.team-member-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.team-member-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  color: var(--text-main);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+
+.team-member-chip.is-leader {
+  color: var(--primary-dark);
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+}
+
+[data-theme="dark"] .team-member-chip.is-leader {
+  color: #7DD3FC;
+}
+
+/* 待接班首页：先勾选班组再开始接班 */
+.duty-idle-crew-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 4px;
+  width: 100%;
+  max-width: 460px;
+}
+
+.duty-idle-crew-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-sub);
+}
+
+.duty-idle-crew-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.duty-idle-crew-chip {
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-card, #FFFFFF);
+  color: var(--text-main);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+}
+
+.duty-idle-crew-chip:hover {
+  border-color: var(--primary-border);
+}
+
+.duty-idle-crew-chip.is-active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #FFFFFF;
+  box-shadow: 0 4px 12px rgba(29, 78, 216, 0.22);
+}
+
+[data-theme="dark"] .duty-idle-crew-chip {
+  background: #1E293B;
+  border-color: #334155;
+  color: #E2E8F0;
+}
+
+[data-theme="dark"] .duty-idle-crew-chip.is-active {
+  background: var(--primary);
+  border-color: #60A5FA;
+  color: #FFFFFF;
 }

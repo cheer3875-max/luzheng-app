@@ -21,6 +21,11 @@
   let selectedTag = "全部";
   let keyword = "";
   let activeSubTab = "units";
+  let companyDirectoryCache = null;
+  let companyDirectoryLoading = false;
+  let companyDirectoryError = "";
+  let companyKeyword = "";
+  let companyOthersExpanded = false;
 
   /**
    * 清洗并去重标签数组，兼容历史无 tags 字段的旧联系人。
@@ -502,8 +507,1084 @@
     });
   }
 
+  const COMPANY_LOCAL_KEY = "luzheng_company_contacts_local_v1";
+
   /**
-   * 渲染辖区协作联系人主视图（含“协作单位 / 村委负责人”双子 Tab、标签横向筛选与一键复制）。
+   * 从本机 localStorage 读取已导入的公司通讯录（零敏感数据随代码/GitHub 发布）。
+   * @param {Function} onDone - 加载完成回调
+   */
+  function ensureCompanyDirectory(onDone) {
+    if (companyDirectoryCache) {
+      if (typeof onDone === "function") onDone();
+      return;
+    }
+    try {
+      const raw = global.localStorage.getItem(COMPANY_LOCAL_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          companyDirectoryCache = parsed;
+        }
+      }
+    } catch (_) {}
+    if (!companyDirectoryCache) {
+      companyDirectoryCache = { luzheng: [], others: [] };
+    }
+    companyDirectoryLoading = false;
+    companyDirectoryError = "";
+    if (typeof onDone === "function") onDone();
+  }
+
+  const TEAM_GROUPS_KEY = "luzheng_squad_team_groups_v1";
+
+  // 三中队默认班组分组（源于《广贺路政大队（三）中队排班表 2027年1月》）
+  const DEFAULT_TEAM_GROUPS = [
+    {
+      id: "tg_3_lz",
+      squad: "路政三中队",
+      name: "罗志锋班组",
+      leader: "罗志锋",
+      members: ["罗志锋", "莫真科", "张博文"],
+      stakeRange: "",
+      task: "服务区月度考核+适老化月度检查"
+    },
+    {
+      id: "tg_3_qd",
+      squad: "路政三中队",
+      name: "钱大勋班组",
+      leader: "钱大勋",
+      members: ["钱大勋", "杨佳琪", "何兴杰"],
+      stakeRange: "K2695-K2706+872 · 马头塘隧道",
+      task: "路养联巡（日巡+夜巡）"
+    },
+    {
+      id: "tg_3_px",
+      squad: "路政三中队",
+      name: "潘晓东班组",
+      leader: "潘晓东",
+      members: ["潘晓东", "郑锦乾", "邓世铭"],
+      stakeRange: "K2682+000-K2695+000 · 下布隧道",
+      task: "高速公路广告监督检查表"
+    },
+    {
+      id: "tg_3_ly",
+      squad: "路政三中队",
+      name: "罗业友班组",
+      leader: "罗业友",
+      members: ["罗业友", "曾盛山", "温家诚"],
+      stakeRange: "K2672+000-K2682+000 · 大崛岭1号隧道",
+      task: "车辆救援服务单位考核表"
+    }
+  ];
+
+  function loadTeamGroups() {
+    try {
+      const raw = global.localStorage.getItem(TEAM_GROUPS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed;
+        }
+      }
+    } catch (_) {}
+    return DEFAULT_TEAM_GROUPS.map(function (g) {
+      return Object.assign({}, g, { members: g.members.slice() });
+    });
+  }
+
+  function saveTeamGroups(list) {
+    try {
+      global.localStorage.setItem(TEAM_GROUPS_KEY, JSON.stringify(list));
+    } catch (_) {}
+  }
+
+  function hasCustomTeamGroups() {
+    try {
+      return Boolean(global.localStorage.getItem(TEAM_GROUPS_KEY));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /**
+   * 弹出新增 / 编辑中队班组弹窗。
+   * @param {object|null} group - 现有班组，null 为新增
+   * @param {Function} onSaved - 保存/删除后回调
+   */
+  function openTeamGroupModal(group, onSaved) {
+    const isEdit = Boolean(group);
+    const form = document.createElement("div");
+    form.className = "section-stack";
+
+    const squadSelect = document.createElement("select");
+    squadSelect.className = "form-control";
+    ["路政一中队", "路政二中队", "路政三中队", "路政大队"].forEach(function (sq) {
+      const opt = document.createElement("option");
+      opt.value = sq;
+      opt.textContent = sq;
+      squadSelect.appendChild(opt);
+    });
+    squadSelect.value = isEdit && group.squad ? group.squad : "路政三中队";
+    form.appendChild(App.UI.createFormGroup("所属中队", squadSelect));
+
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.className = "form-control";
+    nameInput.placeholder = "如：潘晓东班组";
+    nameInput.value = isEdit ? String(group.name || "") : "";
+    form.appendChild(App.UI.createFormGroup("班组名称 *", nameInput));
+
+    const leaderInput = document.createElement("input");
+    leaderInput.type = "text";
+    leaderInput.className = "form-control";
+    leaderInput.placeholder = "如：潘晓东";
+    leaderInput.value = isEdit ? String(group.leader || "") : "";
+    form.appendChild(App.UI.createFormGroup("负责人（选填）", leaderInput));
+
+    const membersInput = document.createElement("input");
+    membersInput.type = "text";
+    membersInput.className = "form-control";
+    membersInput.placeholder = "用顿号/逗号/空格分隔，如：潘晓东、郑锦乾、邓世铭";
+    membersInput.value = isEdit && Array.isArray(group.members) ? group.members.join("、") : "";
+    form.appendChild(App.UI.createFormGroup("班组成员 *", membersInput));
+
+    const stakeInput = document.createElement("input");
+    stakeInput.type = "text";
+    stakeInput.className = "form-control";
+    stakeInput.placeholder = "如：K2682+000-K2695+000 · 下布隧道";
+    stakeInput.value = isEdit ? String(group.stakeRange || "") : "";
+    form.appendChild(App.UI.createFormGroup("责任路段 / 隧道（选填）", stakeInput));
+
+    const taskInput = document.createElement("input");
+    taskInput.type = "text";
+    taskInput.className = "form-control";
+    taskInput.placeholder = "如：高速公路广告监督检查表";
+    taskInput.value = isEdit ? String(group.task || "") : "";
+    form.appendChild(App.UI.createFormGroup("专项任务（选填）", taskInput));
+
+    const footer = document.createElement("div");
+    footer.className = "modal-footer-row";
+    if (isEdit) {
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn btn-danger-outline";
+      delBtn.textContent = "删除班组";
+      delBtn.addEventListener("click", function () {
+        App.UI.confirmDialog("删除班组", "确定删除「" + group.name + "」吗？", {
+          confirmText: "删除",
+          danger: true
+        }).then(function (ok) {
+          if (!ok) return;
+          const next = loadTeamGroups().filter(function (x) { return x.id !== group.id; });
+          saveTeamGroups(next);
+          close();
+          App.UI.showToast("已删除班组", "info");
+          if (typeof onSaved === "function") onSaved();
+        });
+      });
+      footer.appendChild(delBtn);
+    }
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-outline";
+    cancelBtn.textContent = "取消";
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn btn-primary";
+    saveBtn.textContent = isEdit ? "保存" : "新增班组";
+    footer.appendChild(cancelBtn);
+    footer.appendChild(saveBtn);
+
+    const close = App.UI.openModal({
+      title: isEdit ? "编辑中队班组" : "新增中队班组",
+      bodyEl: form,
+      footerEl: footer
+    });
+
+    cancelBtn.addEventListener("click", close);
+    saveBtn.addEventListener("click", function () {
+      const gName = nameInput.value.trim();
+      const rawMembers = membersInput.value
+        .split(/[、,，\s]+/)
+        .map(function (s) { return s.trim(); })
+        .filter(Boolean);
+      if (!gName) {
+        App.UI.showToast("请填写班组名称", "warning");
+        nameInput.focus();
+        return;
+      }
+      if (rawMembers.length === 0) {
+        App.UI.showToast("请至少填写一位班组成员", "warning");
+        membersInput.focus();
+        return;
+      }
+      const list = loadTeamGroups();
+      const payload = {
+        id: isEdit ? group.id : "tg_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
+        squad: squadSelect.value,
+        name: gName,
+        leader: leaderInput.value.trim() || rawMembers[0],
+        members: rawMembers,
+        stakeRange: stakeInput.value.trim(),
+        task: taskInput.value.trim()
+      };
+      if (isEdit) {
+        const idx = list.findIndex(function (x) { return x.id === group.id; });
+        if (idx !== -1) {
+          list[idx] = payload;
+        } else {
+          list.push(payload);
+        }
+      } else {
+        list.push(payload);
+      }
+      saveTeamGroups(list);
+      close();
+      App.UI.showToast(isEdit ? "已更新班组" : "已新增班组", "success");
+      if (typeof onSaved === "function") onSaved();
+    });
+  }
+
+  /**
+   * 渲染「中队班组分组」区块（三中队默认预置，支持自定义编辑与一键拨号/复制）。
+   */
+  function renderTeamGroupsSection(contentBox, merged, kw, onChanged) {
+    const allGroups = loadTeamGroups();
+    const phoneMap = {};
+    (merged.luzheng || []).concat(merged.others || []).forEach(function (g) {
+      (g.members || []).forEach(function (m) {
+        if (m && m.name && m.phone && !phoneMap[m.name]) {
+          phoneMap[m.name] = m.phone;
+        }
+      });
+    });
+
+    const filtered = !kw
+      ? allGroups
+      : allGroups.filter(function (g) {
+          return (
+            String(g.name || "").toLowerCase().indexOf(kw) !== -1 ||
+            String(g.squad || "").toLowerCase().indexOf(kw) !== -1 ||
+            String(g.leader || "").toLowerCase().indexOf(kw) !== -1 ||
+            String(g.stakeRange || "").toLowerCase().indexOf(kw) !== -1 ||
+            String(g.task || "").toLowerCase().indexOf(kw) !== -1 ||
+            (g.members || []).some(function (n) {
+              return String(n).toLowerCase().indexOf(kw) !== -1;
+            })
+          );
+        });
+
+    if (kw && filtered.length === 0) {
+      return;
+    }
+
+    const head = document.createElement("div");
+    head.className = "company-section-head";
+    const title = document.createElement("h3");
+    title.className = "company-section-title";
+    title.textContent = "中队班组分组（" + filtered.length + "个班组）";
+    head.appendChild(title);
+
+    const headActions = document.createElement("div");
+    headActions.className = "badge-row";
+    const dutyLocked = Boolean(
+      App.Storage &&
+      typeof App.Storage.loadSquadSettings === "function" &&
+      (App.Storage.loadSquadSettings() || {}).dutyPhoneMode
+    );
+    if (dutyLocked) {
+      const lockBadge = document.createElement("span");
+      lockBadge.className = "badge badge-warning";
+      lockBadge.textContent = "值班模式已锁定";
+      headActions.appendChild(lockBadge);
+    } else {
+      if (hasCustomTeamGroups()) {
+        const resetBtn = document.createElement("button");
+        resetBtn.type = "button";
+        resetBtn.className = "btn btn-sm btn-outline";
+        resetBtn.textContent = "恢复默认";
+        resetBtn.addEventListener("click", function () {
+          App.UI.confirmDialog("恢复默认班组", "确定恢复为三中队默认 4 个班组吗？", {
+            confirmText: "恢复默认",
+            danger: true
+          }).then(function (ok) {
+            if (!ok) return;
+            try { global.localStorage.removeItem(TEAM_GROUPS_KEY); } catch (_) {}
+            App.UI.showToast("已恢复默认班组", "success");
+            if (typeof onChanged === "function") onChanged();
+          });
+        });
+        headActions.appendChild(resetBtn);
+      }
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "btn btn-sm btn-secondary";
+      addBtn.textContent = "+ 新增班组";
+      addBtn.addEventListener("click", function () {
+        openTeamGroupModal(null, onChanged);
+      });
+      headActions.appendChild(addBtn);
+    }
+    head.appendChild(headActions);
+    contentBox.appendChild(head);
+
+    if (filtered.length === 0) {
+      contentBox.appendChild(App.UI.createEmptyState("暂无班组分组", "点击右上角「+ 新增班组」添加。"));
+      return;
+    }
+
+    filtered.forEach(function (g) {
+      const card = document.createElement("section");
+      card.className = "card team-group-card";
+
+      const top = document.createElement("div");
+      top.className = "team-group-top";
+      const left = document.createElement("div");
+      left.className = "team-group-title-wrap";
+      const gTitle = document.createElement("strong");
+      gTitle.className = "team-group-name";
+      gTitle.textContent = g.name;
+      left.appendChild(gTitle);
+      if (g.squad) {
+        const sqBadge = document.createElement("span");
+        sqBadge.className = "badge badge-neutral";
+        sqBadge.textContent = g.squad;
+        left.appendChild(sqBadge);
+      }
+      top.appendChild(left);
+
+      const actWrap = document.createElement("div");
+      actWrap.className = "company-member-actions";
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "btn btn-sm btn-secondary";
+      copyBtn.textContent = "复制";
+      copyBtn.addEventListener("click", function () {
+        const memberLines = (g.members || []).map(function (n) {
+          const p = phoneMap[n] || "";
+          const roleNote = n === g.leader ? "（负责人）" : "";
+          return n + roleNote + (p ? " " + p : "");
+        }).join("、");
+        const parts = ["【" + (g.squad ? g.squad + " · " : "") + g.name + "】", "成员：" + memberLines];
+        if (g.stakeRange) parts.push("责任路段：" + g.stakeRange);
+        if (g.task) parts.push("专项任务：" + g.task);
+        App.Utils.copyText(parts.join("\n")).then(function (ok) {
+          App.UI.showToast(ok ? "已复制班组信息" : "复制失败", ok ? "success" : "error");
+        });
+      });
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "btn btn-sm btn-outline";
+      editBtn.textContent = "编辑";
+      editBtn.addEventListener("click", function () {
+        openTeamGroupModal(g, onChanged);
+      });
+      actWrap.appendChild(copyBtn);
+      if (!dutyLocked) {
+        actWrap.appendChild(editBtn);
+      }
+      top.appendChild(actWrap);
+      card.appendChild(top);
+
+      if (g.stakeRange || g.task) {
+        const meta = document.createElement("div");
+        meta.className = "team-group-meta";
+        if (g.stakeRange) {
+          const sEl = document.createElement("div");
+          sEl.textContent = "路段：" + g.stakeRange;
+          meta.appendChild(sEl);
+        }
+        if (g.task) {
+          const tEl = document.createElement("div");
+          tEl.textContent = "任务：" + g.task;
+          meta.appendChild(tEl);
+        }
+        card.appendChild(meta);
+      }
+
+      const chipRow = document.createElement("div");
+      chipRow.className = "team-member-chip-row";
+      (g.members || []).forEach(function (memberName) {
+        const p = phoneMap[memberName] || "";
+        const cleanPhone = App.Utils.sanitizePhone(p);
+        const isLeader = g.leader && memberName === g.leader;
+        const chip = document.createElement(cleanPhone ? "a" : "span");
+        chip.className = "team-member-chip" + (isLeader ? " is-leader" : "");
+        chip.textContent = memberName + (isLeader ? "（组长）" : "") + (p ? " · " + p : "");
+        if (cleanPhone) {
+          chip.href = "tel:" + cleanPhone;
+        }
+        chipRow.appendChild(chip);
+      });
+      card.appendChild(chipRow);
+
+      contentBox.appendChild(card);
+    });
+  }
+
+  const COMPANY_OVERRIDES_KEY = "luzheng_company_contacts_overrides_v1";
+
+  /**
+   * 读取公司通讯录本地修改记录（仅存增删改差异，不污染原始 545 人静态库）。
+   * @returns {{edits: Object, deleted: Object, added: Array<object>}}
+   */
+  function loadCompanyOverrides() {
+    try {
+      const raw = global.localStorage.getItem(COMPANY_OVERRIDES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          return {
+            edits: parsed.edits && typeof parsed.edits === "object" ? parsed.edits : {},
+            deleted: parsed.deleted && typeof parsed.deleted === "object" ? parsed.deleted : {},
+            added: Array.isArray(parsed.added) ? parsed.added : []
+          };
+        }
+      }
+    } catch (_) {}
+    return { edits: {}, deleted: {}, added: [] };
+  }
+
+  function saveCompanyOverrides(ov) {
+    try {
+      global.localStorage.setItem(COMPANY_OVERRIDES_KEY, JSON.stringify(ov));
+    } catch (_) {}
+  }
+
+  function hasCompanyOverrides(ov) {
+    return (
+      Object.keys(ov.edits).length > 0 ||
+      Object.keys(ov.deleted).length > 0 ||
+      ov.added.length > 0
+    );
+  }
+
+  function getMergedCompanyGroups(baseData) {
+    const ov = loadCompanyOverrides();
+    const isLuzhengDept = function (dept) {
+      return /^路政(大队|一中队|二中队|三中队)$/.test(String(dept || "").trim());
+    };
+    const cloneMap = {};
+    const lzOrder = [];
+    const otOrder = [];
+
+    const ensureDept = function (dept, preferLz) {
+      if (!cloneMap[dept]) {
+        cloneMap[dept] = [];
+        if (preferLz || isLuzhengDept(dept)) {
+          lzOrder.push(dept);
+        } else {
+          otOrder.push(dept);
+        }
+      }
+      return cloneMap[dept];
+    };
+
+    const ingestBase = function (groups, preferLz) {
+      (Array.isArray(groups) ? groups : []).forEach(function (g) {
+        ensureDept(g.dept, preferLz);
+        (Array.isArray(g.members) ? g.members : []).forEach(function (m) {
+          const origKey = g.dept + "||" + (m[0] || "");
+          if (ov.deleted[origKey]) {
+            return;
+          }
+          const edited = ov.edits[origKey];
+          if (edited) {
+            const targetDept = edited.dept || g.dept;
+            ensureDept(targetDept, isLuzhengDept(targetDept));
+            cloneMap[targetDept].push({
+              name: edited.name,
+              role: edited.role,
+              phone: edited.phone,
+              dept: targetDept,
+              origKey: origKey,
+              isModified: true,
+              isAdded: false
+            });
+          } else {
+            cloneMap[g.dept].push({
+              name: m[0] || "",
+              role: m[1] || "",
+              phone: m[2] || "",
+              dept: g.dept,
+              origKey: origKey,
+              isModified: false,
+              isAdded: false
+            });
+          }
+        });
+      });
+    };
+
+    ingestBase(baseData && baseData.luzheng, true);
+    ingestBase(baseData && baseData.others, false);
+
+    ov.added.forEach(function (item) {
+      if (!item || !item.name) return;
+      const d = item.dept || "路政大队";
+      ensureDept(d, isLuzhengDept(d));
+      cloneMap[d].push({
+        id: item.id,
+        name: item.name,
+        role: item.role || "",
+        phone: item.phone || "",
+        dept: d,
+        origKey: "",
+        isModified: false,
+        isAdded: true
+      });
+    });
+
+    return {
+      luzheng: lzOrder.map(function (d) { return { dept: d, members: cloneMap[d] }; }).filter(function (g) { return g.members.length > 0; }),
+      others: otOrder.map(function (d) { return { dept: d, members: cloneMap[d] }; }).filter(function (g) { return g.members.length > 0; }),
+      allDepts: lzOrder.concat(otOrder),
+      overrides: ov
+    };
+  }
+
+  /**
+   * 弹出新增 / 修改公司通讯录人员对话框。
+   * @param {object|null} member - 现有人员对象，null 为新增
+   * @param {Array<string>} deptOptions - 现有部门列表
+   * @param {Function} onSaved - 保存/删除后重绘回调
+   */
+  function openCompanyMemberModal(member, deptOptions, onSaved) {
+    const isEdit = Boolean(member);
+    const form = document.createElement("div");
+    form.className = "section-stack";
+
+    const deptInput = document.createElement("select");
+    deptInput.className = "form-control";
+    (deptOptions || []).forEach(function (d) {
+      const opt = document.createElement("option");
+      opt.value = d;
+      opt.textContent = d;
+      deptInput.appendChild(opt);
+    });
+    const customDeptOpt = document.createElement("option");
+    customDeptOpt.value = "__custom__";
+    customDeptOpt.textContent = "＋ 其他/自定义部门...";
+    deptInput.appendChild(customDeptOpt);
+    deptInput.value = isEdit && deptOptions.indexOf(member.dept) !== -1 ? member.dept : (deptOptions[0] || "路政大队");
+
+    const customDeptInput = document.createElement("input");
+    customDeptInput.type = "text";
+    customDeptInput.className = "form-control";
+    customDeptInput.placeholder = "输入自定义部门名称";
+    customDeptInput.style.marginTop = "6px";
+    customDeptInput.style.display = "none";
+    deptInput.addEventListener("change", function () {
+      customDeptInput.style.display = deptInput.value === "__custom__" ? "block" : "none";
+    });
+    const deptGroup = App.UI.createFormGroup("所属部门", deptInput);
+    deptGroup.appendChild(customDeptInput);
+    form.appendChild(deptGroup);
+
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.className = "form-control";
+    nameInput.placeholder = "如：张三";
+    nameInput.value = isEdit ? member.name : "";
+    form.appendChild(App.UI.createFormGroup("姓名 *", nameInput));
+
+    const roleInput = document.createElement("input");
+    roleInput.type = "text";
+    roleInput.className = "form-control";
+    roleInput.placeholder = "如：路政员 / 副中队长 / 养护管理员";
+    roleInput.value = isEdit ? member.role : "";
+    form.appendChild(App.UI.createFormGroup("职务 / 岗位", roleInput));
+
+    const phoneInput = document.createElement("input");
+    phoneInput.type = "tel";
+    phoneInput.className = "form-control";
+    phoneInput.placeholder = "如：13800138000";
+    phoneInput.value = isEdit ? member.phone : "";
+    form.appendChild(App.UI.createFormGroup("联系电话 *", phoneInput));
+
+    const footer = document.createElement("div");
+    footer.className = "modal-footer-row";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-outline";
+    cancelBtn.textContent = "取消";
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn btn-primary";
+    saveBtn.textContent = isEdit ? "保存修改" : "确认新增";
+    if (isEdit) {
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn btn-danger-outline";
+      delBtn.textContent = "移除";
+      delBtn.addEventListener("click", function () {
+        App.UI.confirmDialog("确认移除", "确定从通讯录移除“" + member.name + "”吗？（可随时恢复默认）", {
+          confirmText: "移除",
+          danger: true
+        }).then(function (ok) {
+          if (!ok) return;
+          const ov = loadCompanyOverrides();
+          if (member.isAdded) {
+            ov.added = ov.added.filter(function (x) { return x.id !== member.id; });
+          } else if (member.origKey) {
+            ov.deleted[member.origKey] = true;
+            delete ov.edits[member.origKey];
+          }
+          saveCompanyOverrides(ov);
+          close();
+          App.UI.showToast("已移除“" + member.name + "”", "info");
+          if (typeof onSaved === "function") onSaved();
+        });
+      });
+      footer.appendChild(delBtn);
+    }
+    footer.appendChild(cancelBtn);
+    footer.appendChild(saveBtn);
+
+    const close = App.UI.openModal({
+      title: isEdit ? "修改通讯录人员" : "新增通讯录人员",
+      bodyEl: form,
+      footerEl: footer
+    });
+
+    cancelBtn.addEventListener("click", close);
+    saveBtn.addEventListener("click", function () {
+      const deptVal = deptInput.value === "__custom__" ? customDeptInput.value.trim() : deptInput.value;
+      const nameVal = nameInput.value.trim();
+      const roleVal = roleInput.value.trim();
+      const phoneVal = phoneInput.value.trim();
+      if (!deptVal) {
+        App.UI.showToast("请填写或选择所属部门", "warning");
+        return;
+      }
+      if (!nameVal) {
+        App.UI.showToast("请填写姓名", "warning");
+        nameInput.focus();
+        return;
+      }
+      if (!phoneVal) {
+        App.UI.showToast("请填写联系电话", "warning");
+        phoneInput.focus();
+        return;
+      }
+      const ov = loadCompanyOverrides();
+      if (isEdit) {
+        if (member.isAdded) {
+          ov.added = ov.added.map(function (x) {
+            return x.id === member.id ? { id: x.id, dept: deptVal, name: nameVal, role: roleVal, phone: phoneVal } : x;
+          });
+        } else if (member.origKey) {
+          ov.edits[member.origKey] = { dept: deptVal, name: nameVal, role: roleVal, phone: phoneVal };
+        }
+      } else {
+        ov.added.push({
+          id: "cc_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
+          dept: deptVal,
+          name: nameVal,
+          role: roleVal,
+          phone: phoneVal
+        });
+      }
+      saveCompanyOverrides(ov);
+      close();
+      App.UI.showToast(isEdit ? "已保存修改" : "已新增人员", "success");
+      if (typeof onSaved === "function") onSaved();
+    });
+  }
+
+  /**
+   * 渲染单条公司通讯录成员行（姓名、职务、一键拨号、一键复制、修改）。
+   * @param {string} dept - 部门名称
+   * @param {object} member - 人员对象
+   * @param {Array<string>} deptOptions - 部门列表
+   * @param {Function} onChanged - 修改后重绘回调
+   * @returns {HTMLElement}
+   */
+  function createCompanyMemberRow(dept, member, deptOptions, onChanged) {
+    const name = member.name || "";
+    const role = member.role || "";
+    const phone = member.phone || "";
+
+    const row = document.createElement("div");
+    row.className = "company-member-row";
+
+    const main = document.createElement("div");
+    main.className = "company-member-main";
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "company-member-name";
+    nameEl.textContent = name;
+    main.appendChild(nameEl);
+
+    if (role) {
+      const roleEl = document.createElement("span");
+      roleEl.className = "company-member-role";
+      roleEl.textContent = role;
+      main.appendChild(roleEl);
+    }
+
+    if (member.isModified || member.isAdded) {
+      const tag = document.createElement("span");
+      tag.className = "badge badge-warning";
+      tag.style.marginLeft = "6px";
+      tag.style.fontSize = "10px";
+      tag.textContent = member.isAdded ? "新增" : "已改";
+      main.appendChild(tag);
+    }
+
+    const phoneEl = document.createElement("div");
+    phoneEl.className = "company-member-phone";
+    phoneEl.textContent = phone || "暂无号码";
+    main.appendChild(phoneEl);
+
+    row.appendChild(main);
+
+    const actions = document.createElement("div");
+    actions.className = "company-member-actions";
+
+    const cleanPhone = App.Utils.sanitizePhone(phone);
+    const callBtn = document.createElement("a");
+    callBtn.className = "btn btn-sm btn-call";
+    callBtn.textContent = "拨打";
+    if (cleanPhone) {
+      callBtn.href = "tel:" + cleanPhone;
+    } else {
+      callBtn.href = "javascript:void(0)";
+      callBtn.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        App.UI.showToast("暂无有效号码", "warning");
+      });
+    }
+    actions.appendChild(callBtn);
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "btn btn-sm btn-secondary";
+    copyBtn.textContent = "复制";
+    copyBtn.addEventListener("click", function () {
+      const copyText = "【" + dept + "】" + name + (role ? "（" + role + "）" : "") + " - " + phone;
+      App.Utils.copyText(copyText).then(function (ok) {
+        App.UI.showToast(ok ? "已复制，可直接发微信" : "复制失败", ok ? "success" : "error");
+      });
+    });
+    actions.appendChild(copyBtn);
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "btn btn-sm btn-outline";
+    editBtn.textContent = "修改";
+    editBtn.addEventListener("click", function () {
+      openCompanyMemberModal(member, deptOptions, onChanged);
+    });
+    actions.appendChild(editBtn);
+
+    row.appendChild(actions);
+    return row;
+  }
+
+  /**
+   * 渲染「公司通讯录」子视图：路政大队单独置顶展开，其他部门默认收起。
+   * @param {HTMLElement} wrap - 挂载容器
+   */
+  function renderCompanyDirectory(wrap) {
+    const topCard = document.createElement("section");
+    topCard.className = "card";
+
+    const headRow = document.createElement("div");
+    headRow.className = "card-header";
+    const title = document.createElement("h2");
+    title.className = "card-title";
+    title.textContent = "公司通讯录";
+    headRow.appendChild(title);
+
+    const headBtns = document.createElement("div");
+    headBtns.className = "badge-row";
+
+    const importFileInput = document.createElement("input");
+    importFileInput.type = "file";
+    importFileInput.accept = "application/json,.json";
+    importFileInput.style.display = "none";
+    const importDirBtn = document.createElement("button");
+    importDirBtn.type = "button";
+    importDirBtn.className = "btn btn-sm btn-secondary";
+    importDirBtn.textContent = "导入通讯录";
+    importDirBtn.addEventListener("click", function () {
+      importFileInput.value = "";
+      importFileInput.click();
+    });
+    importFileInput.addEventListener("change", function () {
+      const file = importFileInput.files && importFileInput.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function () {
+        try {
+          const parsed = JSON.parse(String(reader.result || ""));
+          if (!parsed || (!Array.isArray(parsed.luzheng) && !Array.isArray(parsed.others))) {
+            App.UI.showToast("文件格式不正确，请选择导出的通讯录 JSON 包", "error");
+            return;
+          }
+          const clean = {
+            title: String(parsed.title || "公司通讯录"),
+            updatedAt: String(parsed.updatedAt || ""),
+            luzheng: Array.isArray(parsed.luzheng) ? parsed.luzheng : [],
+            others: Array.isArray(parsed.others) ? parsed.others : []
+          };
+          global.localStorage.setItem(COMPANY_LOCAL_KEY, JSON.stringify(clean));
+          companyDirectoryCache = clean;
+          const cnt = clean.luzheng.concat(clean.others).reduce(function (s, g) {
+            return s + (Array.isArray(g.members) ? g.members.length : 0);
+          }, 0);
+          App.UI.showToast("已导入 " + cnt + " 人（仅存本机）", "success");
+          drawContent();
+        } catch (err) {
+          App.UI.showToast("解析失败：" + ((err && err.message) || "JSON 格式错误"), "error");
+        }
+      };
+      reader.readAsText(file, "utf-8");
+    });
+
+    const addMemberBtn = document.createElement("button");
+    addMemberBtn.type = "button";
+    addMemberBtn.className = "btn btn-sm btn-primary";
+    addMemberBtn.textContent = "+ 新增";
+    const resetOvBtn = document.createElement("button");
+    resetOvBtn.type = "button";
+    resetOvBtn.className = "btn btn-sm btn-outline";
+    resetOvBtn.textContent = "恢复默认";
+    resetOvBtn.style.display = "none";
+    headBtns.appendChild(importFileInput);
+    headBtns.appendChild(importDirBtn);
+    headBtns.appendChild(resetOvBtn);
+    headBtns.appendChild(addMemberBtn);
+    headRow.appendChild(headBtns);
+    topCard.appendChild(headRow);
+
+    let currentDeptOptions = ["路政大队", "路政一中队", "路政二中队", "路政三中队"];
+    addMemberBtn.addEventListener("click", function () {
+      openCompanyMemberModal(null, currentDeptOptions, drawContent);
+    });
+    resetOvBtn.addEventListener("click", function () {
+      App.UI.confirmDialog("恢复默认通讯录", "确定清空所有本地新增、修改和移除记录，恢复至原始花名册吗？", {
+        confirmText: "恢复默认",
+        danger: true
+      }).then(function (ok) {
+        if (!ok) return;
+        try { global.localStorage.removeItem(COMPANY_OVERRIDES_KEY); } catch (_) {}
+        App.UI.showToast("已恢复默认通讯录", "success");
+        drawContent();
+      });
+    });
+
+    const searchInput = document.createElement("input");
+    searchInput.type = "search";
+    searchInput.className = "form-control";
+    searchInput.placeholder = "搜索姓名、部门、职务或手机号...";
+    searchInput.value = companyKeyword;
+    topCard.appendChild(searchInput);
+
+    const tip = document.createElement("p");
+    tip.className = "card-note";
+    tip.style.marginTop = "6px";
+    tip.style.marginBottom = "0";
+    tip.textContent = "已按需脱敏（仅保留姓名/职务/电话），路政大队置顶展开，其余部门默认收起。";
+    topCard.appendChild(tip);
+
+    wrap.appendChild(topCard);
+
+    const contentBox = document.createElement("div");
+    contentBox.className = "section-stack";
+    wrap.appendChild(contentBox);
+
+    function drawContent() {
+      contentBox.textContent = "";
+
+      if (companyDirectoryLoading) {
+        contentBox.appendChild(App.UI.createEmptyState("正在加载公司通讯录...", "首次加载后自动缓存，离线亦可查看。"));
+        return;
+      }
+      if (companyDirectoryError) {
+        const errCard = App.UI.createEmptyState("加载公司通讯录失败", companyDirectoryError);
+        const retryBtn = document.createElement("button");
+        retryBtn.type = "button";
+        retryBtn.className = "btn btn-sm btn-primary";
+        retryBtn.style.marginTop = "10px";
+        retryBtn.textContent = "重试";
+        retryBtn.addEventListener("click", function () {
+          ensureCompanyDirectory(drawContent);
+          drawContent();
+        });
+        errCard.appendChild(retryBtn);
+        contentBox.appendChild(errCard);
+        return;
+      }
+      if (!companyDirectoryCache) {
+        return;
+      }
+
+      const kw = companyKeyword.trim().toLowerCase();
+      const merged = getMergedCompanyGroups(companyDirectoryCache);
+      const lzGroups = merged.luzheng;
+      const otherGroups = merged.others;
+      currentDeptOptions = merged.allDepts;
+      resetOvBtn.style.display = hasCompanyOverrides(merged.overrides) ? "inline-flex" : "none";
+
+      const countMembers = function (groups) {
+        return groups.reduce(function (sum, g) {
+          return sum + (Array.isArray(g.members) ? g.members.length : 0);
+        }, 0);
+      };
+
+      const filterGroup = function (g) {
+        const members = Array.isArray(g.members) ? g.members : [];
+        if (!kw) {
+          return { dept: g.dept, members: members };
+        }
+        const deptHit = String(g.dept || "").toLowerCase().indexOf(kw) !== -1;
+        if (deptHit) {
+          return { dept: g.dept, members: members };
+        }
+        const matched = members.filter(function (m) {
+          return (
+            String(m.name || "").toLowerCase().indexOf(kw) !== -1 ||
+            String(m.role || "").toLowerCase().indexOf(kw) !== -1 ||
+            String(m.phone || "").toLowerCase().indexOf(kw) !== -1
+          );
+        });
+        return { dept: g.dept, members: matched };
+      };
+
+      const lzFiltered = lzGroups.map(filterGroup).filter(function (g) {
+        return g.members.length > 0;
+      });
+      const otFiltered = otherGroups.map(filterGroup).filter(function (g) {
+        return g.members.length > 0;
+      });
+
+      const totalPeople = countMembers(lzGroups) + countMembers(otherGroups);
+      title.textContent = "公司通讯录（" + totalPeople + "人）";
+
+      if (lzFiltered.length === 0 && otFiltered.length === 0) {
+        if (totalPeople === 0 && !kw) {
+          contentBox.appendChild(
+            App.UI.createEmptyState(
+              "尚未导入本地公司通讯录",
+              "为保护同事隐私，明文通讯录已从云端代码移除。请点击上方「导入通讯录」选择本地 JSON 文件，数据仅保存在本机浏览器中。"
+            )
+          );
+        } else {
+          contentBox.appendChild(App.UI.createEmptyState("未找到匹配联系人", "请尝试换一个姓名、部门或手机尾号。"));
+        }
+        return;
+      }
+
+      // 0. 中队班组人员分组（三中队默认预置，支持增删改与一键拨号/复制）
+      renderTeamGroupsSection(contentBox, merged, kw, drawContent);
+
+      // 1. 路政大队（单独置顶展开）
+      if (lzFiltered.length > 0) {
+        const lzHead = document.createElement("div");
+        lzHead.className = "company-section-head";
+        const lzTitle = document.createElement("h3");
+        lzTitle.className = "company-section-title";
+        lzTitle.textContent = "路政大队（" + countMembers(lzFiltered) + "人）";
+        lzHead.appendChild(lzTitle);
+        const lzBadge = document.createElement("span");
+        lzBadge.className = "badge badge-primary";
+        lzBadge.textContent = "置顶展开";
+        lzHead.appendChild(lzBadge);
+        contentBox.appendChild(lzHead);
+
+        lzFiltered.forEach(function (group) {
+          const card = document.createElement("section");
+          card.className = "card company-lz-card";
+
+          const gHead = document.createElement("div");
+          gHead.className = "company-group-head";
+          const gTitle = document.createElement("strong");
+          gTitle.textContent = group.dept;
+          const gCnt = document.createElement("span");
+          gCnt.className = "text-muted";
+          gCnt.textContent = group.members.length + "人";
+          gHead.appendChild(gTitle);
+          gHead.appendChild(gCnt);
+          card.appendChild(gHead);
+
+          const mList = document.createElement("div");
+          mList.className = "company-member-list";
+          group.members.forEach(function (m) {
+            mList.appendChild(createCompanyMemberRow(group.dept, m, currentDeptOptions, drawContent));
+          });
+          card.appendChild(mList);
+          contentBox.appendChild(card);
+        });
+      }
+
+      // 2. 其他部门与收费站（默认收起）
+      if (otFiltered.length > 0) {
+        const otHead = document.createElement("div");
+        otHead.className = "company-section-head";
+        const otTitle = document.createElement("h3");
+        otTitle.className = "company-section-title";
+        otTitle.textContent = "其他部门与收费站（" + countMembers(otFiltered) + "人）";
+        otHead.appendChild(otTitle);
+
+        const toggleAllBtn = document.createElement("button");
+        toggleAllBtn.type = "button";
+        toggleAllBtn.className = "btn btn-sm btn-outline";
+        toggleAllBtn.textContent = companyOthersExpanded ? "全部收起" : "全部展开";
+        toggleAllBtn.addEventListener("click", function () {
+          companyOthersExpanded = !companyOthersExpanded;
+          drawContent();
+        });
+        otHead.appendChild(toggleAllBtn);
+        contentBox.appendChild(otHead);
+
+        otFiltered.forEach(function (group) {
+          const details = document.createElement("details");
+          details.className = "card company-dept-details";
+          if (companyOthersExpanded || Boolean(kw)) {
+            details.open = true;
+          }
+
+          const summary = document.createElement("summary");
+          summary.className = "company-dept-summary";
+          const sName = document.createElement("span");
+          sName.className = "company-dept-name";
+          sName.textContent = group.dept;
+          const sCnt = document.createElement("span");
+          sCnt.className = "company-dept-count";
+          sCnt.textContent = group.members.length + "人";
+          summary.appendChild(sName);
+          summary.appendChild(sCnt);
+          details.appendChild(summary);
+
+          const mList = document.createElement("div");
+          mList.className = "company-member-list";
+          group.members.forEach(function (m) {
+            mList.appendChild(createCompanyMemberRow(group.dept, m, currentDeptOptions, drawContent));
+          });
+          details.appendChild(mList);
+          contentBox.appendChild(details);
+        });
+      }
+    }
+
+    searchInput.addEventListener("input", function () {
+      companyKeyword = searchInput.value;
+      drawContent();
+    });
+
+    if (companyDirectoryCache) {
+      drawContent();
+    } else {
+      ensureCompanyDirectory(drawContent);
+      drawContent();
+    }
+  }
+
+  /**
+   * 渲染辖区协作联系人主视图（含“协作单位 / 公司通讯录 / 村委负责人”三子 Tab、标签横向筛选与一键复制）。
    * @param {HTMLElement} container - 主内容挂载容器
    * @returns {void}
    */
@@ -512,9 +1593,10 @@
     wrap.className = "section-stack";
 
     const subTabs = document.createElement("div");
-    subTabs.className = "sub-tabs sub-tabs-2";
+    subTabs.className = "sub-tabs sub-tabs-3";
     [
       { key: "units", label: "协作单位" },
+      { key: "company", label: "公司通讯录" },
       { key: "villages", label: "村委负责人" }
     ].forEach(function (tab) {
       const btn = document.createElement("button");
@@ -530,6 +1612,12 @@
       subTabs.appendChild(btn);
     });
     wrap.appendChild(subTabs);
+
+    if (activeSubTab === "company") {
+      renderCompanyDirectory(wrap);
+      container.appendChild(wrap);
+      return;
+    }
 
     if (activeSubTab === "villages") {
       const czMod = App.Modules && App.Modules["control-zone"];
@@ -933,6 +2021,8 @@
     render: render,
     getFabConfig: getFabConfig,
     openContactPicker: openContactPicker,
+    loadTeamGroups: loadTeamGroups,
+    saveTeamGroups: saveTeamGroups,
     extractContactAutoTags: extractContactAutoTags,
     formatContactCopyText: formatContactCopyText,
     CONTACT_TAG_RULES: CONTACT_TAG_RULES

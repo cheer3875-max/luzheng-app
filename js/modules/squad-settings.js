@@ -17,7 +17,7 @@
       jurisdictionMin: "K2658+639",
       jurisdictionMax: "K2706+000",
       speedLimit: 120,
-      tunnelSpeedLimit: 80,
+      tunnelSpeedLimit: 100,
       gapNormalKm: 5,
       gapEmergencyKm: 3,
       exitCountsAsCheck: true
@@ -181,11 +181,14 @@
     intro.textContent = "三个中队可分别设置各自的路段属性与基础资源；保存后自动联动「施工审核助手」「标准布设桩号核对器」等模块。";
     body.appendChild(intro);
 
-    // 1. 中队基础属性（构建为默认收起的折叠区，放入下方「中队作业资源管理」内）
-    const baseDetails = document.createElement("details");
-    baseDetails.className = "issue-collapse-filter";
-    baseDetails.style.marginTop = "10px";
-    const baseSummary = document.createElement("summary");
+    // 1. 中队基础属性（统一平铺在一页，不再默认折叠）
+    const baseDetails = document.createElement("div");
+    baseDetails.className = "section-stack";
+    baseDetails.style.marginTop = "12px";
+    const baseSummary = document.createElement("h4");
+    baseSummary.className = "card-title";
+    baseSummary.style.margin = "0";
+    baseSummary.style.fontSize = "14px";
     baseSummary.textContent =
       "路段基础属性（" +
       (cfg.squadName || "未设中队") +
@@ -224,7 +227,7 @@
           minInput.value = sq.jurisdictionMin;
           maxInput.value = sq.jurisdictionMax;
           speedSelect.value = String(sq.speedLimit || 120);
-          tunnelSpeedSelect.value = String(sq.tunnelSpeedLimit || 80);
+          tunnelSpeedSelect.value = String(sq.tunnelSpeedLimit || 100);
           splitStakeInput.value = sq.speedSplitStake || "";
           if (sq.speedBeforeSplit) beforeSplitSelect.value = String(sq.speedBeforeSplit);
           if (sq.speedAfterSplit) afterSplitSelect.value = String(sq.speedAfterSplit);
@@ -247,11 +250,179 @@
     teamInput.placeholder = "如：钱大勋班组 / 潘晓东班组";
     teamInput.value = cfg.myTeam || "";
 
+    // 设备模式：个人手机（自由编辑我的班组）/ 值班手机模式（锁定我的班组，切换需密码）
+    let currentDutyPhoneMode = Boolean(cfg.dutyPhoneMode);
+    let currentDutyPhonePassword = String(cfg.dutyPhonePassword || "");
+
+    const modeBar = document.createElement("div");
+    modeBar.style.display = "flex";
+    modeBar.style.alignItems = "center";
+    modeBar.style.justifyContent = "space-between";
+    modeBar.style.gap = "8px";
+    modeBar.style.flexWrap = "wrap";
+    modeBar.style.padding = "8px 10px";
+    modeBar.style.marginBottom = "10px";
+    modeBar.style.borderRadius = "8px";
+    modeBar.style.background = "var(--bg-subtle)";
+    modeBar.style.border = "1px solid var(--border)";
+
+    const modeLabel = document.createElement("span");
+    modeLabel.style.fontSize = "13px";
+    modeLabel.style.fontWeight = "600";
+    modeLabel.textContent = "设备使用模式";
+    modeBar.appendChild(modeLabel);
+
+    const modeBtnWrap = document.createElement("div");
+    modeBtnWrap.style.display = "flex";
+    modeBtnWrap.style.gap = "6px";
+
+    const personalBtn = document.createElement("button");
+    personalBtn.type = "button";
+    personalBtn.className = "btn btn-sm";
+    personalBtn.textContent = "个人手机";
+
+    const dutyBtn = document.createElement("button");
+    dutyBtn.type = "button";
+    dutyBtn.className = "btn btn-sm";
+    dutyBtn.textContent = "值班手机模式";
+
+    const teamLockHint = document.createElement("div");
+    teamLockHint.className = "text-muted";
+    teamLockHint.style.fontSize = "12px";
+    teamLockHint.style.marginTop = "4px";
+    teamLockHint.textContent = "值班手机模式已锁定「我的班组」，切换为个人手机需输入管理密码。";
+
+    function syncDutyPhoneUi() {
+      personalBtn.className = "btn btn-sm " + (!currentDutyPhoneMode ? "btn-primary" : "btn-outline");
+      dutyBtn.className = "btn btn-sm " + (currentDutyPhoneMode ? "btn-primary" : "btn-outline");
+      teamLockHint.style.display = currentDutyPhoneMode ? "block" : "none";
+      teamLockHint.textContent = "值班手机模式已锁定中队与班组设置，切换为个人手机需输入管理密码。";
+      // 锁定整个基础设置表单区（除模式切换按钮本身外）
+      baseCard.querySelectorAll("input, select, textarea, button").forEach(function (el) {
+        if (el === personalBtn || el === dutyBtn) {
+          el.disabled = false;
+          return;
+        }
+        el.disabled = currentDutyPhoneMode;
+        el.style.opacity = currentDutyPhoneMode ? "0.62" : "";
+        el.style.cursor = currentDutyPhoneMode ? "not-allowed" : "";
+      });
+    }
+
+    function openPasswordDialog(opts) {
+      const box = document.createElement("div");
+      box.className = "section-stack";
+      const msg = document.createElement("p");
+      msg.className = "card-note";
+      msg.style.margin = "0";
+      msg.textContent = opts.message || "";
+      box.appendChild(msg);
+      const pwdInput = document.createElement("input");
+      pwdInput.type = "password";
+      pwdInput.className = "form-control";
+      pwdInput.placeholder = opts.placeholder || "请输入密码";
+      pwdInput.autocomplete = "off";
+      box.appendChild(pwdInput);
+
+      const f = document.createElement("div");
+      f.className = "modal-footer-row";
+      const cBtn = document.createElement("button");
+      cBtn.type = "button";
+      cBtn.className = "btn btn-outline";
+      cBtn.textContent = "取消";
+      const okBtn = document.createElement("button");
+      okBtn.type = "button";
+      okBtn.className = "btn btn-primary";
+      okBtn.textContent = opts.confirmText || "确认";
+      f.appendChild(cBtn);
+      f.appendChild(okBtn);
+
+      const closePwd = App.UI.openModal({
+        title: opts.title || "输入密码",
+        bodyEl: box,
+        footerEl: f
+      });
+      setTimeout(function () { pwdInput.focus(); }, 60);
+      cBtn.addEventListener("click", closePwd);
+      okBtn.addEventListener("click", function () {
+        const val = pwdInput.value.trim();
+        if (!val) {
+          App.UI.showToast("密码不能为空", "warning");
+          pwdInput.focus();
+          return;
+        }
+        if (typeof opts.onConfirm === "function") {
+          const accepted = opts.onConfirm(val);
+          if (accepted !== false) {
+            closePwd();
+          }
+        } else {
+          closePwd();
+        }
+      });
+    }
+
+    dutyBtn.addEventListener("click", function () {
+      if (currentDutyPhoneMode) {
+        return;
+      }
+      openPasswordDialog({
+        title: "开启值班手机模式",
+        message: "开启后将锁定「我的班组」，防止多人轮班误改。请设置管理密码（关闭值班模式时需验证此密码）：",
+        placeholder: "如：1234",
+        confirmText: "开启并锁定",
+        onConfirm: function (pwd) {
+          currentDutyPhoneMode = true;
+          currentDutyPhonePassword = pwd;
+          syncDutyPhoneUi();
+          App.UI.showToast("已开启值班手机模式，记得点击底部「保存中队设置」生效", "success");
+          return true;
+        }
+      });
+    });
+
+    personalBtn.addEventListener("click", function () {
+      if (!currentDutyPhoneMode) {
+        return;
+      }
+      if (!currentDutyPhonePassword) {
+        currentDutyPhoneMode = false;
+        syncDutyPhoneUi();
+        return;
+      }
+      openPasswordDialog({
+        title: "验证密码以切换为个人手机",
+        message: "当前处于「值班手机模式」，请输入管理密码后解锁「我的班组」并切换为个人手机模式：",
+        placeholder: "请输入管理密码",
+        confirmText: "验证并解锁",
+        onConfirm: function (pwd) {
+          if (pwd !== currentDutyPhonePassword) {
+            App.UI.showToast("密码错误，无法切换", "error");
+            return false;
+          }
+          currentDutyPhoneMode = false;
+          syncDutyPhoneUi();
+          App.UI.showToast("已切换为个人手机模式，「我的班组」已解锁", "success");
+          return true;
+        }
+      });
+    });
+
+    modeBtnWrap.appendChild(personalBtn);
+    modeBtnWrap.appendChild(dutyBtn);
+    modeBar.appendChild(modeBtnWrap);
+    baseCard.appendChild(modeBar);
+
+    const teamGroup = App.UI.createFormGroup("我的班组（筛选固定工作）", teamInput);
+    teamGroup.appendChild(teamLockHint);
+
     const nameTeamRow = document.createElement("div");
     nameTeamRow.className = "form-row-2";
     nameTeamRow.appendChild(App.UI.createFormGroup("中队名称", nameInput));
-    nameTeamRow.appendChild(App.UI.createFormGroup("我的班组（筛选固定工作）", teamInput));
+    nameTeamRow.appendChild(teamGroup);
     baseCard.appendChild(nameTeamRow);
+
+    syncDutyPhoneUi();
 
     const rangeRow = document.createElement("div");
     rangeRow.className = "form-row-2";
@@ -289,7 +460,7 @@
       opt.textContent = v + " km/h";
       tunnelSpeedSelect.appendChild(opt);
     });
-    tunnelSpeedSelect.value = String(cfg.tunnelSpeedLimit || 80);
+    tunnelSpeedSelect.value = String(cfg.tunnelSpeedLimit || 100);
 
     speedRow.appendChild(App.UI.createFormGroup("常规路段限速（联动布设牌）", speedSelect));
     speedRow.appendChild(App.UI.createFormGroup("隧道限速", tunnelSpeedSelect));
@@ -375,9 +546,11 @@
 
     const dirCard = document.createElement("div");
     dirCard.className = "card";
-    const dirDetails = document.createElement("details");
-    dirDetails.className = "issue-collapse-filter";
-    const dirSummary = document.createElement("summary");
+    const dirDetails = document.createElement("div");
+    dirDetails.className = "section-stack";
+    const dirSummary = document.createElement("h3");
+    dirSummary.className = "card-title";
+    dirSummary.style.margin = "0";
     dirSummary.textContent =
       "方向称谓统一映射（" +
       (curDm.ascLabel || defDm.ascLabel) +
@@ -445,7 +618,7 @@
         defaultDamageDesc: "现场无人员伤亡，车辆一般损坏"
       };
     const curTpl = cfg.recordTemplates || defTpl;
-    let tplExpanded = false;
+    let tplExpanded = true;
     let activeTplTab = "onSite"; // "onSite" | "offSite"
 
     const tplCard = document.createElement("div");
@@ -478,16 +651,14 @@
     resetTplBtn.type = "button";
     resetTplBtn.className = "btn btn-sm btn-outline";
     resetTplBtn.textContent = "恢复默认模板";
-    resetTplBtn.hidden = true;
-    resetTplBtn.style.display = "none";
 
     const toggleTplBtn = document.createElement("button");
     toggleTplBtn.type = "button";
     toggleTplBtn.className = "btn btn-sm btn-secondary";
-    toggleTplBtn.textContent = "展开编辑 ▼";
+    toggleTplBtn.textContent = "收起 ▲";
+    toggleTplBtn.style.display = "none";
 
     tplHeadOps.appendChild(resetTplBtn);
-    tplHeadOps.appendChild(toggleTplBtn);
     tplHead.appendChild(tplTitleWrap);
     tplHead.appendChild(tplHeadOps);
     tplCard.appendChild(tplHead);
@@ -495,8 +666,8 @@
     const tplBody = document.createElement("div");
     tplBody.className = "section-stack";
     tplBody.style.marginTop = "10px";
-    tplBody.hidden = true;
-    tplBody.style.display = "none";
+    tplBody.hidden = false;
+    tplBody.style.display = "flex";
 
     const highwayInput = document.createElement("input");
     highwayInput.type = "text";
@@ -755,6 +926,201 @@
     body.appendChild(holidayCard);
     body.appendChild(tplCard);
 
+    // 1.6 特殊事件描述模板（统一平铺在一页，支持新增、编辑、删除、复制与恢复默认）
+    const DEFAULT_SPECIAL_EVENT_TEMPLATES = [
+      {
+        id: "se_mesh",
+        title: "编织网/隔离栅报修",
+        text: "{方向}{桩号}，发现编织网自然损坏{面积}平方米（长{长}米X宽{宽}米），请安排养护及时修复。@{经办人}"
+      },
+      {
+        id: "se_pothole",
+        title: "路面坑槽报修",
+        text: "{方向}{桩号}，发现第{车道}车道路面坑槽1处约{面积}平方米（长{长}米X宽{宽}米、深{深}米），请安排养护及时修复。@{经办人}"
+      },
+      {
+        id: "se_drain",
+        title: "排水沟/泄水孔堵塞",
+        text: "{方向}{桩号}{桥梁名称}泄水孔堵塞{数量}处，请安排人员及时疏通处理。@{经办人}"
+      },
+      {
+        id: "se_tile",
+        title: "隧道壁瓷砖脱落",
+        text: "{方向}{桩号}隧道壁瓷砖脱落{面积}平方米（长{长}米X宽{宽}米），请安排养护及时修复。@{经办人}"
+      },
+      {
+        id: "se_joint",
+        title: "桥梁伸缩缝损坏",
+        text: "{方向}{桩号}第{车道}车道，伸缩缝损坏，长{长}米，宽{宽}米，请及时修复。@{经办人}"
+      },
+      {
+        id: "se_escape",
+        title: "事故逃逸/追逃报备",
+        text: "{方向}{桩号}发生涉嫌肇事逃逸损坏路产事件，现场损坏：{损坏明细}，已现场拍照取证并移交交警协查追逃。"
+      }
+    ];
+    let specialTemplates = Array.isArray(cfg.specialEventTemplates) && cfg.specialEventTemplates.length > 0
+      ? cfg.specialEventTemplates.map(function (t) { return { id: t.id || ("se_" + Math.random()), title: String(t.title || ""), text: String(t.text || "") }; })
+      : DEFAULT_SPECIAL_EVENT_TEMPLATES.map(function (t) { return Object.assign({}, t); });
+
+    const seCard = document.createElement("div");
+    seCard.className = "card";
+    const seHead = document.createElement("div");
+    seHead.className = "card-header";
+    const seTitle = document.createElement("h3");
+    seTitle.className = "card-title";
+    seTitle.textContent = "特殊事件描述模板";
+    const seOps = document.createElement("div");
+    seOps.className = "badge-row";
+    const seResetBtn = document.createElement("button");
+    seResetBtn.type = "button";
+    seResetBtn.className = "btn btn-sm btn-outline";
+    seResetBtn.textContent = "恢复默认";
+    const seAddBtn = document.createElement("button");
+    seAddBtn.type = "button";
+    seAddBtn.className = "btn btn-sm btn-secondary";
+    seAddBtn.textContent = "+ 新增模板";
+    seOps.appendChild(seResetBtn);
+    seOps.appendChild(seAddBtn);
+    seHead.appendChild(seTitle);
+    seHead.appendChild(seOps);
+    seCard.appendChild(seHead);
+
+    const seList = document.createElement("div");
+    seList.className = "section-stack";
+    seCard.appendChild(seList);
+
+    function openSpecialTemplateEditor(existing) {
+      const isEd = Boolean(existing);
+      const box = document.createElement("div");
+      box.className = "section-stack";
+      const tInput = document.createElement("input");
+      tInput.type = "text";
+      tInput.className = "form-control";
+      tInput.placeholder = "如：护栏撞损报修 / 标志牌倾斜";
+      tInput.value = isEd ? existing.title : "";
+      const cInput = document.createElement("textarea");
+      cInput.className = "form-control";
+      cInput.rows = 4;
+      cInput.placeholder = "可用占位符：{方向} {桩号} {车道} {面积} {长} {宽} {深} {数量} {经办人}";
+      cInput.value = isEd ? existing.text : "";
+      box.appendChild(App.UI.createFormGroup("模板名称 *", tInput));
+      box.appendChild(App.UI.createFormGroup("描述模板内容 *", cInput));
+
+      const f = document.createElement("div");
+      f.className = "modal-footer-row";
+      const cancelB = document.createElement("button");
+      cancelB.type = "button";
+      cancelB.className = "btn btn-outline";
+      cancelB.textContent = "取消";
+      const saveB = document.createElement("button");
+      saveB.type = "button";
+      saveB.className = "btn btn-primary";
+      saveB.textContent = isEd ? "保存模板" : "添加模板";
+      f.appendChild(cancelB);
+      f.appendChild(saveB);
+
+      const closeEd = App.UI.openModal({
+        title: isEd ? "编辑特殊事件描述模板" : "新增特殊事件描述模板",
+        bodyEl: box,
+        footerEl: f
+      });
+      cancelB.addEventListener("click", closeEd);
+      saveB.addEventListener("click", function () {
+        const tv = tInput.value.trim();
+        const cv = cInput.value.trim();
+        if (!tv || !cv) {
+          App.UI.showToast("请填写模板名称和内容", "warning");
+          return;
+        }
+        if (isEd) {
+          specialTemplates = specialTemplates.map(function (x) {
+            return x.id === existing.id ? { id: x.id, title: tv, text: cv } : x;
+          });
+        } else {
+          specialTemplates.push({ id: "se_" + Date.now(), title: tv, text: cv });
+        }
+        renderSpecialTemplates();
+        closeEd();
+        App.UI.showToast("已更新模板，记得点底部「保存中队设置」生效", "success");
+      });
+    }
+
+    function renderSpecialTemplates() {
+      seList.textContent = "";
+      specialTemplates.forEach(function (tpl) {
+        const item = document.createElement("div");
+        item.style.padding = "8px 10px";
+        item.style.borderRadius = "8px";
+        item.style.border = "1px solid var(--border)";
+        item.style.background = "var(--bg-subtle)";
+
+        const rowTop = document.createElement("div");
+        rowTop.style.display = "flex";
+        rowTop.style.alignItems = "center";
+        rowTop.style.justifyContent = "space-between";
+        rowTop.style.gap = "8px";
+        rowTop.style.marginBottom = "4px";
+
+        const nameEl = document.createElement("strong");
+        nameEl.style.fontSize = "13px";
+        nameEl.textContent = tpl.title;
+        rowTop.appendChild(nameEl);
+
+        const acts = document.createElement("div");
+        acts.style.display = "flex";
+        acts.style.gap = "5px";
+        const copyB = document.createElement("button");
+        copyB.type = "button";
+        copyB.className = "btn btn-sm btn-secondary";
+        copyB.textContent = "复制";
+        copyB.addEventListener("click", function () {
+          App.Utils.copyText(tpl.text).then(function (ok) {
+            App.UI.showToast(ok ? "已复制描述模板" : "复制失败", ok ? "success" : "error");
+          });
+        });
+        const editB = document.createElement("button");
+        editB.type = "button";
+        editB.className = "btn btn-sm btn-outline";
+        editB.textContent = "编辑";
+        editB.addEventListener("click", function () {
+          openSpecialTemplateEditor(tpl);
+        });
+        const delB = document.createElement("button");
+        delB.type = "button";
+        delB.className = "btn btn-sm btn-danger-outline";
+        delB.textContent = "删除";
+        delB.addEventListener("click", function () {
+          specialTemplates = specialTemplates.filter(function (x) { return x.id !== tpl.id; });
+          renderSpecialTemplates();
+        });
+        acts.appendChild(copyB);
+        acts.appendChild(editB);
+        acts.appendChild(delB);
+        rowTop.appendChild(acts);
+        item.appendChild(rowTop);
+
+        const txtEl = document.createElement("div");
+        txtEl.className = "text-muted";
+        txtEl.style.fontSize = "12px";
+        txtEl.style.lineHeight = "1.45";
+        txtEl.textContent = tpl.text;
+        item.appendChild(txtEl);
+        seList.appendChild(item);
+      });
+    }
+
+    seAddBtn.addEventListener("click", function () {
+      openSpecialTemplateEditor(null);
+    });
+    seResetBtn.addEventListener("click", function () {
+      specialTemplates = DEFAULT_SPECIAL_EVENT_TEMPLATES.map(function (t) { return Object.assign({}, t); });
+      renderSpecialTemplates();
+      App.UI.showToast("已恢复 6 套默认特殊事件描述模板，点底部保存生效", "info");
+    });
+    renderSpecialTemplates();
+    body.appendChild(seCard);
+
     // 3. 中队配置包导出 / 导入（仅同步配置与资源，不动个人业务数据）
     const pkgCard = document.createElement("div");
     pkgCard.className = "card";
@@ -853,12 +1219,14 @@
     saveBtn.addEventListener("click", function () {
       const next = {
         squadName: nameInput.value.trim(),
-        myTeam: teamInput.value.trim(),
+        myTeam: currentDutyPhoneMode ? (cfg.myTeam || "") : teamInput.value.trim(),
+        dutyPhoneMode: currentDutyPhoneMode,
+        dutyPhonePassword: currentDutyPhonePassword,
         highwayName: highwayInput.value.trim() || "二广高速公路(G55)",
         jurisdictionMin: minInput.value.trim() || "K2658+639",
         jurisdictionMax: maxInput.value.trim() || "K2706+000",
         speedLimit: Number(speedSelect.value) || 120,
-        tunnelSpeedLimit: Number(tunnelSpeedSelect.value) || 80,
+        tunnelSpeedLimit: Number(tunnelSpeedSelect.value) || 100,
         speedSplitStake: splitStakeInput.value.trim(),
         speedBeforeSplit: Number(beforeSplitSelect.value) || 100,
         speedAfterSplit: Number(afterSplitSelect.value) || 120,
@@ -880,7 +1248,8 @@
           onSite: onSiteTplInput.value.trim() || defTpl.onSite,
           offSite: offSiteTplInput.value.trim() || defTpl.offSite,
           defaultDamageDesc: damageDescInput.value.trim() || defTpl.defaultDamageDesc
-        }
+        },
+        specialEventTemplates: specialTemplates
       };
       if (App.Storage && App.Storage.saveSquadSettings) {
         App.Storage.saveSquadSettings(next);

@@ -3071,13 +3071,165 @@
     }
   }
 
-  function getCrewPresets() {
+  function isDutyPhoneLocked() {
     const cfg =
       App.Storage && typeof App.Storage.loadSquadSettings === "function"
         ? App.Storage.loadSquadSettings()
         : null;
-    const list = cfg && Array.isArray(cfg.crewPresets) ? cfg.crewPresets.filter(Boolean) : [];
-    return list.length > 0 ? list : ["A班", "B班", "C班"];
+    return Boolean(cfg && cfg.dutyPhoneMode);
+  }
+
+  function openCrewManagerModal(onChanged) {
+    if (isDutyPhoneLocked()) {
+      App.UI.showToast("值班手机模式已锁定班组名单，请先在「设置」验证密码切换为个人手机", "warning");
+      return;
+    }
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    const addRow = document.createElement("div");
+    addRow.style.display = "flex";
+    addRow.style.gap = "8px";
+    const addInput = document.createElement("input");
+    addInput.type = "text";
+    addInput.className = "form-control";
+    addInput.placeholder = "输入新班组或记录人姓名...";
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "btn btn-sm btn-primary";
+    addBtn.style.flexShrink = "0";
+    addBtn.textContent = "添加";
+    addRow.appendChild(addInput);
+    addRow.appendChild(addBtn);
+    body.appendChild(addRow);
+
+    const listBox = document.createElement("div");
+    listBox.className = "section-stack";
+    body.appendChild(listBox);
+
+    function renderCrewList() {
+      listBox.textContent = "";
+      const list = getCrewPresets();
+      const cMod = App.Modules && App.Modules.contacts;
+      const teamGroupNames = cMod && typeof cMod.loadTeamGroups === "function"
+        ? new Set((cMod.loadTeamGroups() || []).map(function (g) { return g && g.name; }).filter(Boolean))
+        : new Set();
+
+      list.forEach(function (name) {
+        const row = document.createElement("div");
+        row.style.display = "flex";
+        row.style.alignItems = "center";
+        row.style.justifyContent = "space-between";
+        row.style.gap = "8px";
+        row.style.padding = "8px 10px";
+        row.style.borderRadius = "8px";
+        row.style.border = "1px solid var(--border)";
+        row.style.background = "var(--bg-subtle)";
+
+        const lbl = document.createElement("span");
+        lbl.style.fontWeight = "600";
+        lbl.style.fontSize = "14px";
+        lbl.textContent = name;
+        row.appendChild(lbl);
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-sm btn-danger-outline";
+        delBtn.textContent = "删除";
+        delBtn.addEventListener("click", function () {
+          if (list.length <= 1) {
+            App.UI.showToast("至少保留一个班组", "warning");
+            return;
+          }
+          const cfg = App.Storage && App.Storage.loadSquadSettings ? App.Storage.loadSquadSettings() : null;
+          if (cfg && Array.isArray(cfg.crewPresets)) {
+            cfg.crewPresets = cfg.crewPresets.filter(function (x) { return x !== name; });
+            App.Storage.saveSquadSettings(cfg);
+          }
+          if (teamGroupNames.has(name) && cMod && typeof cMod.saveTeamGroups === "function") {
+            const nextGroups = (cMod.loadTeamGroups() || []).filter(function (g) { return g && g.name !== name; });
+            cMod.saveTeamGroups(nextGroups);
+          }
+          if (current.crewName === name) {
+            const remain = getCrewPresets();
+            current.crewName = remain[0] || "";
+            saveLastCrewName(current.crewName);
+          }
+          App.UI.showToast("已删除「" + name + "」", "info");
+          renderCrewList();
+          if (typeof onChanged === "function") onChanged();
+        });
+        row.appendChild(delBtn);
+        listBox.appendChild(row);
+      });
+    }
+
+    addBtn.addEventListener("click", function () {
+      const trimmed = addInput.value.trim();
+      if (!trimmed) {
+        App.UI.showToast("请输入班组或记录人姓名", "warning");
+        addInput.focus();
+        return;
+      }
+      const cfg = App.Storage && App.Storage.loadSquadSettings ? App.Storage.loadSquadSettings() : null;
+      const curList = cfg && Array.isArray(cfg.crewPresets) ? cfg.crewPresets.slice() : [];
+      if (curList.indexOf(trimmed) === -1) {
+        curList.push(trimmed);
+        saveCrewPresets(curList);
+      }
+      current.crewName = trimmed;
+      saveLastCrewName(trimmed);
+      addInput.value = "";
+      App.UI.showToast("已添加「" + trimmed + "」", "success");
+      renderCrewList();
+      if (typeof onChanged === "function") onChanged();
+    });
+
+    renderCrewList();
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "btn btn-primary";
+    closeBtn.textContent = "完成";
+    const close = App.UI.openModal({
+      title: "自定义 / 维护班组名单",
+      bodyEl: body,
+      footerEl: closeBtn
+    });
+    closeBtn.addEventListener("click", close);
+  }
+
+  function getCrewPresets() {
+    const merged = [];
+    const seen = new Set();
+    const push = function (name) {
+      const n = String(name || "").trim();
+      if (n && !seen.has(n)) {
+        seen.add(n);
+        merged.push(n);
+      }
+    };
+    // 优先同步「联系人 → 公司通讯录 → 中队班组分组」
+    const cMod = App.Modules && App.Modules.contacts;
+    if (cMod && typeof cMod.loadTeamGroups === "function") {
+      (cMod.loadTeamGroups() || []).forEach(function (g) {
+        if (g && g.name) push(g.name);
+      });
+    }
+    const cfg =
+      App.Storage && typeof App.Storage.loadSquadSettings === "function"
+        ? App.Storage.loadSquadSettings()
+        : null;
+    const savedList = cfg && Array.isArray(cfg.crewPresets) ? cfg.crewPresets.filter(Boolean) : [];
+    const isOnlyDefaultABC =
+      savedList.length === 3 &&
+      savedList[0] === "A班" &&
+      savedList[1] === "B班" &&
+      savedList[2] === "C班";
+    if (!isOnlyDefaultABC || merged.length === 0) {
+      savedList.forEach(push);
+    }
+    return merged.length > 0 ? merged : ["A班", "B班", "C班"];
   }
 
   function saveCrewPresets(nextList) {
@@ -3978,6 +4130,12 @@
       return;
     }
 
+    const current = ensureDraft();
+    const dutyStatus = current.editingId ? "active" : loadDutyStatus(current);
+    const dutyGateActive = isDutyPhoneLocked() && dutyStatus !== "active";
+    if (dutyGateActive && activeSubTab !== "shift") {
+      activeSubTab = "shift";
+    }
     const subTabs = document.createElement("div");
     subTabs.className = "sub-tabs sub-tabs-3";
     [
@@ -3987,9 +4145,18 @@
     ].forEach(function (tab) {
       const btn = document.createElement("button");
       btn.type = "button";
+      const tabLocked = dutyGateActive && tab.key !== "shift";
       btn.className = "sub-tab-btn" + (activeSubTab === tab.key ? " is-active" : "");
       btn.textContent = tab.label;
+      if (tabLocked) {
+        btn.style.opacity = "0.45";
+        btn.title = "值班手机模式：请先完成接班并开始巡查";
+      }
       btn.addEventListener("click", function () {
+        if (tabLocked) {
+          App.UI.showToast("值班手机模式：请先完成接班并点击「开始巡查」", "warning");
+          return;
+        }
         if (activeSubTab !== tab.key) {
           activeSubTab = tab.key;
           App.renderCurrentTab();
@@ -4019,8 +4186,6 @@
     const ideaCount = Array.isArray(dataForCount.newsIdeas) ? dataForCount.newsIdeas.length : 0;
 
     const data = App.getData();
-    const current = ensureDraft();
-    const dutyStatus = current.editingId ? "active" : loadDutyStatus(current);
     const activeShift = SHIFT_MAP[current.shiftKey] || SHIFTS[0];
     const weekdayInfo = App.Utils.getWeekdayInfo(current.date);
     const fixedDayReminder = getWeekdayFixedReminder(current.date);
@@ -4048,6 +4213,19 @@
       statusText.textContent = hasArchived ? "当前待接班 · 上一班已归档" : "当前待接班 · 准备开启新班次";
       idleStage.appendChild(statusText);
 
+      // 显示今天日期与星期几
+      const todayDate = new Date();
+      const todayStr = App.Utils.formatDateOnly(todayDate);
+      const weekdayNames = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
+      const weekdayStr = weekdayNames[todayDate.getDay()] || "";
+      const todayPill = document.createElement("div");
+      todayPill.className = "text-muted";
+      todayPill.style.fontSize = "13px";
+      todayPill.style.fontWeight = "600";
+      todayPill.style.marginBottom = "4px";
+      todayPill.textContent = todayStr + " · " + weekdayStr;
+      idleStage.appendChild(todayPill);
+
       if (activeSitesCount > 0 || openIssuesCount > 0) {
         const handoverHint = document.createElement("div");
         handoverHint.className = "duty-idle-handover-pill";
@@ -4056,14 +4234,92 @@
         idleStage.appendChild(handoverHint);
       }
 
+      const idleCrewPresets = getCrewPresets();
+      let selectedIdleCrew = current.crewName || loadLastCrewName() || "";
+      if (selectedIdleCrew && idleCrewPresets.indexOf(selectedIdleCrew) === -1) {
+        selectedIdleCrew = idleCrewPresets[0] || "";
+      }
+      if (!selectedIdleCrew && idleCrewPresets.length > 0) {
+        selectedIdleCrew = idleCrewPresets[0];
+      }
+
+      const crewPickWrap = document.createElement("div");
+      crewPickWrap.className = "duty-idle-crew-wrap";
+      const crewPickTitle = document.createElement("div");
+      crewPickTitle.className = "duty-idle-crew-label";
+      crewPickTitle.textContent = "选择接班班组";
+      crewPickWrap.appendChild(crewPickTitle);
+
+      const crewChipRow = document.createElement("div");
+      crewChipRow.className = "duty-idle-crew-chips";
+      const syncIdleCrewChips = function () {
+        Array.from(crewChipRow.children).forEach(function (el) {
+          el.classList.toggle("is-active", el.getAttribute("data-crew") === selectedIdleCrew);
+        });
+      };
+      idleCrewPresets.forEach(function (name) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "duty-idle-crew-chip" + (name === selectedIdleCrew ? " is-active" : "");
+        chip.setAttribute("data-crew", name);
+        chip.textContent = name;
+        chip.addEventListener("click", function () {
+          selectedIdleCrew = name;
+          current.crewName = name;
+          saveLastCrewName(name);
+          syncIdleCrewChips();
+        });
+        crewChipRow.appendChild(chip);
+      });
+      crewPickWrap.appendChild(crewChipRow);
+      idleStage.appendChild(crewPickWrap);
+
+      // 选择班次（早班 / 中班 / 晚班，默认按当前时间自动推断）
+      let selectedIdleShiftKey = current.shiftKey || inferDefaultShiftKey();
+      const shiftPickWrap = document.createElement("div");
+      shiftPickWrap.className = "duty-idle-crew-wrap";
+      const shiftPickTitle = document.createElement("div");
+      shiftPickTitle.className = "duty-idle-crew-label";
+      shiftPickTitle.textContent = "选择接班班次";
+      shiftPickWrap.appendChild(shiftPickTitle);
+
+      const shiftChipRow = document.createElement("div");
+      shiftChipRow.className = "duty-idle-crew-chips";
+      const syncIdleShiftChips = function () {
+        Array.from(shiftChipRow.children).forEach(function (el) {
+          el.classList.toggle("is-active", el.getAttribute("data-shift") === selectedIdleShiftKey);
+        });
+      };
+      SHIFTS.forEach(function (s) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "duty-idle-crew-chip" + (s.key === selectedIdleShiftKey ? " is-active" : "");
+        chip.setAttribute("data-shift", s.key);
+        chip.textContent = s.name + " " + s.timeRange;
+        chip.addEventListener("click", function () {
+          selectedIdleShiftKey = s.key;
+          current.shiftKey = s.key;
+          syncIdleShiftChips();
+        });
+        shiftChipRow.appendChild(chip);
+      });
+      shiftPickWrap.appendChild(shiftChipRow);
+      idleStage.appendChild(shiftPickWrap);
+
       const startDutyBtn = document.createElement("button");
       startDutyBtn.type = "button";
       startDutyBtn.className = "duty-idle-start-btn";
       startDutyBtn.textContent = "开始接班";
       startDutyBtn.addEventListener("click", function () {
+        if (!selectedIdleCrew) {
+          App.UI.showToast("请先点选接班班组", "warning");
+          return;
+        }
         dutySetupFromActive = false;
         current.date = App.Utils.formatDateOnly(new Date());
-        current.shiftKey = inferDefaultShiftKey();
+        current.shiftKey = selectedIdleShiftKey || inferDefaultShiftKey();
+        current.crewName = selectedIdleCrew;
+        saveLastCrewName(selectedIdleCrew);
         current.shiftLocked = false;
         saveDutyStatus("setup");
         persistDraft({ silent: true });
@@ -4115,22 +4371,6 @@
       linksRow.appendChild(histLinkBtn);
       linksRow.appendChild(linkDot2);
       linksRow.appendChild(hlLinkBtn);
-
-      const quickReportIdleBtn = document.createElement("button");
-      quickReportIdleBtn.type = "button";
-      quickReportIdleBtn.className = "duty-idle-link-btn";
-      quickReportIdleBtn.textContent = "一键快报";
-      quickReportIdleBtn.addEventListener("click", function () {
-        if (App.Modules && App.Modules["quick-report"]) {
-          App.Modules["quick-report"].openQuickReportModal();
-        }
-      });
-      const linkDot3 = document.createElement("span");
-      linkDot3.className = "duty-idle-link-sep";
-      linkDot3.setAttribute("aria-hidden", "true");
-      linkDot3.textContent = "·";
-      linksRow.appendChild(linkDot3);
-      linksRow.appendChild(quickReportIdleBtn);
 
       idleStage.appendChild(linksRow);
 
@@ -4196,6 +4436,15 @@
     if (!current.crewName) {
       current.crewName = loadLastCrewName();
     }
+    // 自动清理已废弃的占位名（A班/B班/C班），避免残留无法删除的幽灵选项
+    if (
+      current.crewName &&
+      crewPresets.indexOf(current.crewName) === -1 &&
+      (current.crewName === "A班" || current.crewName === "B班" || current.crewName === "C班")
+    ) {
+      current.crewName = crewPresets[0];
+      saveLastCrewName(current.crewName);
+    }
     const crewSelect = document.createElement("select");
     crewSelect.className = "form-control shift-crew-select";
     crewSelect.setAttribute("aria-label", "当前班组或记录人");
@@ -4211,27 +4460,25 @@
       curOpt.textContent = current.crewName;
       crewSelect.appendChild(curOpt);
     }
-    const customOpt = document.createElement("option");
-    customOpt.value = "__CUSTOM__";
-    customOpt.textContent = "+ 自定义/维护名单…";
-    crewSelect.appendChild(customOpt);
+    if (!isDutyPhoneLocked()) {
+      const customOpt = document.createElement("option");
+      customOpt.value = "__CUSTOM__";
+      customOpt.textContent = "+ 自定义/维护名单…";
+      crewSelect.appendChild(customOpt);
+    }
     crewSelect.value = current.crewName || crewPresets[0];
+    // 已在待接班首页选定班组，进入开班/修改页后固定班组（如需更换请点「返回」重新选择）
+    crewSelect.disabled = true;
+    crewSelect.style.opacity = "0.78";
+    crewSelect.style.cursor = "not-allowed";
+    crewSelect.title = "如需更换班组，请点击「返回」到待接班页重新选择";
 
     crewSelect.addEventListener("change", function () {
       if (crewSelect.value === "__CUSTOM__") {
-        const nextName = global.prompt("输入新的班组或记录人姓名（将自动加入快捷名单）：", current.crewName || "");
-        const trimmed = String(nextName || "").trim();
-        if (trimmed) {
-          const list = getCrewPresets();
-          if (list.indexOf(trimmed) === -1) {
-            list.push(trimmed);
-            saveCrewPresets(list);
-          }
-          current.crewName = trimmed;
-          saveLastCrewName(trimmed);
-          persistDraft();
-        }
-        App.renderCurrentTab();
+        crewSelect.value = current.crewName || crewPresets[0];
+        openCrewManagerModal(function () {
+          App.renderCurrentTab();
+        });
         return;
       }
       current.crewName = crewSelect.value;
@@ -4315,7 +4562,26 @@
       shiftHead.appendChild(headOps);
     }
     shiftCard.appendChild(shiftHead);
-    shiftCard.appendChild(crewRow);
+    // 已在待接班首页选好班组与班次：开班页省去重复的下拉行与 3 个大号班次按钮，合并为一行紧凑徽章
+    if (dutyStatus === "setup") {
+      const chosenBadgeRow = document.createElement("div");
+      chosenBadgeRow.style.display = "flex";
+      chosenBadgeRow.style.alignItems = "center";
+      chosenBadgeRow.style.gap = "8px";
+      chosenBadgeRow.style.flexWrap = "wrap";
+      chosenBadgeRow.style.marginBottom = "10px";
+      const chosenShift = SHIFT_MAP[current.shiftKey] || SHIFTS[0];
+      const chosenCrew = String(current.crewName || loadLastCrewName() || "").trim();
+      if (chosenCrew) {
+        chosenBadgeRow.appendChild(App.UI.createBadge(chosenCrew, "primary"));
+      }
+      if (chosenShift) {
+        chosenBadgeRow.appendChild(App.UI.createBadge(chosenShift.name + "（" + chosenShift.timeRange + "）", "neutral"));
+      }
+      shiftCard.appendChild(chosenBadgeRow);
+    } else {
+      shiftCard.appendChild(crewRow);
+    }
 
     const shiftGrid = document.createElement("div");
     shiftGrid.className = "shift-btn-grid";
@@ -4323,6 +4589,11 @@
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "shift-choice-btn" + (current.shiftKey === shift.key ? " is-active" : "");
+      btn.disabled = true;
+      btn.style.cursor = "not-allowed";
+      if (current.shiftKey !== shift.key) {
+        btn.style.opacity = "0.45";
+      }
       const nameSpan = document.createElement("span");
       nameSpan.className = "shift-choice-name";
       nameSpan.textContent = shift.name;
@@ -4331,12 +4602,6 @@
       timeSpan.textContent = shift.timeRange;
       btn.appendChild(nameSpan);
       btn.appendChild(timeSpan);
-      btn.addEventListener("click", function () {
-        current.shiftKey = shift.key;
-        kmManualOverride = null;
-        persistDraft();
-        App.renderCurrentTab();
-      });
       shiftGrid.appendChild(btn);
     });
 
@@ -4425,7 +4690,9 @@
       mergedBar.appendChild(rightWrap);
       shiftCard.appendChild(mergedBar);
     } else {
-      shiftCard.appendChild(shiftGrid);
+      if (dutyStatus !== "setup") {
+        shiftCard.appendChild(shiftGrid);
+      }
     }
 
     // 固定日提醒合入当班卡片内部（未配置时自动隐藏不占空间）

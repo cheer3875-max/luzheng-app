@@ -12,7 +12,7 @@
     routine: "固定工作 · 外业清单、建控区与桥下空间",
     "shift-stats": "当班情况 · 班次交接、施工/服务区与赔补偿",
     study: "文件通知 · 政策文件与 PDF 全文检索",
-    contacts: "联系人 · 协作单位与村委负责人"
+    contacts: "联系人 · 协作单位、公司通讯录与村委负责人"
   };
 
   // 定期备份提醒阈值（7 天，贴合值班手机单机流转安全留档节奏）
@@ -21,8 +21,257 @@
   // 应用统一版本号（与 sw.js CACHE_NAME 尾号保持同步，每次迭代仅需同步递增并向 CHANGELOG 顶部追加）
   // major: true（或 type: "major"）= 大版本更新（首次升级后弹一次 What's New 提醒）；minor = 小版本更新（不弹窗）
   const LAST_SEEN_VERSION_KEY = "luzheng_last_seen_version";
-  const APP_VERSION = "v1.140.0";
+  const APP_VERSION = "v1.166.0";
   const CHANGELOG = [
+    {
+      version: "v1.166.0",
+      date: "2026-12-28",
+      type: "major",
+      major: true,
+      items: [
+        "隐私安全升级：从仓库彻底移除明文公司通讯录（data/company-contacts.js 与 .json），改为纯本机「导入通讯录」模式，数据仅存各自手机 localStorage",
+        "支持点击「导入通讯录」一键加载本地 JSON 包（导入后路政大队置顶展开、其他部门默认收起及增删改功能完整保留）"
+      ]
+    },
+    {
+      version: "v1.165.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "从「待接班」首页移除「一键快报」（仅保留接班前/历史只读入口，快报仅在接班后当班内使用）",
+        "「事件跟踪」新增「路产汇总」报表：自动按设施部位（编织网/护栏/排水/伸缩缝/泄水孔/瓷砖/标志/坑槽）与原因状态统计本月/全部宗数及闭环率，一键复制月报文本"
+      ]
+    },
+    {
+      version: "v1.164.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "参考《路政管理文件汇编》新增 4 张口袋速查卡：高速巡查管理规定、路政勘验图与取证要素、执法记录仪使用规定、路政养护联合协作巡查机制"
+      ]
+    },
+    {
+      version: "v1.163.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "彻底修复「当班情况」白屏问题（调整 dutyStatus 初始化顺序，已通过 Node VM 全状态 idle / setup / active 渲染验证）"
+      ]
+    },
+    {
+      version: "v1.162.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "修复开班页渲染白屏问题（将不存在的 getShiftMeta 修正为 SHIFT_MAP[current.shiftKey] || SHIFTS[0]）"
+      ]
+    },
+    {
+      version: "v1.161.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "待接班首页新增今日日期/星期显示及「选择接班班次（早班/中班/晚班）」胶囊",
+        "开班页省去重复的「当前班组 / 记录人」与 3 个大号班次按钮，合并为顶部一行紧凑徽章，直接聚焦选车、接班公里数与路线"
+      ]
+    },
+    {
+      version: "v1.160.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "设置/备份弹窗中的 10 行「本机数据统计」改为默认折叠的单行概览，点击展开查看明细，界面更清爽"
+      ]
+    },
+    {
+      version: "v1.159.0",
+      date: "2026-12-28",
+      type: "major",
+      major: true,
+      items: [
+        "「中队与路段自定义设置」统一平铺为一页：取消路段基础属性、方向称谓映射、勘验笔录模板的默认折叠，打开即直接编辑",
+        "新增「特殊事件描述模板」功能（预置编织网/隔离栅报修、路面坑槽、排水沟/泄水孔堵塞、隧道壁瓷砖脱落、桥梁伸缩缝、事故逃逸 6 套模板），支持自定义新增/编辑/删除/一键复制与恢复默认"
+      ]
+    },
+    {
+      version: "v1.158.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "值班手机模式下新增「强制先接班」门禁：未完成接班并开始巡查前，底部其余 Tab 与「施工与服务区 / 赔补偿计算」子页均锁定不可进入；个人手机模式不受限制"
+      ]
+    },
+    {
+      version: "v1.157.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "从待接班首页选定班组进入开班页后，固定「当前班组」与「班次（早班/中班/晚班）」不可误点；巡查车辆、接班公里数与本班路线保持可自由修改"
+      ]
+    },
+    {
+      version: "v1.156.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "「+ 自定义/维护名单…」升级为可视化弹窗，支持添加和直接删除多余班组（如误加的班组名）",
+        "值班手机模式下全量锁定中队基础设置与班组维护入口（含通讯录班组增删改、当班下拉维护名单及中队设置表单），验证密码切回个人手机后自动解锁"
+      ]
+    },
+    {
+      version: "v1.155.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "待接班首页新增「选择接班班组」胶囊按钮（同步中队班组分组），先点选班组再点击「开始接班」自动带入开班表单"
+      ]
+    },
+    {
+      version: "v1.154.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "隧道限速默认值调整为 100 km/h",
+        "自动清理「当前班组 / 记录人」下拉中残留的旧占位项（A班/B班/C班）"
+      ]
+    },
+    {
+      version: "v1.153.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "打通「中队班组分组」与「当班情况 → 当前班组 / 记录人」及「事件跟踪 → 归属班组」下拉同步，自动显示罗志锋班组 / 钱大勋班组 / 潘晓东班组 / 罗业友班组"
+      ]
+    },
+    {
+      version: "v1.152.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "扩充事件智能标签库（新增隔离栅/编织网、护栏、排水设施、伸缩缝、泄水孔、隧道壁/瓷砖、交安标志、坑槽、自然损坏、脱落、堵塞及车道标签），方便周报/月报分类汇报",
+        "快速录入「已智能识别」新增工程量（如 13.5平方米、0.15立方米、3处等）自动提取预览"
+      ]
+    },
+    {
+      version: "v1.151.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "「中队与路段自定义设置」新增「设备使用模式：个人手机 / 值班手机模式」",
+        "开启值班手机模式需设置管理密码，开启后自动锁定「我的班组」防止轮班误改；切回个人手机需验证密码，个人手机无需密码自由修改"
+      ]
+    },
+    {
+      version: "v1.150.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "报修单号支持按所填「报修日期」自动预生成（格式 TZS-GH-YYYYMMDD-XXX，同日自动递增 001/002/…），并附一键「自动生成」按钮"
+      ]
+    },
+    {
+      version: "v1.149.0",
+      date: "2026-12-28",
+      type: "major",
+      major: true,
+      items: [
+        "「联系人 → 公司通讯录」新增「中队班组分组」区块，按排班表预置路政三中队 4 个班组（罗志锋/钱大勋/潘晓东/罗业友班组）及责任路段、专项任务",
+        "成员胶囊自动关联通讯录手机号支持一键拨号，支持新增/编辑/删除班组、复制本班信息及一键恢复默认"
+      ]
+    },
+    {
+      version: "v1.148.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "补全路政三中队杨佳琪手机号（17680476850），路政大队 55 人联系方式已全部齐备"
+      ]
+    },
+    {
+      version: "v1.147.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "补全路政通讯录：严琳（内业员 18318195624）、胡可（路政员 13929870898）、潘晓东（路政员 18316023709）"
+      ]
+    },
+    {
+      version: "v1.146.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "按最新系统人员架构重新调整「广贺路政大队 / 一中队 / 二中队 / 三中队」通讯录（共 55 人），自动从原部门去重（区芷欣、苏斌、刘华能、谭启宏）并保留已有手机号"
+      ]
+    },
+    {
+      version: "v1.145.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "「公司通讯录」支持本地新增人员、修改姓名/职务/部门/电话、移除离职人员及一键「恢复默认」（仅存差异，持久化于 localStorage）"
+      ]
+    },
+    {
+      version: "v1.144.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "修复本地 file:// 直接打开时「公司通讯录」报 Failed to fetch 的问题，新增 company-contacts.js 离线直载（与邮编库一致）"
+      ]
+    },
+    {
+      version: "v1.143.0",
+      date: "2026-12-28",
+      type: "minor",
+      major: false,
+      items: [
+        "事件快速录入智能识别报修信息：自动提取 @养护经办人（兼容 @昵称（姓名）与微信空格）、自动提取单/区间桩号（无 K 自动补 K）",
+        "扩充设施报修自动标签词库（编织网、刺铁丝网、隔离栅、排水沟、瓷砖脱落、伸缩缝、泄水孔/泄水空等），识别到自动展开报修字段并默认 3 天时限",
+        "修复快速录入「+ 广州方向 / + 广西方向」胶囊按钮在窄屏被压扁竖排的样式问题"
+      ]
+    },
+    {
+      version: "v1.142.0",
+      date: "2026-12-28",
+      type: "major",
+      major: true,
+      items: [
+        "联系人新增「公司通讯录」子标签（共 545 人，仅保留姓名/职务/电话，离线可用）",
+        "「路政大队」及一/二/三中队（53人）单独置顶展开，支持一键拨号与复制",
+        "其余 20 个部门及收费站（492人）默认折叠收起，搜索时自动展开匹配部门"
+      ]
+    },
+    {
+      version: "v1.141.0",
+      date: "2026-12-28",
+      type: "major",
+      major: true,
+      items: [
+        "打通《路产设施报修情况登记表（GH-LZ-5-006）》12 列 WPS 联动",
+        "勾选「计入设施缺陷/报修」时按需展开「报修单号 / 报修人 / 养护经办人 / 催修」字段（经办人自动记忆）",
+        "报修卡片新增一键「复制表行（12 列 Tab）」直贴 WPS，顶部新增「导出报修表」CSV（UTF-8 BOM）"
+      ]
+    },
     {
       version: "v1.140.0",
       date: "2026-12-28",
@@ -709,8 +958,27 @@
    * @param {string} tabName - 模块键名（含底部 5 Tab 及 shift-stats）
    * @returns {void}
    */
+  function isDutyGateLocked() {
+    const cfg =
+      App.Storage && typeof App.Storage.loadSquadSettings === "function"
+        ? App.Storage.loadSquadSettings()
+        : null;
+    if (!cfg || !cfg.dutyPhoneMode) {
+      return false;
+    }
+    try {
+      return global.localStorage.getItem("dutyStatus") !== "active";
+    } catch (_) {
+      return false;
+    }
+  }
+
   App.navigateTo = function (tabName) {
     if (!tabName) {
+      return;
+    }
+    if (tabName !== "shift-stats" && isDutyGateLocked()) {
+      App.UI.showToast("值班手机模式：请先完成接班并开始巡查后再使用其他功能", "warning");
       return;
     }
     if (tabName !== state.activeTab) {
@@ -877,10 +1145,21 @@
       subtitle.textContent = TAB_SUBTITLES[state.activeTab] || "外业巡查与日常协同";
     }
 
+    const dutyLocked = isDutyGateLocked();
+    if (dutyLocked && state.activeTab !== "shift-stats") {
+      state.activeTab = "shift-stats";
+    }
     const navTabs = document.querySelectorAll(".nav-tab");
     navTabs.forEach(function (btn) {
       const active = btn.dataset.tab === state.activeTab;
+      const lockedOther = dutyLocked && btn.dataset.tab !== "shift-stats";
       btn.classList.toggle("is-active", active);
+      btn.style.opacity = lockedOther ? "0.4" : "";
+      if (lockedOther) {
+        btn.title = "值班手机模式：请先完成接班";
+      } else {
+        btn.removeAttribute("title");
+      }
       if (active) {
         btn.setAttribute("aria-current", "page");
         if (typeof btn.scrollIntoView === "function") {
@@ -1048,11 +1327,29 @@
       "路政文件学习：" + (d.studyDocs || []).length + " 份",
       "通讯稿灵感：" + (d.newsIdeas || []).length + " 条"
     ];
+    const infoDetails = document.createElement("details");
+    infoDetails.className = "issue-collapse-filter";
+    const infoSummary = document.createElement("summary");
+    infoSummary.textContent =
+      "本机数据概览（事件 " +
+      d.issues.length +
+      " · 固定工作 " +
+      routineItems.length +
+      " · 施工 " +
+      (d.constructionSites || []).length +
+      " · 文件 " +
+      (d.studyDocs || []).length +
+      "）";
+    infoDetails.appendChild(infoSummary);
+
     const p = document.createElement("p");
     p.className = "card-note";
-    p.style.marginTop = "0";
+    p.style.marginTop = "8px";
+    p.style.marginBottom = "0";
+    p.style.whiteSpace = "pre-line";
     p.textContent = summaryLines.join("\n");
-    infoCard.appendChild(p);
+    infoDetails.appendChild(p);
+    infoCard.appendChild(infoDetails);
     body.appendChild(infoCard);
 
     // 中队与路段自定义设置入口（让一/二/三中队各自设置路段限速、辖区、车辆、路线、服务区等）

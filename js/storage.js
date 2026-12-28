@@ -1204,6 +1204,8 @@
     return {
       squadName: loc.squadName || bak.squadName,
       myTeam: loc.myTeam || bak.myTeam,
+      dutyPhoneMode: Boolean(loc.dutyPhoneMode),
+      dutyPhonePassword: loc.dutyPhonePassword || bak.dutyPhonePassword || "",
       highwayName: loc.highwayName || bak.highwayName,
       jurisdictionMin: loc.jurisdictionMin || bak.jurisdictionMin,
       jurisdictionMax: loc.jurisdictionMax || bak.jurisdictionMax,
@@ -1542,11 +1544,13 @@
     return {
       squadName: "",
       myTeam: "",
+      dutyPhoneMode: false,
+      dutyPhonePassword: "",
       highwayName: "二广高速公路(G55)",
       jurisdictionMin: "K2658+639",
       jurisdictionMax: "K2706+000",
       speedLimit: 120,
-      tunnelSpeedLimit: 80,
+      tunnelSpeedLimit: 100,
       speedSplitStake: "",
       speedBeforeSplit: 100,
       speedAfterSplit: 120,
@@ -1594,6 +1598,8 @@
     return {
       squadName: typeof raw.squadName === "string" ? raw.squadName.trim() : def.squadName,
       myTeam: typeof raw.myTeam === "string" ? raw.myTeam.trim() : def.myTeam,
+      dutyPhoneMode: Boolean(raw.dutyPhoneMode),
+      dutyPhonePassword: typeof raw.dutyPhonePassword === "string" ? raw.dutyPhonePassword : def.dutyPhonePassword,
       highwayName:
         typeof raw.highwayName === "string" && raw.highwayName.trim()
           ? raw.highwayName.trim()
@@ -1647,7 +1653,12 @@
           typeof rt.defaultDamageDesc === "string" && rt.defaultDamageDesc.trim()
             ? rt.defaultDamageDesc.trim()
             : def.recordTemplates.defaultDamageDesc
-      }
+      },
+      specialEventTemplates: Array.isArray(raw.specialEventTemplates)
+        ? raw.specialEventTemplates
+            .filter(function (t) { return t && typeof t === "object" && String(t.title || "").trim() && String(t.text || "").trim(); })
+            .map(function (t, i) { return { id: String(t.id || ("se_" + i)), title: String(t.title).trim(), text: String(t.text).trim() }; })
+        : undefined
     };
   }
 

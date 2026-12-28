@@ -9,7 +9,70 @@
   const QUICK_EVENT_TYPES = ["路面病害", "路产设施", "撞障碍物", "涉路施工", "事故/清障", "逃逸"];
   const THREE_DAY_TYPES = { 路面病害: true, 路产设施: true };
   const DEFECT_REPORT_TAGS = { 路面病害: true, 路产设施: true, 设施报修: true };
-  const DEFECT_REPORT_KEYWORD_RE = /报修|坑槽|护栏|标牌|隔离栅|路灯|照明|缺陷|受损|歪斜|破损|缺失|变形|松动/;
+  const DEFECT_REPORT_KEYWORD_RE = /报修|坑槽|护栏|编织网|刺铁丝网|隔离栅|排水沟|边沟|隧道壁|瓷砖|脱落|伸缩缝|泄水孔|泄水空|标牌|路灯|照明|缺陷|受损|损坏|自然损坏|歪斜|破损|缺失|变形|松动|堵塞|请安排养护|请及时修复|请安排人员/;
+
+  /**
+   * 从微信群报修文本中智能提取 @养护经办人姓名。
+   * 兼容 @赵学君、@熊汝杰、@独行陌客（李欣）及微信特殊空格 \u2005。
+   * @param {string} text
+   * @returns {string}
+   */
+  function extractRepairHandler(text) {
+    const cleaned = String(text || "").replace(/[\u2005\u00A0]+/g, " ");
+    if (!cleaned || cleaned.indexOf("@") === -1) {
+      return "";
+    }
+    const re = /@([^\s@，。；：、,!！?？]+)/g;
+    let m;
+    while ((m = re.exec(cleaned)) !== null) {
+      const token = m[1].trim();
+      if (!token) continue;
+      const tail = cleaned.slice(m.index + m[0].length).replace(/^\s+/, "");
+      // 优先提取昵称后括号里的真实姓名，如 @独行陌客（李欣）
+      const parenInToken = token.match(/[（(]([\u4e00-\u9fa5]{2,4})[）)]/);
+      if (parenInToken) {
+        return parenInToken[1];
+      }
+      const parenAfter = tail.match(/^[（(]([\u4e00-\u9fa5]{2,4})[）)]/);
+      if (parenAfter) {
+        return parenAfter[1];
+      }
+      // 去掉末尾常见的「我们报修」「麻烦处理」等口语词
+      const stripped = token.replace(/(我们报修|报修|请处理|请安排|谢谢|收到)+$/g, "").trim();
+      if (/^[\u4e00-\u9fa5]{2,4}$/.test(stripped)) {
+        return stripped;
+      }
+      // 若包含 2-4 位中文前缀
+      const leadCn = stripped.match(/^([\u4e00-\u9fa5]{2,4})/);
+      if (leadCn) {
+        return leadCn[1];
+      }
+    }
+    return "";
+  }
+
+  /**
+   * 从描述文本中提取桩号或区间桩号（兼容无 K 前缀如 2663+180 -> K2663+180）。
+   * @param {string} text
+   * @returns {string}
+   */
+  function extractStakeText(text) {
+    const s = String(text || "");
+    if (!s) return "";
+    // 区间桩号：K2605+000至K2613+000 / K2654+945-K2655+283
+    const rangeMatch = s.match(/([kK]?\d{3,4}\+\d{1,3})\s*(?:[-–—~～]|至|到)\s*([kK]?\d{3,4}\+\d{1,3})/);
+    if (rangeMatch) {
+      const a = /^k/i.test(rangeMatch[1]) ? rangeMatch[1].toUpperCase() : "K" + rangeMatch[1];
+      const b = /^k/i.test(rangeMatch[2]) ? rangeMatch[2].toUpperCase() : "K" + rangeMatch[2];
+      return a + "-" + b;
+    }
+    // 单桩号：K2699+110 / 2663+180
+    const singleMatch = s.match(/(?:^|[^\d])([kK]?\d{3,4}\+\d{1,3})(?:[^\d]|$)/);
+    if (singleMatch) {
+      return /^k/i.test(singleMatch[1]) ? singleMatch[1].toUpperCase() : "K" + singleMatch[1];
+    }
+    return "";
+  }
 
   /**
    * 判断当前事件标签或文本是否命中道路/交安设施缺陷报修，用于新建时智能预勾选当班统计联动。
@@ -96,11 +159,27 @@
     { label: "撞障碍物", pattern: /撞障碍物|障碍物|散落物|轮胎皮|铁块|木板|抛洒物|滴漏/ },
     { label: "逃逸", pattern: /逃逸|肇事逃逸|逃费|冲卡/ },
     { label: "事故/清障", pattern: /事故|追尾|碰撞|侧翻|起火|自燃|清障|拖车|故障车|坏车/ },
-    { label: "路产设施", pattern: /护栏|波形梁|防眩板|立柱|标牌|隔离栅|赔补偿|路产|设施|撞坏|受损|栏杆/ },
+    { label: "路产设施", pattern: /护栏|波形梁|防眩板|立柱|标牌|隔离栅|编织网|刺铁丝网|活动式护栏|排水沟|边沟|赔补偿|路产|设施|撞坏|受损|损坏|自然损坏|栏杆|瓷砖|脱落|伸缩缝|泄水孔|泄水空/ },
     { label: "路面病害", pattern: /路面病害|病害|坑槽|裂缝|沉降|积水|塌方|滑坡|边坡|泥石流/ },
     { label: "涉路施工", pattern: /施工|占道|封路|改道|养护作业|建控区|违建/ },
     { label: "行人/动物", pattern: /行人|非机动车|摩托车|牛|狗|动物|上高速/ },
-    { label: "设施报修", pattern: /报修|照明|路灯|反光|监控|情报板|机电/ }
+    { label: "设施报修", pattern: /报修|照明|路灯|反光|监控|情报板|机电|请安排养护|请及时修复|请安排人员/ },
+    // 细分汇报统计标签（便于周报/月报按具体部位、原因、车道快速汇总）
+    { label: "隔离栅/编织网", pattern: /编织网|刺铁丝网|隔离栅|铁丝网/ },
+    { label: "护栏", pattern: /波形|护栏|防阻块|立柱|端头/ },
+    { label: "排水设施", pattern: /排水沟|边沟|急流槽|水沟|截水沟/ },
+    { label: "伸缩缝", pattern: /伸缩缝/ },
+    { label: "泄水孔", pattern: /泄水孔|泄水空/ },
+    { label: "隧道壁/瓷砖", pattern: /隧道壁|瓷砖|防火板|饰面砖/ },
+    { label: "交安标志", pattern: /标志牌|标牌|轮廓标|百米牌|里程碑|防眩板|警示牌/ },
+    { label: "坑槽", pattern: /坑槽/ },
+    { label: "自然损坏", pattern: /自然损坏|自然老化|老化|锈蚀|腐蚀/ },
+    { label: "脱落", pattern: /脱落|松动|剥落/ },
+    { label: "堵塞", pattern: /堵塞|淤堵|阻塞/ },
+    { label: "第一车道", pattern: /第一车道|一车道|超车道/ },
+    { label: "第二车道", pattern: /第二车道|二车道/ },
+    { label: "第三车道", pattern: /第三车道|三车道|慢车道/ },
+    { label: "应急车道", pattern: /应急车道|紧急停车带|路肩/ }
   ];
 
   /**
@@ -558,6 +637,412 @@
       lines.push(formatIssueReportLine(item, idx + 1));
     });
     return lines.join("\n");
+  }
+
+  /**
+   * 按指定日期（YYYY-MM-DD / 时间戳）预生成报修单号：TZS-GH-YYYYMMDD-XXX。
+   * 自动扫描现有事件中同日期最大流水号并递增，不足 3 位左侧补 0。
+   * @param {string|number|Date} dateVal
+   * @param {Array<object>} issues
+   * @returns {string}
+   */
+  function generateNextRepairNo(dateVal, issues) {
+    let ymd = "";
+    if (typeof dateVal === "string" && /^\d{4}-\d{2}-\d{2}/.test(dateVal.trim())) {
+      ymd = dateVal.trim().slice(0, 10).replace(/-/g, "");
+    } else {
+      const d = dateVal ? (dateVal instanceof Date ? dateVal : new Date(dateVal)) : new Date();
+      const safe = isNaN(d.getTime()) ? new Date() : d;
+      ymd = String(safe.getFullYear()) + String(safe.getMonth() + 1).padStart(2, "0") + String(safe.getDate()).padStart(2, "0");
+    }
+    const prefix = "TZS-GH-" + ymd + "-";
+    let maxSeq = 0;
+    (Array.isArray(issues) ? issues : []).forEach(function (item) {
+      const no = String((item && item.repairNo) || "").trim().toUpperCase();
+      if (no.indexOf(prefix) === 0) {
+        const tail = no.slice(prefix.length);
+        const m = tail.match(/^(\d+)/);
+        if (m) {
+          const n = parseInt(m[1], 10);
+          if (!isNaN(n) && n > maxSeq) {
+            maxSeq = n;
+          }
+        }
+      }
+    });
+    return prefix + String(maxSeq + 1).padStart(3, "0");
+  }
+
+  /**
+   * 将时间戳或日期对象转为 input[type="date"] 可用的 YYYY-MM-DD 字符串。
+   * @param {string|number|Date} ts
+   * @returns {string}
+   */
+  function toDateInputValue(ts) {
+    if (typeof ts === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ts.trim())) {
+      return ts.trim();
+    }
+    const d = ts ? (ts instanceof Date ? ts : new Date(ts)) : new Date();
+    const safe = isNaN(d.getTime()) ? new Date() : d;
+    return String(safe.getFullYear()) + "-" + String(safe.getMonth() + 1).padStart(2, "0") + "-" + String(safe.getDate()).padStart(2, "0");
+  }
+
+  /**
+   * 将时间戳/日期字符串格式化为 WPS 表格常用的 YYYY/M/D 格式。
+   * @param {string|number|Date} ts
+   * @returns {string}
+   */
+  function formatSlashDate(ts) {
+    if (!ts) {
+      return "";
+    }
+    const d = ts instanceof Date ? ts : new Date(ts);
+    if (isNaN(d.getTime())) {
+      return "";
+    }
+    return d.getFullYear() + "/" + (d.getMonth() + 1) + "/" + d.getDate();
+  }
+
+  /**
+   * 提取事件的方向及桩号（供报修登记表 F 列使用）。
+   * @param {object} item
+   * @returns {string}
+   */
+  function getIssueDirectionAndStake(item) {
+    const rawStake = String((item && item.stake) || "").trim();
+    const desc = String((item && item.description) || "");
+    const combined = rawStake + " " + desc;
+    let dir = "";
+    const dirMatch = combined.match(/(广州方向|广西方向|上行|下行|南行|北行|怀集方向|往广州|往广西|双向)/);
+    if (dirMatch) {
+      dir =
+        App.Utils && typeof App.Utils.normalizeDirection === "function"
+          ? App.Utils.normalizeDirection(dirMatch[1])
+          : dirMatch[1];
+    } else if (item) {
+      const tags = getIssueAutoTags(item);
+      if (tags.indexOf("双向") !== -1) {
+        dir = "双向";
+      } else if (tags.indexOf("广州方向") !== -1) {
+        dir =
+          App.Utils && typeof App.Utils.normalizeDirection === "function"
+            ? App.Utils.normalizeDirection("广州方向")
+            : "广州方向";
+      } else if (tags.indexOf("广西方向") !== -1) {
+        dir =
+          App.Utils && typeof App.Utils.normalizeDirection === "function"
+            ? App.Utils.normalizeDirection("广西方向")
+            : "广西方向";
+      }
+    }
+    if (rawStake) {
+      if (dirMatch && rawStake.indexOf(dirMatch[1]) !== -1) {
+        return rawStake.replace(dirMatch[1], dir);
+      }
+      if (dir && rawStake.indexOf(dir) === -1) {
+        return dir + rawStake;
+      }
+      return rawStake;
+    }
+    return dir;
+  }
+
+  /**
+   * 构建《路产设施报修情况登记表》（GH-LZ-5-006）12 列字段数组（A~L）。
+   * @param {object} item - 事件对象
+   * @param {number} seq - 序号（从 1 开始）
+   * @returns {Array<string>} 12 列字段
+   */
+  function buildRepairTableRowFields(item, seq) {
+    const squadSettings =
+      App.Storage && typeof App.Storage.loadSquadSettings === "function"
+        ? App.Storage.loadSquadSettings()
+        : {};
+    let defaultHandler = "";
+    try {
+      defaultHandler = String(global.localStorage.getItem("luzheng_default_repair_handler_v1") || "").trim();
+    } catch (_) {}
+    const closed = isClosedStatus(item && item.status);
+    const repairNo = String((item && item.repairNo) || "").trim();
+    const cleanCell = function (val) {
+      return String(val == null ? "" : val).replace(/[\t\r\n]+/g, " ").trim();
+    };
+    return [
+      String(seq || 1),
+      cleanCell(squadSettings.squadName || ""),
+      cleanCell((item && (item.repairReporter || item.shiftTeam)) || ""),
+      cleanCell(repairNo),
+      formatSlashDate((item && (item.repairDate || item.createdAt)) || ""),
+      cleanCell(getIssueDirectionAndStake(item)),
+      cleanCell(item && item.description),
+      cleanCell((item && item.repairOpinion) || "无") || "无",
+      cleanCell((item && item.repairHandler) || defaultHandler),
+      closed ? formatSlashDate(item && item.closedAt) : "",
+      closed ? "已修复" : "未修复",
+      item && item.isUrge ? "是/ " + repairNo : ""
+    ];
+  }
+
+  /**
+   * 生成单条报修记录的 12 列 TSV 行（可直接粘贴进 WPS 表格）。
+   * @param {object} item - 事件对象
+   * @param {number} seq - 序号
+   * @returns {string}
+   */
+  function buildRepairTableRowTsv(item, seq) {
+    return buildRepairTableRowFields(item, seq).join("\t");
+  }
+
+  /**
+   * 导出全部报修类事件为《路产设施报修情况登记表》（GH-LZ-5-006）CSV 文件（UTF-8 BOM）。
+   * @param {Array<object>} issues - 事件列表
+   */
+  function exportRepairTableCsv(issues) {
+    const list = (issues || []).filter(function (item) {
+      return item && (item.countAsDefectReport || item.repairNo);
+    });
+    if (list.length === 0) {
+      App.UI.showToast("暂无已标记报修或填有报修单号的事件可导出", "info");
+      return;
+    }
+    const headers = [
+      "序号",
+      "所属中队",
+      "报修人",
+      "报修单号",
+      "报修日期",
+      "方向及桩号",
+      "报修内容",
+      "养护处理意见",
+      "养护经办人",
+      "处理日期",
+      "修复情况",
+      "是否催修/原保修单号"
+    ];
+    const csvEscape = function (val) {
+      const s = String(val == null ? "" : val);
+      return "\"" + s.replace(/"/g, "\"\"") + "\"";
+    };
+    const rows = [headers.map(csvEscape).join(",")];
+    list.forEach(function (item, idx) {
+      rows.push(buildRepairTableRowFields(item, idx + 1).map(csvEscape).join(","));
+    });
+    const csvContent = "\uFEFF" + rows.join("\r\n");
+    const dateStr = App.Utils && typeof App.Utils.formatDateOnly === "function"
+      ? App.Utils.formatDateOnly(new Date())
+      : formatSlashDate(new Date()).replace(/\//g, "-");
+    App.Utils.triggerBlobDownload(
+      csvContent,
+      "路产设施报修情况登记表_" + dateStr + ".csv",
+      "text/csv;charset=utf-8"
+    );
+    App.UI.showToast("已导出 " + list.length + " 条报修记录（CSV）", "success");
+  }
+
+  /**
+   * 打开「路产损坏高频汇总报表」弹窗（按设施部位、原因/状态统计宗数与闭环率，一键复制月报文本）。
+   * @param {Array<object>} issues
+   */
+  function openDamageStatsModal(issues) {
+    const FACILITY_TAGS = ["隔离栅/编织网", "护栏", "排水设施", "伸缩缝", "泄水孔", "隧道壁/瓷砖", "交安标志", "坑槽"];
+    const REASON_TAGS = ["自然损坏", "脱落", "堵塞", "事故/清障", "逃逸"];
+    const now = new Date();
+    const curMonthPrefix = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0");
+    let scope = "month"; // "month" | "all"
+
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    const switchRow = document.createElement("div");
+    switchRow.style.display = "flex";
+    switchRow.style.gap = "8px";
+    const monthBtn = document.createElement("button");
+    monthBtn.type = "button";
+    monthBtn.textContent = "本月（" + curMonthPrefix + "）";
+    const allBtn = document.createElement("button");
+    allBtn.type = "button";
+    allBtn.textContent = "全部记录";
+    switchRow.appendChild(monthBtn);
+    switchRow.appendChild(allBtn);
+    body.appendChild(switchRow);
+
+    const kpiBox = document.createElement("div");
+    kpiBox.style.display = "grid";
+    kpiBox.style.gridTemplateColumns = "repeat(4, 1fr)";
+    kpiBox.style.gap = "8px";
+    body.appendChild(kpiBox);
+
+    const detailBox = document.createElement("div");
+    detailBox.className = "section-stack";
+    body.appendChild(detailBox);
+
+    let lastReportText = "";
+
+    function calcBucket(list, tagList) {
+      const counts = {};
+      tagList.forEach(function (t) { counts[t] = { total: 0, closed: 0 }; });
+      list.forEach(function (it) {
+        const tags = getIssueAutoTags(it);
+        const closed = isClosedStatus(it.status);
+        tagList.forEach(function (t) {
+          if (tags.indexOf(t) !== -1) {
+            counts[t].total += 1;
+            if (closed) counts[t].closed += 1;
+          }
+        });
+      });
+      return tagList
+        .map(function (t) { return { tag: t, total: counts[t].total, closed: counts[t].closed }; })
+        .filter(function (x) { return x.total > 0; })
+        .sort(function (a, b) { return b.total - a.total; });
+    }
+
+    function renderStats() {
+      monthBtn.className = "btn btn-sm " + (scope === "month" ? "btn-primary" : "btn-outline");
+      allBtn.className = "btn btn-sm " + (scope === "all" ? "btn-primary" : "btn-outline");
+
+      const allList = (Array.isArray(issues) ? issues : []).filter(function (it) {
+        if (!it) return false;
+        const tags = getIssueAutoTags(it);
+        return Boolean(
+          it.countAsDefectReport ||
+          it.repairNo ||
+          tags.indexOf("路产设施") !== -1 ||
+          tags.indexOf("路面病害") !== -1 ||
+          tags.indexOf("设施报修") !== -1
+        );
+      });
+
+      const scoped = scope === "all"
+        ? allList
+        : allList.filter(function (it) {
+            const dStr = String(it.repairDate || it.createdAt || "");
+            if (/^\d{4}-\d{2}/.test(dStr)) {
+              return dStr.slice(0, 7) === curMonthPrefix;
+            }
+            const d = new Date(it.createdAt);
+            if (isNaN(d.getTime())) return false;
+            return (d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0")) === curMonthPrefix;
+          });
+
+      const total = scoped.length;
+      const closedCount = scoped.filter(function (it) { return isClosedStatus(it.status); }).length;
+      const openCount = total - closedCount;
+      const rate = total > 0 ? Math.round((closedCount / total) * 100) + "%" : "0%";
+
+      kpiBox.textContent = "";
+      [
+        ["总宗数", String(total)],
+        ["已闭环", String(closedCount)],
+        ["未闭环", String(openCount)],
+        ["闭环率", rate]
+      ].forEach(function (pair) {
+        const card = document.createElement("div");
+        card.style.padding = "8px 6px";
+        card.style.textAlign = "center";
+        card.style.borderRadius = "8px";
+        card.style.background = "var(--bg-subtle)";
+        card.style.border = "1px solid var(--border)";
+        const num = document.createElement("div");
+        num.style.fontSize = "18px";
+        num.style.fontWeight = "800";
+        num.style.color = "var(--primary)";
+        num.textContent = pair[1];
+        const lbl = document.createElement("div");
+        lbl.className = "text-muted";
+        lbl.style.fontSize = "11px";
+        lbl.textContent = pair[0];
+        card.appendChild(num);
+        card.appendChild(lbl);
+        kpiBox.appendChild(card);
+      });
+
+      const facRows = calcBucket(scoped, FACILITY_TAGS);
+      const rsnRows = calcBucket(scoped, REASON_TAGS);
+
+      detailBox.textContent = "";
+      const drawSection = function (titleText, rows) {
+        const box = document.createElement("div");
+        box.style.padding = "10px";
+        box.style.borderRadius = "8px";
+        box.style.border = "1px solid var(--border)";
+        box.style.background = "var(--bg-subtle)";
+        const h = document.createElement("strong");
+        h.style.display = "block";
+        h.style.fontSize = "13px";
+        h.style.marginBottom = "6px";
+        h.textContent = titleText;
+        box.appendChild(h);
+        if (rows.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "text-muted";
+          empty.style.fontSize = "12px";
+          empty.textContent = "暂无命中记录";
+          box.appendChild(empty);
+        } else {
+          rows.forEach(function (r) {
+            const line = document.createElement("div");
+            line.style.display = "flex";
+            line.style.justifyContent = "space-between";
+            line.style.fontSize = "13px";
+            line.style.padding = "3px 0";
+            const left = document.createElement("span");
+            left.textContent = r.tag;
+            const right = document.createElement("span");
+            right.className = "text-muted";
+            right.textContent = r.total + " 宗（闭环 " + r.closed + "）";
+            line.appendChild(left);
+            line.appendChild(right);
+            box.appendChild(line);
+          });
+        }
+        detailBox.appendChild(box);
+      };
+
+      drawSection("按设施部位汇总", facRows);
+      drawSection("按原因 / 状态汇总", rsnRows);
+
+      const reportLines = [
+        "【路产损坏与报修汇总（" + (scope === "month" ? curMonthPrefix : "全部") + "）】",
+        "总计：" + total + " 宗 · 已闭环：" + closedCount + " 宗 · 未闭环：" + openCount + " 宗 · 闭环率：" + rate
+      ];
+      if (facRows.length > 0) {
+        reportLines.push("设施部位：" + facRows.map(function (r) { return r.tag + " " + r.total + "宗"; }).join("、"));
+      }
+      if (rsnRows.length > 0) {
+        reportLines.push("原因/状态：" + rsnRows.map(function (r) { return r.tag + " " + r.total + "宗"; }).join("、"));
+      }
+      lastReportText = reportLines.join("\n");
+    }
+
+    monthBtn.addEventListener("click", function () { scope = "month"; renderStats(); });
+    allBtn.addEventListener("click", function () { scope = "all"; renderStats(); });
+    renderStats();
+
+    const footer = document.createElement("div");
+    footer.className = "modal-footer-row";
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "btn btn-outline";
+    closeBtn.textContent = "关闭";
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "btn btn-primary";
+    copyBtn.textContent = "复制汇总文本";
+    footer.appendChild(closeBtn);
+    footer.appendChild(copyBtn);
+
+    const close = App.UI.openModal({
+      title: "路产损坏高频汇总报表",
+      bodyEl: body,
+      footerEl: footer
+    });
+    closeBtn.addEventListener("click", close);
+    copyBtn.addEventListener("click", function () {
+      App.Utils.copyText(lastReportText).then(function (ok) {
+        App.UI.showToast(ok ? "已复制路产汇总文本，可直接粘贴月报" : "复制失败", ok ? "success" : "error");
+      });
+    });
   }
 
   /**
@@ -1024,6 +1509,7 @@
     let remindManuallyEdited = Boolean(isEdit && existingIssue.remindAt);
     let remindAutoApplied = false;
     let defectCheckManuallyToggled = isEdit;
+    let repairHandlerManuallyEdited = Boolean(isEdit && existingIssue.repairHandler);
 
     // 1. 事件描述 + 自定义快捷标签栏 + 实时自动分类标签预览
     const descInput = document.createElement("textarea");
@@ -1182,9 +1668,34 @@
         autoTagPreview.appendChild(App.UI.createBadge(t, getAutoTagTone(t)));
       });
       maybeApplyThreeDayDeadline(false);
+      const combinedText = descInput.value + " " + (noteInput ? noteInput.value : "");
       if (!isEdit && !defectCheckManuallyToggled && typeof defectReportCb !== "undefined" && defectReportCb) {
-        const combinedText = descInput.value + " " + (noteInput ? noteInput.value : "");
-        defectReportCb.checked = shouldAutoCheckDefectReport(previewTags, combinedText);
+        const shouldCheck = shouldAutoCheckDefectReport(previewTags, combinedText) || Boolean(extractRepairHandler(combinedText));
+        defectReportCb.checked = shouldCheck;
+        if (typeof repairMetaBox !== "undefined" && repairMetaBox) {
+          repairMetaBox.style.display = shouldCheck ? "flex" : "none";
+          if (shouldCheck && typeof maybeAutoFillRepairNo === "function") {
+            maybeAutoFillRepairNo(false);
+          }
+        }
+      }
+      const detectedHandler = extractRepairHandler(combinedText);
+      const detectedStake = extractStakeText(descInput.value);
+      if (detectedHandler && !repairHandlerManuallyEdited && typeof repairHandlerInput !== "undefined" && repairHandlerInput) {
+        repairHandlerInput.value = detectedHandler;
+      }
+      const smartHints = [];
+      if (detectedStake) smartHints.push("桩号 " + detectedStake);
+      if (detectedHandler) smartHints.push("经办人 " + detectedHandler);
+      const qtyMatch = String(descInput.value || "").match(/(\d+(?:\.\d+)?\s*(?:平方米|平米|㎡|立方米|方|m³|米|处|块|片|根|套|盏|个))/g);
+      if (qtyMatch && qtyMatch.length > 0) {
+        smartHints.push("工程量 " + qtyMatch.slice(0, 3).map(function (q) { return q.replace(/\s+/g, ""); }).join("、"));
+      }
+      if (smartHints.length > 0 && typeof autoTagPreview !== "undefined" && autoTagPreview) {
+        const smartEl = document.createElement("div");
+        smartEl.className = "repair-auto-hint";
+        smartEl.textContent = "已智能识别：" + smartHints.join(" · ");
+        autoTagPreview.appendChild(smartEl);
       }
     }
 
@@ -1266,10 +1777,20 @@
       App.Storage && typeof App.Storage.loadSquadSettings === "function"
         ? App.Storage.loadSquadSettings()
         : null;
-    const presetTeams =
-      teamCfg && Array.isArray(teamCfg.crewPresets) && teamCfg.crewPresets.length > 0
-        ? teamCfg.crewPresets.filter(Boolean)
-        : ["A班", "B班", "C班"];
+    const shiftModForTeams = App.Modules && App.Modules["shift-stats"];
+    const contactsModForTeams = App.Modules && App.Modules.contacts;
+    let presetTeams = [];
+    if (shiftModForTeams && typeof shiftModForTeams.getCrewPresets === "function") {
+      presetTeams = shiftModForTeams.getCrewPresets();
+    } else if (contactsModForTeams && typeof contactsModForTeams.loadTeamGroups === "function") {
+      presetTeams = (contactsModForTeams.loadTeamGroups() || []).map(function (g) { return g && g.name; }).filter(Boolean);
+    }
+    if (presetTeams.length === 0) {
+      presetTeams =
+        teamCfg && Array.isArray(teamCfg.crewPresets) && teamCfg.crewPresets.length > 0
+          ? teamCfg.crewPresets.filter(Boolean)
+          : ["A班", "B班", "C班"];
+    }
     const genOpt = document.createElement("option");
     genOpt.value = "";
     genOpt.textContent = "未指定 / 通用";
@@ -1301,14 +1822,110 @@
     defectReportCb.className = "routine-checkbox";
     defectReportCb.style.marginTop = "0";
     defectReportCb.checked = isEdit ? Boolean(existingIssue.countAsDefectReport) : false;
-    defectReportCb.addEventListener("change", function () {
-      defectCheckManuallyToggled = true;
-    });
     const defectCheckText = document.createElement("span");
     defectCheckText.textContent = "计入当班「发现报送道路、交安设施缺陷」（报修 +1 处）";
     defectCheckRow.appendChild(defectReportCb);
     defectCheckRow.appendChild(defectCheckText);
+
+    // GH-LZ-5-006 报修登记表可选联动字段（仅勾选「计入设施缺陷/报修」时展开，不打扰普通事件录入）
+    const DEFAULT_REPAIR_HANDLER_KEY = "luzheng_default_repair_handler_v1";
+    let savedHandler = "";
+    try { savedHandler = String(global.localStorage.getItem(DEFAULT_REPAIR_HANDLER_KEY) || "").trim(); } catch (_) {}
+    const repairMetaBox = App.UI.el("div", {
+      className: "card",
+      style: {
+        padding: "10px",
+        marginBottom: "12px",
+        background: "var(--bg-subtle)",
+        display: defectReportCb.checked ? "flex" : "none",
+        flexDirection: "column",
+        gap: "8px"
+      }
+    });
+    const repairDateInput = App.UI.el("input", {
+      type: "date",
+      className: "form-control",
+      value: isEdit
+        ? toDateInputValue(existingIssue.repairDate || existingIssue.createdAt)
+        : toDateInputValue(new Date())
+    });
+    const repairNoInput = App.UI.el("input", {
+      type: "text",
+      className: "form-control",
+      placeholder: "如：TZS-GH-20261228-001（自动预生成，可改）",
+      value: isEdit ? String(existingIssue.repairNo || "") : ""
+    });
+    let repairNoManuallyEdited = Boolean(isEdit && existingIssue.repairNo);
+    repairNoInput.addEventListener("input", function () {
+      repairNoManuallyEdited = true;
+    });
+    function maybeAutoFillRepairNo(force) {
+      if (!repairNoInput) return;
+      if (!force && repairNoManuallyEdited && repairNoInput.value.trim()) return;
+      const allIssues = (App.getData && App.getData().issues) || [];
+      repairNoInput.value = generateNextRepairNo(repairDateInput.value || new Date(), allIssues);
+    }
+    repairDateInput.addEventListener("change", function () {
+      maybeAutoFillRepairNo(true);
+    });
+    const autoNoBtn = App.UI.el("button", {
+      type: "button",
+      className: "btn btn-sm btn-secondary",
+      style: { flexShrink: "0", whiteSpace: "nowrap" },
+      onclick: function () {
+        repairNoManuallyEdited = false;
+        maybeAutoFillRepairNo(true);
+        App.UI.showToast("已按报修日期生成单号：" + repairNoInput.value, "success");
+      }
+    }, "自动生成");
+    const repairNoRow = App.UI.el("div", {
+      style: { display: "flex", gap: "6px", alignItems: "center" }
+    }, repairNoInput, autoNoBtn);
+    if (defectReportCb.checked && !repairNoInput.value.trim()) {
+      maybeAutoFillRepairNo(true);
+    }
+    const repairReporterInput = App.UI.el("input", {
+      type: "text",
+      className: "form-control",
+      placeholder: "如：植美好",
+      value: isEdit ? String(existingIssue.repairReporter || "") : ""
+    });
+    const repairHandlerInput = App.UI.el("input", {
+      type: "text",
+      className: "form-control",
+      placeholder: "如：赵学君（输入 @姓名 自动填入）",
+      value: isEdit ? String(existingIssue.repairHandler || savedHandler) : savedHandler
+    });
+    repairHandlerInput.addEventListener("input", function () {
+      repairHandlerManuallyEdited = true;
+    });
+    const urgeCb = App.UI.el("input", {
+      type: "checkbox",
+      className: "routine-checkbox",
+      style: { marginTop: "0" },
+      checked: isEdit ? Boolean(existingIssue.isUrge) : false
+    });
+    repairMetaBox.appendChild(App.UI.createFormGroup("报修日期（用于预生成单号与导出 E 列）", repairDateInput));
+    repairMetaBox.appendChild(App.UI.createFormGroup("报修单号（TZS-GH-年月日-XXX · 可直接修改）", repairNoRow));
+    const repRow2 = App.UI.el("div", { className: "form-row-2" },
+      App.UI.createFormGroup("报修人（选填）", repairReporterInput),
+      App.UI.createFormGroup("养护经办人（选填）", repairHandlerInput)
+    );
+    repairMetaBox.appendChild(repRow2);
+    repairMetaBox.appendChild(App.UI.el("label", { className: "inline-check-row", style: { marginBottom: "0" } },
+      urgeCb,
+      App.UI.el("span", {}, "标记为催修（导出 L 列自动填「是/ 原报修单号」）")
+    ));
+
+    defectReportCb.addEventListener("change", function () {
+      defectCheckManuallyToggled = true;
+      repairMetaBox.style.display = defectReportCb.checked ? "flex" : "none";
+      if (defectReportCb.checked) {
+        maybeAutoFillRepairNo(false);
+      }
+    });
     form.appendChild(defectCheckRow);
+    form.appendChild(repairMetaBox);
 
     // 4. 预计修复 / 跟进截止时间预设与自定义时间
     var remindInput = document.createElement("input");
@@ -1484,6 +2101,14 @@
       const autoTags = getMergedTags();
       const eventTypes = Array.from(selectedTypes);
       const wantDefectReport = Boolean(defectReportCb && defectReportCb.checked);
+      const repairDateVal = String(repairDateInput && repairDateInput.value || "").trim();
+      const repairNoVal = String(repairNoInput && repairNoInput.value || "").trim();
+      const repairReporterVal = String(repairReporterInput && repairReporterInput.value || "").trim();
+      const repairHandlerVal = String(repairHandlerInput && repairHandlerInput.value || "").trim();
+      const isUrgeVal = Boolean(urgeCb && urgeCb.checked);
+      if (repairHandlerVal) {
+        try { global.localStorage.setItem("luzheng_default_repair_handler_v1", repairHandlerVal); } catch (_) {}
+      }
       const shiftMod = App.Modules && App.Modules["shift-stats"];
       let defectSyncToast = "";
 
@@ -1515,7 +2140,7 @@
             return {
               id: item.id,
               description: description,
-              stake: item.stake || "",
+              stake: item.stake || extractStakeText(description) || "",
               source: sourceSelect.value,
               status: nextStatus,
               note: noteText,
@@ -1527,6 +2152,11 @@
               shiftTeam: teamSelect.value,
               progressLogs: normalizeProgressLogs(item.progressLogs),
               countAsDefectReport: wantDefectReport,
+              repairDate: repairDateVal,
+              repairNo: repairNoVal,
+              repairReporter: repairReporterVal,
+              repairHandler: repairHandlerVal,
+              isUrge: isUrgeVal,
               reportedShiftDate: nextShiftDate,
               reportedShiftKey: nextShiftKey,
               archivedInRoute: Boolean(item.archivedInRoute),
@@ -1552,7 +2182,7 @@
         data.issues.unshift({
           id: App.Utils.generateId("issue"),
           description: description,
-          stake: pre && pre.stake ? String(pre.stake).trim() : "",
+          stake: (pre && pre.stake ? String(pre.stake).trim() : "") || extractStakeText(description),
           source: sourceSelect.value,
           status: nextStatus,
           note: noteText,
@@ -1564,6 +2194,11 @@
           shiftTeam: teamSelect.value,
           progressLogs: [],
           countAsDefectReport: wantDefectReport,
+          repairDate: repairDateVal,
+          repairNo: repairNoVal,
+          repairReporter: repairReporterVal,
+          repairHandler: repairHandlerVal,
+          isUrge: isUrgeVal,
           reportedShiftDate: reportedShiftDate,
           reportedShiftKey: reportedShiftKey,
           closedAt: isClosedStatus(nextStatus) ? now : "",
@@ -1914,6 +2549,30 @@
     heroActions.appendChild(copySummaryBtn);
     heroActions.appendChild(heroSep);
     heroActions.appendChild(pasteImportBtn);
+    const heroSep2 = document.createElement("span");
+    heroSep2.className = "issue-hero-divider";
+    heroSep2.setAttribute("aria-hidden", "true");
+    const exportRepairBtn = App.UI.el("button", {
+      type: "button",
+      className: "issue-hero-action-btn",
+      onclick: function () {
+        exportRepairTableCsv(data.issues);
+      }
+    }, "导出报修表");
+    heroActions.appendChild(heroSep2);
+    heroActions.appendChild(exportRepairBtn);
+    const heroSep3 = document.createElement("span");
+    heroSep3.className = "issue-hero-divider";
+    heroSep3.setAttribute("aria-hidden", "true");
+    const damageStatsBtn = App.UI.el("button", {
+      type: "button",
+      className: "issue-hero-action-btn",
+      onclick: function () {
+        openDamageStatsModal(data.issues);
+      }
+    }, "路产汇总");
+    heroActions.appendChild(heroSep3);
+    heroActions.appendChild(damageStatsBtn);
     heroCard.appendChild(heroActions);
     wrap.appendChild(heroCard);
 
@@ -2511,6 +3170,20 @@
     });
     actions.appendChild(copyBtn);
 
+    if (item.countAsDefectReport || item.repairNo) {
+      const copyRowBtn = App.UI.el("button", {
+        type: "button",
+        className: "btn btn-sm btn-secondary",
+        onclick: function () {
+          const tsv = buildRepairTableRowTsv(item, 1);
+          App.Utils.copyText(tsv).then(function (ok) {
+            App.UI.showToast(ok ? "已复制 WPS 12 列报修表行，直接粘贴即可" : "复制失败", ok ? "success" : "error");
+          });
+        }
+      }, "复制表行");
+      actions.appendChild(copyRowBtn);
+    }
+
     const editBtn = document.createElement("button");
     editBtn.type = "button";
     editBtn.className = "btn btn-sm btn-outline";
@@ -2598,6 +3271,12 @@
     formatIssueReportLine: formatIssueReportLine,
     buildSingleIssueText: buildSingleIssueText,
     buildOpenIssuesReport: buildOpenIssuesReport,
+    buildRepairTableRowFields: buildRepairTableRowFields,
+    buildRepairTableRowTsv: buildRepairTableRowTsv,
+    exportRepairTableCsv: exportRepairTableCsv,
+    generateNextRepairNo: generateNextRepairNo,
+    extractRepairHandler: extractRepairHandler,
+    extractStakeText: extractStakeText,
     shouldAutoCheckDefectReport: shouldAutoCheckDefectReport
   };
 })(window);
