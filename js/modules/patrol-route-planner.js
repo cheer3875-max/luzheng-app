@@ -233,9 +233,11 @@
    * @param {Function} [onChanged] - 变更回调
    * @returns {void}
    */
-  function openKeyStakesModal(onChanged) {
+  function openKeyStakesModal(onChanged, opts) {
+    const readOnly = Boolean(opts && opts.readOnly);
     const body = document.createElement("div");
     body.className = "section-stack";
+    body.style.cssText = "max-width:100%;min-width:0;overflow-x:hidden;box-sizing:border-box;";
 
     let selectedRisks = new Set();
     let filterRisk = "全部";
@@ -453,7 +455,9 @@
     importHint.style.marginTop = "6px";
     importHint.textContent = "核心点位含互通、收费站、服务区、隧道、特大桥、西气东输管线及潮汐开口；全部构造物另含沿线全部大中桥/高架/分离立交。";
     squadImportCard.appendChild(importHint);
-    body.appendChild(squadImportCard);
+    if (!readOnly) {
+      body.appendChild(squadImportCard);
+    }
 
     const addCard = document.createElement("div");
     addCard.className = "card";
@@ -526,7 +530,9 @@
 
     btnRow.appendChild(addBtn);
     addCard.appendChild(btnRow);
-    body.appendChild(addCard);
+    if (!readOnly) {
+      body.appendChild(addCard);
+    }
 
     function resetForm() {
       nameInput.value = "";
@@ -607,9 +613,9 @@
         sortRow.appendChild(b);
       });
 
-      // 批量清理按钮：支持「删除当前筛选」与「一键清空全部」，防止误导其他中队桩号后逐条删
+      // 批量清理按钮（仅设置管理模式显示）
       const curList = loadKeyStakes();
-      if (curList.length > 0) {
+      if (!readOnly && curList.length > 0) {
         const isFiltered = filterRisk !== "全部" || Boolean(searchQuery);
         if (isFiltered) {
           const matched = curList.filter(function (item) {
@@ -788,30 +794,32 @@
           ops.appendChild(viewEventsBtn);
         }
 
-        const editBtn = document.createElement("button");
-        editBtn.type = "button";
-        editBtn.className = "btn btn-sm btn-outline";
-        editBtn.textContent = "修改";
-        editBtn.addEventListener("click", function () {
-          openEditKeyStakeModal(item);
-        });
-        ops.appendChild(editBtn);
-
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "btn btn-sm btn-danger-outline";
-        delBtn.textContent = "删除";
-        delBtn.addEventListener("click", function () {
-          const next = loadKeyStakes().filter(function (x) {
-            return x.id !== item.id;
+        if (!readOnly) {
+          const editBtn = document.createElement("button");
+          editBtn.type = "button";
+          editBtn.className = "btn btn-sm btn-outline";
+          editBtn.textContent = "修改";
+          editBtn.addEventListener("click", function () {
+            openEditKeyStakeModal(item);
           });
-          saveKeyStakes(next);
-          renderFilterBar();
-          renderList();
-          notify();
-          App.UI.showToast("已删除该重点桩号", "info");
-        });
-        ops.appendChild(delBtn);
+          ops.appendChild(editBtn);
+
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "btn btn-sm btn-danger-outline";
+          delBtn.textContent = "删除";
+          delBtn.addEventListener("click", function () {
+            const next = loadKeyStakes().filter(function (x) {
+              return x.id !== item.id;
+            });
+            saveKeyStakes(next);
+            renderFilterBar();
+            renderList();
+            notify();
+            App.UI.showToast("已删除该重点桩号", "info");
+          });
+          ops.appendChild(delBtn);
+        }
 
         head.appendChild(info);
         head.appendChild(ops);
@@ -924,7 +932,7 @@
     footer.className = "btn btn-primary";
     footer.textContent = "完成";
     const close = App.UI.openModal({
-      title: "重点管控桩号段管理",
+      title: readOnly ? "重点管控桩号点位" : "重点管控桩号段管理",
       bodyEl: body,
       footerEl: footer
     });

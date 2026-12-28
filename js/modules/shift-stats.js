@@ -2676,10 +2676,7 @@
         stakeBtn.style.whiteSpace = "nowrap";
         stakeBtn.textContent = "桩号(" + ksCount + ")";
         stakeBtn.addEventListener("click", function () {
-          pcMod.openKeyStakesModal(function () {
-            const nextCount = typeof pcMod.loadKeyStakes === "function" ? pcMod.loadKeyStakes().length : 0;
-            stakeBtn.textContent = "桩号(" + nextCount + ")";
-          });
+          pcMod.openKeyStakesModal(null, { readOnly: true });
         });
         rightWrap.appendChild(stakeBtn);
       }

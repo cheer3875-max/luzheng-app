@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.9";
+  const APP_VERSION = "v2.5.10";
   const CHANGELOG = [
+    {
+      version: "v2.5.10",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "当班卡片「桩号(N)」弹窗改为纯净只读点位列表（禁止横向溢出滑动），导入与增删改功能统一保留在「设置 → 中队与路段设置 → 重点管控桩号段」内"
+      ]
+    },
     {
       version: "v2.5.9",
       date: "2026-12-29",
