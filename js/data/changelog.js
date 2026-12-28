@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.12";
+  const APP_VERSION = "v2.4.13";
   const CHANGELOG = [
+    {
+      version: "v2.4.13",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "重构「当班数据统计」固定卡片：新增「检查施工点 / 纠正违规」与「发现 / 纠正违法行为」固定卡片；施工整改/停工整改/服务区整改合并为「整改通知书汇总」一类",
+        "「手动微调」模块提前至固定卡片正下方（位于路面障碍物/桥涵之前），并补充发现/纠正违法行为微调项"
+      ]
+    },
     {
       version: "v2.4.12",
       date: "2026-12-28",

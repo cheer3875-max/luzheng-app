@@ -3301,7 +3301,10 @@
     autoGrid.className = "auto-stats-grid sys23-top-grid";
     autoGrid.style.gridTemplateColumns = "repeat(2, minmax(0, 1fr))";
 
-    // 顶部自动联动汇总区：「路产赔补偿」通栏置顶，下方展示核心联动指标
+    // 顶部自动联动汇总区：「路产赔补偿」通栏置顶；「检查施工点/纠正违规」与「发现/纠正违法行为」固定卡片；三类整改归为一类汇总
+    const stopWorkCount = sanitizeCount(current.dailySummary.stopWorkNotices, false);
+    const serviceAreaNoticeCount = sanitizeCount(current.dailySummary.serviceAreaNotices, false);
+    const totalRectifyNotices = displayCorrected + stopWorkCount + serviceAreaNoticeCount;
     [
       {
         label: "路产赔补偿",
@@ -3321,18 +3324,19 @@
         onClick: function () { activeSubTab = "patrolChecks"; App.renderCurrentTab(); global.scrollTo(0, 0); }
       },
       {
-        label: "开施工整改通知书",
-        value: displayCorrected + " 份",
+        label: "检查施工点 / 纠正违规",
+        value: sanitizeCount(current.dailySummary.constructionChecked, false) + " 处 / " + displayCorrected + " 次",
         onClick: function () { activeSubTab = "patrolChecks"; App.renderCurrentTab(); global.scrollTo(0, 0); }
       },
       {
-        label: "开停工整改通知书",
-        value: sanitizeCount(current.dailySummary.stopWorkNotices, false) + " 份",
-        onClick: function () { activeSubTab = "patrolChecks"; App.renderCurrentTab(); global.scrollTo(0, 0); }
+        label: "发现 / 纠正违法行为",
+        value: sanitizeCount(current.dailySummary.illegalFound, false) + " 宗 / " + sanitizeCount(current.dailySummary.illegalCorrected, false) + " 宗",
+        onClick: function () { tuneDetails.open = true; }
       },
       {
-        label: "服务区整改通知",
-        value: sanitizeCount(current.dailySummary.serviceAreaNotices, false) + " 份",
+        label: "整改通知书汇总（施工/停工/服务区）",
+        value: totalRectifyNotices + " 份（施工" + displayCorrected + " · 停工" + stopWorkCount + " · 服务区" + serviceAreaNoticeCount + "）",
+        fullRow: true,
         onClick: function () { activeSubTab = "patrolChecks"; App.renderCurrentTab(); global.scrollTo(0, 0); }
       }
     ].forEach(function (item) {
@@ -3366,6 +3370,98 @@
       autoGrid.appendChild(cell);
     });
     counterCard.appendChild(autoGrid);
+
+    // 可折叠「手动微调」提前至固定汇总卡片正下方：快速微调施工/违法/整改/报修联动项
+    const tuneDetails = document.createElement("details");
+    tuneDetails.className = "issue-collapse-filter";
+    tuneDetails.style.marginTop = "8px";
+    tuneDetails.style.marginBottom = "4px";
+    const tuneSummary = document.createElement("summary");
+    tuneSummary.textContent = "手动微调（施工 / 违法行为 / 整改通知 / 报修缺陷）";
+    tuneDetails.appendChild(tuneSummary);
+
+    const tuneGrid = document.createElement("div");
+    tuneGrid.className = "gd-summary-grid";
+    tuneGrid.style.marginTop = "8px";
+    tuneGrid.appendChild(
+      createStatSingleCell({
+        label: "检查施工点（微调）",
+        unit: "处",
+        value: current.dailySummary.constructionChecked,
+        onChange: function (val) {
+          current.dailySummary.constructionChecked = val;
+          persistDraft();
+        }
+      })
+    );
+    tuneGrid.appendChild(
+      createStatSingleCell({
+        label: "纠正施工违规（微调）",
+        unit: "次",
+        value: displayCorrected,
+        onChange: function (val) {
+          current.dailySummary.constructionCorrected = val;
+          persistDraft();
+        }
+      })
+    );
+    tuneGrid.appendChild(
+      createStatSingleCell({
+        label: "发现违法行为（微调）",
+        unit: "宗",
+        value: current.dailySummary.illegalFound,
+        onChange: function (val) {
+          current.dailySummary.illegalFound = val;
+          persistDraft();
+        }
+      })
+    );
+    tuneGrid.appendChild(
+      createStatSingleCell({
+        label: "纠正违法行为（微调）",
+        unit: "宗",
+        value: current.dailySummary.illegalCorrected,
+        onChange: function (val) {
+          current.dailySummary.illegalCorrected = val;
+          persistDraft();
+        }
+      })
+    );
+    tuneGrid.appendChild(
+      createStatSingleCell({
+        label: "开停工整改通知书（微调）",
+        unit: "份",
+        value: current.dailySummary.stopWorkNotices,
+        onChange: function (val) {
+          current.dailySummary.stopWorkNotices = val;
+          persistDraft();
+        }
+      })
+    );
+    tuneGrid.appendChild(
+      createStatSingleCell({
+        label: "服务区整改通知（微调）",
+        unit: "份",
+        value: current.dailySummary.serviceAreaNotices,
+        onChange: function (val) {
+          current.dailySummary.serviceAreaNotices = val;
+          persistDraft();
+        }
+      })
+    );
+    tuneGrid.appendChild(
+      createStatSingleCell({
+        label: "报修缺陷（微调）",
+        unit: "处",
+        value: current.dailySummary.facilityDefects,
+        onChange: function (val) {
+          current.dailySummary.facilityDefects = val;
+          persistDraft();
+        }
+      })
+    );
+    tuneDetails.appendChild(tuneGrid);
+    counterCard.appendChild(tuneDetails);
 
     // 4.0b 高频常驻单行紧凑区（- 0 +，由 STAT_SCHEMA 顺序驱动）
     const statStack = document.createElement("div");
@@ -3424,76 +3520,6 @@
     });
     lowDetails.appendChild(lowGrid);
     counterCard.appendChild(lowDetails);
-
-    // 可折叠「手动微调」：仅在需临时覆盖自动联动值时展开
-    const tuneDetails = document.createElement("details");
-    tuneDetails.className = "issue-collapse-filter";
-    tuneDetails.style.marginTop = "8px";
-    tuneDetails.style.marginBottom = "10px";
-    const tuneSummary = document.createElement("summary");
-    tuneSummary.textContent = "手动微调自动联动项（报修缺陷 / 检查施工点 / 纠正违规 / 停工及服务区通知）";
-    tuneDetails.appendChild(tuneSummary);
-
-    const tuneGrid = document.createElement("div");
-    tuneGrid.className = "gd-summary-grid";
-    tuneGrid.style.marginTop = "8px";
-    tuneGrid.appendChild(
-      createStatSingleCell({
-        label: "报修缺陷（微调）",
-        unit: "处",
-        value: current.dailySummary.facilityDefects,
-        onChange: function (val) {
-          current.dailySummary.facilityDefects = val;
-          persistDraft();
-        }
-      })
-    );
-    tuneGrid.appendChild(
-      createStatSingleCell({
-        label: "检查施工点（微调）",
-        unit: "个",
-        value: current.dailySummary.constructionChecked,
-        onChange: function (val) {
-          current.dailySummary.constructionChecked = val;
-          persistDraft();
-        }
-      })
-    );
-    tuneGrid.appendChild(
-      createStatSingleCell({
-        label: "纠正违规（微调）",
-        unit: "次",
-        value: displayCorrected,
-        onChange: function (val) {
-          current.dailySummary.constructionCorrected = val;
-          persistDraft();
-        }
-      })
-    );
-    tuneGrid.appendChild(
-      createStatSingleCell({
-        label: "开停工整改通知书（微调）",
-        unit: "份",
-        value: current.dailySummary.stopWorkNotices,
-        onChange: function (val) {
-          current.dailySummary.stopWorkNotices = val;
-          persistDraft();
-        }
-      })
-    );
-    tuneGrid.appendChild(
-      createStatSingleCell({
-        label: "服务区整改通知（微调）",
-        unit: "份",
-        value: current.dailySummary.serviceAreaNotices,
-        onChange: function (val) {
-          current.dailySummary.serviceAreaNotices = val;
-          persistDraft();
-        }
-      })
-    );
-    tuneDetails.appendChild(tuneGrid);
-    counterCard.appendChild(tuneDetails);
 
     // 4.1 其余 10 项统计与撞障碍物记录收缩栏（默认折叠，导出时仍自动剔除 0 值）
     const currentHits = normalizeObstacleHits(current.obstacleHits);
