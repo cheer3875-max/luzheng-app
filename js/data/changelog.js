@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.23";
+  const APP_VERSION = "v2.5.0";
   const CHANGELOG = [
+    {
+      version: "v2.5.0",
+      date: "2026-12-29",
+      type: "minor",
+      major: false,
+      items: [
+        "新增报修「附表排查清单 / 批量销号」模块（issues-checklist-modal.js）：支持在汇总报修单下批量粘贴导入桩号明细、双侧自动计 2 块、逐项勾选已修复并统计进度/剩余件数、搜索筛选、一键复制催修进度、全部修完一键闭环"
+      ]
+    },
     {
       version: "v2.4.23",
       date: "2026-12-29",

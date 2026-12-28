@@ -2471,6 +2471,20 @@
       actions.appendChild(copyRowBtn);
     }
 
+    const checklistMod = App.Modules && App.Modules["issues-checklist-modal"];
+    const hasChecklist = Array.isArray(item.checklist) && item.checklist.length > 0;
+    if ((item.countAsDefectReport || item.repairNo || hasChecklist) && checklistMod && typeof checklistMod.openChecklistModal === "function") {
+      const cStats = checklistMod.getChecklistStats(item);
+      const chkBtn = App.UI.el("button", {
+        type: "button",
+        className: "btn btn-sm " + (hasChecklist ? "btn-outline" : "btn-ghost-subtle"),
+        onclick: function () {
+          checklistMod.openChecklistModal(item);
+        }
+      }, hasChecklist ? "附表(" + cStats.done + "/" + cStats.total + ")" : "附表清单");
+      actions.appendChild(chkBtn);
+    }
+
     if (item.quickReportDraft && App.Modules && App.Modules["quick-report"] && typeof App.Modules["quick-report"].openQuickReportModal === "function") {
       const continueReportBtn = App.UI.el("button", {
         type: "button",
