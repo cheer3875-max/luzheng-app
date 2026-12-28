@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.22";
+  const APP_VERSION = "v2.4.23";
   const CHANGELOG = [
+    {
+      version: "v2.4.23",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "精简「交接班报告」复制格式：移除巡查车辆、公里数与机动班明细行，仅保留日期/班次、非零统计、移交事项及非空交接班备注"
+      ]
+    },
     {
       version: "v2.4.22",
       date: "2026-12-28",

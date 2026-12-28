@@ -1647,82 +1647,11 @@
     const linkedComp = getLinkedCompensationTotals(dateStr, rec.shiftKey || shiftMeta.key, ds);
 
     const lines = [
-      "【路政当班情况与交接班报告】",
+      "【路政交接班】",
       "日期：" + dateStr + (weekday ? "（" + weekday + "）" : "") + " " + shiftMeta.name + "（" + shiftMeta.timeRange + "）"
     ];
 
-    let nonZeroVehicleCount = 0;
-
-    // 仅输出行驶里程 > 0 的巡查车辆
-    mileage.entries.forEach(function (entry, idx) {
-      if (!(entry.distance > 0)) {
-        return;
-      }
-      nonZeroVehicleCount += 1;
-      const v = entry.vehicle;
-      const label = v.name || "车辆" + (idx + 1);
-      if (entry.hasRange) {
-        lines.push(
-          "巡查车辆[" +
-            label +
-            "]：" +
-            formatKm(entry.distance) +
-            " 公里（接班 " +
-            v.startKm +
-            " → 交班 " +
-            v.endKm +
-            "）"
-        );
-      } else {
-        lines.push("巡查车辆[" + label + "]：" + formatKm(entry.distance) + " 公里");
-      }
-    });
-
-    const basePatrol = getDefaultPatrolStats(rec.shiftKey);
-    const trips = sanitizeCount(rec.mobileTrips, false);
-    const totalPeople = basePatrol.people + people;
-    const totalTrips = basePatrol.trips + trips;
-    lines.push(
-      "出勤人次/趟次：共 " +
-        totalPeople +
-        " 人次 / " +
-        totalTrips +
-        " 趟次（巡查班 " +
-        basePatrol.people +
-        "人/" +
-        basePatrol.trips +
-        "趟" +
-        (people > 0 || trips > 0 ? " + 机动班 " + people + "人/" + trips + "趟" : "") +
-        "）"
-    );
-
-    // 仅输出行驶里程 > 0 的机动班车辆
-    mileage.mobileEntries.forEach(function (entry, idx) {
-      if (!(entry.distance > 0)) {
-        return;
-      }
-      nonZeroVehicleCount += 1;
-      const v = entry.vehicle;
-      const label = v.name || "车辆" + (idx + 1);
-      lines.push("机动班（" + label + "）：" + formatKm(entry.distance) + " km");
-    });
-
-    // 仅当同时存在巡查班与机动班里程，或有多台非零出车记录时才汇总总行驶里程，避免单车重复显示
-    if (mileage.total > 0 && (mileage.mobileTotal > 0 || nonZeroVehicleCount > 1)) {
-      if (mileage.dutyTotal > 0 && mileage.mobileTotal > 0) {
-        lines.push(
-          "总行驶里程：" +
-            formatKm(mileage.total) +
-            " 公里（巡查班 " +
-            formatKm(mileage.dutyTotal) +
-            " + 机动班 " +
-            formatKm(mileage.mobileTotal) +
-            "）"
-        );
-      } else if (nonZeroVehicleCount > 1) {
-        lines.push("总行驶里程：" + formatKm(mileage.total) + " 公里");
-      }
-    }
+    // 精简交接班复制格式：不输出巡查车辆、公里数与机动班明细，仅保留非零统计、移交事项及有值备注
 
     // 仅输出非零的当班统计项（核心 4 项 + 收缩栏 10 项扩展统计）；全为 0 时不输出标题行
     const statLines = [];
