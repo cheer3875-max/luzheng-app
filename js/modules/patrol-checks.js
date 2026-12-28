@@ -2726,9 +2726,15 @@
       });
     });
 
-    // 2. 在施 / 待整改施工点（排除不占道/移动作业备查记录）
+    // 2. 在施 / 待整改施工点（排除不占道/移动作业、已标不进场及未来日期计划施工）
     getConstructionSites().forEach(function (site) {
-      if (!site || site.status === "已结束" || isNonLaneWork(site)) {
+      if (
+        !site ||
+        site.status === "已结束" ||
+        site.entryStatus === "不进场" ||
+        isNonLaneWork(site) ||
+        (!site.manualEnteredAt && isFutureConstructionSite(site))
+      ) {
         return;
       }
       items.push({

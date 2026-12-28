@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.9";
+  const APP_VERSION = "v2.4.10";
   const CHANGELOG = [
+    {
+      version: "v2.4.10",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "当班巡查路线自动过滤「明日/未来日期计划施工」与「已标不进场」施工（仅保留今日及已手动确认进场的占道施工）"
+      ]
+    },
     {
       version: "v2.4.9",
       date: "2026-12-28",
