@@ -11,6 +11,7 @@
   function getShiftCtx() { return _pc().getShiftCtx ? _pc().getShiftCtx() : { date: "", shiftKey: "morning", shiftName: "早班" }; }
   function getEntryStatus(s) { return _pc().getEntryStatus ? _pc().getEntryStatus(s) : "未进场"; }
   function getExitStatus(s) { return _pc().getExitStatus ? _pc().getExitStatus(s) : "未撤场"; }
+  function isNonLaneWork(s) { return _pc().isNonLaneWork ? _pc().isNonLaneWork(s) : false; }
   function normalizeDirection(raw) { return _pc().normalizeDirection ? _pc().normalizeDirection(raw) : String(raw || ""); }
 
   /**
@@ -47,7 +48,7 @@
     const exitedTodayItems = [];
 
     sites.forEach(function (s) {
-      if (!s) return;
+      if (!s || isNonLaneWork(s)) return;
       const entry = getEntryStatus(s);
       const exit = getExitStatus(s);
       const entryHits = (Array.isArray(s.countedShiftTokens) ? s.countedShiftTokens : []).filter(function (t) {
@@ -106,7 +107,7 @@
     let rectifyPending = 0;
 
     sites.forEach(function (s) {
-      if (!s) return;
+      if (!s || isNonLaneWork(s)) return;
       const entryHits = (Array.isArray(s.countedShiftTokens) ? s.countedShiftTokens : []).filter(function (t) {
         return typeof t === "string" && t.indexOf(prefix) === 0;
       });

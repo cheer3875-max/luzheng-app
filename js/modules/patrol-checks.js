@@ -609,6 +609,9 @@
    * @returns {{checkedAdded: number, correctedAdded: number}} 实际联动增量
    */
   function syncConstructionCheckToShift(site, correctedDelta) {
+    if (isNonLaneWork(site)) {
+      return { checkedAdded: 0, correctedAdded: 0 };
+    }
     const ctx = getShiftCtx();
     if (!Array.isArray(site.countedShiftTokens)) {
       site.countedShiftTokens = [];
@@ -635,7 +638,7 @@
    * @returns {number} 本次实际新增的检查次数（0 或 1）
    */
   function syncConstructionExitToShift(site) {
-    if (!loadExitCountsAsCheck()) {
+    if (isNonLaneWork(site) || !loadExitCountsAsCheck()) {
       return 0;
     }
     const ctx = getShiftCtx();

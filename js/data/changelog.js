@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.8";
+  const APP_VERSION = "v2.4.9";
   const CHANGELOG = [
+    {
+      version: "v2.4.9",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "排除不占道/移动作业施工计入施工日汇总、月汇总及当班检查统计次数（仅统计占道施工）"
+      ]
+    },
     {
       version: "v2.4.8",
       date: "2026-12-28",
