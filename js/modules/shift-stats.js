@@ -1651,7 +1651,28 @@
       "日期：" + dateStr + (weekday ? "（" + weekday + "）" : "") + " " + shiftMeta.name + "（" + shiftMeta.timeRange + "）"
     ];
 
-    // 精简交接班复制格式：不输出巡查车辆、公里数与机动班明细，仅保留非零统计、移交事项及有值备注
+    // 仅输出巡查车辆与公里数（不输出机动班车辆/人次/趟次）
+    mileage.entries.forEach(function (entry, idx) {
+      const v = entry.vehicle || {};
+      const label = v.name || "车辆" + (idx + 1);
+      if (entry.hasRange) {
+        lines.push(
+          "巡查车辆[" +
+            label +
+            "]：" +
+            formatKm(entry.distance) +
+            " 公里（接班 " +
+            v.startKm +
+            " → 交班 " +
+            v.endKm +
+            "）"
+        );
+      } else if (entry.distance > 0) {
+        lines.push("巡查车辆[" + label + "]：" + formatKm(entry.distance) + " 公里");
+      } else if (v.name && String(v.startKm || "").trim()) {
+        lines.push("巡查车辆[" + label + "]：接班 " + v.startKm + " km");
+      }
+    });
 
     // 仅输出非零的当班统计项（核心 4 项 + 收缩栏 10 项扩展统计）；全为 0 时不输出标题行
     const statLines = [];
@@ -1729,8 +1750,12 @@
       }
     }
 
-    // 自动移交「已进场但未撤场」的占道施工点给下一班
-    if (patrolMod && typeof patrolMod.buildConstructionHandoverLines === "function") {
+    // 仅在用户主动勾选「附带在施/未撤场施工」时输出占道施工移交
+    if (
+      includeActiveConstructionOnCopy &&
+      patrolMod &&
+      typeof patrolMod.buildConstructionHandoverLines === "function"
+    ) {
       const handoverLines = patrolMod.buildConstructionHandoverLines(rec.shiftKey || shiftMeta.key);
       if (Array.isArray(handoverLines) && handoverLines.length > 0) {
         lines.push("—— 占道施工移交 ——");

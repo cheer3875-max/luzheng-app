@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.0";
+  const APP_VERSION = "v2.5.1";
   const CHANGELOG = [
+    {
+      version: "v2.5.1",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "交接班复制格式调整：恢复显示巡查车辆与公里数（不含机动班）；占道施工移交改为仅在手动勾选「附带在施/未撤场施工」时输出"
+      ]
+    },
     {
       version: "v2.5.0",
       date: "2026-12-29",
