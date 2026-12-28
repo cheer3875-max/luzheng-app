@@ -2029,13 +2029,18 @@
               }
             }
 
-            // 右侧操作按钮区（固定靠右对齐）
+            // 右侧操作按钮区（自适应宽度并自动换行，避免窄屏横向溢出裁切）
             const actRow = document.createElement("div");
-            actRow.style.flexShrink = "0";
+            actRow.className = "route-leg-actions";
             actRow.style.display = "flex";
             actRow.style.flexWrap = "wrap";
-            actRow.style.justifyContent = "flex-end";
+            actRow.style.justifyContent = "flex-start";
+            actRow.style.alignItems = "center";
             actRow.style.gap = "8px";
+            actRow.style.width = "100%";
+            actRow.style.maxWidth = "100%";
+            actRow.style.minWidth = "0";
+            actRow.style.boxSizing = "border-box";
 
             if (wp.kind === "construction") {
               if (_pc().appendConstructionActionButtons) _pc().appendConstructionActionButtons(actRow, wp.raw);

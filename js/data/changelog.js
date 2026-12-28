@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.2";
+  const APP_VERSION = "v2.4.3";
   const CHANGELOG = [
+    {
+      version: "v2.4.3",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "修复当班巡查路线施工卡片按钮栏在手机窄屏下横向溢出裁切且无法滑动的问题（改用自适应宽度自动换行布局，全部按钮完整可见）"
+      ]
+    },
     {
       version: "v2.4.2",
       date: "2026-12-28",
