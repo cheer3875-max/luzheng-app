@@ -102,6 +102,189 @@
   }
 
   /**
+   * 智能解析机动班发来的巡查汇报文本。
+   * 例：“15时40分机动班组黎炳劲、温家诚驾驶粤HDB7966从四会中心站出发，对龙甫至黄田路段开展巡查，期间处理故障车1处，21时00分归队，巡查里程45公里。”
+   * @param {string} rawText - 粘贴文本
+   * @returns {object}
+   */
+  function parseMobileTeamReport(rawText) {
+    const text = String(rawText || "").replace(/\s+/g, " ").trim();
+    const out = {
+      plate: "",
+      peopleNames: [],
+      peopleCount: 0,
+      trips: 1,
+      mileage: "",
+      brokenVehicleHelped: 0,
+      roadObstacles: 0,
+      pedestriansRemoved: 0,
+      illegalParkingRemoved: 0,
+      medianBarrierRestored: 0,
+      diversionCount: 0,
+      timeRange: ""
+    };
+    if (!text) return out;
+
+    const plateMatch = text.match(/[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-Z][A-Z0-9·.\-]{4,7}/i);
+    if (plateMatch) {
+      out.plate = plateMatch[0].replace(/[·.\-]/g, "").toUpperCase();
+    }
+
+    const peopleMatch = text.match(/机动班组?([^\d驾驶从,，。;；]{2,20})驾驶/);
+    if (peopleMatch) {
+      const names = peopleMatch[1]
+        .split(/[、,，\s与和及]+/)
+        .map(function (n) { return n.trim(); })
+        .filter(function (n) { return n.length >= 2 && n.length <= 4; });
+      out.peopleNames = names;
+      out.peopleCount = names.length;
+    }
+
+    const kmMatch = text.match(/(?:巡查里程|行驶里程|里程|共行驶|共巡查)[：:\s为约]*([0-9]+(?:\.[0-9]+)?)\s*(?:公里|km|KM)/);
+    if (kmMatch) {
+      out.mileage = kmMatch[1];
+    }
+
+    const times = text.match(/\d{1,2}\s*[时点:]\s*\d{1,2}\s*分?/g) || [];
+    if (times.length >= 2) {
+      out.timeRange = times[0].trim() + " ～ " + times[times.length - 1].trim();
+    } else if (times.length === 1) {
+      out.timeRange = times[0].trim();
+    }
+
+    const mFault = text.match(/(?:处理|救助|协助)?(?:故障车|抛锚车|救障车)\D{0,4}(\d+)/);
+    if (mFault) out.brokenVehicleHelped = Number(mFault[1]) || 0;
+    const mObs = text.match(/(?:处理|清理)(?:路面)?障碍物\D{0,4}(\d+)/);
+    if (mObs) out.roadObstacles = Number(mObs[1]) || 0;
+    const mPed = text.match(/劝离行人\D{0,4}(\d+)/);
+    if (mPed) out.pedestriansRemoved = Number(mPed[1]) || 0;
+    const mPark = text.match(/劝离(?:路肩)?(?:违停|停放)车辆?\D{0,4}(\d+)/);
+    if (mPark) out.illegalParkingRemoved = Number(mPark[1]) || 0;
+    const mBar = text.match(/恢复(?:中央)?(?:活动)?栏杆\D{0,4}(\d+)/);
+    if (mBar) out.medianBarrierRestored = Number(mBar[1]) || 0;
+    const mDiv = text.match(/分流\D{0,4}(\d+)/);
+    if (mDiv) out.diversionCount = Number(mDiv[1]) || 0;
+
+    return out;
+  }
+
+  /**
+   * 打开「粘贴机动班汇报」弹窗，自动解析并添加机动班车辆、人次、趟次、里程与处置统计。
+   * @param {object} targetDraft - 当前班次草稿
+   * @returns {void}
+   */
+  function openPasteMobileReportModal(targetDraft) {
+    const form = document.createElement("div");
+    form.className = "section-stack";
+
+    const pasteInput = document.createElement("textarea");
+    pasteInput.className = "form-control";
+    pasteInput.rows = 4;
+    pasteInput.placeholder = "粘贴机动班发来的信息，例如：\n15时40分机动班组黎炳劲、温家诚驾驶粤HDB7966从四会中心站出发，对龙甫至黄田路段开展巡查，期间处理故障车1处，21时00分归队，巡查里程45公里。";
+    form.appendChild(App.UI.createFormGroup("粘贴机动班巡查信息", pasteInput));
+
+    const previewCard = document.createElement("div");
+    previewCard.className = "card";
+    previewCard.style.cssText = "padding:10px 12px;font-size:13px;line-height:1.65;";
+    form.appendChild(previewCard);
+
+    let parsed = parseMobileTeamReport("");
+    function refreshPreview() {
+      parsed = parseMobileTeamReport(pasteInput.value);
+      if (!pasteInput.value.trim()) {
+        previewCard.textContent = "粘贴后将自动识别：车牌、人员（人次）、趟次(+1)、巡查里程、期间处置数量。";
+        return;
+      }
+      const lines = [];
+      lines.push("车辆：" + (parsed.plate || "未识别（可在添加后手填）"));
+      lines.push(
+        "人数/趟次：+" +
+          (parsed.peopleCount || 0) +
+          " 人次" +
+          (parsed.peopleNames.length ? "（" + parsed.peopleNames.join("、") + "）" : "") +
+          " / +1 趟次"
+      );
+      lines.push("巡查里程：" + (parsed.mileage ? parsed.mileage + " km" : "未识别"));
+      if (parsed.timeRange) lines.push("出勤时段：" + parsed.timeRange);
+      const events = [];
+      if (parsed.brokenVehicleHelped > 0) events.push("故障车 +" + parsed.brokenVehicleHelped);
+      if (parsed.roadObstacles > 0) events.push("障碍物 +" + parsed.roadObstacles);
+      if (parsed.pedestriansRemoved > 0) events.push("劝离行人 +" + parsed.pedestriansRemoved);
+      if (parsed.illegalParkingRemoved > 0) events.push("违停劝离 +" + parsed.illegalParkingRemoved);
+      if (parsed.medianBarrierRestored > 0) events.push("恢复栏杆 +" + parsed.medianBarrierRestored);
+      if (parsed.diversionCount > 0) events.push("分流 +" + parsed.diversionCount);
+      if (events.length > 0) lines.push("自动联动统计：" + events.join(" · "));
+      previewCard.style.whiteSpace = "pre-line";
+      previewCard.textContent = lines.join("\n");
+    }
+    pasteInput.addEventListener("input", refreshPreview);
+    refreshPreview();
+
+    const footer = document.createElement("div");
+    footer.className = "modal-footer-actions";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-outline";
+    cancelBtn.textContent = "取消";
+    const okBtn = document.createElement("button");
+    okBtn.type = "button";
+    okBtn.className = "btn btn-primary";
+    okBtn.textContent = "确认添加机动班";
+    footer.appendChild(cancelBtn);
+    footer.appendChild(okBtn);
+
+    const close = App.UI.openModal({
+      title: "粘贴机动班信息",
+      bodyEl: form,
+      footerEl: footer
+    });
+
+    cancelBtn.addEventListener("click", close);
+    okBtn.addEventListener("click", function () {
+      if (!pasteInput.value.trim()) {
+        App.UI.showToast("请先粘贴机动班信息", "warning");
+        return;
+      }
+      if (!Array.isArray(targetDraft.vehicles)) targetDraft.vehicles = [];
+      const entry = createVehicleEntry(parsed.plate || "", "mobile");
+      entry.directKm = parsed.mileage ? String(parsed.mileage) : "";
+      targetDraft.vehicles.push(entry);
+
+      targetDraft.mobilePeople = sanitizeCount(targetDraft.mobilePeople, false) + (parsed.peopleCount || 0);
+      targetDraft.mobileTrips = sanitizeCount(targetDraft.mobileTrips, false) + 1;
+
+      targetDraft.dailySummary = normalizeDailySummary(targetDraft);
+      if (parsed.brokenVehicleHelped > 0) {
+        targetDraft.dailySummary.brokenVehicleHelped = sanitizeCount(targetDraft.dailySummary.brokenVehicleHelped, false) + parsed.brokenVehicleHelped;
+      }
+      if (parsed.roadObstacles > 0) {
+        targetDraft.dailySummary.roadObstacles = sanitizeCount(targetDraft.dailySummary.roadObstacles, false) + parsed.roadObstacles;
+      }
+      if (parsed.pedestriansRemoved > 0) {
+        targetDraft.dailySummary.pedestriansRemoved = sanitizeCount(targetDraft.dailySummary.pedestriansRemoved, false) + parsed.pedestriansRemoved;
+      }
+      if (parsed.illegalParkingRemoved > 0) {
+        targetDraft.dailySummary.illegalParkingRemoved = sanitizeCount(targetDraft.dailySummary.illegalParkingRemoved, false) + parsed.illegalParkingRemoved;
+      }
+      if (parsed.medianBarrierRestored > 0) {
+        targetDraft.dailySummary.medianBarrierRestored = sanitizeCount(targetDraft.dailySummary.medianBarrierRestored, false) + parsed.medianBarrierRestored;
+      }
+      if (parsed.diversionCount > 0) {
+        targetDraft.dailySummary.diversionCount = sanitizeCount(targetDraft.dailySummary.diversionCount, false) + parsed.diversionCount;
+      }
+
+      kmManualOverride = true;
+      persistDraft({ silent: true });
+      close();
+      App.renderCurrentTab();
+      App.UI.showToast(
+        "已添加机动班" + (parsed.plate ? " " + parsed.plate : "") + (parsed.mileage ? "（" + parsed.mileage + " km）" : ""),
+        "success"
+      );
+    });
+  }
+
+  /**
    * 合并新版归档台账（shiftHistory）与旧版班次日志（shiftLogs），自动按 ID 去重并补齐统一字段。
    * @param {object} data - 全局业务数据
    * @returns {Array<object>} 合并后的历史班次列表
@@ -2814,7 +2997,17 @@
     const mobilePeopleVal = sanitizeCount(current.mobilePeople, false);
     const mobileTripsVal = sanitizeCount(current.mobileTrips, false);
 
-    // 卡片顶部：机动班人次 + 机动班趟次 + 含巡查班合计实时汇总
+    // 卡片顶部：粘贴机动班快捷入口 + 机动班人次 + 机动班趟次 + 含巡查班合计实时汇总
+    const pasteMobileBtn = document.createElement("button");
+    pasteMobileBtn.type = "button";
+    pasteMobileBtn.className = "btn btn-sm btn-outline btn-block";
+    pasteMobileBtn.style.marginBottom = "8px";
+    pasteMobileBtn.textContent = "粘贴机动班信息（自动识别车牌/人次/里程/处置）";
+    pasteMobileBtn.addEventListener("click", function () {
+      openPasteMobileReportModal(current);
+    });
+    kmCard.appendChild(pasteMobileBtn);
+
     const mobilePeopleRow = createCounterRow("机动班人次（人）", mobilePeopleVal, function (val) {
       current.mobilePeople = val;
       refreshAttendanceSummary();

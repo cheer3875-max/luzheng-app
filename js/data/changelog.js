@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.19";
+  const APP_VERSION = "v2.4.20";
   const CHANGELOG = [
+    {
+      version: "v2.4.20",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "「当班里程数」新增「粘贴机动班信息」智能识别录入：粘贴机动班汇报文本后自动添加车牌、巡查里程、人次、趟次(+1)并联动识别故障车/障碍物/劝离行人等处置统计"
+      ]
+    },
     {
       version: "v2.4.19",
       date: "2026-12-28",
