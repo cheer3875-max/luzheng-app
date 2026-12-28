@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.5";
+  const APP_VERSION = "v2.4.6";
   const CHANGELOG = [
+    {
+      version: "v2.4.6",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "修复施工「已进场」刷新后变回「未进场」的重大存储 Bug：storage.js 规范化时完整保留 entryStatus / exitStatus / manualEnteredAt / enteredAt / lastCheckDuration 等字段",
+        "固定日工作提醒升级为「区分班次 + 紧凑胶囊」：设置弹窗支持选择全部班次/早班/中班/晚班，当班页按当前班次以单行胶囊展示并大大节省空间",
+        "当班班组修改改用统一 App.UI.confirmDialog 二次确认弹窗；路线锁定态非当前路线按钮弱化显示并需二次确认切换"
+      ]
+    },
     {
       version: "v2.4.5",
       date: "2026-12-28",

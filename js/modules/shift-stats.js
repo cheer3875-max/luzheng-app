@@ -1887,7 +1887,7 @@
     const data = App.getData();
     const activeShift = SHIFT_MAP[current.shiftKey] || SHIFTS[0];
     const weekdayInfo = App.Utils.getWeekdayInfo(current.date);
-    const fixedDayReminder = getWeekdayFixedReminder(current.date);
+    const fixedDayReminder = getWeekdayFixedReminder(current.date, current.shiftKey);
     const linkedComp = getLinkedCompensationTotals(current.date, current.shiftKey, current.dailySummary);
     const wrap = outerWrap;
 
@@ -2209,23 +2209,20 @@
         App.renderCurrentTab();
         return;
       }
-      const ok =
-        App.UI && typeof App.UI.confirm === "function"
-          ? null
-          : global.confirm("确认修改当前当班班组吗？\n（不会重置已录的车辆、公里数和检查记录）");
-      if (ok === true) {
-        crewEditUnlocked = true;
-        App.renderCurrentTab();
-      } else if (ok === null) {
-        App.UI.confirm("确认修改当前当班班组吗？\n（不会重置已录的车辆、公里数和检查记录）", {
-          title: "修改当班班组",
-          confirmText: "解锁修改"
-        }).then(function (confirmed) {
+      if (App.UI && typeof App.UI.confirmDialog === "function") {
+        App.UI.confirmDialog(
+          "修改当班班组",
+          "确认修改当前当班班组吗？\n（不会重置已录的车辆、公里数和检查记录）",
+          { confirmText: "解锁修改" }
+        ).then(function (confirmed) {
           if (confirmed) {
             crewEditUnlocked = true;
             App.renderCurrentTab();
           }
         });
+      } else if (global.confirm("确认修改当前当班班组吗？\n（不会重置已录的车辆、公里数和检查记录）")) {
+        crewEditUnlocked = true;
+        App.renderCurrentTab();
       }
     });
 
@@ -2418,42 +2415,31 @@
       }
     }
 
-    // 固定日提醒合入当班卡片内部（未配置时自动隐藏不占空间）
+    // 固定日提醒改为紧凑胶囊行（按当前班次过滤，点击弹出设置）
     if (fixedDayReminder) {
-      const fixedAlert = document.createElement("div");
-      fixedAlert.className = "alert-banner is-warning shift-fixed-day-alert";
-      fixedAlert.style.marginTop = "10px";
-      fixedAlert.style.marginBottom = "0";
-      fixedAlert.setAttribute("role", "status");
-
-      const fixedHead = document.createElement("div");
-      fixedHead.className = "alert-banner-title";
-      const fixedTitleSpan = document.createElement("span");
-      fixedTitleSpan.textContent = fixedDayReminder.title;
-
-      const fixedCfgBtn = document.createElement("button");
-      fixedCfgBtn.type = "button";
-      fixedCfgBtn.className = "btn btn-sm btn-outline";
-      fixedCfgBtn.textContent = "固定日设置";
-      fixedCfgBtn.addEventListener("click", function () {
+      const capRow = document.createElement("div");
+      capRow.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;";
+      fixedDayReminder.items.forEach(function (txt) {
+        const cap = document.createElement("button");
+        cap.type = "button";
+        cap.className = "chip-btn";
+        cap.style.cssText = "font-size:12px;padding:4px 10px;border-color:var(--warning-border);background:var(--warning-bg);color:var(--warning);font-weight:600;";
+        cap.textContent = fixedDayReminder.weekdayLabel.replace("星期", "周") + " · " + txt;
+        cap.addEventListener("click", function () {
+          openWeekdayReminderModal(fixedDayReminder.dayKey);
+        });
+        capRow.appendChild(cap);
+      });
+      const cfgChip = document.createElement("button");
+      cfgChip.type = "button";
+      cfgChip.className = "chip-btn";
+      cfgChip.style.cssText = "font-size:12px;padding:4px 10px;";
+      cfgChip.textContent = "固定日设置";
+      cfgChip.addEventListener("click", function () {
         openWeekdayReminderModal(fixedDayReminder.dayKey);
       });
-
-      fixedHead.appendChild(fixedTitleSpan);
-      fixedHead.appendChild(fixedCfgBtn);
-      fixedAlert.appendChild(fixedHead);
-
-      const ulFixed = document.createElement("ul");
-      ulFixed.className = "alert-banner-list";
-      fixedDayReminder.items.forEach(function (txt) {
-        const li = document.createElement("li");
-        li.style.fontWeight = "700";
-        li.textContent = txt;
-        ulFixed.appendChild(li);
-      });
-      fixedAlert.appendChild(ulFixed);
-
-      shiftCard.appendChild(fixedAlert);
+      capRow.appendChild(cfgChip);
+      shiftCard.appendChild(capRow);
     }
 
     // ==================== 1.2 展开态：巡查班车辆与接班公里数（置于施工/事件上方）+ 「开始巡查」 ====================

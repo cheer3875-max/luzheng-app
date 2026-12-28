@@ -21,27 +21,61 @@
     "4": ["检查情报板"]
   };
 
+  const SHIFT_PREFIX_OPTIONS = [
+    { key: "all", label: "全部班次", prefix: "" },
+    { key: "morning", label: "早班", prefix: "[早班] " },
+    { key: "middle", label: "中班", prefix: "[中班] " },
+    { key: "night", label: "晚班", prefix: "[晚班] " }
+  ];
+
+  function parseReminderItem(raw) {
+    const str = String(raw || "").trim();
+    const m = str.match(/^\[(早班|中班|晚班)\]\s*(.*)$/);
+    if (m) {
+      const sk = m[1] === "早班" ? "morning" : m[1] === "中班" ? "middle" : "night";
+      return { shiftKey: sk, shiftLabel: m[1], text: m[2].trim() };
+    }
+    return { shiftKey: "all", shiftLabel: "全部班次", text: str };
+  }
+
+  function formatReminderItem(text, shiftKey) {
+    const clean = String(text || "").trim().replace(/^\[(早班|中班|晚班)\]\s*/, "");
+    const opt = SHIFT_PREFIX_OPTIONS.find(function (o) { return o.key === shiftKey; });
+    return (opt ? opt.prefix : "") + clean;
+  }
+
   /**
-   * 根据日期字符串读取用户自定义的固定日工作提醒；若当天未配置任何提醒返回 null。
+   * 根据日期字符串与当前班次读取用户自定义的固定日工作提醒；若当天本班无提醒返回 null。
    * @param {string} dateStr - 日期字符串“YYYY-MM-DD”
+   * @param {string} [shiftKey] - 班次键（morning / middle / night），不传则返回全部
    * @returns {{dayKey: string, weekdayLabel: string, title: string, items: string[]} | null} 当天固定日提醒信息
    */
-  function getWeekdayFixedReminder(dateStr) {
+  function getWeekdayFixedReminder(dateStr, shiftKey) {
     const info = App.Utils.getWeekdayInfo(dateStr);
     const dayKey = String(info.day);
     const map = App.getWeekdayReminders ? App.getWeekdayReminders() : {};
-    const items = Array.isArray(map[dayKey])
+    const rawItems = Array.isArray(map[dayKey])
       ? map[dayKey].filter(function (x) {
           return typeof x === "string" && x.trim();
         })
       : [];
+    const items = rawItems
+      .map(parseReminderItem)
+      .filter(function (p) {
+        if (!p.text) return false;
+        if (!shiftKey || p.shiftKey === "all") return true;
+        return p.shiftKey === shiftKey;
+      })
+      .map(function (p) {
+        return p.text;
+      });
     if (items.length === 0) {
       return null;
     }
     return {
       dayKey: dayKey,
       weekdayLabel: info.label,
-      title: "固定日工作提醒（" + info.label + "）",
+      title: "固定日提醒（" + info.label + "）",
       items: items
     };
   }
@@ -75,6 +109,16 @@
     addInput.placeholder = "输入该固定日提醒内容（如：检查情报板、服务区专项检查）";
     addInput.maxLength = 100;
 
+    const addShiftSelect = document.createElement("select");
+    addShiftSelect.className = "form-control";
+    addShiftSelect.style.marginTop = "8px";
+    SHIFT_PREFIX_OPTIONS.forEach(function (opt) {
+      const o = document.createElement("option");
+      o.value = opt.key;
+      o.textContent = "适用班次：" + opt.label;
+      addShiftSelect.appendChild(o);
+    });
+
     const addBtnRow = document.createElement("div");
     addBtnRow.className = "form-row-2";
     addBtnRow.style.marginTop = "8px";
@@ -97,6 +141,7 @@
     addGroupLabel.style.marginBottom = "6px";
     addCard.appendChild(addGroupLabel);
     addCard.appendChild(addInput);
+    addCard.appendChild(addShiftSelect);
     addCard.appendChild(addBtnRow);
     body.appendChild(addCard);
 
@@ -155,7 +200,8 @@
         return;
       }
 
-      items.forEach(function (text, idx) {
+      items.forEach(function (rawText, idx) {
+        const parsed = parseReminderItem(rawText);
         const row = document.createElement("div");
         row.className = "card";
         row.style.padding = "10px 12px";
@@ -163,8 +209,19 @@
         const editInput = document.createElement("input");
         editInput.type = "text";
         editInput.className = "form-control";
-        editInput.value = text;
+        editInput.value = parsed.text;
         editInput.maxLength = 100;
+
+        const editShiftSelect = document.createElement("select");
+        editShiftSelect.className = "form-control";
+        editShiftSelect.style.marginTop = "6px";
+        SHIFT_PREFIX_OPTIONS.forEach(function (opt) {
+          const o = document.createElement("option");
+          o.value = opt.key;
+          o.textContent = "适用班次：" + opt.label;
+          editShiftSelect.appendChild(o);
+        });
+        editShiftSelect.value = parsed.shiftKey;
 
         const ops = document.createElement("div");
         ops.className = "card-actions";
@@ -183,7 +240,7 @@
             return;
           }
           const copy = cloneMap();
-          copy[selectedDay][idx] = val;
+          copy[selectedDay][idx] = formatReminderItem(val, editShiftSelect.value);
           App.setWeekdayReminders(copy);
           renderModalContent();
           App.renderCurrentTab();
@@ -206,6 +263,7 @@
         ops.appendChild(saveBtn);
         ops.appendChild(delBtn);
         row.appendChild(editInput);
+        row.appendChild(editShiftSelect);
         row.appendChild(ops);
         listBox.appendChild(row);
       });
@@ -218,12 +276,13 @@
         addInput.focus();
         return;
       }
+      const formatted = formatReminderItem(val, addShiftSelect.value);
       const copy = cloneMap();
-      if (copy[selectedDay].indexOf(val) !== -1) {
+      if (copy[selectedDay].indexOf(formatted) !== -1) {
         App.UI.showToast("该提醒已存在", "warning");
         return;
       }
-      copy[selectedDay].push(val);
+      copy[selectedDay].push(formatted);
       App.setWeekdayReminders(copy);
       addInput.value = "";
       addInput.focus();

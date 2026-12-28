@@ -1745,6 +1745,10 @@
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "preset-route-btn" + (r.id === activeRouteId ? " is-active" : "");
+        if (isLocked && r.id !== activeRouteId) {
+          btn.style.opacity = "0.62";
+          btn.title = "当前班次已锁定，点击将弹出二次确认";
+        }
         const nSpan = document.createElement("strong");
         nSpan.textContent = r.name;
         const seqSpan = document.createElement("span");

@@ -373,7 +373,7 @@
    */
   function normalizeConstructionSites(rawSites) {
     const validDirs = { 上行: true, 下行: true, 双向: true, 两侧: true };
-    const validStatuses = { 在施: true, 待整改: true, 已结束: true };
+    const validStatuses = { 未进场: true, 在施: true, 待整改: true, 已结束: true };
     return normalizeObjectArray(rawSites)
       .map(function (item, idx) {
         const stake = typeof item.stake === "string" ? item.stake.trim() : "";
@@ -417,11 +417,24 @@
             };
           }),
           status: validStatuses[item.status] ? item.status : "在施",
+          entryStatus: typeof item.entryStatus === "string" ? item.entryStatus.trim() : "",
+          exitStatus: typeof item.exitStatus === "string" ? item.exitStatus.trim() : "",
+          manualEnteredAt: Number(item.manualEnteredAt) || 0,
+          enteredAt: typeof item.enteredAt === "string" ? item.enteredAt.trim() : "",
+          exitingAt: typeof item.exitingAt === "string" ? item.exitingAt.trim() : "",
+          exitedAt: typeof item.exitedAt === "string" ? item.exitedAt.trim() : "",
+          noEntryReason: typeof item.noEntryReason === "string" ? item.noEntryReason.trim() : "",
+          isNonLane: Boolean(item.isNonLane),
+          jobCategory: typeof item.jobCategory === "string" ? item.jobCategory.trim() : "",
+          workType: typeof item.workType === "string" ? item.workType.trim() : "",
           lastCheckedAt: typeof item.lastCheckedAt === "string" ? item.lastCheckedAt.trim() : "",
+          lastCheckDuration: Number(item.lastCheckDuration) || 0,
           lastCheckShiftDate: typeof item.lastCheckShiftDate === "string" ? item.lastCheckShiftDate.trim() : "",
           lastCheckShiftKey: typeof item.lastCheckShiftKey === "string" ? item.lastCheckShiftKey.trim() : "",
           lastCheckResult: typeof item.lastCheckResult === "string" ? item.lastCheckResult.trim() : "",
           countedShiftTokens: normalizeStringArray(item.countedShiftTokens),
+          countedExitShiftTokens: normalizeStringArray(item.countedExitShiftTokens),
+          rectifyPdfs: Array.isArray(item.rectifyPdfs) ? item.rectifyPdfs : [],
           rectifyLogs: rawLogs,
           createdAt: Number(item.createdAt) || Number(item.updatedAt) || Date.now(),
           updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now()
