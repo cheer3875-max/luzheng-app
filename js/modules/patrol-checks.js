@@ -1468,6 +1468,210 @@
 
 
   /**
+   * 格式化 HH:MM 为“HH时MM分”。
+   * @param {string} hhmm - 时间字符串（如 "12:22"）
+   * @returns {string}
+   */
+  function formatTimeToZhCN(hhmm) {
+    const m = String(hhmm || "").trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) {
+      return String(hhmm || "").trim();
+    }
+    return String(Number(m[1])).padStart(2, "0") + "时" + m[2] + "分";
+  }
+
+  /**
+   * 计算 HH:MM 加上指定分钟后的结束时间（自动跨零点回绕）。
+   * @param {string} hhmm - 起始时间（如 "12:22"）
+   * @param {number} addMin - 分钟数（默认 15）
+   * @returns {string}
+   */
+  function addMinutesToHHMM(hhmm, addMin) {
+    const m = String(hhmm || "").trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) {
+      return "";
+    }
+    const mins = Math.max(0, Math.round(Number(addMin) || 0));
+    const total = (Number(m[1]) * 60 + Number(m[2]) + mins) % (24 * 60);
+    const eh = Math.floor(total / 60);
+    const em = total % 60;
+    return String(eh).padStart(2, "0") + ":" + String(em).padStart(2, "0");
+  }
+
+  /**
+   * 根据封闭车道文本智能推断可通行车道（基于三车道+紧急停车带）。
+   * @param {string} lanesRaw - 原始占用/封闭车道字段
+   * @returns {{closedText: string, openText: string}}
+   */
+  function inferClosedAndOpenLanes(lanesRaw) {
+    const raw = String(lanesRaw || "").trim();
+    const allLanes = ["第一车道", "第二车道", "第三车道", "紧急停车带"];
+    const closed = [];
+    if (/第一|超车|1车道/.test(raw)) closed.push("第一车道");
+    if (/第二|中间|2车道/.test(raw)) closed.push("第二车道");
+    if (/第三|慢车|行车|3车道/.test(raw)) closed.push("第三车道");
+    if (/紧急|应急|硬路肩/.test(raw)) closed.push("紧急停车带");
+
+    let closedText = raw;
+    let openText = "";
+    if (closed.length > 0) {
+      closedText =
+        closed.length === 1
+          ? closed[0]
+          : closed.length === 2
+            ? closed[0] + "与" + closed[1]
+            : closed.slice(0, -1).join("、") + "与" + closed[closed.length - 1];
+      const open = allLanes.filter(function (ln) {
+        return closed.indexOf(ln) === -1;
+      });
+      openText = open.length > 0 ? open.join("、") : "其余车道";
+    }
+    return { closedText: closedText, openText: openText };
+  }
+
+  /**
+   * 打开「一键生成施工检查发群信息」弹窗（默认检查时长 15 分钟，支持实时预览与编辑后复制）。
+   * @param {object} site - 施工点对象
+   * @returns {void}
+   */
+  function openConstructionCheckGroupMsgModal(site) {
+    const s = site || {};
+    const form = document.createElement("div");
+    form.className = "section-stack";
+
+    // 默认起始时间：优先提取本班已查时间中的 HH:mm，否则取当前时间
+    const now = new Date();
+    let defaultStart = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
+    const lastCheckedMatch = String(s.lastCheckedAt || "").match(/(\d{1,2}:\d{2})/);
+    if (lastCheckedMatch) {
+      const parts = lastCheckedMatch[1].split(":");
+      defaultStart = String(parts[0]).padStart(2, "0") + ":" + parts[1];
+    }
+
+    const row = document.createElement("div");
+    row.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:10px;";
+
+    const startInput = document.createElement("input");
+    startInput.type = "time";
+    startInput.className = "form-control";
+    startInput.value = defaultStart;
+
+    const durationInput = document.createElement("input");
+    durationInput.type = "number";
+    durationInput.className = "form-control";
+    durationInput.min = "1";
+    durationInput.max = "300";
+    durationInput.step = "1";
+    durationInput.value = "15";
+
+    row.appendChild(App.UI.createFormGroup("检查开始时间", startInput));
+    row.appendChild(App.UI.createFormGroup("检查时长（分钟）", durationInput));
+    form.appendChild(row);
+
+    const laneGuess = inferClosedAndOpenLanes(s.lanes);
+    const laneRow = document.createElement("div");
+    laneRow.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:10px;";
+
+    const closedInput = document.createElement("input");
+    closedInput.type = "text";
+    closedInput.className = "form-control";
+    closedInput.placeholder = "如：第三车道与紧急停车带";
+    closedInput.value = laneGuess.closedText || "";
+
+    const openInput = document.createElement("input");
+    openInput.type = "text";
+    openInput.className = "form-control";
+    openInput.placeholder = "如：第一车道、第二车道";
+    openInput.value = laneGuess.openText || "";
+
+    laneRow.appendChild(App.UI.createFormGroup("封闭车道", closedInput));
+    laneRow.appendChild(App.UI.createFormGroup("可通行车道", openInput));
+    form.appendChild(laneRow);
+
+    const resultInput = document.createElement("input");
+    resultInput.type = "text";
+    resultInput.className = "form-control";
+    resultInput.value = "经检查，许可证件真实有效，施工符合方案要求，现场秩序情况正常。";
+    form.appendChild(App.UI.createFormGroup("检查结论", resultInput));
+
+    const previewInput = document.createElement("textarea");
+    previewInput.className = "form-control";
+    previewInput.rows = 5;
+    form.appendChild(App.UI.createFormGroup("发群信息预览（可直接编辑）", previewInput));
+
+    // 提取施工单位（去除“/ 姓名 电话”等尾部备注）
+    const cleanContractor = String(s.contractor || "")
+      .replace(/[\/／].*$/, "")
+      .replace(/\s+1\d{10}.*$/, "")
+      .trim();
+    const dirText = s.direction ? normalizeDirection(s.direction) : "";
+    const stakeText = String(s.stake || "").trim();
+    const workTitle = String(s.title || "涉路").trim().replace(/施工现场$/, "").replace(/施工$/, "");
+
+    function rebuildPreview() {
+      const st = startInput.value || defaultStart;
+      const dur = Math.max(0, Math.round(Number(durationInput.value) || 15));
+      const et = addMinutesToHHMM(st, dur);
+      const closed = closedInput.value.trim();
+      const open = openInput.value.trim();
+      const res = resultInput.value.trim();
+      const headLoc = dirText + stakeText + cleanContractor + workTitle + "施工现场";
+      const parts = [formatTimeToZhCN(st) + "巡查至" + headLoc];
+      if (closed) {
+        parts.push("现场封闭" + closed);
+      }
+      if (open) {
+        parts.push(open + "可通行");
+      }
+      let text = parts.join("，") + (res ? "，" + res : "。");
+      if (et) {
+        text += formatTimeToZhCN(et) + "结束检查。";
+      }
+      previewInput.value = text;
+    }
+
+    [startInput, durationInput, closedInput, openInput, resultInput].forEach(function (el) {
+      el.addEventListener("input", rebuildPreview);
+      el.addEventListener("change", rebuildPreview);
+    });
+    rebuildPreview();
+
+    const footer = document.createElement("div");
+    footer.className = "modal-footer-actions";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-outline";
+    cancelBtn.textContent = "关闭";
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "btn btn-primary";
+    copyBtn.textContent = "一键复制发群信息";
+    footer.appendChild(cancelBtn);
+    footer.appendChild(copyBtn);
+
+    const close = App.UI.openModal({
+      title: "施工检查 · 发群信息",
+      bodyEl: form,
+      footerEl: footer
+    });
+
+    cancelBtn.addEventListener("click", close);
+    copyBtn.addEventListener("click", function () {
+      const finalText = previewInput.value.trim();
+      if (!finalText) {
+        App.UI.showToast("发群内容不能为空", "warning");
+        return;
+      }
+      App.Utils.copyText(finalText).then(function (ok) {
+        App.UI.showToast(ok ? "已复制施工检查发群信息" : "复制失败，请手动长按复制", ok ? "success" : "warning");
+        if (ok) {
+          close();
+        }
+      });
+    });
+  }
+
+  /**
    * 公共施工操作按钮组（供「施工检查」卡片与「当班巡查路线」施工项共用，保证两端逻辑完全同步）。
    * @param {HTMLElement} targetEl - 按钮挂载容器
    * @param {object} site - 施工点对象
@@ -1517,6 +1721,15 @@
         openConstructionRectifyModal(site);
       });
       targetEl.appendChild(rectBtn);
+
+      const groupMsgBtn = document.createElement("button");
+      groupMsgBtn.type = "button";
+      groupMsgBtn.className = "btn btn-sm btn-outline";
+      groupMsgBtn.textContent = "发群信息";
+      groupMsgBtn.addEventListener("click", function () {
+        openConstructionCheckGroupMsgModal(site);
+      });
+      targetEl.appendChild(groupMsgBtn);
 
       if (exitStatus !== "正在撤场") {
         const exitingBtn = document.createElement("button");

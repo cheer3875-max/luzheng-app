@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.0";
+  const APP_VERSION = "v2.4.1";
   const CHANGELOG = [
+    {
+      version: "v2.4.1",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "施工检查操作栏新增「发群信息」按钮（施工检查卡片与当班路线均可用）：按标准模板一键生成含方向/桩号/施工单位/封闭与可通行车道/检查结论的群消息，支持自定义检查开始时间与时长（默认 15 分钟，自动推算结束时间）"
+      ]
+    },
     {
       version: "v2.4.0",
       date: "2026-12-28",
