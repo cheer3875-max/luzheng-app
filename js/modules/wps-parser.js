@@ -59,7 +59,29 @@
     if (row.some(function (c) { return c.trim() !== ""; })) {
       rows.push(row);
     }
-    return rows;
+
+    // 合并从微信/WPS粘贴时未加双引号的单元格内换行（如 “2026/12/28-\n2026/12/29”、“张博\n13756424302”）
+    const merged = [];
+    for (let r = 0; r < rows.length; r += 1) {
+      const cur = rows[r];
+      const firstTrim = String(cur[0] || "").trim();
+      const startsNewRecord = /^\d{1,4}$/.test(firstTrim) && cur.length >= 2;
+      if (merged.length > 0 && !startsNewRecord) {
+        const prev = merged[merged.length - 1];
+        const prevIsShort = prev.length < 19;
+        const prevEndsWithDash = /[-–—/]\s*$/.test(String(prev[prev.length - 1] || ""));
+        const curStartsWithDateOrPhone = /^(?:\d{4}[/\-]\d{1,2}|1\d{10}|\d{1,2}:\d{2})/.test(firstTrim);
+        if (prevIsShort && (prevEndsWithDash || curStartsWithDateOrPhone || prev.length + cur.length - 1 <= 20)) {
+          prev[prev.length - 1] = String(prev[prev.length - 1] || "").trim() + " " + String(cur[0] || "").trim();
+          for (let c = 1; c < cur.length; c += 1) {
+            prev.push(cur[c]);
+          }
+          continue;
+        }
+      }
+      merged.push(cur);
+    }
+    return merged;
   }
 
   function cleanCellText(val) {

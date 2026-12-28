@@ -906,7 +906,49 @@
 
       App.commitData();
       close();
-      App.UI.showToast(isEdit ? "施工点已更新" : "已登记施工点（默认未进场，确认进场后可计入检查）", "success");
+      // 单条新增/编辑占道施工后自动校验同方向间距与重叠冲突（常规 ≥5km，抢修 ≥3km）
+      const savedSite = isEdit ? existing : sites[0];
+      const conflictLines = [];
+      if (savedSite && !isNonLaneWork(savedSite) && savedSite.status !== "已结束" && savedSite.entryStatus !== "不进场") {
+        const cfg =
+          App.Storage && typeof App.Storage.loadSquadSettings === "function"
+            ? App.Storage.loadSquadSettings()
+            : {};
+        const normalGap = Number.isFinite(Number(cfg.gapNormalKm)) ? Number(cfg.gapNormalKm) : 5;
+        const emergencyGap = Number.isFinite(Number(cfg.gapEmergencyKm)) ? Number(cfg.gapEmergencyKm) : 3;
+        const rA = parseStakeRangeMeters(savedSite.stake);
+        const dirA = normalizeDirection(savedSite.direction || "");
+        const isEmergA = /抢修|应急/.test(String(savedSite.termType || "") + " " + String(savedSite.title || ""));
+        if (rA) {
+          sites.forEach(function (other) {
+            if (!other || other.id === savedSite.id) return;
+            if (other.status === "已结束" || other.entryStatus === "不进场" || isNonLaneWork(other)) return;
+            if (!other.manualEnteredAt && isFutureConstructionSite(other) && !isFutureConstructionSite(savedSite)) return;
+            if (!other.manualEnteredAt && isFutureConstructionSite(savedSite) && !isFutureConstructionSite(other)) return;
+            const dirB = normalizeDirection(other.direction || "");
+            if (dirA !== dirB && dirA !== "双向" && dirB !== "双向") return;
+            const rB = parseStakeRangeMeters(other.stake);
+            if (!rB) return;
+            const gapM = rA.endM < rB.startM ? rB.startM - rA.endM : rB.endM < rA.startM ? rA.startM - rB.endM : 0;
+            const gapKm = gapM / 1000;
+            const isEmergB = /抢修|应急/.test(String(other.termType || "") + " " + String(other.title || ""));
+            const reqKm = isEmergA || isEmergB ? emergencyGap : normalGap;
+            if (gapKm < reqKm) {
+              const gapDesc = gapKm === 0 ? "区间重叠" : "仅隔 " + gapKm.toFixed(2) + " km";
+              conflictLines.push("• " + dirB + " " + other.stake + " " + (other.title || "涉路施工") + "（" + gapDesc + "，要求≥" + reqKm + "km）");
+            }
+          });
+        }
+      }
+      if (conflictLines.length > 0 && App.UI && typeof App.UI.confirmDialog === "function") {
+        App.UI.confirmDialog(
+          "施工间距 / 重叠冲突提醒",
+          "已保存该施工点，但检测到与以下同方向占道施工存在冲突：\n\n" + conflictLines.join("\n"),
+          { confirmText: "知道了", cancelText: "关闭", danger: true }
+        );
+      } else {
+        App.UI.showToast(isEdit ? "施工点已更新" : "已登记施工点（默认未进场，确认进场后可计入检查）", "success");
+      }
     });
 
     global.requestAnimationFrame(function () {

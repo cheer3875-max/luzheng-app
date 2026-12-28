@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.20";
+  const APP_VERSION = "v2.4.21";
   const CHANGELOG = [
+    {
+      version: "v2.4.21",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "修复 WPS/微信粘贴含单元格内无引号换行的施工计划行（如 “2026/12/28-\\n2026/12/29”、“张博\\n13756424302”）导致的列错位识别失败问题",
+        "单条新增/编辑占道施工后自动校验同方向施工间距与重叠冲突（常规 ≥5km，抢修 ≥3km），有冲突立即弹窗提示"
+      ]
+    },
     {
       version: "v2.4.20",
       date: "2026-12-28",
