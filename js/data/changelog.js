@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.11";
+  const APP_VERSION = "v2.5.12";
   const CHANGELOG = [
+    {
+      version: "v2.5.12",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "统一蓝色班次卡片内「施工 / 事件 / 修改 / 桩号 / 详情」全部胶囊高度与字号样式（30px 等高圆角居中对齐）",
+        "优化点开「修改」态时的巡查车辆与接班公里数表单：改为全宽等高单列舒展排布（42px 高），收起态保持紧凑省空间"
+      ]
+    },
     {
       version: "v2.5.11",
       date: "2026-12-29",

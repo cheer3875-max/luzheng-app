@@ -2636,18 +2636,21 @@
       rightWrap.className = "shift-locked-right";
       rightWrap.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;width:100%;";
 
+      const chipPillCss =
+        "display:inline-flex;align-items:center;justify-content:center;height:30px;padding:0 10px;border-radius:999px;font-size:12px;font-weight:600;line-height:1;white-space:nowrap;box-sizing:border-box;";
       if (activeRouteInfo) {
-        rightWrap.appendChild(
-          App.UI.createBadge("施工 " + activeRouteInfo.constructionCount, activeRouteInfo.constructionCount > 0 ? "primary" : "neutral")
-        );
-        rightWrap.appendChild(
-          App.UI.createBadge("事件 " + activeRouteInfo.eventCount, activeRouteInfo.eventCount > 0 ? "warning" : "neutral")
-        );
+        const sBadge = App.UI.createBadge("施工 " + activeRouteInfo.constructionCount, activeRouteInfo.constructionCount > 0 ? "primary" : "neutral");
+        sBadge.style.cssText = chipPillCss;
+        rightWrap.appendChild(sBadge);
+        const eBadge = App.UI.createBadge("事件 " + activeRouteInfo.eventCount, activeRouteInfo.eventCount > 0 ? "warning" : "neutral");
+        eBadge.style.cssText = chipPillCss;
+        rightWrap.appendChild(eBadge);
       }
 
       const unlockBtn = document.createElement("button");
       unlockBtn.type = "button";
       unlockBtn.className = "btn btn-sm btn-ghost-subtle";
+      unlockBtn.style.cssText = chipPillCss;
       unlockBtn.textContent = "修改";
       unlockBtn.addEventListener("click", function () {
         dutySetupFromActive = true;
@@ -2664,7 +2667,7 @@
         const stakeBtn = document.createElement("button");
         stakeBtn.type = "button";
         stakeBtn.className = "btn btn-sm btn-ghost-subtle";
-        stakeBtn.style.whiteSpace = "nowrap";
+        stakeBtn.style.cssText = chipPillCss;
         stakeBtn.textContent = "桩号(" + ksCount + ")";
         stakeBtn.addEventListener("click", function () {
           pcMod.openKeyStakesModal(null, { readOnly: true });
@@ -2676,7 +2679,7 @@
         const auditInlineBtn = document.createElement("button");
         auditInlineBtn.type = "button";
         auditInlineBtn.className = "btn btn-sm btn-primary";
-        auditInlineBtn.style.whiteSpace = "nowrap";
+        auditInlineBtn.style.cssText = chipPillCss;
         auditInlineBtn.textContent = "施工计划录入";
         auditInlineBtn.addEventListener("click", function () {
           if (App.Modules && App.Modules["construction-audit"] && App.Modules["construction-audit"].openAuditModal) {
@@ -2689,7 +2692,7 @@
       const routeFoldChip = document.createElement("button");
       routeFoldChip.type = "button";
       routeFoldChip.className = "btn btn-sm btn-ghost-subtle";
-      routeFoldChip.style.cssText = "margin-left:auto;white-space:nowrap;";
+      routeFoldChip.style.cssText = chipPillCss + "margin-left:auto;";
       routeFoldChip.textContent = lockedRouteExpanded ? "收起 ▴" : "详情 ▾";
       routeFoldChip.addEventListener("click", function () {
         lockedRouteExpanded = !lockedRouteExpanded;
@@ -2723,12 +2726,12 @@
     // ==================== 1.2 展开态：巡查班车辆与接班公里数（置于施工/事件上方）+ 「开始巡查」 ====================
     if (!isShiftLocked) {
       const patrolSetupRow = document.createElement("div");
-      patrolSetupRow.className = "form-row-2";
-      patrolSetupRow.style.marginTop = "10px";
+      patrolSetupRow.style.cssText = "display:grid;grid-template-columns:1fr;gap:10px;width:100%;margin-top:10px;";
 
       const vehList = App.getVehicles ? App.getVehicles() : [];
       const vehSelectTop = document.createElement("select");
       vehSelectTop.className = "form-control";
+      vehSelectTop.style.cssText = "width:100%;height:42px;box-sizing:border-box;";
       vehSelectTop.setAttribute("aria-label", "选择巡查车辆");
       const emptyVehOpt = document.createElement("option");
       emptyVehOpt.value = "";
@@ -2762,6 +2765,7 @@
       quickStartKmInput.min = "0";
       quickStartKmInput.step = "0.1";
       quickStartKmInput.className = "form-control";
+      quickStartKmInput.style.cssText = "width:100%;height:42px;box-sizing:border-box;";
       quickStartKmInput.placeholder = "接班公里数（如 5900）";
       quickStartKmInput.value = patrolVeh0 ? patrolVeh0.startKm || "" : "";
       quickStartKmInput.addEventListener("input", function () {
