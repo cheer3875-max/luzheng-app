@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.4.4";
+  const APP_VERSION = "v2.4.5";
   const CHANGELOG = [
+    {
+      version: "v2.4.5",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "施工检查发群信息修复：自动剔除「安全员/负责人/电话」等后缀，仅保留纯施工单位名称；按施工报备车道字段（含 title/note 兜底）更准确识别封闭与可通行车道",
+        "「正常已查」支持自选检查开始时间与时长（默认 15 分钟），可一键「仅记录检查」或「记录并生成发群」"
+      ]
+    },
     {
       version: "v2.4.4",
       date: "2026-12-28",

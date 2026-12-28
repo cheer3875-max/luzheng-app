@@ -1064,7 +1064,8 @@
 
 
   /**
-   * 施工点一键标记「正常已查」：更新时间并联动当班统计「检查施工点 +1 个」（不自动勾选 26 项外业清单）。
+   * 施工点点击「正常已查」：弹出精简检查时间选择框（默认当前时间、时长 15 分钟），
+   * 保存本班检查时间并联动当班统计「检查施工点 +1 个」（可选一键复制发群信息）。
    * @param {object} site - 施工点对象
    * @returns {void}
    */
@@ -1073,27 +1074,110 @@
       App.UI.showToast("请先点击「确认已进场」，进场后再检查才计入统计", "warning");
       return;
     }
-    const ctx = getShiftCtx();
-    site.lastCheckedAt = shortNow();
-    site.lastCheckShiftDate = ctx.date;
-    site.lastCheckShiftKey = ctx.shiftKey;
-    site.lastCheckResult = "正常";
-    const hasUnresolved = (site.rectifyLogs || []).some(function (r) {
-      return r && !r.resolved;
-    });
-    if (!hasUnresolved && site.status !== "已结束") {
-      site.status = "在施";
-    }
-    site.updatedAt = Date.now();
 
-    const syncRes = syncConstructionCheckToShift(site, 0);
-    App.commitData();
-    App.UI.showToast(
-      syncRes.checkedAdded > 0
-        ? "已记录检查正常，当班「检查施工点」自动 +1 个"
-        : "已更新本班检查时间（本班已计入过该施工点）",
-      "success"
-    );
+    const now = new Date();
+    const defaultTime = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
+    const form = document.createElement("div");
+    form.className = "section-stack";
+
+    const row = document.createElement("div");
+    row.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:10px;";
+
+    const timeInput = document.createElement("input");
+    timeInput.type = "time";
+    timeInput.className = "form-control";
+    timeInput.value = defaultTime;
+
+    const durInput = document.createElement("input");
+    durInput.type = "number";
+    durInput.className = "form-control";
+    durInput.min = "1";
+    durInput.max = "300";
+    durInput.step = "1";
+    durInput.value = String(site.lastCheckDuration || 15);
+
+    row.appendChild(App.UI.createFormGroup("检查开始时间", timeInput));
+    row.appendChild(App.UI.createFormGroup("检查时长（分钟）", durInput));
+    form.appendChild(row);
+
+    const hint = document.createElement("div");
+    hint.className = "text-muted";
+    hint.style.fontSize = "12px";
+    function updateHint() {
+      const st = timeInput.value || defaultTime;
+      const dur = Math.max(1, Math.round(Number(durInput.value) || 15));
+      const et = addMinutesToHHMM(st, dur);
+      hint.textContent = "结束时间将按检查时长自动计算：" + formatTimeToZhCN(st) + " ～ " + formatTimeToZhCN(et);
+    }
+    timeInput.addEventListener("input", updateHint);
+    timeInput.addEventListener("change", updateHint);
+    durInput.addEventListener("input", updateHint);
+    durInput.addEventListener("change", updateHint);
+    updateHint();
+    form.appendChild(hint);
+
+    const footer = document.createElement("div");
+    footer.className = "modal-footer-actions";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-outline";
+    cancelBtn.textContent = "取消";
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn btn-secondary";
+    saveBtn.textContent = "仅记录检查";
+    const saveAndMsgBtn = document.createElement("button");
+    saveAndMsgBtn.type = "button";
+    saveAndMsgBtn.className = "btn btn-primary";
+    saveAndMsgBtn.textContent = "记录并生成发群";
+    footer.appendChild(cancelBtn);
+    footer.appendChild(saveBtn);
+    footer.appendChild(saveAndMsgBtn);
+
+    const close = App.UI.openModal({
+      title: "记录施工正常检查",
+      bodyEl: form,
+      footerEl: footer
+    });
+
+    function commitNormalCheck() {
+      const ctx = getShiftCtx();
+      const pickedTime = timeInput.value || defaultTime;
+      const pickedDur = Math.max(1, Math.round(Number(durInput.value) || 15));
+      const mm = String(now.getMonth() + 1).padStart(2, "0");
+      const dd = String(now.getDate()).padStart(2, "0");
+      site.lastCheckedAt = mm + "-" + dd + " " + pickedTime;
+      site.lastCheckDuration = pickedDur;
+      site.lastCheckShiftDate = ctx.date;
+      site.lastCheckShiftKey = ctx.shiftKey;
+      site.lastCheckResult = "正常";
+      const hasUnresolved = (site.rectifyLogs || []).some(function (r) {
+        return r && !r.resolved;
+      });
+      if (!hasUnresolved && site.status !== "已结束") {
+        site.status = "在施";
+      }
+      site.updatedAt = Date.now();
+      const syncRes = syncConstructionCheckToShift(site, 0);
+      App.commitData();
+      App.UI.showToast(
+        syncRes.checkedAdded > 0
+          ? "已记录检查正常（" + pickedTime + "），当班「检查施工点」自动 +1 个"
+          : "已更新本班检查时间为 " + pickedTime,
+        "success"
+      );
+    }
+
+    cancelBtn.addEventListener("click", close);
+    saveBtn.addEventListener("click", function () {
+      commitNormalCheck();
+      close();
+    });
+    saveAndMsgBtn.addEventListener("click", function () {
+      commitNormalCheck();
+      close();
+      openConstructionCheckGroupMsgModal(site);
+    });
   }
 
   /**
@@ -1499,18 +1583,40 @@
   }
 
   /**
-   * 根据封闭车道文本智能推断可通行车道（基于三车道+紧急停车带）。
-   * @param {string} lanesRaw - 原始占用/封闭车道字段
+   * 清理施工单位字段，去除“安全员/负责人/联系人/电话/斜杠备注”等非单位名称信息。
+   * @param {string} raw - 原始 contractor 字段
+   * @returns {string}
+   */
+  function extractCleanCompanyName(raw) {
+    return String(raw || "")
+      .replace(/[\/／].*$/, "")
+      .replace(/(?:现场)?(?:安全员|负责人|联系人|施工员|项目经理|队长|电\s*话|手机|TEL|Tel)\s*[:：]?.*$/i, "")
+      .replace(/\s*1\d{10}.*$/, "")
+      .replace(/[\s,，;；:：、]+$/, "")
+      .trim();
+  }
+
+  /**
+   * 根据施工报备的封闭车道文本智能推断封闭与可通行车道（基于三车道+紧急停车带）。
+   * @param {object} site - 施工点对象（优先读 site.lanes，为空时兜底从 title/note 识别）
    * @returns {{closedText: string, openText: string}}
    */
-  function inferClosedAndOpenLanes(lanesRaw) {
-    const raw = String(lanesRaw || "").trim();
+  function inferClosedAndOpenLanes(siteOrLanes) {
+    const rawFromSite =
+      siteOrLanes && typeof siteOrLanes === "object"
+        ? String(siteOrLanes.lanes || "").trim() ||
+          [siteOrLanes.title, siteOrLanes.note].filter(Boolean).join(" ")
+        : String(siteOrLanes || "").trim();
+    const raw = rawFromSite.trim();
     const allLanes = ["第一车道", "第二车道", "第三车道", "紧急停车带"];
+    if (!raw || /不占道|无占道/.test(raw)) {
+      return { closedText: raw, openText: "各车道正常通行" };
+    }
     const closed = [];
-    if (/第一|超车|1车道/.test(raw)) closed.push("第一车道");
-    if (/第二|中间|2车道/.test(raw)) closed.push("第二车道");
-    if (/第三|慢车|行车|3车道/.test(raw)) closed.push("第三车道");
-    if (/紧急|应急|硬路肩/.test(raw)) closed.push("紧急停车带");
+    if (/第一车道|第?一车道|超车道|左侧车道|1车道|[（(]1[）)]/.test(raw)) closed.push("第一车道");
+    if (/第二车道|第?二车道|中间车道|2车道|[（(]2[）)]/.test(raw)) closed.push("第二车道");
+    if (/第三车道|第?三车道|慢车道|3车道|[（(]3[）)]/.test(raw)) closed.push("第三车道");
+    if (/紧急停车带|应急车道|硬路肩|路肩/.test(raw)) closed.push("紧急停车带");
 
     let closedText = raw;
     let openText = "";
@@ -1562,13 +1668,13 @@
     durationInput.min = "1";
     durationInput.max = "300";
     durationInput.step = "1";
-    durationInput.value = "15";
+    durationInput.value = String(s.lastCheckDuration || 15);
 
     row.appendChild(App.UI.createFormGroup("检查开始时间", startInput));
     row.appendChild(App.UI.createFormGroup("检查时长（分钟）", durationInput));
     form.appendChild(row);
 
-    const laneGuess = inferClosedAndOpenLanes(s.lanes);
+    const laneGuess = inferClosedAndOpenLanes(s);
     const laneRow = document.createElement("div");
     laneRow.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:10px;";
 
@@ -1599,11 +1705,8 @@
     previewInput.rows = 5;
     form.appendChild(App.UI.createFormGroup("发群信息预览（可直接编辑）", previewInput));
 
-    // 提取施工单位（去除“/ 姓名 电话”等尾部备注）
-    const cleanContractor = String(s.contractor || "")
-      .replace(/[\/／].*$/, "")
-      .replace(/\s+1\d{10}.*$/, "")
-      .trim();
+    // 提取纯施工单位名称（去除“安全员:xxx 电话”等尾部备注）
+    const cleanContractor = extractCleanCompanyName(s.contractor);
     const dirText = s.direction ? normalizeDirection(s.direction) : "";
     const stakeText = String(s.stake || "").trim();
     const workTitle = String(s.title || "涉路").trim().replace(/施工现场$/, "").replace(/施工$/, "");
