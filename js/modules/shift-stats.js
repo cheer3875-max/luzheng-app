@@ -4136,12 +4136,48 @@
     if (dutyGateActive && activeSubTab !== "shift") {
       activeSubTab = "shift";
     }
+
+    if (activeSubTab === "compensation") {
+      const backBar = document.createElement("div");
+      backBar.style.display = "flex";
+      backBar.style.alignItems = "center";
+      backBar.style.justifyContent = "space-between";
+      backBar.style.gap = "8px";
+      backBar.style.marginBottom = "10px";
+      const backBtn = document.createElement("button");
+      backBtn.type = "button";
+      backBtn.className = "btn btn-sm btn-outline";
+      backBtn.textContent = "← 返回当班台账";
+      backBtn.addEventListener("click", function () {
+        activeSubTab = "shift";
+        App.renderCurrentTab();
+      });
+      const pageTitle = document.createElement("strong");
+      pageTitle.style.fontSize = "14px";
+      pageTitle.textContent = "路产赔补偿计算";
+      backBar.appendChild(backBtn);
+      backBar.appendChild(pageTitle);
+      outerWrap.appendChild(backBar);
+      if (App.Modules && App.Modules.compensation) {
+        App.Modules.compensation.render(outerWrap);
+      }
+      container.appendChild(outerWrap);
+      return;
+    }
+
+    const rawDataForTab = App.getData ? App.getData() : {};
+    const pcModForTab = App.Modules && App.Modules["patrol-checks"];
+    const activeConstructionCount = (Array.isArray(rawDataForTab.constructionSites) ? rawDataForTab.constructionSites : []).filter(function (s) {
+      if (!s || s.status === "已结束" || s.entryStatus === "不进场" || s.category === "不占道备查") return false;
+      if (pcModForTab && typeof pcModForTab.isPastConstructionSite === "function" && pcModForTab.isPastConstructionSite(s)) return false;
+      return true;
+    }).length;
+
     const subTabs = document.createElement("div");
-    subTabs.className = "sub-tabs sub-tabs-3";
+    subTabs.className = "sub-tabs sub-tabs-2";
     [
-      { key: "shift", label: "班次与交接" },
-      { key: "patrolChecks", label: "施工与服务区" },
-      { key: "compensation", label: "赔补偿计算" }
+      { key: "shift", label: "当班台账" },
+      { key: "patrolChecks", label: activeConstructionCount > 0 ? "施工/服务区 (" + activeConstructionCount + ")" : "施工/服务区" }
     ].forEach(function (tab) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -4169,14 +4205,6 @@
     if (activeSubTab === "patrolChecks") {
       if (App.Modules && App.Modules["patrol-checks"]) {
         App.Modules["patrol-checks"].render(outerWrap);
-      }
-      container.appendChild(outerWrap);
-      return;
-    }
-
-    if (activeSubTab === "compensation") {
-      if (App.Modules && App.Modules.compensation) {
-        App.Modules.compensation.render(outerWrap);
       }
       container.appendChild(outerWrap);
       return;
@@ -5479,6 +5507,7 @@
       {
         label: "路产赔补偿",
         value: "¥" + App.Utils.formatMoney(linkedComp.amount) + " / " + linkedComp.cases + "宗",
+        hint: "去登记 ›",
         fullRow: true,
         onClick: function () { activeSubTab = "compensation"; App.renderCurrentTab(); global.scrollTo(0, 0); }
       },
@@ -5517,6 +5546,18 @@
       const lbl = document.createElement("span");
       lbl.className = "auto-stat-label";
       lbl.textContent = item.label;
+      if (item.hint) {
+        lbl.style.display = "flex";
+        lbl.style.alignItems = "center";
+        lbl.style.justifyContent = "space-between";
+        lbl.style.width = "100%";
+        const hintEl = document.createElement("span");
+        hintEl.style.fontSize = "11px";
+        hintEl.style.fontWeight = "600";
+        hintEl.style.color = "var(--primary, #1D4ED8)";
+        hintEl.textContent = item.hint;
+        lbl.appendChild(hintEl);
+      }
       const val = document.createElement("strong");
       val.className = "auto-stat-value";
       val.textContent = item.value;

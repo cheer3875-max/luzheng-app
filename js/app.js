@@ -10,7 +10,7 @@
   const TAB_SUBTITLES = {
     issues: "事件跟踪 · 进展闭环与交接导入",
     routine: "固定工作 · 外业清单、建控区与桥下空间",
-    "shift-stats": "当班情况 · 班次交接、施工/服务区与赔补偿",
+    "shift-stats": "当班情况 · 班次交接、施工与服务区",
     study: "文件通知 · 政策文件与 PDF 全文检索",
     contacts: "联系人 · 协作单位、公司通讯录与村委负责人"
   };
@@ -21,8 +21,27 @@
   // 应用统一版本号（遵循语义化版本：大版本 X.0.0 / 中版本 X.Y.0 / 小版本 X.Y.Z，与 sw.js CACHE_NAME 保持同步）
   // major: true（或 type: "major"）= 大版本更新（首次升级后弹一次 What's New 提醒）；minor/patch 不弹窗
   const LAST_SEEN_VERSION_KEY = "luzheng_last_seen_version";
-  const APP_VERSION = "v2.1.0";
+  const APP_VERSION = "v2.1.2";
   const CHANGELOG = [
+    {
+      version: "v2.1.2",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "「当班情况」双 Tab 文案精简为「当班台账 / 施工/服务区 (N)」，并在「路产赔补偿」统计卡片右上角增加「去登记 ›」跳转提示（方案 A+C）"
+      ]
+    },
+    {
+      version: "v2.1.1",
+      date: "2026-12-28",
+      type: "patch",
+      major: false,
+      items: [
+        "「当班情况」顶部改为精简双 Tab（班次与交接 / 施工与服务区 (N)），实时显示当前待查/在施占道施工数",
+        "移除顶部「赔补偿计算」Tab，从「路产赔补偿」统计卡片进入二级页面，并新增顶部「← 返回班次与交接」快捷栏"
+      ]
+    },
     {
       version: "v2.1.0",
       date: "2026-12-28",
