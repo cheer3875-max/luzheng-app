@@ -348,7 +348,7 @@
       list.slice(0, 20).forEach(function (h) {
         const row = document.createElement("div");
         row.className = "card";
-        row.style.padding = "10px 12px";
+        row.style.cssText = "padding:10px 12px;cursor:pointer;";
 
         const head = document.createElement("div");
         head.className = "card-header";
@@ -359,7 +359,8 @@
         copyBtn.type = "button";
         copyBtn.className = "btn btn-sm btn-secondary";
         copyBtn.textContent = "复制报告";
-        copyBtn.addEventListener("click", function () {
+        copyBtn.addEventListener("click", function (ev) {
+          ev.stopPropagation();
           App.Utils.copyText(buildHandoverReport(h)).then(function (ok) {
             App.UI.showToast(ok ? "已复制该班交接班报告" : "复制失败", ok ? "success" : "error");
           });
@@ -376,8 +377,72 @@
           "里程 " + formatKm(Number(st.巡查总里程km || h.totalDistance || 0)) + " km" +
           " ｜ 障碍 " + Number(st.处理路面障碍物处 || 0) +
           " ｜ 施工 " + Number(st.检查施工点个 || 0) +
-          " ｜ 赔补 ¥" + App.Utils.formatMoney(Number(st.路产赔补偿元 || 0));
+          " ｜ 赔补 ¥" + App.Utils.formatMoney(Number(st.路产赔补偿元 || 0)) +
+          "  ›";
         row.appendChild(sub);
+
+        // 点击整张卡片弹出该班完整详情
+        row.addEventListener("click", function () {
+          const detailBody = document.createElement("div");
+          detailBody.className = "section-stack";
+          const reportBox = document.createElement("div");
+          reportBox.className = "card";
+          reportBox.style.cssText = "padding:12px;font-size:13px;line-height:1.75;white-space:pre-line;";
+          reportBox.textContent = buildHandoverReport(h);
+          detailBody.appendChild(reportBox);
+
+          const nonZeroItems = Object.keys(st)
+            .filter(function (k) {
+              const v = Number(st[k]);
+              return Number.isFinite(v) && v > 0;
+            })
+            .map(function (k) {
+              return { label: k, value: st[k] };
+            });
+          if (nonZeroItems.length > 0) {
+            const grid = document.createElement("div");
+            grid.style.cssText = "display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;";
+            nonZeroItems.forEach(function (kv) {
+              const pill = document.createElement("div");
+              pill.style.cssText = "padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-subtle);font-size:12px;display:flex;justify-content:space-between;gap:6px;";
+              const lk = document.createElement("span");
+              lk.className = "text-muted";
+              lk.textContent = kv.label;
+              const lv = document.createElement("strong");
+              lv.textContent = String(kv.value);
+              pill.appendChild(lk);
+              pill.appendChild(lv);
+              grid.appendChild(pill);
+            });
+            detailBody.appendChild(grid);
+          }
+
+          const dFooter = document.createElement("div");
+          dFooter.className = "modal-footer-actions";
+          const dCopyBtn = document.createElement("button");
+          dCopyBtn.type = "button";
+          dCopyBtn.className = "btn btn-primary";
+          dCopyBtn.textContent = "复制本班报告";
+          const dCloseBtn = document.createElement("button");
+          dCloseBtn.type = "button";
+          dCloseBtn.className = "btn btn-outline";
+          dCloseBtn.textContent = "关闭";
+          dFooter.appendChild(dCopyBtn);
+          dFooter.appendChild(dCloseBtn);
+
+          const closeDetail = App.UI.openModal({
+            title: (h.date || "") + " · " + (h.shiftName || "当班") + " 详情",
+            bodyEl: detailBody,
+            footerEl: dFooter
+          });
+          dCopyBtn.addEventListener("click", function () {
+            App.Utils.copyText(buildHandoverReport(h)).then(function (ok) {
+              App.UI.showToast(ok ? "已复制该班交接班报告" : "复制失败", ok ? "success" : "error");
+            });
+          });
+          dCloseBtn.addEventListener("click", closeDetail);
+        });
+
         body.appendChild(row);
       });
     }
@@ -1646,7 +1711,7 @@
     const ds = normalizeDailySummary(rec);
     const linkedComp = getLinkedCompensationTotals(dateStr, rec.shiftKey || shiftMeta.key, ds);
 
-    // 单行紧凑开头：当班数据 YYYY-MM-DD 班次 车牌，公里数XXX
+    // 第一行单独占「当班数据」，第二行展示日期/班次/巡查车/公里数，后续各项带点号整齐排列
     const mainEntry = mileage.entries && mileage.entries[0] ? mileage.entries[0] : null;
     const mainVehName = mainEntry && mainEntry.vehicle && mainEntry.vehicle.name ? String(mainEntry.vehicle.name).trim() : "";
     const mainKmPart =
@@ -1655,15 +1720,15 @@
         : mainEntry && mainEntry.vehicle && String(mainEntry.vehicle.startKm || "").trim()
           ? "，接班" + String(mainEntry.vehicle.startKm).trim()
           : "";
-    const headParts = ["当班数据", dateStr, shiftMeta.name];
-    if (mainVehName) headParts.push(mainVehName);
-    const lines = [headParts.join(" ") + mainKmPart];
+    const infoParts = [dateStr, shiftMeta.name];
+    if (mainVehName) infoParts.push(mainVehName);
+    const lines = ["当班数据", infoParts.join(" ") + mainKmPart];
     // 若有多台巡查车则补充后续巡查车（不输出机动班）
     mileage.entries.slice(1).forEach(function (entry, idx) {
       const v = entry.vehicle || {};
       const label = v.name || "巡查车" + (idx + 2);
       if (entry.distance > 0) {
-        lines.push(label + "，公里数" + formatKm(entry.distance));
+        lines.push("· " + label + "，公里数" + formatKm(entry.distance));
       }
     });
 
@@ -1724,7 +1789,7 @@
 
     if (statLines.length > 0) {
       statLines.forEach(function (l) {
-        lines.push(l);
+        lines.push("· " + l);
       });
     }
 

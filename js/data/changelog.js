@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.2";
+  const APP_VERSION = "v2.5.3";
   const CHANGELOG = [
+    {
+      version: "v2.5.3",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "「历史班次台账」支持点击任意班次卡片弹出本班完整详情（报告预览 + 全部非零统计双列网格 + 一键复制报告）",
+        "交接班报告排版优化：「当班数据」单独占第一行，第二行展示日期/班次/巡查车/公里数，下方各项统一圆点对齐"
+      ]
+    },
     {
       version: "v2.5.2",
       date: "2026-12-29",
