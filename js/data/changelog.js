@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.5";
+  const APP_VERSION = "v2.5.6";
   const CHANGELOG = [
+    {
+      version: "v2.5.6",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "全站移除右下角悬浮「+」按钮，彻底避免遮挡页面内容",
+        "「事件跟踪」顶部操作栏新增常驻「+ 新增」按钮，与联系人/固定工作/文件通知保持统一"
+      ]
+    },
     {
       version: "v2.5.5",
       date: "2026-12-29",

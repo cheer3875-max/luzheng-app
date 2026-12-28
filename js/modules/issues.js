@@ -1806,6 +1806,20 @@
       }
     });
 
+    const addIssueHeroBtn = document.createElement("button");
+    addIssueHeroBtn.type = "button";
+    addIssueHeroBtn.className = "issue-hero-action-btn";
+    addIssueHeroBtn.style.fontWeight = "700";
+    addIssueHeroBtn.textContent = "+ 新增";
+    addIssueHeroBtn.addEventListener("click", function () {
+      openIssueModal(null);
+    });
+    const heroSep0 = document.createElement("span");
+    heroSep0.className = "issue-hero-divider";
+    heroSep0.setAttribute("aria-hidden", "true");
+
+    heroActions.appendChild(addIssueHeroBtn);
+    heroActions.appendChild(heroSep0);
     heroActions.appendChild(copySummaryBtn);
     heroActions.appendChild(heroSep);
     heroActions.appendChild(pasteImportBtn);

@@ -511,15 +511,9 @@
     if (!fab) {
       return;
     }
-    const hideFab = state.activeTab === "shift-stats";
-    fab.hidden = hideFab;
-    fab.style.display = hideFab ? "none" : "";
-    if (hideFab) {
-      return;
-    }
-    const cfg = getActiveFabConfig();
-    fab.setAttribute("aria-label", cfg.label);
-    fab.setAttribute("title", cfg.label);
+    // 全站移除右下角悬浮「+」按钮（各页面均已内置常驻新增入口），避免遮挡底部内容
+    fab.hidden = true;
+    fab.style.display = "none";
   };
 
   /**
