@@ -791,6 +791,9 @@
         App.getData().serviceAreaLogs = getServiceAreaLogs().filter(function (x) {
           return x.id !== log.id;
         });
+        if (log.id && App.Sync && typeof App.Sync.recordTombstone === "function") {
+          App.Sync.recordTombstone(log.id);
+        }
         App.commitData();
         App.UI.showToast("已删除该条服务区记录", "info");
       });

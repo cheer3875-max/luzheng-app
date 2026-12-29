@@ -6229,6 +6229,9 @@
               if (!ok) return;
               data.shiftHistory = (data.shiftHistory || []).filter(function (x) { return x && x.id !== h.id; });
               if (h._isLegacy) { data.shiftLogs = (data.shiftLogs || []).filter(function (x) { return x && x.id !== h.id; }); }
+              if (h.id && App.Sync && typeof App.Sync.recordTombstone === "function") {
+                App.Sync.recordTombstone(h.id);
+              }
               App.commitData();
               App.UI.showToast("已删除该条归档记录", "info");
             });

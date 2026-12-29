@@ -213,6 +213,9 @@
             curData.compensations = (curData.compensations || []).filter(function (c) {
               return c.id !== rec.id;
             });
+            if (rec.id && App.Sync && typeof App.Sync.recordTombstone === "function") {
+              App.Sync.recordTombstone(rec.id);
+            }
             if (App.ImageStore && typeof App.ImageStore.deleteCaseDocImagesByCase === "function") {
               App.ImageStore.deleteCaseDocImagesByCase(rec.id).catch(function () {});
             }

@@ -2529,6 +2529,9 @@
           App.getData().constructionSites = getConstructionSites().filter(function (x) {
             return x.id !== site.id;
           });
+          if (site.id && App.Sync && typeof App.Sync.recordTombstone === "function") {
+            App.Sync.recordTombstone(site.id);
+          }
           App.commitData();
           App.UI.showToast("已删除施工点", "info");
         });

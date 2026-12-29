@@ -2931,6 +2931,9 @@
             data.compensations = data.compensations.filter(function (c) {
               return c.id !== rec.id;
             });
+            if (rec.id && App.Sync && typeof App.Sync.recordTombstone === "function") {
+              App.Sync.recordTombstone(rec.id);
+            }
 
             // 删除赔补偿记录后同步扣减当班路产赔偿宗数与金额，并级联清理证件照
             if (App.ImageStore && typeof App.ImageStore.deleteCaseDocImagesByCase === "function") {

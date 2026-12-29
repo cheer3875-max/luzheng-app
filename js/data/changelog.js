@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.8";
+  const APP_VERSION = "v2.6.9";
   const CHANGELOG = [
+    {
+      version: "v2.6.9",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "彻底修复实时云同步下「删除当班归档 / 施工点 / 服务区检查 / 赔补偿记录后又重新出现」的 bug：此前仅事件跟踪接入了删除墓碑，现已在 5 处高频删除入口统一补齐 App.Sync.recordTombstone(id)"
+      ]
+    },
     {
       version: "v2.6.8",
       date: "2026-12-29",
