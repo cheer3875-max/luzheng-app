@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.21";
+  const APP_VERSION = "v2.5.22";
   const CHANGELOG = [
+    {
+      version: "v2.5.22",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "修复事件跟踪照片大图预览无法触控/关闭/切换的 Bug（补齐 .lightbox-backdrop pointer-events: auto 并新增左右滑动切图，删除确认框置顶至 z-index 1300）",
+        "修复「监控群发报 & 突发快报」弹窗误点空白处自动退出的问题（新增 closeOnBackdrop: false 配置），并优化顶部三栏切换标签单行等宽排布"
+      ]
+    },
     {
       version: "v2.5.21",
       date: "2026-12-29",

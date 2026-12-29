@@ -1808,6 +1808,13 @@
     briefModeBtn.textContent = "简明突发快报";
     if (!isUpdatingExisting) {
       modeRow.appendChild(monitorModeBtn);
+      modeRow.style.display = "grid";
+      modeRow.style.gridTemplateColumns = "repeat(3, minmax(0, 1fr))";
+      [monitorModeBtn, formalModeBtn, briefModeBtn].forEach(function (b) {
+        b.style.padding = "7px 4px";
+        b.style.fontSize = "13px";
+        b.style.whiteSpace = "nowrap";
+      });
     }
     modeRow.appendChild(formalModeBtn);
     modeRow.appendChild(briefModeBtn);
@@ -2029,7 +2036,8 @@
     const close = App.UI.openModal({
       title: isUpdatingExisting ? "续报 / 完善快报" : "监控群发报 & 突发快报",
       bodyEl: body,
-      footerEl: footer
+      footerEl: footer,
+      closeOnBackdrop: false
     });
 
     closeBtn.addEventListener("click", close);

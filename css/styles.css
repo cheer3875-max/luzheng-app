@@ -2124,6 +2124,10 @@ textarea.form-control {
   flex-direction: column;
   justify-content: space-between;
   padding: env(safe-area-inset-top, 12px) 14px env(safe-area-inset-bottom, 16px);
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .lightbox-topbar {

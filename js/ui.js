@@ -148,11 +148,13 @@
     }
 
     closeBtn.addEventListener("click", closeThis);
-    backdrop.addEventListener("click", function (event) {
-      if (event.target === backdrop) {
-        closeThis();
-      }
-    });
+    if (options.closeOnBackdrop !== false) {
+      backdrop.addEventListener("click", function (event) {
+        if (event.target === backdrop) {
+          closeThis();
+        }
+      });
+    }
 
     return closeThis;
   }
@@ -198,6 +200,9 @@
           }
         }
       });
+      if (modalStack.length > 0 && modalStack[modalStack.length - 1].backdrop) {
+        modalStack[modalStack.length - 1].backdrop.style.zIndex = "1300";
+      }
 
       cancelBtn.addEventListener("click", function () {
         if (!settled) {
@@ -386,6 +391,7 @@
     overlay.appendChild(stage);
     overlay.appendChild(navBar);
     root.appendChild(overlay);
+    overlay.style.pointerEvents = "auto";
 
     const entry = { backdrop: overlay, onClose: null };
     modalStack.push(entry);
@@ -484,6 +490,29 @@
         closeLightbox();
       }
     });
+
+    // 支持移动端左右滑动切换照片
+    let touchStartX = 0;
+    let touchStartY = 0;
+    stage.addEventListener("touchstart", function (event) {
+      if (!event.touches || event.touches.length !== 1) return;
+      touchStartX = event.touches[0].clientX;
+      touchStartY = event.touches[0].clientY;
+    }, { passive: true });
+    stage.addEventListener("touchend", function (event) {
+      if (!event.changedTouches || event.changedTouches.length !== 1) return;
+      const dx = event.changedTouches[0].clientX - touchStartX;
+      const dy = event.changedTouches[0].clientY - touchStartY;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        if (dx < 0 && currentIndex < ids.length - 1) {
+          currentIndex += 1;
+          renderCurrent();
+        } else if (dx > 0 && currentIndex > 0) {
+          currentIndex -= 1;
+          renderCurrent();
+        }
+      }
+    }, { passive: true });
 
     renderCurrent();
     return closeLightbox;
