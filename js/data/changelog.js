@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.39";
+  const APP_VERSION = "v2.6.40";
   const CHANGELOG = [
+    {
+      version: "v2.6.40",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "「事件跟踪」顶部操作条新增「热力图」快捷入口胶囊，一键直达卫星热力图 / 离线线性桩号热力条"
+      ]
+    },
     {
       version: "v2.6.39",
       date: "2026-12-30",

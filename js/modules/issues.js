@@ -2138,6 +2138,22 @@
     }, "导出报修表");
     heroActions.appendChild(heroSep2);
     heroActions.appendChild(exportRepairBtn);
+
+    if (App.SatelliteMapUI && typeof App.SatelliteMapUI.openMapModal === "function") {
+      const heroSep3 = document.createElement("span");
+      heroSep3.className = "issue-hero-divider";
+      heroSep3.setAttribute("aria-hidden", "true");
+      const heatmapBtn = document.createElement("button");
+      heatmapBtn.type = "button";
+      heatmapBtn.className = "issue-hero-action-btn";
+      heatmapBtn.textContent = "热力图";
+      heatmapBtn.title = "打开卫星热力图与离线线性桩号热力条";
+      heatmapBtn.addEventListener("click", function () {
+        App.SatelliteMapUI.openMapModal();
+      });
+      heroActions.appendChild(heroSep3);
+      heroActions.appendChild(heatmapBtn);
+    }
     const heroSep3 = document.createElement("span");
     heroSep3.className = "issue-hero-divider";
     heroSep3.setAttribute("aria-hidden", "true");
