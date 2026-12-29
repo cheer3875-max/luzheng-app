@@ -1963,32 +1963,79 @@
         resultBox.appendChild(routeTeamBar);
       }
 
+      function formatCleanSchedule(rawSched) {
+        const s = String(rawSched || "");
+        if (!s.trim()) return "";
+        const now = new Date();
+        const todayFull = now.getFullYear() + "/" + String(now.getMonth() + 1).padStart(2, "0") + "/" + String(now.getDate()).padStart(2, "0");
+        const todayShort = now.getFullYear() + "/" + (now.getMonth() + 1) + "/" + now.getDate();
+        const todayDash = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
+        let out = s
+          .replace(/：/g, ":")
+          .replace(/(\d)\s*:\s*(\d)/g, "$1:$2")
+          .replace(/(\d{1,2}):(\d{2})/g, function (_, h, m) {
+            return String(Number(h)).padStart(2, "0") + ":" + m;
+          })
+          .replace(/\s*[-–—~～]\s*/g, "–")
+          .replace(/\s*长期\s*/g, " ")
+          .replace(/\s{2,}/g, " ")
+          .trim();
+        // 单独今日日期简写为「今日」
+        if (out.indexOf(todayFull + " ") === 0) out = "今日 " + out.slice(todayFull.length + 1);
+        else if (out.indexOf(todayShort + " ") === 0) out = "今日 " + out.slice(todayShort.length + 1);
+        else if (out.indexOf(todayDash + " ") === 0) out = "今日 " + out.slice(todayDash.length + 1);
+        // 去掉当年年份前缀，如 2026/12/28–2026/12/30 → 12/28–12/30
+        const yrRe = new RegExp(now.getFullYear() + "[/\\-]", "g");
+        out = out.replace(yrRe, "");
+        return out.trim();
+      }
+
+      function isNotStartedYetToday(rawS) {
+        if (!rawS || rawS.entryStatus === "已进场" || rawS.manualEnteredAt) return false;
+        const sched = String(rawS.schedule || "") + " " + String(rawS.timeRange || "");
+        const m = sched.replace(/：/g, ":").match(/(\d{1,2})\s*:\s*(\d{2})\s*[-–—~～]/);
+        if (!m) return false;
+        const now = new Date();
+        const startMin = Number(m[1]) * 60 + Number(m[2]);
+        const curMin = now.getHours() * 60 + now.getMinutes();
+        return curMin < startMin;
+      }
+
       const keyStakes = loadKeyStakes();
+      const shiftCtx = _pc().getShiftCtx ? _pc().getShiftCtx() : { date: "", shiftKey: "" };
       initialPlan.legs.forEach(function (leg) {
         const filteredPoints = leg.points.filter(function (wp) {
           return routePlannerTab === "construction" ? wp.kind === "construction" : wp.kind !== "construction";
         });
 
-        // 精简分段标题：去除冗余桩号，手机单行展示更省空间
-        const fromShort = String(leg.fromLabel || "").replace(/\s*K\d+(?:\+\d+)?/gi, "").trim();
-        const toShort = String(leg.toLabel || "").replace(/\s*K\d+(?:\+\d+)?/gi, "").trim();
+        // 精简分段标题：去桩号、去“服务区/收费站/站”、缩方向词，单行更利落
+        const fromShort = String(leg.fromLabel || "")
+          .replace(/\s*K\d+(?:\+\d+)?/gi, "")
+          .replace(/(服务区|收费站|站)$/, "")
+          .trim();
+        const toShort = String(leg.toLabel || "")
+          .replace(/\s*K\d+(?:\+\d+)?/gi, "")
+          .replace(/(服务区|收费站|站)$/, "")
+          .trim();
+        const dirShort = String(leg.direction || "").replace(/方向$/, "");
 
         const legCard = document.createElement("div");
         legCard.className = "route-leg-block";
         if (filteredPoints.length === 0) {
-          legCard.style.padding = "7px 10px";
-          legCard.style.opacity = "0.72";
+          legCard.style.padding = "4px 2px";
+          legCard.style.opacity = "0.65";
         }
 
         const legHead = document.createElement("div");
         legHead.className = "route-leg-head";
         if (filteredPoints.length === 0) {
           legHead.style.marginBottom = "0";
+          legHead.style.borderBottom = "none";
         }
         const legTitle = document.createElement("strong");
         legTitle.style.fontSize = "13px";
         legTitle.textContent =
-          leg.label + " · " + leg.direction + "（" + fromShort + " " + leg.orderSymbol + " " + toShort + "）";
+          leg.label + " · " + dirShort + " " + leg.orderSymbol + "（" + fromShort + " → " + toShort + "）";
         const legCount = App.UI.createBadge(filteredPoints.length + " 处", filteredPoints.length > 0 ? "primary" : "neutral");
         legHead.appendChild(legTitle);
         legHead.appendChild(legCount);
@@ -1999,76 +2046,99 @@
           return;
         } else {
           filteredPoints.forEach(function (wp) {
+            const isCons = wp.kind === "construction" && wp.raw;
+            const checkedThisShift = Boolean(
+              isCons &&
+              shiftCtx.date &&
+              wp.raw.lastCheckShiftDate === shiftCtx.date &&
+              wp.raw.lastCheckShiftKey === shiftCtx.shiftKey
+            );
+            const notStarted = Boolean(isCons && isNotStartedYetToday(wp.raw));
+
             const item = document.createElement("div");
-            item.className = "route-leg-item";
+            item.className =
+              "route-leg-item" +
+              (checkedThisShift ? " is-checked-shift" : notStarted ? " is-not-started" : "");
             item.style.display = "flex";
-            item.style.alignItems = "center";
-            item.style.justifyContent = "space-between";
-            item.style.flexWrap = "wrap";
-            item.style.gap = "12px";
+            item.style.flexDirection = "column";
+            item.style.gap = "8px";
 
-            // 左侧信息区（自适应占满剩余空间）
-            const leftInfo = document.createElement("div");
-            leftInfo.style.flex = "1";
-            leftInfo.style.minWidth = "200px";
+            // 第 1 行：桩号 + 标题同排左侧，状态徽章右对齐
+            const headerRow = document.createElement("div");
+            headerRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;width:100%;";
 
-            const topRow = document.createElement("div");
-            topRow.className = "badge-row";
+            const titleLeft = document.createElement("div");
+            titleLeft.style.cssText = "display:flex;align-items:center;gap:6px;min-width:0;flex:1;";
             const sBadge = App.UI.createBadge(wp.stakeLabel, "primary");
             sBadge.classList.add("route-stake-pill");
-            topRow.appendChild(sBadge);
-            if (wp.kind === "construction") {
-              const stBadge = (_pc().getDisplayStatusBadge ? _pc().getDisplayStatusBadge(wp.raw) : { label: "", tone: "neutral" });
-              topRow.appendChild(App.UI.createBadge(stBadge.label, stBadge.tone));
-              if (wp.raw && (wp.raw.isLongTerm || /长期/.test(String(wp.raw.termType || "")))) {
-                topRow.appendChild(App.UI.createBadge("长期", "warning"));
+            sBadge.style.flexShrink = "0";
+            titleLeft.appendChild(sBadge);
+            const tEl = document.createElement("span");
+            tEl.className = "route-leg-item-title";
+            tEl.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+            tEl.textContent = wp.title;
+            titleLeft.appendChild(tEl);
+
+            const statusRight = document.createElement("div");
+            statusRight.style.cssText = "display:flex;align-items:center;gap:4px;flex-shrink:0;";
+            if (isCons) {
+              if (checkedThisShift) {
+                const timeMatch = String(wp.raw.lastCheckedAt || "").match(/(\d{1,2}:\d{2})/);
+                const hasIssue = wp.raw.lastCheckResult === "发现问题";
+                statusRight.appendChild(
+                  App.UI.createBadge(
+                    (hasIssue ? "已查·有问题" : "✓ 已查") + (timeMatch ? " " + timeMatch[1] : ""),
+                    hasIssue ? "warning" : "success"
+                  )
+                );
+              } else if (notStarted) {
+                statusRight.appendChild(App.UI.createBadge("未到点", "neutral"));
+              } else {
+                const stBadge = (_pc().getDisplayStatusBadge ? _pc().getDisplayStatusBadge(wp.raw) : { label: "", tone: "neutral" });
+                statusRight.appendChild(App.UI.createBadge(stBadge.label, stBadge.tone));
+              }
+              if (wp.raw.isLongTerm || /长期/.test(String(wp.raw.termType || ""))) {
+                statusRight.appendChild(App.UI.createBadge("长期", "warning"));
               }
             } else {
-              topRow.appendChild(App.UI.createBadge(wp.kindLabel, wp.tone));
+              statusRight.appendChild(App.UI.createBadge(wp.kindLabel, wp.tone));
             }
-            leftInfo.appendChild(topRow);
+            headerRow.appendChild(titleLeft);
+            headerRow.appendChild(statusRight);
 
-            const tEl = document.createElement("div");
-            tEl.className = "route-leg-item-title";
-            tEl.style.marginTop = "4px";
-            tEl.textContent = wp.title;
-            leftInfo.appendChild(tEl);
+            const leftInfo = document.createElement("div");
+            leftInfo.style.cssText = "width:100%;min-width:0;";
+            leftInfo.appendChild(headerRow);
 
-            // 第 3 行：施工日期和时间段（兼容 schedule / timeRange / period / date / startTime / endTime）
-            if (wp.kind === "construction" && wp.raw) {
+            // 第 2 行：清洗后的时段信息（无全角冒号/多余空格/重复“长期”）
+            if (isCons) {
               const rawS = wp.raw;
               const rangePart =
                 rawS.timeRange ||
                 rawS.period ||
                 (rawS.startTime && rawS.endTime ? rawS.startTime + "-" + rawS.endTime : "");
-              const schedText =
+              const rawSchedText =
                 rawS.schedule ||
                 [rawS.date || "", rangePart].filter(Boolean).join(" ").trim();
-              if (schedText) {
+              const cleanSched = formatCleanSchedule(rawSchedText);
+              if (cleanSched) {
                 const schedEl = document.createElement("div");
                 schedEl.className = "text-muted";
-                schedEl.style.fontSize = "12px";
-                schedEl.style.marginTop = "3px";
-                schedEl.textContent = "时段：" + schedText;
+                schedEl.style.cssText = "font-size:12px;margin-top:4px;";
+                schedEl.textContent = "时段：" + cleanSched;
                 leftInfo.appendChild(schedEl);
               }
             }
 
-            // 右侧操作按钮区（自适应宽度并自动换行，避免窄屏横向溢出裁切）
+            // 操作按钮行（单行主操作 + 「更多 ▾」收纳撤场/转场，防车载误触）
             const actRow = document.createElement("div");
             actRow.className = "route-leg-actions";
-            actRow.style.display = "flex";
-            actRow.style.flexWrap = "wrap";
-            actRow.style.justifyContent = "flex-start";
-            actRow.style.alignItems = "center";
-            actRow.style.gap = "8px";
-            actRow.style.width = "100%";
-            actRow.style.maxWidth = "100%";
-            actRow.style.minWidth = "0";
-            actRow.style.boxSizing = "border-box";
+            actRow.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:6px;width:100%;max-width:100%;min-width:0;box-sizing:border-box;";
 
-            if (wp.kind === "construction") {
-              if (_pc().appendConstructionActionButtons) _pc().appendConstructionActionButtons(actRow, wp.raw);
+            if (isCons) {
+              if (_pc().appendConstructionActionButtons) {
+                _pc().appendConstructionActionButtons(actRow, wp.raw, { checkedThisShift: checkedThisShift });
+              }
             } else if (wp.kind === "underBridge") {
               const ubMod = App.Modules && App.Modules["under-bridge"];
               if (wp.raw && wp.raw.status === "存在隐患") {

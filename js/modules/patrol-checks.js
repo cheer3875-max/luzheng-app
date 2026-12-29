@@ -1882,17 +1882,75 @@
    * @param {{checkedThisShift?: boolean}} [opts] - 可选配置
    * @returns {void}
    */
+  function openConstructionMoreActionsModal(site, exitStatus, isLt) {
+    const body = document.createElement("div");
+    body.className = "section-stack";
+    const info = document.createElement("div");
+    info.className = "text-muted";
+    info.style.fontSize = "13px";
+    info.textContent = (site.stake ? site.stake + " " : "") + (site.title || "涉路施工");
+    body.appendChild(info);
+
+    let closeFn = null;
+    if (exitStatus !== "正在撤场") {
+      const exitingBtn = document.createElement("button");
+      exitingBtn.type = "button";
+      exitingBtn.className = "btn btn-outline btn-block";
+      exitingBtn.textContent = "标记为「正在撤场」";
+      exitingBtn.addEventListener("click", function () {
+        if (closeFn) closeFn();
+        setConstructionExitStatus(site, "正在撤场");
+      });
+      body.appendChild(exitingBtn);
+    }
+
+    const finishBtn = document.createElement("button");
+    finishBtn.type = "button";
+    finishBtn.className = "btn btn-secondary btn-block";
+    finishBtn.textContent = "标记为「已撤场」（归档）";
+    finishBtn.addEventListener("click", function () {
+      if (closeFn) closeFn();
+      setConstructionExitStatus(site, "已撤场");
+    });
+    body.appendChild(finishBtn);
+
+    if (isLt) {
+      const relocBtn = document.createElement("button");
+      relocBtn.type = "button";
+      relocBtn.className = "btn btn-outline btn-block";
+      relocBtn.textContent = "长期施工 · 转场";
+      relocBtn.addEventListener("click", function () {
+        if (closeFn) closeFn();
+        openRelocateConstructionModal(site);
+      });
+      body.appendChild(relocBtn);
+    }
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-ghost-subtle btn-block";
+    cancelBtn.textContent = "取消";
+    closeFn = App.UI.openModal({
+      title: "撤场 / 转场操作",
+      bodyEl: body,
+      footerEl: cancelBtn
+    });
+    cancelBtn.addEventListener("click", closeFn);
+  }
+
   function appendConstructionActionButtons(targetEl, site, opts) {
     const entryStatus = getEntryStatus(site);
     const exitStatus = getExitStatus(site);
     const checkedThisShift = Boolean(opts && opts.checkedThisShift);
     const isLt = Boolean(site && (site.isLongTerm || /长期/.test(String(site.termType || ""))));
+    const compactBtnCss = "padding:5px 10px;white-space:nowrap;";
 
     if (entryStatus !== "已进场") {
       // 未进场（待确认）状态：仅显示「已进场」与「不进场」两个前置选择按钮
       const enterBtn = document.createElement("button");
       enterBtn.type = "button";
       enterBtn.className = "btn btn-sm btn-primary";
+      enterBtn.style.cssText = compactBtnCss;
       enterBtn.textContent = "已进场";
       enterBtn.addEventListener("click", function () {
         confirmConstructionEntry(site);
@@ -1902,6 +1960,7 @@
       const noEntryBtn = document.createElement("button");
       noEntryBtn.type = "button";
       noEntryBtn.className = "btn btn-sm btn-outline";
+      noEntryBtn.style.cssText = compactBtnCss;
       noEntryBtn.textContent = "不进场";
       noEntryBtn.addEventListener("click", function () {
         openNoEntryModal(site);
@@ -1910,8 +1969,9 @@
     } else {
       const okBtn = document.createElement("button");
       okBtn.type = "button";
-      okBtn.className = "btn btn-sm btn-primary";
-      okBtn.textContent = checkedThisShift && site.lastCheckResult === "正常" ? "本班已查 ✓" : "正常已查";
+      okBtn.className = checkedThisShift && site.lastCheckResult === "正常" ? "btn btn-sm btn-outline" : "btn btn-sm btn-primary";
+      okBtn.style.cssText = compactBtnCss;
+      okBtn.textContent = checkedThisShift && site.lastCheckResult === "正常" ? "已查 ✓" : "正常已查";
       okBtn.addEventListener("click", function () {
         markConstructionNormal(site);
       });
@@ -1920,6 +1980,7 @@
       const rectBtn = document.createElement("button");
       rectBtn.type = "button";
       rectBtn.className = "btn btn-sm btn-danger-outline";
+      rectBtn.style.cssText = compactBtnCss;
       rectBtn.textContent = "问题整改";
       rectBtn.addEventListener("click", function () {
         openConstructionRectifyModal(site);
@@ -1929,43 +1990,22 @@
       const groupMsgBtn = document.createElement("button");
       groupMsgBtn.type = "button";
       groupMsgBtn.className = "btn btn-sm btn-outline";
-      groupMsgBtn.textContent = "发群信息";
+      groupMsgBtn.style.cssText = compactBtnCss;
+      groupMsgBtn.textContent = "发群";
       groupMsgBtn.addEventListener("click", function () {
         openConstructionCheckGroupMsgModal(site);
       });
       targetEl.appendChild(groupMsgBtn);
 
-      if (exitStatus !== "正在撤场") {
-        const exitingBtn = document.createElement("button");
-        exitingBtn.type = "button";
-        exitingBtn.className = "btn btn-sm btn-outline";
-        exitingBtn.textContent = "正在撤场";
-        exitingBtn.addEventListener("click", function () {
-          setConstructionExitStatus(site, "正在撤场");
-        });
-        targetEl.appendChild(exitingBtn);
-      }
-
-      const finishBtn = document.createElement("button");
-      finishBtn.type = "button";
-      finishBtn.className = "btn btn-sm btn-secondary";
-      finishBtn.textContent = "已撤场";
-      finishBtn.addEventListener("click", function () {
-        setConstructionExitStatus(site, "已撤场");
+      const moreBtn = document.createElement("button");
+      moreBtn.type = "button";
+      moreBtn.className = "btn btn-sm btn-ghost-subtle";
+      moreBtn.style.cssText = compactBtnCss + "margin-left:auto;";
+      moreBtn.textContent = "更多 ▾";
+      moreBtn.addEventListener("click", function () {
+        openConstructionMoreActionsModal(site, exitStatus, isLt);
       });
-      targetEl.appendChild(finishBtn);
-    }
-
-    // 仅长期施工配备「转场」按钮，其他施工正常撤场
-    if (isLt) {
-      const relocBtn = document.createElement("button");
-      relocBtn.type = "button";
-      relocBtn.className = "btn btn-sm btn-outline";
-      relocBtn.textContent = "转场";
-      relocBtn.addEventListener("click", function () {
-        openRelocateConstructionModal(site);
-      });
-      targetEl.appendChild(relocBtn);
+      targetEl.appendChild(moreBtn);
     }
   }
 

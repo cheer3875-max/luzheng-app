@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.15";
+  const APP_VERSION = "v2.5.16";
   const CHANGELOG = [
+    {
+      version: "v2.5.16",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "当班巡查路线卡片全面升级（6 项体验优化）：去掉双层套娃边框、将「撤场/转场」收进「更多 ▾」防车载误触、单行排开「桩号+标题+状态」、清洗时段脏格式并简写今日/去掉重复「长期」、强化本班已查绿色状态与「未到点」提示、精简分段标题"
+      ]
+    },
     {
       version: "v2.5.15",
       date: "2026-12-29",
