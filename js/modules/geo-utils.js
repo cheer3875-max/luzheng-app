@@ -313,6 +313,188 @@
     return { anchors: anchors.filter(Boolean), errors: errors };
   }
 
+  function bearingDeg(lat1, lng1, lat2, lng2) {
+    var p1 = (Number(lat1) * PI) / 180.0;
+    var p2 = (Number(lat2) * PI) / 180.0;
+    var dl = ((Number(lng2) - Number(lng1)) * PI) / 180.0;
+    var y = Math.sin(dl) * Math.cos(p2);
+    var x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+    var brng = (Math.atan2(y, x) * 180.0) / PI;
+    return (brng + 360.0) % 360.0;
+  }
+
+  function angleDiffDeg(a, b) {
+    var d = Math.abs(((a - b) % 360 + 540) % 360 - 180);
+    return d;
+  }
+
+  /**
+   * 反向投影引擎：将实时 WGS-84 GPS 坐标投影到当前中队 stakeAnchors 相邻锚点折线段。
+   * 锚点少于 2 个返回 null；垂距 > 200m 标记 offMainline: true。
+   */
+  function projectCoordToStake(lat, lng, anchors, squadId) {
+    if (!isValidLatLng(lat, lng)) return null;
+    var sorted = getSortedActiveAnchors(anchors, squadId);
+    if (sorted.length < 2) return null;
+
+    var cosLat = Math.cos((Number(lat) * PI) / 180.0);
+    var mPerLat = 111320.0;
+    var mPerLng = 111320.0 * Math.max(0.1, cosLat);
+    var px = Number(lng) * mPerLng;
+    var py = Number(lat) * mPerLat;
+
+    var best = null;
+    for (var i = 0; i < sorted.length - 1; i++) {
+      var a = sorted[i];
+      var b = sorted[i + 1];
+      var ax = a.lng * mPerLng, ay = a.lat * mPerLat;
+      var bx = b.lng * mPerLng, by = b.lat * mPerLat;
+      var abx = bx - ax, aby = by - ay;
+      var lenSq = abx * abx + aby * aby;
+      if (lenSq <= 1e-6) continue;
+      var t = ((px - ax) * abx + (py - ay) * aby) / lenSq;
+      if (t < 0) t = 0;
+      else if (t > 1) t = 1;
+      var cx = ax + abx * t;
+      var cy = ay + aby * t;
+      var dist = Math.sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy));
+      if (!best || dist < best.offsetMeters) {
+        var sm = Math.round(a.stakeM + (b.stakeM - a.stakeM) * t);
+        best = {
+          stakeM: sm,
+          stake: formatMetersToStake(sm),
+          offsetMeters: Math.round(dist * 10) / 10,
+          segmentAzimuthDeg: Math.round(bearingDeg(a.lat, a.lng, b.lat, b.lng) * 10) / 10,
+          offMainline: dist > 200
+        };
+      }
+    }
+    return best;
+  }
+
+  /**
+   * 按位移 (>=50m) 与车速 (>=15km/h) 与主线切线方位角夹角判定行驶方向。
+   */
+  function detectTravelDirection(prevFix, currFix, segmentAzimuthDeg) {
+    if (!prevFix || !currFix || !Number.isFinite(Number(segmentAzimuthDeg))) return null;
+    if (!isValidLatLng(prevFix.lat, prevFix.lng) || !isValidLatLng(currFix.lat, currFix.lng)) return null;
+    var disp = haversineMeters(prevFix.lat, prevFix.lng, currFix.lat, currFix.lng);
+    if (disp < 50) return null;
+    var speedKmh = Number.isFinite(Number(currFix.speedKmh))
+      ? Number(currFix.speedKmh)
+      : (Number.isFinite(Number(currFix.speed)) && currFix.speed !== null ? Number(currFix.speed) * 3.6 : null);
+    if (speedKmh === null && prevFix.ts && currFix.ts && currFix.ts > prevFix.ts) {
+      speedKmh = (disp / ((currFix.ts - prevFix.ts) / 1000)) * 3.6;
+    }
+    if (speedKmh === null || speedKmh < 15) return null;
+    var moveAz = bearingDeg(prevFix.lat, prevFix.lng, currFix.lat, currFix.lng);
+    var diff = angleDiffDeg(moveAz, Number(segmentAzimuthDeg));
+    if (diff <= 70) return "up";
+    if (diff >= 110) return "down";
+    return null;
+  }
+
+  /**
+   * 区间感知电子围栏评估纯函数（支持方向过滤、前方提前量、环境权重置顶与动态事件汇总）。
+   */
+  function evaluateApproachZones(fixState, zones, tagDefs, issues, options) {
+    if (!fixState || fixState.offMainline || !Number.isFinite(Number(fixState.stakeM))) return [];
+    var opts = options && typeof options === "object" ? options : {};
+    var alertDist = Number.isFinite(Number(opts.alertDistanceM)) ? Number(opts.alertDistanceM) : 500;
+    if (alertDist <= 0) return [];
+    var envMode = String(opts.envMode || "normal");
+    var manualDir = String(opts.manualDir || "auto");
+    var effectiveDir = (manualDir === "up" || manualDir === "down" || manualDir === "both") ? manualDir : (fixState.direction || null);
+    var stakeM = Math.round(Number(fixState.stakeM));
+    var squadId = opts.squadId || null;
+
+    var tagMap = {};
+    (Array.isArray(tagDefs) ? tagDefs : []).forEach(function (t) {
+      if (t && t.id && !t.deleted) tagMap[t.id] = t;
+    });
+
+    var rf = App.RoadFeatures || null;
+    var hits = [];
+    (Array.isArray(zones) ? zones : []).forEach(function (z) {
+      if (!z || z.deleted || z.enabled === false) return;
+      if (squadId && z.squadId && z.squadId !== squadId) return;
+      if (!Number.isFinite(Number(z.startM)) || !Number.isFinite(Number(z.endM))) return;
+
+      var zDir = z.direction || "both";
+      if (effectiveDir === "up" || effectiveDir === "down") {
+        if (zDir !== "both" && zDir !== effectiveDir) return;
+      }
+
+      var buf = Number.isFinite(Number(z.bufferM)) ? Math.max(0, Number(z.bufferM)) : 0;
+      var sEdge = Math.min(Number(z.startM), Number(z.endM)) - buf;
+      var eEdge = Math.max(Number(z.startM), Number(z.endM)) + buf;
+      var status = "";
+      var distM = 0;
+
+      if (stakeM >= sEdge && stakeM <= eEdge) {
+        status = "entered";
+        distM = 0;
+      } else if (effectiveDir === "up") {
+        if (sEdge > stakeM && (sEdge - stakeM) <= alertDist) {
+          status = "approaching";
+          distM = Math.round(sEdge - stakeM);
+        } else {
+          return; // 已驶过后方或超出阈值
+        }
+      } else if (effectiveDir === "down") {
+        if (stakeM > eEdge && (stakeM - eEdge) <= alertDist) {
+          status = "approaching";
+          distM = Math.round(stakeM - eEdge);
+        } else {
+          return; // 已驶过后方或超出阈值
+        }
+      } else {
+        // 方向未知或手选「双向」时取最近端点距离
+        var dNearest = stakeM < sEdge ? (sEdge - stakeM) : (stakeM - eEdge);
+        if (dNearest <= alertDist) {
+          status = "approaching";
+          distM = Math.round(dNearest);
+        } else {
+          return;
+        }
+      }
+
+      var envBoost = 0;
+      var matchedTags = [];
+      (z.tagIds || []).forEach(function (tid) {
+        var td = tagMap[tid];
+        if (!td) return;
+        matchedTags.push(td);
+        var ctxList = Array.isArray(td.contexts) ? td.contexts : [];
+        if (envMode === "rain" && (ctxList.indexOf("rain") !== -1 || ctxList.indexOf("weather") !== -1 || /积水|渗水|边坡/.test(td.name))) {
+          envBoost += 10;
+        } else if (envMode === "night" && (ctxList.indexOf("night") !== -1 || ctxList.indexOf("weather") !== -1 || /弯|坡|雾|洞口/.test(td.name))) {
+          envBoost += 10;
+        }
+      });
+
+      var evSummary = rf && typeof rf.buildZoneEventSummary === "function"
+        ? rf.buildZoneEventSummary(z, issues || [], tagDefs || [])
+        : { totalCount: 0, openCount: 0, overdueCount: 0, closedCount: 0 };
+
+      hits.push({
+        zone: z,
+        status: status,
+        distM: distM,
+        envBoost: envBoost,
+        tags: matchedTags,
+        eventSummary: evSummary,
+        priority: (status === "entered" ? 100 : 0) + envBoost + (z.severity === "high" ? 5 : (z.severity === "medium" ? 2 : 0)) - distM / 1000
+      });
+    });
+
+    hits.sort(function (a, b) {
+      if (b.priority !== a.priority) return b.priority - a.priority;
+      return a.distM - b.distM;
+    });
+    return hits;
+  }
+
   App.GeoUtils = {
     isValidLatLng: isValidLatLng,
     wgs84ToGcj02: wgs84ToGcj02,
@@ -322,6 +504,10 @@
     wgs84ToBd09: wgs84ToBd09,
     bd09ToWgs84: bd09ToWgs84,
     haversineMeters: haversineMeters,
+    bearingDeg: bearingDeg,
+    projectCoordToStake: projectCoordToStake,
+    detectTravelDirection: detectTravelDirection,
+    evaluateApproachZones: evaluateApproachZones,
     formatMetersToStake: formatMetersToStake,
     normalizeStakeAnchor: normalizeStakeAnchor,
     getSortedActiveAnchors: getSortedActiveAnchors,

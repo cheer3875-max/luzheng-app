@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.37";
+  const APP_VERSION = "v2.6.38";
   const CHANGELOG = [
+    {
+      version: "v2.6.38",
+      date: "2026-12-30",
+      type: "minor",
+      major: false,
+      items: [
+        "完成第 5 步「PWA 实时 GPS 巡查监测、电子围栏、屏幕常亮与语音接近提醒」：geo-utils.js 新增 projectCoordToStake 反向投影（垂距 >200m 偏离主线判定）、detectTravelDirection 行驶方向识别（>=50m 且 >=15km/h）、evaluateApproachZones 区间感知电子围栏（支持环境权重置顶与未闭环事件汇总）",
+        "satellite-map-ui.js 新增紧凑监测栏（开始/停止监测、方向/环境模式、内存「模拟测试」）、高对比接近提示卡（正常已观察写入独立本机留痕不污染统计 / 发现问题登记联动 issues 自动填桩号与打标）、Wake Lock 屏幕常亮、iOS 音频手势解锁及 GPS 错误码 1/2/3 与弱网/隧道降级提示",
+        "核查确认百度 JSAPI 动态加载器已携带唯一 &callback= 与 9s 超时清理，index.html 与 sw.js 零百度脚本/缓存"
+      ]
+    },
     {
       version: "v2.6.37",
       date: "2026-12-30",

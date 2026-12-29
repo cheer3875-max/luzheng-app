@@ -7867,3 +7867,19 @@ body.rd-lock-scroll {
 .sat-linear-detail { padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-subtle); }
 .sat-anchor-drawer > summary { cursor: pointer; font-size: 13.5px; font-weight: 700; color: var(--text-main); }
 @media (max-width: 480px) { .sat-bmap-canvas { height: 300px; } }
+
+/* ==================== PWA 实时 GPS 巡查监测 & 接近提醒卡 (v2.6.38) ==================== */
+.sat-radar-card { padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.sat-radar-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.sat-mini-sel { height: 32px; width: auto; font-size: 12px; padding: 2px 8px; }
+.sat-radar-status { font-size: 12.5px; font-weight: 600; color: var(--text-main); font-variant-numeric: tabular-nums; }
+.sat-radar-status.is-warn { color: #D97706; }
+[data-theme="dark"] .sat-radar-status.is-warn { color: #FCD34D; }
+.sat-approach-card { padding: 12px 14px; border-radius: 14px; border: 2px solid #F59E0B; background: rgba(245, 158, 11, 0.10); display: flex; flex-direction: column; gap: 6px; }
+.sat-approach-card.is-high { border-color: #EF4444; background: rgba(239, 68, 68, 0.10); }
+.sat-approach-card.is-low { border-color: #38BDF8; background: rgba(56, 189, 248, 0.10); }
+.sat-approach-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+.sat-approach-title { font-size: 15px; font-weight: 800; line-height: 1.3; }
+.sat-approach-ev { font-size: 12px; font-weight: 700; color: #DC2626; }
+[data-theme="dark"] .sat-approach-ev { color: #FCA5A5; }
+.sat-approach-ops { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 4px; }

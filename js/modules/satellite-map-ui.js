@@ -11,8 +11,64 @@
 
   var App = (global.LuzhengApp = global.LuzhengApp || {});
   var LOCAL_AK_KEY = "luzheng_bmap_ak_local";
+  var LOCAL_RADAR_CFG_KEY = "luzheng_patrol_radar_cfg_local";
+  var LOCAL_OBS_KEY = "luzheng_patrol_observations_local";
   var BMAP_LOAD_TIMEOUT_MS = 9000;
   var bmapLoadPromise = null;
+
+  function loadRadarCfg() {
+    try {
+      var raw = global.localStorage ? global.localStorage.getItem(LOCAL_RADAR_CFG_KEY) : null;
+      var p = raw ? JSON.parse(raw) : {};
+      var dist = Number(p.alertDistanceM);
+      return {
+        alertDistanceM: [0, 300, 500, 800].indexOf(dist) !== -1 ? dist : 500,
+        voiceEnabled: p.voiceEnabled === undefined ? true : Boolean(p.voiceEnabled),
+        cooldownMinutes: Number.isFinite(Number(p.cooldownMinutes)) && Number(p.cooldownMinutes) >= 1 ? Math.round(Number(p.cooldownMinutes)) : 10
+      };
+    } catch (_) {
+      return { alertDistanceM: 500, voiceEnabled: true, cooldownMinutes: 10 };
+    }
+  }
+
+  function saveRadarCfg(next) {
+    try {
+      if (global.localStorage) {
+        global.localStorage.setItem(LOCAL_RADAR_CFG_KEY, JSON.stringify(next));
+      }
+    } catch (_) {}
+  }
+
+  function recordLocalObservation(zone, stakeStr) {
+    try {
+      if (!global.localStorage) return;
+      var raw = global.localStorage.getItem(LOCAL_OBS_KEY);
+      var list = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(list)) list = [];
+      list.unshift({
+        id: "obs_" + Date.now().toString(36),
+        zoneId: zone ? zone.id : "",
+        zoneTitle: zone ? zone.title : "",
+        stake: stakeStr || (zone ? zone.stakeStart : ""),
+        ts: Date.now()
+      });
+      if (list.length > 50) list = list.slice(0, 50);
+      global.localStorage.setItem(LOCAL_OBS_KEY, JSON.stringify(list));
+    } catch (_) {}
+  }
+
+  function speakText(text, enabled) {
+    if (!enabled || !text) return;
+    try {
+      if (global.speechSynthesis && typeof global.SpeechSynthesisUtterance === "function") {
+        global.speechSynthesis.cancel();
+        var utter = new global.SpeechSynthesisUtterance(String(text));
+        utter.lang = "zh-CN";
+        utter.rate = 1.02;
+        global.speechSynthesis.speak(utter);
+      }
+    } catch (_) {}
+  }
 
   function _geo() { return App.GeoUtils || null; }
   function _rf() { return App.RoadFeatures || null; }
@@ -143,6 +199,44 @@
     card.appendChild(hint);
     card.appendChild(row);
     card.appendChild(ops);
+
+    // 巡查监测与语音提醒偏好（独立本机键 luzheng_patrol_radar_cfg_local，绝不写入备份/Gist）
+    var rCfg = loadRadarCfg();
+    var rRow = document.createElement("div");
+    rRow.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;padding-top:8px;border-top:1px dashed var(--border);font-size:12px;";
+    var distSel = document.createElement("select");
+    distSel.className = "form-control";
+    distSel.style.cssText = "height:30px;width:auto;font-size:12px;padding:2px 8px;";
+    [
+      { v: 300, l: "提醒 300m" },
+      { v: 500, l: "提醒 500m" },
+      { v: 800, l: "提醒 800m" },
+      { v: 0, l: "关闭提醒" }
+    ].forEach(function (o) {
+      var op = document.createElement("option"); op.value = String(o.v); op.textContent = o.l; distSel.appendChild(op);
+    });
+    distSel.value = String(rCfg.alertDistanceM);
+    distSel.addEventListener("change", function () {
+      var c = loadRadarCfg(); c.alertDistanceM = Number(distSel.value); saveRadarCfg(c);
+    });
+
+    var voiceLbl = document.createElement("label");
+    voiceLbl.style.cssText = "display:inline-flex;align-items:center;gap:4px;cursor:pointer;";
+    var voiceCb = document.createElement("input");
+    voiceCb.type = "checkbox"; voiceCb.checked = rCfg.voiceEnabled;
+    voiceCb.addEventListener("change", function () {
+      var c = loadRadarCfg(); c.voiceEnabled = voiceCb.checked; saveRadarCfg(c);
+    });
+    voiceLbl.appendChild(voiceCb);
+    voiceLbl.appendChild(document.createTextNode("语音播报"));
+
+    var cdLbl = document.createElement("span");
+    cdLbl.className = "text-muted";
+    cdLbl.textContent = "冷却 " + rCfg.cooldownMinutes + " 分钟";
+    rRow.appendChild(distSel);
+    rRow.appendChild(voiceLbl);
+    rRow.appendChild(cdLbl);
+    card.appendChild(rRow);
     return card;
   }
 
@@ -471,8 +565,327 @@
     var isGL = true;
     var heatCanvas = null;
 
+    // 实时 GPS 巡查监测状态（仅在内存运行，关闭视图立即释放 watchPosition 与 WakeLock）
+    var watchId = null;
+    var wakeLockSentinel = null;
+    var monitoringActive = false;
+    var manualDirMode = "auto"; // auto | up | down | both
+    var envMode = "normal"; // normal | rain | night
+    var prevFix = null;
+    var lastAlertState = { text: "未开启巡查监测", warn: false };
+    var activeAlertHit = null;
+    var cooldownMap = {}; // zoneId -> { ts, stakeM }
+
+    function releaseWakeLock() {
+      try {
+        if (wakeLockSentinel && typeof wakeLockSentinel.release === "function") {
+          wakeLockSentinel.release().catch(function () {});
+        }
+      } catch (_) {}
+      wakeLockSentinel = null;
+    }
+
+    function requestWakeLock() {
+      try {
+        if (global.navigator && global.navigator.wakeLock && typeof global.navigator.wakeLock.request === "function") {
+          global.navigator.wakeLock.request("screen").then(function (s) {
+            wakeLockSentinel = s;
+          }).catch(function () {});
+        }
+      } catch (_) {}
+    }
+
+    function stopMonitoring(silent) {
+      monitoringActive = false;
+      if (watchId !== null && global.navigator && global.navigator.geolocation) {
+        try { global.navigator.geolocation.clearWatch(watchId); } catch (_) {}
+      }
+      watchId = null;
+      releaseWakeLock();
+      lastAlertState = { text: "已停止巡查监测", warn: false };
+      renderRadarBar();
+      if (!silent && App.UI && App.UI.showToast) App.UI.showToast("已停止 GPS 巡查监测并释放常亮", "info");
+    }
+
+    var onVisChange = function () {
+      if (monitoringActive && global.document && global.document.visibilityState === "visible") {
+        requestWakeLock();
+      }
+    };
+    var onBeforeUnload = function () { stopMonitoring(true); };
+    if (global.document) global.document.addEventListener("visibilitychange", onVisChange);
+    if (global.addEventListener) global.addEventListener("beforeunload", onBeforeUnload);
+
     var body = document.createElement("div");
     body.className = "section-stack sat-root";
+
+    // 实时 GPS 巡查监测栏 + 接近提示卡
+    var radarCard = document.createElement("div");
+    radarCard.className = "card sat-radar-card";
+    var alertBannerHost = document.createElement("div");
+    alertBannerHost.className = "sat-alert-host";
+    body.appendChild(radarCard);
+    body.appendChild(alertBannerHost);
+
+    function getDirName(k) {
+      if (App.Utils && typeof App.Utils.normalizeDirection === "function") {
+        if (k === "up") return App.Utils.normalizeDirection("广州方向") || "升序";
+        if (k === "down") return App.Utils.normalizeDirection("广西方向") || "降序";
+      }
+      return k === "up" ? "升序方向" : (k === "down" ? "降序方向" : "双向");
+    }
+
+    function isInCooldown(zoneId, curStakeM, cfg) {
+      var rec = cooldownMap[zoneId];
+      if (!rec) return false;
+      var cdMs = (cfg.cooldownMinutes || 10) * 60 * 1000;
+      if (Date.now() - rec.ts >= cdMs) return false;
+      if (Number.isFinite(rec.stakeM) && Number.isFinite(curStakeM)) {
+        if (Math.abs(curStakeM - rec.stakeM) > ((cfg.alertDistanceM || 500) + 500)) return false;
+      }
+      return true;
+    }
+
+    function renderAlertCard(hit, stakeLabel) {
+      alertBannerHost.textContent = "";
+      if (!hit) return;
+      var card = document.createElement("div");
+      card.className = "sat-approach-card is-" + (hit.zone.severity || "medium");
+      var top = document.createElement("div");
+      top.className = "sat-approach-top";
+      var distTxt = hit.status === "entered" ? "已进入区间" : ("前方 " + hit.distM + " m");
+      var badge = document.createElement("strong");
+      badge.textContent = distTxt + " · " + (hit.zone.stakeStart || "");
+      var sev = document.createElement("span");
+      sev.className = "badge badge-" + (hit.zone.severity === "high" ? "danger" : (hit.zone.severity === "low" ? "primary" : "warning"));
+      sev.textContent = hit.zone.severity === "high" ? "高重点" : (hit.zone.severity === "low" ? "低重点" : "中重点");
+      top.appendChild(badge); top.appendChild(sev);
+      card.appendChild(top);
+
+      var title = document.createElement("div");
+      title.className = "sat-approach-title";
+      title.textContent = hit.zone.title || "重点观察区间";
+      card.appendChild(title);
+
+      if (hit.tags && hit.tags.length > 0) {
+        var tgRow = document.createElement("div"); tgRow.className = "rf-chip-group";
+        hit.tags.forEach(function (t) {
+          var sp = document.createElement("span"); sp.className = "rf-tag-badge";
+          var dt = document.createElement("span"); dt.className = "rf-tag-dot"; dt.style.background = t.color || "#38BDF8";
+          sp.appendChild(dt); sp.appendChild(document.createTextNode(t.name));
+          tgRow.appendChild(sp);
+        });
+        card.appendChild(tgRow);
+      }
+
+      if (hit.zone.inspectTip) {
+        var tip = document.createElement("div"); tip.className = "text-muted"; tip.style.fontSize = "12px";
+        tip.textContent = "观察要点：" + hit.zone.inspectTip;
+        card.appendChild(tip);
+      }
+      if (hit.eventSummary && hit.eventSummary.openCount > 0) {
+        var es = document.createElement("div"); es.className = "sat-approach-ev";
+        es.textContent = "当前关联 " + hit.eventSummary.openCount + " 条未闭环事件（逾期 " + (hit.eventSummary.overdueCount || 0) + " 条）";
+        card.appendChild(es);
+      }
+
+      var ops = document.createElement("div"); ops.className = "sat-approach-ops";
+      var okBtn = document.createElement("button"); okBtn.type = "button"; okBtn.className = "btn btn-sm btn-outline";
+      okBtn.style.minHeight = "42px"; okBtn.textContent = "正常已观察";
+      okBtn.addEventListener("click", function () {
+        recordLocalObservation(hit.zone, stakeLabel || hit.zone.stakeStart);
+        cooldownMap[hit.zone.id] = { ts: Date.now(), stakeM: hit.zone.startM };
+        activeAlertHit = null;
+        alertBannerHost.textContent = "";
+        App.UI.showToast("已记录观察留痕并进入冷却（不计入事件统计）", "success");
+      });
+      var issueBtn = document.createElement("button"); issueBtn.type = "button"; issueBtn.className = "btn btn-sm btn-danger-outline";
+      issueBtn.style.minHeight = "42px"; issueBtn.textContent = "发现问题登记";
+      issueBtn.addEventListener("click", function () {
+        if (App.Modules && App.Modules.issues && typeof App.Modules.issues.openIssueModal === "function") {
+          App.Modules.issues.openIssueModal(null, {
+            stake: stakeLabel || hit.zone.stakeStart || "",
+            direction: hit.zone.direction === "up" ? getDirName("up") : (hit.zone.direction === "down" ? getDirName("down") : "")
+          });
+        }
+      });
+      ops.appendChild(okBtn); ops.appendChild(issueBtn);
+      card.appendChild(ops);
+      alertBannerHost.appendChild(card);
+    }
+
+    function processFix(lat, lng, accuracy, speedMs, isSim) {
+      var c = getContext();
+      var rCfg = loadRadarCfg();
+      if (!geo || typeof geo.projectCoordToStake !== "function") return;
+      var proj = geo.projectCoordToStake(lat, lng, c.anchors, squadId);
+      if (!proj) {
+        lastAlertState = { text: "锚点不足 2 个，暂无法反算桩号", warn: true };
+        renderRadarBar();
+        return;
+      }
+      var speedKmh = Number.isFinite(Number(speedMs)) && speedMs !== null ? Math.round(Number(speedMs) * 3.6) : null;
+      var dirDetected = geo.detectTravelDirection(prevFix, { lat: lat, lng: lng, speedKmh: speedKmh, ts: Date.now() }, proj.segmentAzimuthDeg);
+      prevFix = { lat: lat, lng: lng, speedKmh: speedKmh, ts: Date.now() };
+
+      var parts = [
+        (isSim ? "[模拟] " : "") + "桩号 " + proj.stake,
+        "车速 " + (speedKmh !== null ? (speedKmh + " km/h") : "--"),
+        "精度 ±" + Math.round(accuracy || 0) + "m"
+      ];
+      if (proj.offMainline) parts.push("疑似偏离主线(" + Math.round(proj.offsetMeters) + "m)");
+      lastAlertState = { text: parts.join(" · "), warn: Boolean(proj.offMainline) };
+
+      if (accuracy > 100 && !isSim) {
+        lastAlertState = { text: "定位精度较差 ±" + Math.round(accuracy) + "m，暂不触发提醒", warn: true };
+        renderRadarBar();
+        return;
+      }
+
+      var hits = geo.evaluateApproachZones(
+        { stakeM: proj.stakeM, direction: dirDetected, offMainline: proj.offMainline },
+        c.zones, c.tags, c.issues,
+        { alertDistanceM: rCfg.alertDistanceM, manualDir: manualDirMode, envMode: envMode, squadId: squadId }
+      );
+      var freshHit = hits.find(function (h) { return isSim || !isInCooldown(h.zone.id, proj.stakeM, rCfg); });
+      if (freshHit) {
+        activeAlertHit = freshHit;
+        cooldownMap[freshHit.zone.id] = { ts: Date.now(), stakeM: proj.stakeM };
+        renderAlertCard(freshHit, proj.stake);
+        var speechMsg = (freshHit.status === "entered" ? "已进入" : ("前方" + freshHit.distM + "米，")) +
+          freshHit.zone.title +
+          (freshHit.eventSummary && freshHit.eventSummary.openCount > 0 ? ("，当前存在" + freshHit.eventSummary.openCount + "条未闭环事件") : "");
+        speakText(speechMsg, rCfg.voiceEnabled);
+      } else if (hits.length > 0 && !activeAlertHit) {
+        lastAlertState.text += " · 前方 " + hits[0].distM + "m " + hits[0].zone.title;
+      }
+      renderRadarBar();
+    }
+
+    function openSimModal() {
+      var c = getContext();
+      var simBody = document.createElement("div"); simBody.className = "section-stack";
+      var note = document.createElement("p"); note.className = "text-muted"; note.style.cssText = "margin:0;font-size:12px;";
+      note.textContent = "仅在内存模拟一次接近触发提醒卡与语音，严禁向正式库写入任何假数据。";
+      var targetSel = document.createElement("select"); targetSel.className = "form-control";
+      c.zones.forEach(function (z) {
+        var op = document.createElement("option"); op.value = z.id; op.textContent = (z.stakeStart || "") + " · " + z.title;
+        targetSel.appendChild(op);
+      });
+      var stakeIn = document.createElement("input"); stakeIn.type = "text"; stakeIn.className = "form-control";
+      stakeIn.placeholder = "或直接输入模拟目标桩号（如 K2674+200）";
+      simBody.appendChild(note);
+      if (c.zones.length > 0) simBody.appendChild(App.UI.createFormGroup("选择已有观察区间", targetSel));
+      simBody.appendChild(App.UI.createFormGroup("目标桩号（留空则用上方选中区间）", stakeIn));
+      var goBtn = document.createElement("button"); goBtn.type = "button"; goBtn.className = "btn btn-primary btn-block";
+      goBtn.textContent = "模拟在前方 450m 接近";
+      var closeS = App.UI.openModal({ title: "模拟接近提醒测试（内存）", bodyEl: simBody, footerEl: goBtn });
+      goBtn.addEventListener("click", function () {
+        var z = c.zones.find(function (x) { return x.id === targetSel.value; }) || null;
+        var targetM = stakeIn.value.trim() ? (rf ? rf.parseStakeToMeters(stakeIn.value.trim()) : null) : (z ? z.startM : null);
+        if (targetM === null) { App.UI.showToast("请先选择区间或输入有效桩号", "warning"); return; }
+        var simStakeM = Math.max(0, targetM - 450);
+        var rCfg = loadRadarCfg();
+        var hits = geo.evaluateApproachZones(
+          { stakeM: simStakeM, direction: "up", offMainline: false },
+          c.zones, c.tags, c.issues,
+          { alertDistanceM: Math.max(500, rCfg.alertDistanceM || 500), manualDir: "up", envMode: envMode, squadId: squadId }
+        );
+        closeS();
+        if (hits.length > 0) {
+          renderAlertCard(hits[0], geo.formatMetersToStake(simStakeM));
+          speakText("前方" + hits[0].distM + "米，" + hits[0].zone.title +
+            (hits[0].eventSummary && hits[0].eventSummary.openCount > 0 ? ("，当前存在" + hits[0].eventSummary.openCount + "条未闭环事件") : ""), rCfg.voiceEnabled);
+          App.UI.showToast("模拟触发成功（未写入任何正式数据）", "success");
+        } else {
+          App.UI.showToast("模拟位置 " + geo.formatMetersToStake(simStakeM) + " 未命中区间", "info");
+        }
+      });
+    }
+
+    function renderRadarBar() {
+      radarCard.textContent = "";
+      var row = document.createElement("div"); row.className = "sat-radar-row";
+      var mainBtn = document.createElement("button"); mainBtn.type = "button";
+      mainBtn.className = "btn btn-sm " + (monitoringActive ? "btn-danger-outline" : "btn-primary");
+      mainBtn.textContent = monitoringActive ? "停止监测" : "开始巡查监测";
+      mainBtn.addEventListener("click", function () {
+        if (monitoringActive) { stopMonitoring(false); return; }
+        if (!global.isSecureContext) {
+          App.UI.showToast("当前非 HTTPS 环境，浏览器禁止调用 GPS", "warning");
+          return;
+        }
+        if (!global.navigator || !global.navigator.geolocation) {
+          App.UI.showToast("当前设备不支持 GPS 定位", "warning");
+          return;
+        }
+        var rCfg = loadRadarCfg();
+        // iOS Safari 音频手势解锁
+        speakText("已开启巡查监测", rCfg.voiceEnabled);
+        monitoringActive = true;
+        requestWakeLock();
+        watchId = global.navigator.geolocation.watchPosition(
+          function (pos) {
+            processFix(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy, pos.coords.speed, false);
+          },
+          function (err) {
+            var code = err && err.code;
+            if (code === 1) {
+              stopMonitoring(true);
+              App.UI.showToast("定位权限被拒绝，请前往浏览器/系统设置开启位置权限", "warning");
+            } else if (code === 2) {
+              lastAlertState = { text: "GPS 信号弱（可能在隧道内），等待自动恢复", warn: true };
+              renderRadarBar();
+            } else {
+              lastAlertState = { text: "定位超时，等待下一次刷新", warn: true };
+              renderRadarBar();
+            }
+          },
+          { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
+        );
+        lastAlertState = { text: "正在获取 GPS 信号…", warn: false };
+        renderRadarBar();
+      });
+
+      var dirSel = document.createElement("select"); dirSel.className = "form-control sat-mini-sel";
+      [
+        { v: "auto", l: "方向:自动" },
+        { v: "up", l: getDirName("up") },
+        { v: "down", l: getDirName("down") },
+        { v: "both", l: "双向" }
+      ].forEach(function (d) {
+        var op = document.createElement("option"); op.value = d.v; op.textContent = d.l; dirSel.appendChild(op);
+      });
+      dirSel.value = manualDirMode;
+      dirSel.addEventListener("change", function () { manualDirMode = dirSel.value; });
+
+      var envSel = document.createElement("select"); envSel.className = "form-control sat-mini-sel";
+      [{ v: "normal", l: "常规" }, { v: "rain", l: "雨天" }, { v: "night", l: "夜间" }].forEach(function (e) {
+        var op = document.createElement("option"); op.value = e.v; op.textContent = e.l; envSel.appendChild(op);
+      });
+      envSel.value = envMode;
+      envSel.addEventListener("change", function () { envMode = envSel.value; });
+
+      var simBtn = document.createElement("button"); simBtn.type = "button";
+      simBtn.className = "btn btn-sm btn-ghost-subtle";
+      simBtn.textContent = "模拟测试";
+      simBtn.addEventListener("click", openSimModal);
+
+      row.appendChild(mainBtn); row.appendChild(dirSel); row.appendChild(envSel); row.appendChild(simBtn);
+      radarCard.appendChild(row);
+
+      var stLine = document.createElement("div");
+      stLine.className = "sat-radar-status" + (lastAlertState.warn ? " is-warn" : "");
+      stLine.textContent = lastAlertState.text;
+      radarCard.appendChild(stLine);
+
+      var pwaNote = document.createElement("div");
+      pwaNote.className = "text-muted";
+      pwaNote.style.fontSize = "11px";
+      pwaNote.textContent = "纯 PWA 模式下切后台或锁屏可能暂停提醒，巡查时请保持前台亮屏";
+      radarCard.appendChild(pwaNote);
+    }
+    renderRadarBar();
 
     // 控制栏：口径切换 + 标签筛选 + 底图切换
     var ctrl = document.createElement("div");
@@ -765,7 +1178,12 @@
       footerEl: closeBtn,
       fullscreen: true
     });
-    closeBtn.addEventListener("click", close);
+    closeBtn.addEventListener("click", function () {
+      stopMonitoring(true);
+      if (global.document) global.document.removeEventListener("visibilitychange", onVisChange);
+      if (global.removeEventListener) global.removeEventListener("beforeunload", onBeforeUnload);
+      close();
+    });
   }
 
   App.SatelliteMapUI = {
