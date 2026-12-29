@@ -5905,22 +5905,26 @@
               data.shiftHistory.unshift(histRec);
             }
 
-            // 3. 复制报告并仅归零当班 23 项统计与本班巡查里程（严禁清除未撤场施工、服务区隐患与交办任务）
+            // 3. 立即清理当班草稿并记录归档时间戳（防止云同步拉回旧草稿导致页面回弹），再复制交班报告
+            const nextShiftKey = getNextShiftKey(current.shiftKey);
+            cancelDraftToast();
+            try {
+              global.localStorage.setItem("luzheng_shift_draft_cleared_at_v1", String(now));
+            } catch (_) {}
+            if (App.Storage && App.Storage.clearShiftDraft) {
+              App.Storage.clearShiftDraft();
+            }
+            draft = createDraft(nextShiftKey);
+            // 值班手机模式下归档后清空预选班组，强制接班班组亲手点选防混班
+            draft.crewName = isDutyPhoneLocked() ? "" : crewLabel;
+            draft.shiftLocked = false;
+            dutySetupFromActive = false;
+            lockedRouteExpanded = false;
+            // 归档完成后立即切回「待接班」蓝色空白页
+            saveDutyStatus("idle");
+            App.commitData();
+
             App.Utils.copyText(reportText).then(function (ok) {
-              const nextShiftKey = getNextShiftKey(current.shiftKey);
-              cancelDraftToast();
-              if (App.Storage && App.Storage.clearShiftDraft) {
-                App.Storage.clearShiftDraft();
-              }
-              draft = createDraft(nextShiftKey);
-              // 值班手机模式下归档后清空预选班组，强制接班班组亲手点选防混班
-              draft.crewName = isDutyPhoneLocked() ? "" : crewLabel;
-              draft.shiftLocked = false;
-              dutySetupFromActive = false;
-              lockedRouteExpanded = false;
-              // 归档完成后自动切回「待接班」蓝色空白页
-              saveDutyStatus("idle");
-              App.commitData();
               App.UI.showToast(
                 ok ? "已归档本班并进入待接班页，交接班报告已复制" : "已归档本班并进入待接班页，复制失败请在历史台账重试",
                 ok ? "success" : "warning"

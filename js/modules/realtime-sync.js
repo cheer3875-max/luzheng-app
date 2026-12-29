@@ -12,6 +12,7 @@
   var SYNC_CFG_KEY = "luzheng_realtime_sync_cfg_v1";
   var SYNC_STATE_KEY = "luzheng_realtime_sync_state_v1";
   var TOMBSTONE_KEY = "luzheng_sync_tombstones_v1";
+  var DRAFT_CLEARED_AT_KEY = "luzheng_shift_draft_cleared_at_v1";
   var CHANNEL_NAME = "luzheng_realtime_bus_v1";
   var GIST_FILENAME = "luzheng-workbench-sync-v1.json";
 
@@ -238,12 +239,25 @@
     if (cfg.syncShiftDraft) {
       var draft = readJsonSafe("luzheng_shift_draft", null);
       var dutySt = "";
-      try { dutySt = String(global.localStorage.getItem("dutyStatus") || ""); } catch (_) {}
+      var clearedAt = 0;
+      try {
+        dutySt = String(global.localStorage.getItem("dutyStatus") || "");
+        clearedAt = Number(global.localStorage.getItem(DRAFT_CLEARED_AT_KEY) || 0) || 0;
+      } catch (_) {}
       if (draft && typeof draft === "object") {
         payload.liveShiftDraft = {
-          dutyStatus: dutySt,
+          dutyStatus: dutySt || "active",
           updatedAt: Number(draft._updatedAt) || Date.now(),
+          clearedAt: clearedAt,
           draft: draft
+        };
+      } else if (dutySt === "idle" || clearedAt > 0) {
+        // 明确上报「已归档/待接班」状态，防止云端残留的旧草稿覆盖本机或其它终端
+        payload.liveShiftDraft = {
+          dutyStatus: dutySt || "idle",
+          updatedAt: clearedAt || Date.now(),
+          clearedAt: clearedAt || Date.now(),
+          draft: null
         };
       }
     }
@@ -347,16 +361,40 @@
         }
       }
 
-      // 可选合并当班草稿（仅当开启同步草稿且远端草稿时间戳更新时）
+      // 可选合并当班草稿（严格防归档复活：已归档清空的班次绝不被云端旧草稿写回）
       var cfg = loadConfig();
-      if (cfg.syncShiftDraft && rawObj.liveShiftDraft && rawObj.liveShiftDraft.draft) {
+      if (cfg.syncShiftDraft && rawObj.liveShiftDraft) {
         var locDraft = readJsonSafe("luzheng_shift_draft", null);
         var locTs = locDraft ? (Number(locDraft._updatedAt) || 0) : 0;
-        var remTs = Number(rawObj.liveShiftDraft.updatedAt) || 0;
-        if (!locDraft || remTs > locTs) {
-          writeJsonSafe("luzheng_shift_draft", rawObj.liveShiftDraft.draft);
-          if (rawObj.liveShiftDraft.dutyStatus) {
-            try { global.localStorage.setItem("dutyStatus", rawObj.liveShiftDraft.dutyStatus); } catch (_) {}
+        var locClearedAt = 0;
+        var locDutySt = "";
+        try {
+          locClearedAt = Number(global.localStorage.getItem(DRAFT_CLEARED_AT_KEY) || 0) || 0;
+          locDutySt = String(global.localStorage.getItem("dutyStatus") || "");
+        } catch (_) {}
+        var remLive = rawObj.liveShiftDraft;
+        var remTs = Number(remLive.updatedAt) || 0;
+        var remClearedAt = Number(remLive.clearedAt) || 0;
+
+        if (!remLive.draft && (remLive.dutyStatus === "idle" || remClearedAt > 0)) {
+          // 远端已归档待接班：若远端归档时间晚于本机草稿更新时间，同步回到待接班
+          var effClear = remClearedAt || remTs;
+          if (effClear > locTs && effClear >= locClearedAt) {
+            try {
+              global.localStorage.removeItem("luzheng_shift_draft");
+              global.localStorage.setItem("dutyStatus", "idle");
+              global.localStorage.setItem(DRAFT_CLEARED_AT_KEY, String(effClear));
+            } catch (_) {}
+          }
+        } else if (remLive.draft) {
+          // 仅当远端草稿明确晚于「本机草稿更新时间」且晚于「本机最近归档清空时间」时才允许合并
+          var localGuardTs = Math.max(locTs, locClearedAt);
+          var allowApply = remTs > localGuardTs && !(locDutySt === "idle" && !locDraft && locClearedAt >= remTs);
+          if (allowApply) {
+            writeJsonSafe("luzheng_shift_draft", remLive.draft);
+            if (remLive.dutyStatus) {
+              try { global.localStorage.setItem("dutyStatus", remLive.dutyStatus); } catch (_) {}
+            }
           }
         }
       }

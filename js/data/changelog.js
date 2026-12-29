@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.7";
+  const APP_VERSION = "v2.6.8";
   const CHANGELOG = [
+    {
+      version: "v2.6.8",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "修复交班归档后偶发「重新跳回未归档执勤页面」的严重 bug：根因是归档清空本机草稿后，云同步拉取将远端旧 liveShiftDraft 当作新草稿写回并覆盖 dutyStatus",
+        "归档时立即同步写入 luzheng_shift_draft_cleared_at_v1 墓碑时间戳并上报 idle 空草稿态，云同步合并严格校验 remTs > max(localDraftTs, clearedAt)，杜绝旧班次复活"
+      ]
+    },
     {
       version: "v2.6.7",
       date: "2026-12-29",
