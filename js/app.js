@@ -1011,6 +1011,16 @@
             teamGroups: cTeams
           };
         }
+        const oLogs = readLocalJsonSafe("luzheng_obstacle_logs_v1");
+        const bLogs = readLocalJsonSafe("luzheng_bridge_logs_v1");
+        const mTpls = readLocalJsonSafe("luzheng_monitor_templates_v1");
+        if (oLogs || bLogs || mTpls) {
+          payload.dutyExtras = {
+            obstacleLogs: Array.isArray(oLogs) ? oLogs : [],
+            bridgeLogs: Array.isArray(bLogs) ? bLogs : [],
+            monitorTemplates: (mTpls && typeof mTpls === "object") ? mTpls : {}
+          };
+        }
       } else {
         const emptyData = App.Storage.createEmptyData();
         if (exportScope === "issues") {
@@ -1307,18 +1317,65 @@
             const parsed = App.Storage.parseBackupPayload(rawText);
             const restoreContactsExtras = function () {
               const ex = rawObj && rawObj.contactsExtras;
-              if (!ex || typeof ex !== "object") return;
-              try {
-                if (ex.companyContactsLocal && typeof ex.companyContactsLocal === "object") {
-                  global.localStorage.setItem("luzheng_company_contacts_local_v1", JSON.stringify(ex.companyContactsLocal));
-                }
-                if (ex.companyContactOverrides && typeof ex.companyContactOverrides === "object") {
-                  global.localStorage.setItem("luzheng_company_contact_overrides_v1", JSON.stringify(ex.companyContactOverrides));
-                }
-                if (Array.isArray(ex.teamGroups) && ex.teamGroups.length > 0) {
-                  global.localStorage.setItem("luzheng_team_groups_v1", JSON.stringify(ex.teamGroups));
-                }
-              } catch (_) {}
+              if (ex && typeof ex === "object") {
+                try {
+                  if (ex.companyContactsLocal && typeof ex.companyContactsLocal === "object") {
+                    global.localStorage.setItem("luzheng_company_contacts_local_v1", JSON.stringify(ex.companyContactsLocal));
+                  }
+                  if (ex.companyContactOverrides && typeof ex.companyContactOverrides === "object") {
+                    global.localStorage.setItem("luzheng_company_contact_overrides_v1", JSON.stringify(ex.companyContactOverrides));
+                  }
+                  if (Array.isArray(ex.teamGroups) && ex.teamGroups.length > 0) {
+                    global.localStorage.setItem("luzheng_team_groups_v1", JSON.stringify(ex.teamGroups));
+                  }
+                } catch (_) {}
+              }
+              // 同步恢复障碍物明细、桥涵明细及监控群自定义话术模板（增量模式按 id 去重合并，覆盖模式直接替换）
+              const dex = rawObj && rawObj.dutyExtras;
+              if (dex && typeof dex === "object") {
+                try {
+                  const mergeById = function (key, incoming) {
+                    if (!Array.isArray(incoming)) return;
+                    if (importMode !== "merge") {
+                      global.localStorage.setItem(key, JSON.stringify(incoming));
+                      return;
+                    }
+                    const loc = readLocalJsonSafe(key);
+                    const base = Array.isArray(loc) ? loc.slice() : [];
+                    const seen = new Set(base.map(function (x) { return x && x.id; }).filter(Boolean));
+                    incoming.forEach(function (it) {
+                      if (it && (!it.id || !seen.has(it.id))) {
+                        if (it.id) seen.add(it.id);
+                        base.push(it);
+                      }
+                    });
+                    global.localStorage.setItem(key, JSON.stringify(base));
+                  };
+                  mergeById("luzheng_obstacle_logs_v1", dex.obstacleLogs);
+                  mergeById("luzheng_bridge_logs_v1", dex.bridgeLogs);
+                  if (dex.monitorTemplates && typeof dex.monitorTemplates === "object") {
+                    if (importMode === "merge") {
+                      const locTpls = readLocalJsonSafe("luzheng_monitor_templates_v1");
+                      const mergedTpls = (locTpls && typeof locTpls === "object") ? Object.assign({}, locTpls) : {};
+                      Object.keys(dex.monitorTemplates).forEach(function (tk) {
+                        const inArr = Array.isArray(dex.monitorTemplates[tk]) ? dex.monitorTemplates[tk] : [];
+                        const baseArr = Array.isArray(mergedTpls[tk]) ? mergedTpls[tk].slice() : [];
+                        const seenT = new Set(baseArr.map(function (x) { return x && x.id; }).filter(Boolean));
+                        inArr.forEach(function (t) {
+                          if (t && (!t.id || !seenT.has(t.id))) {
+                            if (t.id) seenT.add(t.id);
+                            baseArr.push(t);
+                          }
+                        });
+                        mergedTpls[tk] = baseArr;
+                      });
+                      global.localStorage.setItem("luzheng_monitor_templates_v1", JSON.stringify(mergedTpls));
+                    } else {
+                      global.localStorage.setItem("luzheng_monitor_templates_v1", JSON.stringify(dex.monitorTemplates));
+                    }
+                  }
+                } catch (_) {}
+              }
             };
             if (importMode === "merge" && typeof App.Storage.mergeBackupPayload === "function") {
               const merged = App.Storage.mergeBackupPayload(
@@ -1812,5 +1869,7 @@
     global.setTimeout(maybeShowWhatsNewModal, 450);
   }
 
+  App.openDataBackupModal = openDataBackupModal;
+  App.getBackupReminderStatus = getBackupReminderStatus;
   init();
 })(window);

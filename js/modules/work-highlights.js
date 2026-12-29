@@ -687,6 +687,77 @@
       });
     }
 
+    // ==================== 诊断模块 6：试运行交接班运行质量评估 ====================
+    const shiftOrderRank = { night: 0, morning: 1, middle: 2 };
+    const shiftOrderLabel = { night: "晚班", morning: "早班", middle: "中班" };
+    const distinctDates = Array.from(new Set(curShifts.map(function (s) { return s.date; }).filter(Boolean))).sort();
+    const expectedShiftSlots = distinctDates.length * 3;
+    const archivedSlotSet = new Set();
+    const crewCountMap = {};
+    curShifts.forEach(function (s) {
+      if (s && s.date && s.shiftKey) archivedSlotSet.add(s.date + "|" + s.shiftKey);
+      const cn = String((s && s.crewName) || "未标注班组").trim();
+      crewCountMap[cn] = (crewCountMap[cn] || 0) + 1;
+    });
+    const missingSlots = [];
+    distinctDates.forEach(function (d) {
+      ["night", "morning", "middle"].forEach(function (sk) {
+        if (!archivedSlotSet.has(d + "|" + sk)) {
+          missingSlots.push(d.slice(5) + " " + shiftOrderLabel[sk]);
+        }
+      });
+    });
+    // 里程连续性检测（按时间正序比对同巡查车相邻班次 endKm vs startKm）
+    const orderedShifts = curShifts.slice().sort(function (a, b) {
+      const dc = String(a.date || "").localeCompare(String(b.date || ""));
+      if (dc !== 0) return dc;
+      return (shiftOrderRank[a.shiftKey] || 0) - (shiftOrderRank[b.shiftKey] || 0);
+    });
+    const kmGaps = [];
+    const lastEndByPlate = {};
+    orderedShifts.forEach(function (s) {
+      const vehs = Array.isArray(s.vehicles) ? s.vehicles : [];
+      const p0 = vehs.find(function (v) { return v && v.role !== "mobile" && v.name; }) || vehs[0];
+      if (!p0 || !p0.name) return;
+      const plate = String(p0.name).trim().toUpperCase();
+      const sKm = Number(p0.startKm);
+      const eKm = Number(p0.endKm);
+      const prev = lastEndByPlate[plate];
+      if (prev && Number.isFinite(sKm) && sKm > 0 && Number.isFinite(prev.endKm) && prev.endKm > 0) {
+        const diff = Math.round((sKm - prev.endKm) * 10) / 10;
+        if (Math.abs(diff) > 2) {
+          kmGaps.push({
+            plate: plate,
+            fromLabel: prev.date.slice(5) + (shiftOrderLabel[prev.shiftKey] || ""),
+            toLabel: (s.date || "").slice(5) + (shiftOrderLabel[s.shiftKey] || ""),
+            diff: diff
+          });
+        }
+      }
+      if (Number.isFinite(eKm) && eKm > 0) {
+        lastEndByPlate[plate] = { endKm: eKm, date: s.date || "", shiftKey: s.shiftKey || "" };
+      }
+    });
+    let obsDetailCount = 0;
+    let brDetailCount = 0;
+    try {
+      const oRaw = global.localStorage ? global.localStorage.getItem("luzheng_obstacle_logs_v1") : null;
+      const bRaw = global.localStorage ? global.localStorage.getItem("luzheng_bridge_logs_v1") : null;
+      obsDetailCount = oRaw ? (JSON.parse(oRaw) || []).length : 0;
+      brDetailCount = bRaw ? (JSON.parse(bRaw) || []).length : 0;
+    } catch (_) {}
+    const archiveRate = expectedShiftSlots > 0 ? Math.round((archivedSlotSet.size / expectedShiftSlots) * 100) : 0;
+    const trialQuality = {
+      expectedSlots: expectedShiftSlots,
+      archivedSlots: archivedSlotSet.size,
+      archiveRate: archiveRate,
+      missingSlots: missingSlots,
+      kmGaps: kmGaps,
+      crewCounts: Object.keys(crewCountMap).map(function (k) { return { crew: k, count: crewCountMap[k] }; }).sort(function (a, b) { return b.count - a.count; }),
+      obsDetailCount: obsDetailCount,
+      brDetailCount: brDetailCount
+    };
+
     // ==================== 结论规则引擎（成效亮点 + 待改善风险） ====================
     const strengths = [];
     const risks = [];
@@ -800,6 +871,7 @@
       constructionDiag: constructionDiag,
       loadDiag: loadDiag,
       integrityChecks: integrityChecks,
+      trialQuality: trialQuality,
       cases: cases
     };
   }
@@ -1534,6 +1606,69 @@
         });
       }
       reportWrap.appendChild(p5.panel);
+
+      // ==================== 诊断板块 6：试运行交接班运行质量卡 ====================
+      const tq = currentReport.trialQuality;
+      if (tq) {
+        const hasIssueTq = tq.missingSlots.length > 0 || tq.kmGaps.length > 0;
+        const p6 = createDiagPanel(
+          "6. 试运行交接班质量（值班手机）",
+          tq.expectedSlots > 0 ? ("归档率 " + tq.archiveRate + "%") : "暂无归档",
+          hasIssueTq ? "warning" : "success",
+          true
+        );
+        const qLine1 = document.createElement("div");
+        qLine1.style.cssText = "font-size:13px;line-height:1.6;margin-bottom:6px;";
+        qLine1.textContent =
+          "已归档 " + tq.archivedSlots + " / 应归档 " + tq.expectedSlots + " 班（按执勤日 × 3 班计算） · " +
+          "累计障碍物明细 " + tq.obsDetailCount + " 条 · 桥涵明细 " + tq.brDetailCount + " 条";
+        p6.body.appendChild(qLine1);
+
+        if (tq.crewCounts.length > 0) {
+          const crewRow = document.createElement("div");
+          crewRow.style.cssText = "font-size:12px;color:var(--text-sub);margin-bottom:6px;";
+          crewRow.textContent =
+            "各班组归档：" + tq.crewCounts.map(function (c) { return c.crew + " " + c.count + "班"; }).join(" · ");
+          p6.body.appendChild(crewRow);
+        }
+
+        if (tq.missingSlots.length > 0) {
+          const mRow = document.createElement("div");
+          mRow.className = "wh-check-item is-warning";
+          const mt = document.createElement("strong");
+          mt.textContent = "疑似漏归档班次（" + tq.missingSlots.length + " 班）";
+          const md = document.createElement("div");
+          md.className = "text-muted";
+          md.style.fontSize = "12px";
+          md.textContent = tq.missingSlots.slice(0, 8).join("、") + (tq.missingSlots.length > 8 ? " 等" : "");
+          mRow.appendChild(mt);
+          mRow.appendChild(md);
+          p6.body.appendChild(mRow);
+        }
+
+        if (tq.kmGaps.length > 0) {
+          const gRow = document.createElement("div");
+          gRow.className = "wh-check-item is-warning";
+          const gt = document.createElement("strong");
+          gt.textContent = "里程衔接断档预警（" + tq.kmGaps.length + " 处）";
+          const gd = document.createElement("div");
+          gd.className = "text-muted";
+          gd.style.fontSize = "12px";
+          gd.textContent = tq.kmGaps.slice(0, 5).map(function (g) {
+            return g.plate + "（" + g.fromLabel + "→" + g.toLabel + " 相差 " + (g.diff > 0 ? "+" : "") + g.diff + "km）";
+          }).join("；");
+          gRow.appendChild(gt);
+          gRow.appendChild(gd);
+          p6.body.appendChild(gRow);
+        }
+        if (!hasIssueTq && tq.expectedSlots > 0) {
+          const okTq = document.createElement("div");
+          okTq.className = "wh-check-ok";
+          okTq.textContent = "✓ 试运行班次连续归档、巡查车里程衔接正常，无断档或漏班。";
+          p6.body.appendChild(okTq);
+        }
+        reportWrap.appendChild(p6.panel);
+      }
 
       // 隐私脱敏开关栏（仅作用于导出文本）
       const privBar = document.createElement("label");

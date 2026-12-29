@@ -2765,7 +2765,9 @@
       dailySummary: normalizeDailySummary(raw),
       obstacleHits: normalizeObstacleHits(raw.obstacleHits),
       rushGateLogs: normalizeRushGateLogs(raw.rushGateLogs),
-      handoverNote: typeof raw.handoverNote === "string" ? raw.handoverNote : ""
+      handoverNote: typeof raw.handoverNote === "string" ? raw.handoverNote : "",
+      handoverFromCrew: typeof raw.handoverFromCrew === "string" ? raw.handoverFromCrew : "",
+      acceptedAt: typeof raw.acceptedAt === "string" ? raw.acceptedAt : ""
     };
   }
 
@@ -3291,12 +3293,81 @@
         idleStage.appendChild(handoverHint);
       }
 
-      const idleCrewPresets = getCrewPresets();
-      let selectedIdleCrew = current.crewName || loadLastCrewName() || "";
-      if (selectedIdleCrew && idleCrewPresets.indexOf(selectedIdleCrew) === -1) {
-        selectedIdleCrew = idleCrewPresets[0] || "";
+      // 上一班交接摘要卡（值班手机轮换时，接班班组一眼看清交班车辆/公里数/备注与未修故障）
+      const lastHist = (Array.isArray(data.shiftHistory) && data.shiftHistory.length > 0)
+        ? data.shiftHistory[0]
+        : null;
+      const openFaults = typeof getAllVehicleFaults === "function" ? (getAllVehicleFaults() || []) : [];
+      if (lastHist) {
+        const lastCard = document.createElement("div");
+        lastCard.style.cssText =
+          "width:100%;max-width:380px;text-align:left;padding:11px 13px;border-radius:14px;" +
+          "background:rgba(15,23,42,0.34);border:1px solid rgba(255,255,255,0.22);" +
+          "color:#F8FAFC;font-size:12.5px;line-height:1.58;margin:4px 0 8px;";
+        const lMeta = SHIFT_MAP[lastHist.shiftKey] || { name: lastHist.shiftName || "" };
+        const lVehs = Array.isArray(lastHist.vehicles) ? lastHist.vehicles : [];
+        const lP0 = lVehs.find(function (v) { return v && v.role !== "mobile" && v.name; }) || lVehs[0] || null;
+        const lTitle = document.createElement("div");
+        lTitle.style.cssText = "font-weight:700;font-size:13px;color:#BAE6FD;margin-bottom:3px;";
+        lTitle.textContent =
+          "上一班交接：" + (lastHist.date || "") + " " + (lMeta.name || "") + " · " + (lastHist.crewName || "未标注");
+        lastCard.appendChild(lTitle);
+        if (lP0 && lP0.name) {
+          const lVehLine = document.createElement("div");
+          lVehLine.textContent =
+            "巡查车：" + lP0.name + (lP0.endKm ? " · 交班 " + lP0.endKm + " km" : " · 未填交班公里数") +
+            (Number(lastHist.totalDistance || 0) > 0 ? "（本班 " + formatKm(Number(lastHist.totalDistance)) + " km）" : "");
+          lastCard.appendChild(lVehLine);
+        }
+        const cleanNote = stripAutoHandoverLines(lastHist.handoverNote || "").trim();
+        if (cleanNote) {
+          const lNote = document.createElement("div");
+          lNote.style.cssText = "margin-top:3px;color:#FDE68A;";
+          lNote.textContent = "交班备注：" + (cleanNote.length > 72 ? cleanNote.slice(0, 72) + "…" : cleanNote);
+          lastCard.appendChild(lNote);
+        }
+        if (openFaults.length > 0) {
+          const lFault = document.createElement("div");
+          lFault.style.cssText = "margin-top:3px;color:#FCA5A5;";
+          lFault.textContent = "未修车辆故障：" + openFaults.length + " 项（" + openFaults.slice(0, 2).map(function (f) { return f.vehicleName || "车辆"; }).join("、") + "）";
+          lastCard.appendChild(lFault);
+        }
+        idleStage.appendChild(lastCard);
       }
-      if (!selectedIdleCrew && idleCrewPresets.length > 0) {
+
+      // 值班手机定期备份提醒（超 3 天或归档新增 ≥10 班未备份时提醒）
+      const lastBakAt = App.Storage && App.Storage.loadLastBackupAt ? App.Storage.loadLastBackupAt() : 0;
+      const allHistArr = Array.isArray(data.shiftHistory) ? data.shiftHistory : [];
+      const shiftsSinceBak = lastBakAt
+        ? allHistArr.filter(function (h) { return h && (Number(h.createdAt) || 0) > lastBakAt; }).length
+        : allHistArr.length;
+      const daysSinceBak = lastBakAt ? Math.floor((Date.now() - lastBakAt) / 86400000) : 999;
+      if (allHistArr.length > 0 && (daysSinceBak >= 3 || shiftsSinceBak >= 10)) {
+        const bakAlert = document.createElement("button");
+        bakAlert.type = "button";
+        bakAlert.style.cssText =
+          "width:100%;max-width:380px;text-align:center;padding:7px 12px;border-radius:10px;" +
+          "background:rgba(245,158,11,0.22);border:1px solid rgba(251,191,36,0.55);" +
+          "color:#FEF3C7;font-size:12px;font-weight:700;cursor:pointer;margin-bottom:6px;";
+        bakAlert.textContent = lastBakAt
+          ? ("⚠ 距上次备份已 " + daysSinceBak + " 天（新增 " + shiftsSinceBak + " 班），点此立即备份")
+          : ("⚠ 尚未备份数据（已有 " + allHistArr.length + " 班归档），点此立即备份");
+        bakAlert.addEventListener("click", function () {
+          if (typeof App.openDataBackupModal === "function") {
+            App.openDataBackupModal();
+          }
+        });
+        idleStage.appendChild(bakAlert);
+      }
+
+      const idleCrewPresets = getCrewPresets();
+      const dutyModeOn = isDutyPhoneLocked();
+      // 值班手机模式下严禁默认预选上一班班组，强制接班班组亲手点选防混班
+      let selectedIdleCrew = dutyModeOn ? "" : (current.crewName || loadLastCrewName() || "");
+      if (selectedIdleCrew && idleCrewPresets.indexOf(selectedIdleCrew) === -1) {
+        selectedIdleCrew = dutyModeOn ? "" : (idleCrewPresets[0] || "");
+      }
+      if (!selectedIdleCrew && !dutyModeOn && idleCrewPresets.length > 0) {
         selectedIdleCrew = idleCrewPresets[0];
       }
 
@@ -3304,7 +3375,7 @@
       crewPickWrap.className = "duty-idle-crew-wrap";
       const crewPickTitle = document.createElement("div");
       crewPickTitle.className = "duty-idle-crew-label";
-      crewPickTitle.textContent = "选择接班班组";
+      crewPickTitle.textContent = dutyModeOn ? "请先点选本班接班班组（防混班）" : "选择接班班组";
       crewPickWrap.appendChild(crewPickTitle);
 
       const crewChipRow = document.createElement("div");
@@ -3376,6 +3447,8 @@
         current.date = App.Utils.formatDateOnly(new Date());
         current.shiftKey = selectedIdleShiftKey || inferDefaultShiftKey();
         current.crewName = selectedIdleCrew;
+        current.handoverFromCrew = lastHist ? String(lastHist.crewName || "") : "";
+        current.acceptedAt = new Date().toISOString();
         saveLastCrewName(selectedIdleCrew);
         current.shiftLocked = false;
         saveDutyStatus("setup");
@@ -5235,6 +5308,86 @@
       actionRow.appendChild(repRemindBanner);
     }
 
+    // 值班手机定期备份提醒条（距上次备份 ≥ 3 天或新增 ≥ 10 班）
+    const activeLastBak = App.Storage && App.Storage.loadLastBackupAt ? App.Storage.loadLastBackupAt() : 0;
+    const activeHistList = Array.isArray(data && data.shiftHistory) ? data.shiftHistory : [];
+    const activeNewSinceBak = activeLastBak
+      ? activeHistList.filter(function (h) { return h && (Number(h.createdAt) || 0) > activeLastBak; }).length
+      : activeHistList.length;
+    const activeDaysSinceBak = activeLastBak ? Math.floor((Date.now() - activeLastBak) / 86400000) : 999;
+    if (isDutyPhoneLocked() && activeHistList.length > 0 && (activeDaysSinceBak >= 3 || activeNewSinceBak >= 10)) {
+      const bakBtn = document.createElement("button");
+      bakBtn.type = "button";
+      bakBtn.className = "btn btn-sm btn-outline btn-block";
+      bakBtn.style.cssText = "border-color:#F59E0B;color:#B45309;font-weight:700;";
+      bakBtn.textContent = activeLastBak
+        ? ("⚠ 距上次备份已 " + activeDaysSinceBak + " 天（新增 " + activeNewSinceBak + " 班）· 点此立即备份")
+        : ("⚠ 尚未备份值班数据（已有 " + activeHistList.length + " 班）· 点此立即备份");
+      bakBtn.addEventListener("click", function () {
+        if (typeof App.openDataBackupModal === "function") App.openDataBackupModal();
+      });
+      actionRow.appendChild(bakBtn);
+    }
+
+    function openPreArchiveChecklistModal(items) {
+      return new Promise(function (resolve) {
+        let settled = false;
+        const body = document.createElement("div");
+        body.className = "section-stack";
+        items.forEach(function (chk) {
+          const row = document.createElement("div");
+          row.style.cssText =
+            "display:flex;align-items:flex-start;gap:8px;padding:9px 11px;border-radius:10px;" +
+            "border:1px solid " + (chk.ok ? "rgba(34,197,94,0.35)" : "rgba(245,158,11,0.5)") + ";" +
+            "background:" + (chk.ok ? "rgba(34,197,94,0.08)" : "rgba(245,158,11,0.10)") + ";font-size:13px;";
+          const icon = document.createElement("span");
+          icon.style.cssText = "font-weight:800;flex-shrink:0;color:" + (chk.ok ? "#16A34A" : "#D97706") + ";";
+          icon.textContent = chk.ok ? "✓" : "!";
+          const txtWrap = document.createElement("div");
+          const t = document.createElement("strong");
+          t.textContent = chk.title;
+          const d = document.createElement("div");
+          d.className = "text-muted";
+          d.style.fontSize = "12px";
+          d.textContent = chk.detail;
+          txtWrap.appendChild(t);
+          txtWrap.appendChild(d);
+          row.appendChild(icon);
+          row.appendChild(txtWrap);
+          body.appendChild(row);
+        });
+
+        const footer = document.createElement("div");
+        footer.className = "modal-footer-actions";
+        const backBtn = document.createElement("button");
+        backBtn.type = "button";
+        backBtn.className = "btn btn-outline";
+        backBtn.textContent = "返回补齐";
+        const okBtn = document.createElement("button");
+        okBtn.type = "button";
+        okBtn.className = "btn btn-primary";
+        okBtn.textContent = "确认核对并归档";
+        footer.appendChild(backBtn);
+        footer.appendChild(okBtn);
+
+        const close = App.UI.openModal({
+          title: "交班前 4 项自检清单",
+          bodyEl: body,
+          footerEl: footer,
+          closeOnBackdrop: false,
+          onClose: function () {
+            if (!settled) { settled = true; resolve(false); }
+          }
+        });
+        backBtn.addEventListener("click", function () {
+          if (!settled) { settled = true; close(); resolve(false); }
+        });
+        okBtn.addEventListener("click", function () {
+          if (!settled) { settled = true; close(); resolve(true); }
+        });
+      });
+    }
+
     const archiveCopyBtn = document.createElement("button");
     archiveCopyBtn.type = "button";
     archiveCopyBtn.className = "btn btn-primary btn-block";
@@ -5245,19 +5398,57 @@
       }
       const mainPatrolVeh = current.vehicles && current.vehicles[0] ? current.vehicles[0] : null;
       const missingEndKm = Boolean(mainPatrolVeh && !String(mainPatrolVeh.endKm || "").trim());
-      const endKmCheck = missingEndKm
-        ? App.UI.confirmDialog(
-            "未填写交班公里数",
-            "当前主巡查车尚未填写「交班公里数」，本班巡查里程将无法计算！\n建议先补齐后再归档。确认仍要直接归档交班吗？",
-            { confirmText: "仍然归档", danger: true }
-          ).then(function (c1) {
-            if (!c1) return false;
-            return App.UI.confirmDialog(
-              "再次确认归档交班",
-              "请再三确认：未填交班公里数归档后，将无法自动带入下一班接班公里数。\n确定继续归档吗？",
-              { confirmText: "确定归档", danger: true }
-            );
-          })
+      const curMileSum = calculateMileageSummary(current);
+      // 检查与上一班同车交班公里数是否衔接
+      let kmContinuityOk = true;
+      let kmContinuityDetail = "里程衔接正常（或暂无上一班同车记录）";
+      if (mainPatrolVeh && mainPatrolVeh.name && String(mainPatrolVeh.startKm || "").trim()) {
+        const prevEndStr = findLastEndKmForVehicle(mainPatrolVeh.name, current.editingId || "");
+        const prevEndNum = Number(prevEndStr);
+        const curStartNum = Number(mainPatrolVeh.startKm);
+        if (prevEndStr && Number.isFinite(prevEndNum) && prevEndNum > 0 && Number.isFinite(curStartNum) && curStartNum > 0) {
+          const gap = Math.round((curStartNum - prevEndNum) * 10) / 10;
+          if (Math.abs(gap) > 2) {
+            kmContinuityOk = false;
+            kmContinuityDetail = "上班交班 " + prevEndNum + " km → 本班接班 " + curStartNum + " km（相差 " + (gap > 0 ? "+" : "") + gap + " km）";
+          } else {
+            kmContinuityDetail = "已衔接上班交班 " + prevEndNum + " km";
+          }
+        }
+      }
+      const pendingFaults = typeof getAllVehicleFaults === "function" ? (getAllVehicleFaults() || []) : [];
+      const checkItems = [
+        {
+          ok: !missingEndKm,
+          title: missingEndKm ? "主巡查车尚未填写交班公里数" : "交班公里数已填写",
+          detail: missingEndKm
+            ? "归档后本班巡查里程将无法计算，也无法自动带入下一班。"
+            : ("本班合计行驶 " + formatKm(curMileSum.total) + " km")
+        },
+        {
+          ok: kmContinuityOk,
+          title: kmContinuityOk ? "里程衔接正常" : "与上一班交班里程存在断档",
+          detail: kmContinuityDetail
+        },
+        {
+          ok: closedTodayRepairs.length === 0,
+          title: closedTodayRepairs.length === 0 ? "无待补填在线表的闭环报修" : ("今日闭环 " + closedTodayRepairs.length + " 条报修待填在线表"),
+          detail: closedTodayRepairs.length === 0
+            ? "检查通过"
+            : "请确认已将报修闭环资料同步填写至在线表格。"
+        },
+        {
+          ok: pendingFaults.length === 0,
+          title: pendingFaults.length === 0 ? "无未修车辆故障遗留" : ("当前有 " + pendingFaults.length + " 项未修车辆故障"),
+          detail: pendingFaults.length === 0
+            ? "检查通过"
+            : ("将在交接卡中醒目提醒下一班：" + pendingFaults.slice(0, 2).map(function (f) { return f.vehicleName || "车辆"; }).join("、"))
+        }
+      ];
+
+      const hasWarning = checkItems.some(function (x) { return !x.ok; });
+      const endKmCheck = hasWarning
+        ? openPreArchiveChecklistModal(checkItems)
         : Promise.resolve(true);
 
       endKmCheck
@@ -5329,6 +5520,8 @@
               obstacleHits: normalizeObstacleHits(current.obstacleHits),
               rushGateLogs: normalizeRushGateLogs(current.rushGateLogs),
               handoverNote: String(current.handoverNote || "").trim(),
+              handoverFromCrew: String(current.handoverFromCrew || "").trim(),
+              acceptedAt: String(current.acceptedAt || "").trim(),
               archivedAt: new Date(now).toISOString(),
               createdAt: now,
               updatedAt: now
@@ -5361,7 +5554,8 @@
                 App.Storage.clearShiftDraft();
               }
               draft = createDraft(nextShiftKey);
-              draft.crewName = crewLabel;
+              // 值班手机模式下归档后清空预选班组，强制接班班组亲手点选防混班
+              draft.crewName = isDutyPhoneLocked() ? "" : crewLabel;
               draft.shiftLocked = false;
               dutySetupFromActive = false;
               lockedRouteExpanded = false;
@@ -5664,16 +5858,63 @@
         delHistBtn.className = "btn btn-sm btn-danger-outline shift-compact-op-btn";
         delHistBtn.textContent = "删除";
         delHistBtn.addEventListener("click", function () {
-          App.UI.confirmDialog("删除归档记录", "确认删除 " + (h.date || "") + " " + sMeta.name + "（" + (h.crewName || "") + "）的归档记录？", {
-            confirmText: "确认删除",
-            danger: true
-          }).then(function (ok) {
-            if (!ok) return;
-            data.shiftHistory = (data.shiftHistory || []).filter(function (x) { return x && x.id !== h.id; });
-            if (h._isLegacy) { data.shiftLogs = (data.shiftLogs || []).filter(function (x) { return x && x.id !== h.id; }); }
-            App.commitData();
-            App.UI.showToast("已删除该条归档记录", "info");
-          });
+          const doDelete = function () {
+            App.UI.confirmDialog("删除归档记录", "确认删除 " + (h.date || "") + " " + sMeta.name + "（" + (h.crewName || "") + "）的归档记录？", {
+              confirmText: "确认删除",
+              danger: true
+            }).then(function (ok) {
+              if (!ok) return;
+              data.shiftHistory = (data.shiftHistory || []).filter(function (x) { return x && x.id !== h.id; });
+              if (h._isLegacy) { data.shiftLogs = (data.shiftLogs || []).filter(function (x) { return x && x.id !== h.id; }); }
+              App.commitData();
+              App.UI.showToast("已删除该条归档记录", "info");
+            });
+          };
+          const sqCfg = App.Storage && typeof App.Storage.loadSquadSettings === "function" ? App.Storage.loadSquadSettings() : {};
+          const adminPwd = String((sqCfg && sqCfg.dutyPhonePassword) || "").trim();
+          const ageMs = Date.now() - (Number(h.createdAt) || 0);
+          if (isDutyPhoneLocked() && adminPwd && ageMs > 12 * 3600 * 1000) {
+            const pBox = document.createElement("div");
+            pBox.className = "section-stack";
+            const pTip = document.createElement("div");
+            pTip.style.fontSize = "13px";
+            pTip.textContent = "该归档记录已超过 12 小时，值班手机模式下删除需验证管理密码：";
+            const pIn = document.createElement("input");
+            pIn.type = "password";
+            pIn.className = "form-control";
+            pIn.placeholder = "请输入管理密码";
+            pBox.appendChild(pTip);
+            pBox.appendChild(pIn);
+            const pFoot = document.createElement("div");
+            pFoot.className = "modal-footer-actions";
+            const pcBtn = document.createElement("button");
+            pcBtn.type = "button";
+            pcBtn.className = "btn btn-outline";
+            pcBtn.textContent = "取消";
+            const pkBtn = document.createElement("button");
+            pkBtn.type = "button";
+            pkBtn.className = "btn btn-danger";
+            pkBtn.textContent = "验证并删除";
+            pFoot.appendChild(pcBtn);
+            pFoot.appendChild(pkBtn);
+            const closePwd = App.UI.openModal({
+              title: "管理密码验证（防误删）",
+              bodyEl: pBox,
+              footerEl: pFoot,
+              closeOnBackdrop: false
+            });
+            pcBtn.addEventListener("click", closePwd);
+            pkBtn.addEventListener("click", function () {
+              if (pIn.value.trim() !== adminPwd) {
+                App.UI.showToast("管理密码不正确", "error");
+                return;
+              }
+              closePwd();
+              doDelete();
+            });
+            return;
+          }
+          doDelete();
         });
 
         ops.appendChild(copyHistBtn);
