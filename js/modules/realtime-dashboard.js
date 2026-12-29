@@ -842,14 +842,38 @@
 
     var addPts = ptsFor("added");
     var clsPts = ptsFor("closed");
+    // 计算每日待处理积压趋势（严格基于真实 createdAt / closedAt 自然日推算）
+    var maxBacklog = 0;
+    buckets.forEach(function (b) {
+      var dayEndMs = toMs(b.date + "T23:59:59");
+      var openOnDay = 0;
+      (allIssues || []).forEach(function (it) {
+        var cms = toMs(it.createdAt);
+        if (cms <= 0 || cms > dayEndMs) return;
+        if (it.closed) {
+          var ems = toMs(it.closedAt || it.createdAt);
+          if (ems > 0 && ems <= dayEndMs) return;
+        }
+        openOnDay += 1;
+      });
+      b.backlog = openOnDay;
+      if (openOnDay > maxBacklog) maxBacklog = openOnDay;
+    });
+    if (maxBacklog > maxV) maxV = Math.ceil(maxBacklog * 1.1);
+    var addPts = ptsFor("added");
+    var clsPts = ptsFor("closed");
+    var bklPts = ptsFor("backlog");
     var addD = smoothPath(addPts);
     var clsD = smoothPath(clsPts);
+    var bklD = smoothPath(bklPts);
     if (addPts.length > 1) {
       svg.appendChild(svgEl("path", { d: addD + " L" + addPts[addPts.length - 1].x.toFixed(1) + "," + (PT + CH) + " L" + addPts[0].x.toFixed(1) + "," + (PT + CH) + " Z", fill: "url(#rdGradAdd)" }));
       svg.appendChild(svgEl("path", { d: clsD + " L" + clsPts[clsPts.length - 1].x.toFixed(1) + "," + (PT + CH) + " L" + clsPts[0].x.toFixed(1) + "," + (PT + CH) + " Z", fill: "url(#rdGradCls)" }));
     }
+    var bklLine = svgEl("path", { d: bklD, fill: "none", stroke: "#A78BFA", "stroke-width": "1.6", "stroke-dasharray": "4 3", "stroke-linecap": "round", opacity: "0.85" });
     var addLine = svgEl("path", { d: addD, fill: "none", stroke: "#F59E0B", "stroke-width": "2.4", "stroke-linecap": "round" });
     var clsLine = svgEl("path", { d: clsD, fill: "none", stroke: "#38BDF8", "stroke-width": "2.4", "stroke-linecap": "round" });
+    svg.appendChild(bklLine);
     svg.appendChild(addLine);
     svg.appendChild(clsLine);
     animateStrokeDraw(addLine);
@@ -888,7 +912,7 @@
       cross.setAttribute("x1", addPts[idx].x.toFixed(1));
       cross.setAttribute("x2", addPts[idx].x.toFixed(1));
       cross.setAttribute("visibility", "visible");
-      tip.textContent = b.label + " · 新增 " + b.added + " / 闭环 " + b.closed;
+      tip.textContent = b.label + " · 新增 " + b.added + " / 办结 " + b.closed + " / 积压 " + (b.backlog || 0);
       tip.style.display = "block";
       var leftPct = Math.max(12, Math.min(82, (addPts[idx].x / W) * 100));
       tip.style.left = leftPct + "%";
@@ -904,8 +928,9 @@
     var leg = document.createElement("div");
     leg.className = "rd-inline-legend";
     [
-      { c: "#F59E0B", l: "新增事件" },
-      { c: "#38BDF8", l: "已闭环" }
+      { c: "#F59E0B", l: "每日新增" },
+      { c: "#38BDF8", l: "每日办结" },
+      { c: "#A78BFA", l: "待处理积压" }
     ].forEach(function (x) {
       var sp = document.createElement("span");
       sp.className = "rd-leg-item";
@@ -1295,6 +1320,373 @@
 
   // ==================== 全屏精密遥测 Bento 驾驶舱 ====================
 
+  // ==================== V2.0 业务域聚合与钻取组件（零地图、纯真实数据） ====================
+
+  var RISK_META = {
+    high: { key: "high", label: "高风险", color: "#EF4444", pillCls: "is-risk-high", weight: 3 },
+    medium: { key: "medium", label: "中风险", color: "#F97316", pillCls: "is-risk-med", weight: 2 },
+    low: { key: "low", label: "低风险", color: "#EAB308", pillCls: "is-risk-low", weight: 1 },
+    normal: { key: "normal", label: "正常", color: "#22C55E", pillCls: "is-risk-normal", weight: 0 }
+  };
+
+  var LIFECYCLE_STAGES = [
+    { key: "discovered", label: "发现", color: "#38BDF8" },
+    { key: "dispatched", label: "已派单", color: "#818CF8" },
+    { key: "processing", label: "处理中", color: "#F59E0B" },
+    { key: "review", label: "待复核", color: "#A78BFA" },
+    { key: "closed", label: "已办结", color: "#22C55E" }
+  ];
+
+  function classifyIssueRisk(it) {
+    if (!it || it.closed) return "normal";
+    var txt = [it.title || "", it.note || "", it.status || ""].join(" ");
+    if (it.overdue || it.daysPending >= 7 || /事故|塌方|滑坡|严重|中断|险情|隧道|停工整改|火灾|危化/.test(txt)) return "high";
+    if (it.daysPending >= 3 || /爆胎|障碍物|占道|损坏|故障|积水|隐患|边坡|裂缝|护栏/.test(txt)) return "medium";
+    return "low";
+  }
+
+  function mapIssueLifecycleStage(it) {
+    if (!it) return "discovered";
+    if (it.closed) return "closed";
+    var st = String(it.status || "").trim();
+    if (/复核|验收|待核/.test(st)) return "review";
+    if (/处理中|跟进中|整改中|处置中|在办/.test(st)) return "processing";
+    if (/派单|通知|已转|已报/.test(st)) return "dispatched";
+    return "discovered";
+  }
+
+  function formatDateTimeShort(val) {
+    var ms = toMs(val);
+    if (!ms) return "—";
+    var d = new Date(ms);
+    return String(d.getMonth() + 1).padStart(2, "0") + "-" +
+      String(d.getDate()).padStart(2, "0") + " " +
+      String(d.getHours()).padStart(2, "0") + ":" +
+      String(d.getMinutes()).padStart(2, "0");
+  }
+
+  function extractRoadKey(item) {
+    if (!item) return "";
+    var explicit = String(item.roadName || item.section || item.direction || "").trim();
+    var stakeKm = parseStakeKm((item.stake || "") + " " + (item.title || ""));
+    if (stakeKm !== null) {
+      return "K" + stakeKm + " 路段";
+    }
+    if (explicit) return explicit;
+    return "未标注桩号";
+  }
+
+  function buildRoadSegments(agg) {
+    var map = {};
+    function ensure(name) {
+      if (!map[name]) {
+        map[name] = {
+          name: name,
+          total: 0,
+          open: 0,
+          closed: 0,
+          overdue: 0,
+          highRisk: 0,
+          hasTunnelSite: false,
+          hasFastlaneSite: false,
+          siteCount: 0,
+          latestEvent: "",
+          latestMs: 0,
+          items: [],
+          sites: []
+        };
+      }
+      return map[name];
+    }
+
+    (agg.allIssues || []).forEach(function (it) {
+      if (!it) return;
+      var rk = extractRoadKey(it);
+      var seg = ensure(rk);
+      seg.total += 1;
+      seg.items.push(it);
+      if (it.closed) seg.closed += 1;
+      else seg.open += 1;
+      if (it.overdue) seg.overdue += 1;
+      if (classifyIssueRisk(it) === "high") seg.highRisk += 1;
+      var ms = toMs(it.createdAt || it.closedAt);
+      if (ms >= seg.latestMs) {
+        seg.latestMs = ms;
+        seg.latestEvent = it.title || "事件记录";
+      }
+    });
+
+    (agg.activeSites || []).forEach(function (s) {
+      if (!s) return;
+      var rk = extractRoadKey(s);
+      var seg = ensure(rk);
+      seg.siteCount += 1;
+      seg.sites.push(s);
+      if (s.riskKey === "tunnel") seg.hasTunnelSite = true;
+      if (s.riskKey === "fastlane") seg.hasFastlaneSite = true;
+      if (!seg.latestEvent) seg.latestEvent = s.title || "在施施工";
+    });
+
+    var list = Object.keys(map).map(function (k) {
+      var seg = map[k];
+      if (seg.overdue > 0 || seg.highRisk > 0 || seg.open >= 2 || seg.hasTunnelSite) seg.riskLevel = "high";
+      else if (seg.open === 1 || seg.hasFastlaneSite) seg.riskLevel = "medium";
+      else if (seg.total > 0 || seg.siteCount > 0) seg.riskLevel = "low";
+      else seg.riskLevel = "normal";
+      seg.riskMeta = RISK_META[seg.riskLevel] || RISK_META.normal;
+      return seg;
+    });
+
+    list.sort(function (a, b) {
+      var dw = (b.riskMeta.weight || 0) - (a.riskMeta.weight || 0);
+      if (dw !== 0) return dw;
+      if (b.overdue !== a.overdue) return b.overdue - a.overdue;
+      if (b.open !== a.open) return b.open - a.open;
+      return b.total - a.total;
+    });
+    return list;
+  }
+
+  function computePeriodTrends(allIssues) {
+    var now = Date.now();
+    var d7 = now - 7 * 86400000;
+    var d14 = now - 14 * 86400000;
+    var curAdded = 0, prevAdded = 0, curClosed = 0, prevClosed = 0;
+    (allIssues || []).forEach(function (it) {
+      var cms = toMs(it.createdAt);
+      if (cms >= d7 && cms <= now) curAdded += 1;
+      else if (cms >= d14 && cms < d7) prevAdded += 1;
+      if (it.closed) {
+        var ems = toMs(it.closedAt || it.createdAt);
+        if (ems >= d7 && ems <= now) curClosed += 1;
+        else if (ems >= d14 && ems < d7) prevClosed += 1;
+      }
+    });
+    var hasPrev = prevAdded > 0 || prevClosed > 0;
+    return {
+      hasPrev: hasPrev,
+      addedDelta: hasPrev ? (curAdded - prevAdded) : null,
+      closedDelta: hasPrev ? (curClosed - prevClosed) : null
+    };
+  }
+
+  function createRingProgressSvg(pct, centerText, subText, strokeColor) {
+    var p = Math.max(0, Math.min(100, Number(pct) || 0));
+    var size = 96, r = 38, c = 2 * Math.PI * r;
+    var wrap = document.createElement("div");
+    wrap.className = "rd-ring-wrap";
+    var svg = svgEl("svg", { width: String(size), height: String(size), viewBox: "0 0 " + size + " " + size });
+    svg.appendChild(svgEl("circle", { cx: "48", cy: "48", r: String(r), fill: "none", stroke: "var(--rd-track, rgba(148,163,184,0.18))", "stroke-width": "8" }));
+    svg.appendChild(svgEl("circle", {
+      cx: "48", cy: "48", r: String(r), fill: "none", stroke: strokeColor || "#22C55E",
+      "stroke-width": "8", "stroke-linecap": "round",
+      "stroke-dasharray": ((p / 100) * c).toFixed(1) + " " + c.toFixed(1),
+      transform: "rotate(-90 48 48)"
+    }));
+    var t1 = svgEl("text", { x: "48", y: "47", "text-anchor": "middle", fill: "var(--rd-text, #F8FAFC)", "font-size": "20", "font-weight": "800" });
+    t1.textContent = centerText;
+    svg.appendChild(t1);
+    var t2 = svgEl("text", { x: "48", y: "62", "text-anchor": "middle", fill: "var(--rd-muted, #94A3B8)", "font-size": "10" });
+    t2.textContent = subText;
+    svg.appendChild(t2);
+    wrap.appendChild(svg);
+    return wrap;
+  }
+
+  function openDetailListModal(title, items, extraSites) {
+    if (!App.UI || typeof App.UI.openModal !== "function") return;
+    var body = document.createElement("div");
+    body.className = "section-stack";
+    body.style.gap = "8px";
+
+    var list = Array.isArray(items) ? items : [];
+    var sites = Array.isArray(extraSites) ? extraSites : [];
+    if (list.length === 0 && sites.length === 0) {
+      var empty = document.createElement("div");
+      empty.className = "card-note";
+      empty.style.cssText = "text-align:center;padding:18px 12px;";
+      empty.textContent = "当前分类下暂无真实记录。";
+      body.appendChild(empty);
+    }
+
+    list.forEach(function (it) {
+      var rk = classifyIssueRisk(it);
+      var rm = RISK_META[rk] || RISK_META.normal;
+      var card = document.createElement("div");
+      card.className = "card";
+      card.style.cssText = "padding:10px 12px;gap:4px;";
+      var head = document.createElement("div");
+      head.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;";
+      var t = document.createElement("strong");
+      t.style.fontSize = "13.5px";
+      t.textContent = maskSensitiveText(it.title || "未命名事件", true);
+      var bWrap = document.createElement("div");
+      bWrap.style.cssText = "display:inline-flex;gap:5px;flex-wrap:wrap;";
+      if (it.overdue) {
+        var ob = document.createElement("span");
+        ob.className = "badge badge-danger";
+        ob.textContent = "超期 " + it.daysPending + "天";
+        bWrap.appendChild(ob);
+      }
+      var rb = document.createElement("span");
+      rb.className = "badge";
+      rb.style.cssText = "border:1px solid " + rm.color + ";color:" + rm.color + ";";
+      rb.textContent = rm.label;
+      bWrap.appendChild(rb);
+      head.appendChild(t);
+      head.appendChild(bWrap);
+
+      var meta = document.createElement("div");
+      meta.className = "text-muted";
+      meta.style.cssText = "font-size:12px;line-height:1.5;";
+      meta.textContent = [
+        it.stake ? ("桩号：" + it.stake) : "",
+        it.direction || "",
+        "状态：" + (it.status || "—"),
+        "责任：" + (it.responsibleDept || "未分派"),
+        "发现：" + formatDateTimeShort(it.createdAt)
+      ].filter(Boolean).join(" · ");
+
+      card.appendChild(head);
+      card.appendChild(meta);
+      if (it.note) {
+        var nt = document.createElement("div");
+        nt.className = "text-muted";
+        nt.style.cssText = "font-size:12px;margin-top:2px;";
+        nt.textContent = maskSensitiveText(it.note, true);
+        card.appendChild(nt);
+      }
+      body.appendChild(card);
+    });
+
+    sites.forEach(function (s) {
+      var sc = document.createElement("div");
+      sc.className = "card";
+      sc.style.cssText = "padding:10px 12px;";
+      sc.textContent = "在施施工 · " + [s.stake, s.direction, s.title].filter(Boolean).join(" · ");
+      body.appendChild(sc);
+    });
+
+    var closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "btn btn-outline btn-block";
+    closeBtn.textContent = "关闭";
+    var close = App.UI.openModal({ title: title, bodyEl: body, footerEl: closeBtn });
+    closeBtn.addEventListener("click", close);
+  }
+
+  function exportDashboardCsv(squadName, roadSegments, agg) {
+    try {
+      var rows = [
+        ["路段名称", "风险等级", "事件总数", "待处理", "超期", "高风险", "已办结", "在施施工", "最新事件"]
+      ];
+      (roadSegments || []).forEach(function (seg) {
+        rows.push([
+          seg.name, seg.riskMeta.label, seg.total, seg.open, seg.overdue, seg.highRisk, seg.closed, seg.siteCount,
+          String(seg.latestEvent || "").replace(/"/g, '""')
+        ]);
+      });
+      var csv = "\uFEFF" + rows.map(function (r) {
+        return r.map(function (cell) { return '"' + String(cell == null ? "" : cell) + '"'; }).join(",");
+      }).join("\r\n");
+      var blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      var url = global.URL && global.URL.createObjectURL ? global.URL.createObjectURL(blob) : "";
+      if (url) {
+        var a = document.createElement("a");
+        a.href = url;
+        a.download = (squadName || "三中队") + "_实时看板报表_" + formatDateKey(Date.now()) + ".csv";
+        document.body.appendChild(a);
+        a.click();
+        if (a.parentNode) a.parentNode.removeChild(a);
+        global.setTimeout(function () { global.URL.revokeObjectURL(url); }, 1000);
+      }
+      if (App.UI && App.UI.showToast) App.UI.showToast("已导出实时看板 CSV 报表（共 " + roadSegments.length + " 条路段）", "success");
+    } catch (err) {
+      if (App.UI && App.UI.showToast) App.UI.showToast("导出失败：" + ((err && err.message) || "浏览器不支持"), "error");
+    }
+  }
+
+  function computeCockpitAnalyticsV2(agg, roadSegments) {
+    var hasData = agg.totalCount > 0 || agg.activeSites.length > 0 || ((agg.shiftMileage.morning || 0) + (agg.shiftMileage.mid || 0) + (agg.shiftMileage.night || 0)) > 0;
+    if (!hasData) {
+      return { hasData: false, healthScore: 0, healthGrade: "", gradeKey: "empty", blocks: [] };
+    }
+    var closeRate = agg.totalCount > 0 ? Math.round((agg.closedCount / agg.totalCount) * 100) : 100;
+    var over7 = agg.openIssues.filter(function (it) { return it.daysPending >= 7; }).length;
+    var mid37 = agg.openIssues.filter(function (it) { return it.daysPending >= 3 && it.daysPending < 7; }).length;
+    var highRiskSites = agg.activeSites.filter(function (s) { return s.riskKey === "tunnel" || s.riskKey === "fastlane"; });
+    var score = 100;
+    if (agg.totalCount > 0) score -= Math.round(Math.max(0, (85 - closeRate) * 0.35));
+    score -= Math.min(25, over7 * 5 + mid37 * 2);
+    score -= Math.min(12, highRiskSites.length * 3);
+    score = Math.max(35, Math.min(100, score));
+    var grade = score >= 88 ? "优秀" : (score >= 72 ? "稳健" : "需重点关注");
+    var gradeKey = score >= 88 ? "good" : (score >= 72 ? "mid" : "warn");
+
+    var blocks = [];
+    // 【高风险预警】
+    var topRiskSeg = (roadSegments || []).find(function (s) { return s.riskLevel === "high"; });
+    if (topRiskSeg) {
+      blocks.push({
+        tag: "【高风险预警】",
+        tone: "danger",
+        text: topRiskSeg.name + " 当前存在 " + topRiskSeg.highRisk + " 起高风险事件、" + topRiskSeg.open + " 起待处理" +
+          (topRiskSeg.hasTunnelSite ? "（含涉隧道施工）" : "") + "，需要重点关注。"
+      });
+    } else if (highRiskSites.length > 0) {
+      blocks.push({
+        tag: "【高风险预警】",
+        tone: "danger",
+        text: "当前有 " + highRiskSites.length + " 处涉隧道/超车道高风险占道施工，请重点关注现场围蔽与缓冲区规范。"
+      });
+    } else {
+      blocks.push({
+        tag: "【高风险预警】",
+        tone: "good",
+        text: "当前暂无集中高风险事件路段，继续保持常态化巡查防控。"
+      });
+    }
+
+    // 【超期督办】
+    var deptOverdue = {};
+    agg.openIssues.filter(function (it) { return it.overdue; }).forEach(function (it) {
+      var dDef = DEPT_DEFS.find(function (x) { return x.key === it.deptKey; });
+      var label = dDef ? dDef.label : "未分派";
+      deptOverdue[label] = (deptOverdue[label] || 0) + 1;
+    });
+    var topOdDept = "", topOdCnt = 0;
+    Object.keys(deptOverdue).forEach(function (k) { if (deptOverdue[k] > topOdCnt) { topOdCnt = deptOverdue[k]; topOdDept = k; } });
+    if (topOdCnt > 0) {
+      blocks.push({
+        tag: "【超期督办】",
+        tone: "warning",
+        text: "「" + topOdDept + "」存在 " + topOdCnt + " 起超期事件（全队共超期 " + agg.overdueCount + " 起），建议及时跟进督办。"
+      });
+    } else {
+      blocks.push({
+        tag: "【超期督办】",
+        tone: "good",
+        text: "当前无超期未办结事件，各责任单位流转时效正常。"
+      });
+    }
+
+    // 【管理建议】
+    var oldest = agg.openIssues.slice().sort(function (a, b) { return b.daysPending - a.daysPending; })[0];
+    var trendInfo = computePeriodTrends(agg.allIssues);
+    var advParts = [];
+    if (oldest && oldest.daysPending > 0) {
+      advParts.push("最长未处理事件为「" + (oldest.title || "未命名") + "」（已滞留 " + oldest.daysPending + " 天）");
+    }
+    if (trendInfo.hasPrev && trendInfo.addedDelta !== null) {
+      advParts.push("近 7 天新增较上一周期 " + (trendInfo.addedDelta >= 0 ? "+" : "") + trendInfo.addedDelta + " 条");
+    }
+    if (topRiskSeg) advParts.push("建议优先安排 " + topRiskSeg.name + " 巡查与隐患复核");
+    else advParts.push("建议保持重点桥隧路段巡查密度与服务区打卡");
+    blocks.push({ tag: "【管理建议】", tone: "info", text: advParts.join("；") + "。" });
+
+    return { hasData: true, healthScore: score, healthGrade: grade, gradeKey: gradeKey, blocks: blocks };
+  }
+
   function openDashboardModal() {
     var existing = global.document.getElementById("rd-cockpit-overlay");
     if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
@@ -1304,6 +1696,11 @@
     var activeDeptHover = "";
     var trendWindow = 14;
     var mileageMode = "shift"; // "shift" | "daily"
+    var taskWindow = "all"; // "all" | "7" | "30"
+    var roadRiskFilter = "all"; // "all" | "high" | "medium" | "low" | "normal"
+    var roadSearch = "";
+    var rankSortKey = "total"; // "total" | "overdue" | "highRisk"
+    var showAllAlerts = false;
     var errExpanded = false;
 
     var overlay = document.createElement("div");
@@ -1456,13 +1853,16 @@
       var focus = targetList[0] || { squadName: "三中队", syncedAt: 0, team: "", shiftName: "", totalKm: null };
       var agg = aggregateSummaries(targetList);
 
-      // 三环指标：闭环率 / 分派完整率 / 按期率
       var closeRate = safePct(agg.closedCount, agg.totalCount);
       var assignedCnt = agg.allIssues.filter(function (it) { return it.deptKey !== "unassigned"; }).length;
       var assignRate = agg.totalCount > 0 ? safePct(assignedCnt, agg.totalCount) : 0;
       var onTimeRate = agg.openIssues.length > 0 ? safePct(agg.openIssues.length - agg.overdueCount, agg.openIssues.length) : (agg.totalCount > 0 ? 100 : 0);
+      var roadSegments = buildRoadSegments(agg);
+      var normalSegCount = roadSegments.filter(function (s) { return s.riskLevel === "normal"; }).length;
+      var roadNormalRate = roadSegments.length > 0 ? safePct(normalSegCount, roadSegments.length) : null;
+      var trends = computePeriodTrends(agg.allIssues);
 
-      // ===== Hero 渐变弧形头图（无假状态栏 + 细光线扫过） =====
+      // ===== Hero 渐变弧形头图（V2.0 标题 + 刷新周期配置 + 三环仪表） =====
       var hero = document.createElement("header");
       hero.className = "rd-hero";
       var heroInner = document.createElement("div");
@@ -1470,9 +1870,36 @@
 
       var topTools = document.createElement("div");
       topTools.className = "rd-hero-tools";
+
+      var pollSel = document.createElement("select");
+      pollSel.className = "rd-poll-select";
+      pollSel.title = "自动刷新间隔";
+      pollSel.setAttribute("aria-label", "自动刷新间隔");
+      [
+        { v: 0, l: "手动刷新" },
+        { v: 5, l: "5分钟刷新" },
+        { v: 10, l: "10分钟刷新" }
+      ].forEach(function (optCfg) {
+        var op = document.createElement("option");
+        op.value = String(optCfg.v);
+        op.textContent = optCfg.l;
+        pollSel.appendChild(op);
+      });
+      pollSel.value = String(cfg.pollMinutes || 0);
+      pollSel.addEventListener("change", function () {
+        var nextCfg = loadConfig();
+        nextCfg.pollMinutes = Number(pollSel.value) || 0;
+        saveConfig(nextCfg);
+        restartPolling();
+        if (App.UI && App.UI.showToast) {
+          App.UI.showToast(nextCfg.pollMinutes > 0 ? ("已开启每 " + nextCfg.pollMinutes + " 分钟自动刷新") : "已切换为手动刷新", "info");
+        }
+      });
+      topTools.appendChild(pollSel);
+
       var refreshBtn = document.createElement("button");
       refreshBtn.type = "button"; refreshBtn.className = "rd-icon-btn" + (isRefreshing ? " is-spin" : "");
-      refreshBtn.title = "刷新数据"; refreshBtn.setAttribute("aria-label", "刷新数据");
+      refreshBtn.title = "立即刷新数据"; refreshBtn.setAttribute("aria-label", "立即刷新数据");
       refreshBtn.appendChild(createIconSvg("refresh"));
       refreshBtn.addEventListener("click", function () {
         refreshBtn.classList.add("is-spin");
@@ -1510,22 +1937,21 @@
       heroLeft.className = "rd-hero-left";
       var hTitle = document.createElement("h1");
       hTitle.className = "rd-hero-title";
-      hTitle.textContent = isSingle ? (focus.squadName + "数据看板") : (activeSquadFilter === "all" ? "多中队数据看板" : (focus.squadName + "数据看板"));
+      hTitle.textContent = isSingle ? (focus.squadName + "路政实时看板 V2.0") : (activeSquadFilter === "all" ? "多中队路政实时看板 V2.0" : (focus.squadName + "路政实时看板 V2.0"));
       heroLeft.appendChild(hTitle);
 
       var fresh = getFreshnessMeta(focus.syncedAt);
       var pills = document.createElement("div");
       pills.className = "rd-hero-pills";
       var roPill = document.createElement("span");
-      roPill.className = "rd-glass-pill"; roPill.textContent = "只读";
+      roPill.className = "rd-glass-pill"; roPill.textContent = "只读驾驶舱 · 无地图";
       var syncPill = document.createElement("span");
       syncPill.className = "rd-glass-pill";
       var dot = document.createElement("span");
       dot.className = "rd-fresh-dot " + fresh.dot;
-      syncPill.appendChild(dot); syncPill.appendChild(document.createTextNode(fresh.label));
+      syncPill.appendChild(dot); syncPill.appendChild(document.createTextNode("最后更新：" + fresh.label));
       pills.appendChild(roPill); pills.appendChild(syncPill);
 
-      // 降噪紧凑报错微胶囊（点击展开原因 + 重试）
       if (focus.lastError) {
         var errPill = document.createElement("button");
         errPill.type = "button";
@@ -1541,7 +1967,7 @@
       var totalShiftKm = (agg.shiftMileage.morning || 0) + (agg.shiftMileage.mid || 0) + (agg.shiftMileage.night || 0);
       var subLine = document.createElement("div");
       subLine.className = "rd-hero-sub";
-      subLine.textContent = [focus.team || "暂无班组", focus.shiftName || "暂无班次", totalShiftKm > 0 ? ("累计 " + totalShiftKm + " km") : "里程暂无"].join(" · ");
+      subLine.textContent = [focus.team || "暂无班组", focus.shiftName || "暂无班次", totalShiftKm > 0 ? ("累计巡查 " + totalShiftKm + " km") : "里程暂无"].join(" · ");
       heroLeft.appendChild(subLine);
 
       heroMain.appendChild(heroLeft);
@@ -1554,7 +1980,7 @@
       hero.appendChild(curveSvg);
       scroller.appendChild(hero);
 
-      // ===== 12 栅格 Bento 主体容器 =====
+      // ===== 12 栅格 Bento 主体容器（V2.0 全部 11 模块 + 闭环漏斗） =====
       var content = document.createElement("div");
       content.className = "rd-bento-grid";
 
@@ -1574,28 +2000,287 @@
         content.appendChild(errPop);
       }
 
-      // Row 1 左：悬浮 3 列汇总卡（已闭环 / 待闭环 / 逾期）
-      var floatCard = document.createElement("div");
-      floatCard.className = "rd-float-card rd-bento-kpi rd-anim-in";
+      // ===== 模块 1：顶部核心 5 指标卡 =====
+      var kpiStrip = document.createElement("div");
+      kpiStrip.className = "rd-kpi5-grid rd-bento-full rd-anim-in";
       [
-        { label: "已闭环", val: agg.closedCount, cls: "is-green" },
-        { label: "待闭环", val: agg.openIssues.length, cls: "is-blue" },
-        { label: "逾期", val: agg.overdueCount, cls: "is-red" }
-      ].forEach(function (col) {
-        var box = document.createElement("div");
-        box.className = "rd-float-col";
-        var l = document.createElement("div"); l.className = "rd-float-label"; l.textContent = col.label;
-        var v = document.createElement("div"); v.className = "rd-float-val " + col.cls;
-        animateCountUp(v, col.val, "", 750);
-        box.appendChild(l); box.appendChild(v);
-        floatCard.appendChild(box);
+        {
+          label: "路段总数", val: roadSegments.length, suffix: "", cls: "is-blue",
+          sub: "按桩号归口去重",
+          onClick: function () { openDetailListModal("路段汇总（" + roadSegments.length + " 段）", agg.allIssues, agg.activeSites); }
+        },
+        {
+          label: "待处理事件", val: agg.openIssues.length, suffix: "", cls: "is-amber",
+          sub: trends.hasPrev && trends.addedDelta !== null ? ("近7日新增 " + (trends.addedDelta >= 0 ? "+" : "") + trends.addedDelta) : "含处理中/待复核",
+          onClick: function () { openDetailListModal("待处理事件（" + agg.openIssues.length + " 条）", agg.openIssues, []); }
+        },
+        {
+          label: "超期事件", val: agg.overdueCount, suffix: "", cls: "is-red",
+          sub: "待处理子集(不重复计)",
+          onClick: function () {
+            var od = agg.openIssues.filter(function (it) { return it.overdue; });
+            openDetailListModal("超期事件（" + od.length + " 条）", od, []);
+          }
+        },
+        {
+          label: "已办结事件", val: agg.closedCount, suffix: "", cls: "is-green",
+          sub: trends.hasPrev && trends.closedDelta !== null ? ("近7日办结 " + (trends.closedDelta >= 0 ? "+" : "") + trends.closedDelta) : "按办结时间统计",
+          onClick: function () {
+            var cl = agg.allIssues.filter(function (it) { return it.closed; });
+            openDetailListModal("已办结事件（" + cl.length + " 条）", cl, []);
+          }
+        },
+        {
+          label: "路段正常率", val: roadNormalRate === null ? -1 : roadNormalRate, suffix: "%", cls: "is-cyan",
+          sub: roadSegments.length > 0 ? ("正常 " + normalSegCount + " / " + roadSegments.length) : "暂无路段数据",
+          onClick: function () { roadRiskFilter = "normal"; render(); }
+        }
+      ].forEach(function (k) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "rd-kpi5-card " + k.cls;
+        var lb = document.createElement("span"); lb.className = "rd-kpi5-label"; lb.textContent = k.label;
+        var vl = document.createElement("span"); vl.className = "rd-kpi5-val " + k.cls;
+        if (k.val < 0) vl.textContent = "—";
+        else animateCountUp(vl, k.val, k.suffix, 650);
+        var sb = document.createElement("span"); sb.className = "rd-kpi5-sub"; sb.textContent = k.sub;
+        btn.appendChild(lb); btn.appendChild(vl); btn.appendChild(sb);
+        btn.addEventListener("click", k.onClick);
+        kpiStrip.appendChild(btn);
       });
-      content.appendChild(floatCard);
+      content.appendChild(kpiStrip);
 
-      // Row 1 右：事件趋势双折线发光面积图
-      content.appendChild(createTrendChart(agg.allIssues, trendWindow, function (w) { trendWindow = w; render(); }));
+      // ===== 事件业务闭环：发现 → 已派单 → 处理中 → 待复核 → 已办结 =====
+      var lcCard = document.createElement("section");
+      lcCard.className = "rd-card rd-bento-full rd-anim-in";
+      var lcHead = document.createElement("div"); lcHead.className = "rd-card-head";
+      var lcTw = document.createElement("div"); lcTw.className = "rd-card-title-wrap";
+      lcTw.appendChild(createIconSvg("pulse"));
+      var lcTitle = document.createElement("span"); lcTitle.className = "rd-card-title"; lcTitle.textContent = "事件业务闭环进度";
+      lcTw.appendChild(lcTitle);
+      var lcNote = document.createElement("span"); lcNote.className = "rd-radar-tip"; lcNote.textContent = "兼容现有状态字段映射，点击查看明细";
+      lcHead.appendChild(lcTw); lcHead.appendChild(lcNote); lcCard.appendChild(lcHead);
 
-      // Row 2 左：责任部门占比 Donut
+      var stageBuckets = { discovered: [], dispatched: [], processing: [], review: [], closed: [] };
+      agg.allIssues.forEach(function (it) {
+        var sk = mapIssueLifecycleStage(it);
+        if (stageBuckets[sk]) stageBuckets[sk].push(it);
+      });
+      var lcRow = document.createElement("div");
+      lcRow.className = "rd-lifecycle-row";
+      LIFECYCLE_STAGES.forEach(function (st, idx) {
+        var sItems = stageBuckets[st.key] || [];
+        var sBtn = document.createElement("button");
+        sBtn.type = "button";
+        sBtn.className = "rd-lifecycle-step";
+        var sDot = document.createElement("span"); sDot.className = "rd-lc-dot"; sDot.style.background = st.color;
+        var sName = document.createElement("span"); sName.className = "rd-lc-label"; sName.textContent = st.label;
+        var sCnt = document.createElement("strong"); sCnt.className = "rd-lc-val"; sCnt.style.color = st.color; sCnt.textContent = String(sItems.length);
+        sBtn.appendChild(sDot); sBtn.appendChild(sName); sBtn.appendChild(sCnt);
+        sBtn.addEventListener("click", function () {
+          openDetailListModal("闭环阶段 · " + st.label + "（" + sItems.length + " 条）", sItems, []);
+        });
+        lcRow.appendChild(sBtn);
+        if (idx < LIFECYCLE_STAGES.length - 1) {
+          var arr = document.createElement("span"); arr.className = "rd-lc-arrow"; arr.textContent = "›";
+          lcRow.appendChild(arr);
+        }
+      });
+      lcCard.appendChild(lcRow);
+      content.appendChild(lcCard);
+
+      // ===== Row 3：左 8 列（事件趋势 + 路段健康分布 + 养护任务完成率） | 右 4 列（最新预警面板） =====
+      var mainCol = document.createElement("div");
+      mainCol.className = "rd-bento-8 rd-v2-stack";
+
+      // 模块 2：事件趋势分析
+      var trendEl = createTrendChart(agg.allIssues, trendWindow, function (w) { trendWindow = w; render(); });
+      trendEl.classList.remove("rd-bento-trend");
+      mainCol.appendChild(trendEl);
+
+      // 嵌套双列：模块 3（路段健康分布） + 模块 5（养护任务完成率）
+      var subGrid2 = document.createElement("div");
+      subGrid2.className = "rd-v2-subgrid2";
+
+      // 模块 3：路段健康分布
+      var healthCard = document.createElement("section");
+      healthCard.className = "rd-card rd-anim-in";
+      var hHead = document.createElement("div"); hHead.className = "rd-card-head";
+      var hTw = document.createElement("div"); hTw.className = "rd-card-title-wrap";
+      hTw.appendChild(createIconSvg("shield"));
+      var hTitle2 = document.createElement("span"); hTitle2.className = "rd-card-title"; hTitle2.textContent = "路段健康分布";
+      hTw.appendChild(hTitle2); hHead.appendChild(hTw); healthCard.appendChild(hHead);
+      var riskCounts = { normal: 0, low: 0, medium: 0, high: 0 };
+      roadSegments.forEach(function (seg) { riskCounts[seg.riskLevel] = (riskCounts[seg.riskLevel] || 0) + 1; });
+      var hKeys = ["normal", "low", "medium", "high"];
+      var hPcts = distributePercentages(hKeys.map(function (k) { return riskCounts[k]; }));
+      var hSegs = hKeys.map(function (k, idx) {
+        return { key: k, label: RISK_META[k].label, color: RISK_META[k].color, count: riskCounts[k], pct: hPcts[idx] };
+      });
+      var hBody = document.createElement("div"); hBody.className = "rd-donut-layout";
+      hBody.appendChild(createDonutSvg(hSegs.filter(function (x) { return x.count > 0; }), roadSegments.length, roadRiskFilter === "all" ? "" : roadRiskFilter, function (k) {
+        roadRiskFilter = roadRiskFilter === k ? "all" : k; render();
+      }));
+      var hLeg = document.createElement("div"); hLeg.className = "rd-dept-legend";
+      hSegs.forEach(function (x) {
+        var r = document.createElement("button"); r.type = "button";
+        r.className = "rd-dept-row" + (roadRiskFilter !== "all" && roadRiskFilter !== x.key ? " is-dim" : "");
+        var pl = document.createElement("span"); pl.className = "rd-risk-dot-lbl";
+        var dt = document.createElement("span"); dt.className = "rd-dept-dot"; dt.style.background = x.color;
+        pl.appendChild(dt); pl.appendChild(document.createTextNode(x.label));
+        var ct = document.createElement("span"); ct.className = "rd-dept-pct"; ct.textContent = x.count + " 段";
+        var pv = document.createElement("span"); pv.className = "rd-radar-tip"; pv.textContent = x.pct + "%";
+        r.appendChild(pl); r.appendChild(ct); r.appendChild(pv);
+        r.addEventListener("click", function () { roadRiskFilter = roadRiskFilter === x.key ? "all" : x.key; render(); });
+        hLeg.appendChild(r);
+      });
+      hBody.appendChild(hLeg); healthCard.appendChild(hBody); subGrid2.appendChild(healthCard);
+
+      // 模块 5：养护任务完成率（复用真实养护类事件 + 在施施工口径，绝不虚构）
+      var taskCard = document.createElement("section");
+      taskCard.className = "rd-card rd-anim-in";
+      var tHead = document.createElement("div"); tHead.className = "rd-card-head";
+      var tTw = document.createElement("div"); tTw.className = "rd-card-title-wrap";
+      tTw.appendChild(createIconSvg("pie"));
+      var tTitle = document.createElement("span"); tTitle.className = "rd-card-title"; tTitle.textContent = "养护任务完成率";
+      tTw.appendChild(tTitle);
+      var tSw = document.createElement("div"); tSw.className = "rd-mini-switch";
+      [{ k: "all", l: "全部" }, { k: "7", l: "7日" }, { k: "30", l: "30日" }].forEach(function (twOpt) {
+        var tb = document.createElement("button"); tb.type = "button";
+        tb.className = "rd-mini-switch-btn" + (taskWindow === twOpt.k ? " is-active" : "");
+        tb.textContent = twOpt.l;
+        tb.addEventListener("click", function () { taskWindow = twOpt.k; render(); });
+        tSw.appendChild(tb);
+      });
+      tHead.appendChild(tTw); tHead.appendChild(tSw); taskCard.appendChild(tHead);
+
+      var taskCutoff = taskWindow === "all" ? 0 : (Date.now() - Number(taskWindow) * 86400000);
+      var maintIssues = agg.allIssues.filter(function (it) {
+        if (it.deptKey !== "maintenance") return false;
+        if (taskCutoff > 0 && toMs(it.createdAt) < taskCutoff) return false;
+        return true;
+      });
+      var mDone = maintIssues.filter(function (it) { return it.closed; }).length;
+      var mDoing = maintIssues.filter(function (it) { return !it.closed && mapIssueLifecycleStage(it) !== "discovered"; }).length;
+      var mTodo = maintIssues.filter(function (it) { return !it.closed && mapIssueLifecycleStage(it) === "discovered"; }).length;
+      var mTotal = maintIssues.length;
+      var mRate = mTotal > 0 ? safePct(mDone, mTotal) : 0;
+
+      var tBody = document.createElement("div"); tBody.className = "rd-donut-layout";
+      tBody.appendChild(createRingProgressSvg(mRate, mTotal > 0 ? (mRate + "%") : "—", "完成率", "#22C55E"));
+      var tStats = document.createElement("div"); tStats.className = "rd-task-stats";
+      [
+        { l: "计划任务", v: mTotal, c: "#38BDF8" },
+        { l: "已完成", v: mDone, c: "#22C55E" },
+        { l: "进行中", v: mDoing, c: "#F59E0B" },
+        { l: "未开始", v: mTodo, c: "#94A3B8" }
+      ].forEach(function (st) {
+        var r = document.createElement("div"); r.className = "rd-task-row";
+        var lb = document.createElement("span"); lb.textContent = st.l;
+        var vl = document.createElement("strong"); vl.style.color = st.c; vl.textContent = String(st.v);
+        r.appendChild(lb); r.appendChild(vl); tStats.appendChild(r);
+      });
+      tBody.appendChild(tStats);
+      taskCard.appendChild(tBody);
+      var tNote = document.createElement("div"); tNote.className = "rd-radar-tip"; tNote.style.textAlign = "left";
+      tNote.textContent = "口径：按真实「养护」责任部门事件统计（无独立养护计划表时不虚构）";
+      taskCard.appendChild(tNote);
+      subGrid2.appendChild(taskCard);
+      mainCol.appendChild(subGrid2);
+      content.appendChild(mainCol);
+
+      // ===== 模块 4：右侧独立「最新预警」面板 =====
+      var alertCard = document.createElement("section");
+      alertCard.className = "rd-card rd-bento-4 rd-alert-panel rd-anim-in";
+      var alHead = document.createElement("div"); alHead.className = "rd-card-head";
+      var alTw = document.createElement("div"); alTw.className = "rd-card-title-wrap";
+      alTw.appendChild(createIconSvg("shield"));
+      var alTitle = document.createElement("span"); alTitle.className = "rd-card-title"; alTitle.textContent = "最新预警";
+      alTw.appendChild(alTitle);
+      var alBadge = document.createElement("span"); alBadge.className = "rd-sample-badge";
+      var alertItems = agg.openIssues.slice().sort(function (a, b) {
+        var rw = (RISK_META[classifyIssueRisk(b)].weight || 0) - (RISK_META[classifyIssueRisk(a)].weight || 0);
+        if (rw !== 0) return rw;
+        if (a.overdue !== b.overdue) return a.overdue ? -1 : 1;
+        return toMs(b.createdAt) - toMs(a.createdAt);
+      });
+      alBadge.textContent = alertItems.length + " 条";
+      alHead.appendChild(alTw); alHead.appendChild(alBadge); alertCard.appendChild(alHead);
+
+      var alList = document.createElement("div"); alList.className = "rd-alert-list";
+      var visibleAlerts = showAllAlerts ? alertItems : alertItems.slice(0, 6);
+      if (visibleAlerts.length === 0) {
+        var alEmpty = document.createElement("div"); alEmpty.className = "rd-empty-inline";
+        alEmpty.textContent = "当前暂无未办结预警事件";
+        alList.appendChild(alEmpty);
+      } else {
+        visibleAlerts.forEach(function (it) {
+          var rk = classifyIssueRisk(it);
+          var rm = RISK_META[rk] || RISK_META.low;
+          var btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "rd-alert-item " + rm.pillCls + (it.overdue ? " is-overdue" : "");
+          var top = document.createElement("div"); top.className = "rd-alert-top";
+          var tag = document.createElement("span"); tag.className = "rd-alert-tag"; tag.style.background = rm.color;
+          tag.textContent = rm.label;
+          top.appendChild(tag);
+          if (it.overdue) {
+            var od = document.createElement("span"); od.className = "rd-alert-od"; od.textContent = "超期 " + it.daysPending + "天";
+            top.appendChild(od);
+          }
+          var tm = document.createElement("span"); tm.className = "rd-alert-time"; tm.textContent = formatDateTimeShort(it.createdAt);
+          top.appendChild(tm);
+          var nm = document.createElement("div"); nm.className = "rd-alert-title"; nm.textContent = maskSensitiveText(it.title, true);
+          var mt = document.createElement("div"); mt.className = "rd-alert-meta";
+          mt.textContent = [extractRoadKey(it), it.stake || "", it.status || "跟进中"].filter(Boolean).join(" · ");
+          btn.appendChild(top); btn.appendChild(nm); btn.appendChild(mt);
+          btn.addEventListener("click", function () { openDetailListModal("预警详情", [it], []); });
+          alList.appendChild(btn);
+        });
+      }
+      alertCard.appendChild(alList);
+      if (alertItems.length > 6) {
+        var alMore = document.createElement("button"); alMore.type = "button";
+        alMore.className = "rd-link-btn";
+        alMore.textContent = showAllAlerts ? "收起预警 ▲" : ("查看全部预警（" + alertItems.length + "）▾");
+        alMore.addEventListener("click", function () { showAllAlerts = !showAllAlerts; render(); });
+        alertCard.appendChild(alMore);
+      }
+      content.appendChild(alertCard);
+
+      // ===== Row 4：模块 6（路段风险等级分布） | 模块 7（三班巡查统计） | 责任部门占比 =====
+      var riskBarCard = document.createElement("section");
+      riskBarCard.className = "rd-card rd-bento-4 rd-anim-in";
+      var rbHead = document.createElement("div"); rbHead.className = "rd-card-title-wrap"; rbHead.style.marginBottom = "12px";
+      rbHead.appendChild(createIconSvg("shield"));
+      var rbTitle = document.createElement("span"); rbTitle.className = "rd-card-title"; rbTitle.textContent = "路段风险等级分布";
+      rbHead.appendChild(rbTitle); riskBarCard.appendChild(rbHead);
+      ["high", "medium", "low", "normal"].forEach(function (k) {
+        var meta = RISK_META[k];
+        var cnt = riskCounts[k] || 0;
+        var pct = roadSegments.length > 0 ? safePct(cnt, roadSegments.length) : 0;
+        var row = document.createElement("button"); row.type = "button";
+        row.className = "rd-risk-row rd-risk-click-row" + (roadRiskFilter === k ? " is-selected" : "");
+        var rl = document.createElement("span"); rl.className = "rd-risk-label"; rl.textContent = meta.label;
+        var rt = document.createElement("span"); rt.className = "rd-thin-track";
+        var rf = document.createElement("span"); rf.className = "rd-thin-fill"; rf.style.width = pct + "%"; rf.style.background = meta.color;
+        rt.appendChild(rf);
+        var rp = document.createElement("span"); rp.className = "rd-risk-pct"; rp.textContent = cnt + " (" + pct + "%)";
+        row.appendChild(rl); row.appendChild(rt); row.appendChild(rp);
+        row.addEventListener("click", function () { roadRiskFilter = roadRiskFilter === k ? "all" : k; render(); });
+        riskBarCard.appendChild(row);
+      });
+      content.appendChild(riskBarCard);
+
+      // 模块 7：三班巡查统计（保留真实里程 + 诚实标注无计划里程）
+      var comboCard = createMileageComboCard(agg, mileageMode, function (m) { mileageMode = m; render(); });
+      comboCard.classList.add("rd-bento-4");
+      var planNote = document.createElement("div"); planNote.className = "rd-radar-tip"; planNote.style.textAlign = "left";
+      planNote.textContent = "计划巡查里程：未配置（实际累计 " + totalShiftKm + " km，完成率 —）";
+      comboCard.appendChild(planNote);
+      content.appendChild(comboCard);
+
+      // 责任部门占比 Donut（保留原有优势）
       var deptCard = document.createElement("section");
       deptCard.className = "rd-card rd-bento-4 rd-anim-in";
       var deptHead = document.createElement("div"); deptHead.className = "rd-card-head";
@@ -1621,10 +2306,8 @@
       });
       var deptPcts = distributePercentages(deptRows.map(function (r) { return r.count; }));
       deptRows.forEach(function (r, idx) { r.pct = deptPcts[idx]; });
-
       var deptBody = document.createElement("div"); deptBody.className = "rd-donut-layout";
-      var donutWrap = createDonutSvg(deptRows, deptPool.length, activeDeptHover, function (k) { activeDeptHover = k; render(); });
-      deptBody.appendChild(donutWrap);
+      deptBody.appendChild(createDonutSvg(deptRows, deptPool.length, activeDeptHover, function (k) { activeDeptHover = k; render(); }));
       var legendCol = document.createElement("div"); legendCol.className = "rd-dept-legend";
       if (deptRows.length === 0) {
         var edEmpty = document.createElement("div"); edEmpty.className = "rd-empty-inline"; edEmpty.textContent = "暂无事件数据"; legendCol.appendChild(edEmpty);
@@ -1647,156 +2330,185 @@
       }
       deptBody.appendChild(legendCol); deptCard.appendChild(deptBody); content.appendChild(deptCard);
 
-      // Row 2 中：运行态势六维雷达图
-      var highRiskCnt = agg.activeSites.filter(function (s) { return s.riskKey === "tunnel" || s.riskKey === "fastlane"; }).length;
-      var riskCtrlPct = agg.activeSites.length > 0 ? Math.max(0, 100 - Math.round((highRiskCnt / agg.activeSites.length) * 100)) : 0;
-      var saCheckedCnt = agg.serviceAreas.filter(function (a) { return a.checked; }).length;
-      var saRate = agg.serviceAreas.length > 0 ? safePct(saCheckedCnt, agg.serviceAreas.length) : 0;
-      var mArr = [agg.shiftMileage.morning || 0, agg.shiftMileage.mid || 0, agg.shiftMileage.night || 0];
-      var mSum = mArr[0] + mArr[1] + mArr[2];
-      var mMax = Math.max(mArr[0], mArr[1], mArr[2]);
-      var mMin = Math.min(mArr[0], mArr[1], mArr[2]);
-      var balancePct = mSum > 0 ? Math.max(0, Math.round((1 - (mMax - mMin) / mMax) * 100)) : 0;
-      var radarCard = createRadarCard([
-        { label: "闭环率", val: closeRate, hasSample: agg.totalCount > 0 },
-        { label: "分派率", val: assignRate, hasSample: agg.totalCount > 0 },
-        { label: "按期率", val: onTimeRate, hasSample: agg.totalCount > 0 },
-        { label: "风险管控", val: riskCtrlPct, hasSample: agg.activeSites.length > 0 },
-        { label: "服务区", val: saRate, hasSample: agg.serviceAreas.length > 0 },
-        { label: "里程均衡", val: balancePct, hasSample: mSum > 0 }
-      ]);
-      radarCard.classList.add("rd-bento-4");
-      content.appendChild(radarCard);
+      // ===== Row 5：模块 8（重点路段实时监控表格 · 替代地图） | 模块 9（风险事件排行榜） =====
+      var tableCard = document.createElement("section");
+      tableCard.className = "rd-card rd-bento-7 rd-anim-in";
+      var tbHead = document.createElement("div"); tbHead.className = "rd-card-head"; tbHead.style.flexWrap = "wrap";
+      var tbTw = document.createElement("div"); tbTw.className = "rd-card-title-wrap";
+      tbTw.appendChild(createIconSvg("pulse"));
+      var tbTitle = document.createElement("span"); tbTitle.className = "rd-card-title"; tbTitle.textContent = "重点路段实时监控";
+      tbTw.appendChild(tbTitle);
+      var tbOps = document.createElement("div"); tbOps.className = "rd-table-tools";
+      var sIn = document.createElement("input"); sIn.type = "search"; sIn.className = "rd-search-input";
+      sIn.placeholder = "搜索路段…"; sIn.value = roadSearch;
+      sIn.addEventListener("input", function () { roadSearch = sIn.value.trim(); render(); });
+      var rSel = document.createElement("select"); rSel.className = "rd-poll-select";
+      [{ k: "all", l: "全部等级" }, { k: "high", l: "高风险" }, { k: "medium", l: "中风险" }, { k: "low", l: "低风险" }, { k: "normal", l: "正常" }].forEach(function (o) {
+        var op = document.createElement("option"); op.value = o.k; op.textContent = o.l; rSel.appendChild(op);
+      });
+      rSel.value = roadRiskFilter;
+      rSel.addEventListener("change", function () { roadRiskFilter = rSel.value; render(); });
+      tbOps.appendChild(sIn); tbOps.appendChild(rSel);
+      tbHead.appendChild(tbTw); tbHead.appendChild(tbOps); tableCard.appendChild(tbHead);
 
-      // Row 2 右：三班巡查里程 / 近7日柱线复合图
-      var comboCard = createMileageComboCard(agg, mileageMode, function (m) { mileageMode = m; render(); });
-      comboCard.classList.add("rd-bento-4");
-      content.appendChild(comboCard);
-
-      // Row 3 左：滞留账龄分布
-      var ageCard = document.createElement("section");
-      ageCard.className = "rd-card rd-bento-4 rd-anim-in";
-      var ageHead = document.createElement("div"); ageHead.className = "rd-card-title-wrap"; ageHead.style.marginBottom = "12px";
-      ageHead.appendChild(createIconSvg("pulse"));
-      var ageTitle = document.createElement("span"); ageTitle.className = "rd-card-title"; ageTitle.textContent = "滞留账龄分布";
-      ageHead.appendChild(ageTitle); ageCard.appendChild(ageHead);
-      var d3 = 0, d7 = 0, over7 = 0;
-      agg.openIssues.forEach(function (it) { if (it.daysPending > 7) over7 += 1; else if (it.daysPending > 3) d7 += 1; else d3 += 1; });
-      var agePcts = distributePercentages([d3, d7, over7]);
-      var ageItems = [
-        { label: "3天内", color: "#22C55E", pct: agePcts[0] },
-        { label: "3–7天", color: "#F59E0B", pct: agePcts[1] },
-        { label: "超7天", color: "#EF4444", pct: agePcts[2] }
-      ];
-      var stackTrack = document.createElement("div"); stackTrack.className = "rd-stack-bar rd-gloss";
-      if (agg.openIssues.length === 0) {
-        var eb = document.createElement("div"); eb.className = "rd-empty-inline"; eb.style.cssText = "width:100%;text-align:center;font-size:12px;line-height:14px;"; eb.textContent = "当前无滞留项"; stackTrack.appendChild(eb);
+      var filteredSegs = roadSegments.filter(function (seg) {
+        if (roadRiskFilter !== "all" && seg.riskLevel !== roadRiskFilter) return false;
+        if (roadSearch && seg.name.toLowerCase().indexOf(roadSearch.toLowerCase()) === -1) return false;
+        return true;
+      });
+      var tbWrap = document.createElement("div"); tbWrap.className = "rd-table-wrap";
+      var tbl = document.createElement("table"); tbl.className = "rd-road-table";
+      var thead = document.createElement("thead");
+      var hTr = document.createElement("tr");
+      ["路段名称", "风险等级", "待处理", "超期", "最新事件"].forEach(function (colName) {
+        var th = document.createElement("th"); th.textContent = colName; hTr.appendChild(th);
+      });
+      thead.appendChild(hTr); tbl.appendChild(thead);
+      var tbody = document.createElement("tbody");
+      if (filteredSegs.length === 0) {
+        var eTr = document.createElement("tr");
+        var eTd = document.createElement("td"); eTd.colSpan = 5; eTd.className = "rd-table-empty";
+        eTd.textContent = roadSegments.length === 0 ? "暂无同步路段数据" : "没有匹配筛选条件的路段";
+        eTr.appendChild(eTd); tbody.appendChild(eTr);
       } else {
-        ageItems.filter(function (x) { return x.pct > 0; }).forEach(function (x) {
-          var seg = document.createElement("span"); seg.className = "rd-stack-seg"; seg.style.width = x.pct + "%"; seg.style.background = x.color; stackTrack.appendChild(seg);
+        filteredSegs.slice(0, 12).forEach(function (seg) {
+          var tr = document.createElement("tr");
+          tr.className = "rd-road-tr";
+          var tdN = document.createElement("td"); tdN.textContent = seg.name;
+          var tdR = document.createElement("td");
+          var rPill = document.createElement("span"); rPill.className = "rd-risk-pill " + seg.riskMeta.pillCls;
+          rPill.textContent = seg.riskMeta.label; tdR.appendChild(rPill);
+          var tdO = document.createElement("td"); tdO.textContent = String(seg.open);
+          var tdOd = document.createElement("td"); tdOd.textContent = String(seg.overdue);
+          if (seg.overdue > 0) tdOd.className = "is-overdue-cell";
+          var tdL = document.createElement("td"); tdL.className = "rd-latest-cell";
+          tdL.textContent = maskSensitiveText(seg.latestEvent || "—", true);
+          tr.appendChild(tdN); tr.appendChild(tdR); tr.appendChild(tdO); tr.appendChild(tdOd); tr.appendChild(tdL);
+          tr.addEventListener("click", function () {
+            openDetailListModal(seg.name + " · 明细（事件 " + seg.total + " / 施工 " + seg.siteCount + "）", seg.items, seg.sites);
+          });
+          tbody.appendChild(tr);
         });
       }
-      ageCard.appendChild(stackTrack);
-      var ageLeg = document.createElement("div"); ageLeg.className = "rd-age-legend";
-      ageItems.forEach(function (x) {
-        var lb = document.createElement("span"); lb.className = "rd-age-item";
-        var dt = document.createElement("span"); dt.className = "rd-dept-dot"; dt.style.background = x.color;
-        var nm = document.createElement("span"); nm.textContent = x.label;
-        var pv = document.createElement("strong"); pv.textContent = x.pct + "%";
-        lb.appendChild(dt); lb.appendChild(nm); lb.appendChild(pv); ageLeg.appendChild(lb);
+      tbl.appendChild(tbody); tbWrap.appendChild(tbl); tableCard.appendChild(tbWrap);
+      content.appendChild(tableCard);
+
+      // 模块 9：风险事件排行榜
+      var rankCard = document.createElement("section");
+      rankCard.className = "rd-card rd-bento-5 rd-anim-in";
+      var rkH = document.createElement("div"); rkH.className = "rd-card-head";
+      var rkTw = document.createElement("div"); rkTw.className = "rd-card-title-wrap";
+      rkTw.appendChild(createIconSvg("spark"));
+      var rkT = document.createElement("span"); rkT.className = "rd-card-title"; rkT.textContent = "风险事件排行榜";
+      rkTw.appendChild(rkT);
+      var rkSw = document.createElement("div"); rkSw.className = "rd-mini-switch";
+      [{ k: "total", l: "总数" }, { k: "overdue", l: "超期" }, { k: "highRisk", l: "高风险" }].forEach(function (opt) {
+        var b = document.createElement("button"); b.type = "button";
+        b.className = "rd-mini-switch-btn" + (rankSortKey === opt.k ? " is-active" : "");
+        b.textContent = opt.l;
+        b.addEventListener("click", function () { rankSortKey = opt.k; render(); });
+        rkSw.appendChild(b);
       });
-      ageCard.appendChild(ageLeg); content.appendChild(ageCard);
-
-      // Row 3 中：施工风险占比
-      var riskCard = document.createElement("section");
-      riskCard.className = "rd-card rd-bento-4 rd-anim-in";
-      var rkHead = document.createElement("div"); rkHead.className = "rd-card-title-wrap"; rkHead.style.marginBottom = "12px";
-      rkHead.appendChild(createIconSvg("shield"));
-      var rkTitle = document.createElement("span"); rkTitle.className = "rd-card-title"; rkTitle.textContent = "施工风险占比";
-      rkHead.appendChild(rkTitle); riskCard.appendChild(rkHead);
-      var rTunnel = 0, rFast = 0, rNorm = 0;
-      agg.activeSites.forEach(function (s) { if (s.riskKey === "tunnel") rTunnel += 1; else if (s.riskKey === "fastlane") rFast += 1; else rNorm += 1; });
-      var rPcts = distributePercentages([rTunnel, rFast, rNorm]);
-      [{ label: "涉隧道", color: "#38BDF8", pct: rPcts[0] }, { label: "超车道", color: "#818CF8", pct: rPcts[1] }, { label: "常规", color: "#64748B", pct: rPcts[2] }].forEach(function (rk) {
-        var rr = document.createElement("div"); rr.className = "rd-risk-row";
-        var rl = document.createElement("span"); rl.className = "rd-risk-label"; rl.textContent = rk.label;
-        var rt = document.createElement("span"); rt.className = "rd-thin-track";
-        var rf = document.createElement("span"); rf.className = "rd-thin-fill"; rf.style.width = rk.pct + "%"; rf.style.background = rk.color;
-        rt.appendChild(rf);
-        var rp = document.createElement("span"); rp.className = "rd-risk-pct"; rp.textContent = rk.pct + "%";
-        rr.appendChild(rl); rr.appendChild(rt); rr.appendChild(rp); riskCard.appendChild(rr);
-      });
-      if (focus.statRuleSummary) {
-        var srNote = document.createElement("div");
-        srNote.className = "rd-radar-tip";
-        srNote.style.textAlign = "left";
-        srNote.textContent = "统计口径：" + focus.statRuleSummary;
-        riskCard.appendChild(srNote);
-      }
-      content.appendChild(riskCard);
-
-      // Row 3 右：辖区桩号热点密度矩阵
-      var matrixCard = createHotspotMatrixCard(agg.stakeSamples);
-      matrixCard.classList.add("rd-bento-4");
-      content.appendChild(matrixCard);
-
-      // Row 4 左：服务区节点状态条
-      var strip = document.createElement("div");
-      strip.className = "rd-node-strip rd-bento-4 rd-anim-in";
-      var saWrap = document.createElement("div"); saWrap.className = "rd-node-sa";
-      if (agg.serviceAreas.length === 0) {
-        saWrap.textContent = "服务区：暂无数据";
+      rkH.appendChild(rkTw); rkH.appendChild(rkSw); rankCard.appendChild(rkH);
+      var ranked = roadSegments.slice().sort(function (a, b) { return (b[rankSortKey] || 0) - (a[rankSortKey] || 0) || b.total - a.total; }).slice(0, 6);
+      if (ranked.length === 0) {
+        var rEmpty = document.createElement("div"); rEmpty.className = "rd-empty-inline"; rEmpty.textContent = "暂无排行数据"; rankCard.appendChild(rEmpty);
       } else {
-        var saFirst = agg.serviceAreas[0].fullName || agg.serviceAreas[0].name;
-        var baseName = String(saFirst).replace(/（.*?）|\(.*?\)|南区|北区|南|北/g, "").trim() || "服务区";
-        var bTitle = document.createElement("strong"); bTitle.textContent = baseName + " "; saWrap.appendChild(bTitle);
-        agg.serviceAreas.forEach(function (a) {
-          var shortTag = /南/.test(a.fullName || a.name) ? "南" : (/北/.test(a.fullName || a.name) ? "北" : a.name);
-          var sp = document.createElement("span");
-          sp.className = "rd-sa-flag " + (a.checked ? (a.hasIssue ? "is-warn" : "is-done") : "is-pending");
-          sp.textContent = shortTag + (a.checked ? (a.hasIssue ? "⚠" : "✓") : "待");
-          saWrap.appendChild(sp);
+        var maxRk = Math.max(1, ranked[0][rankSortKey] || 1);
+        ranked.forEach(function (seg, idx) {
+          var rr = document.createElement("div"); rr.className = "rd-rank-item";
+          var no = document.createElement("span"); no.className = "rd-rank-no" + (idx < 3 ? " is-top" : ""); no.textContent = String(idx + 1);
+          var info = document.createElement("div"); info.className = "rd-rank-info";
+          var nm = document.createElement("div"); nm.className = "rd-rank-name";
+          nm.textContent = seg.name + " · 总" + seg.total + " / 待" + seg.open + " / 超" + seg.overdue + " / 高" + seg.highRisk;
+          var bar = document.createElement("div"); bar.className = "rd-thin-track";
+          var fill = document.createElement("span"); fill.className = "rd-thin-fill";
+          fill.style.width = Math.max(6, Math.round(((seg[rankSortKey] || 0) / maxRk) * 100)) + "%";
+          fill.style.background = rankSortKey === "overdue" ? "#EF4444" : (rankSortKey === "highRisk" ? "#F97316" : "#38BDF8");
+          bar.appendChild(fill); info.appendChild(nm); info.appendChild(bar);
+          var valEl = document.createElement("strong"); valEl.className = "rd-rank-val"; valEl.textContent = String(seg[rankSortKey] || 0);
+          rr.appendChild(no); rr.appendChild(info); rr.appendChild(valEl);
+          rankCard.appendChild(rr);
         });
       }
-      var hotPill = document.createElement("span"); hotPill.className = "rd-hotspot-pill";
-      hotPill.textContent = agg.topHotspot ? ("高发 " + agg.topHotspot) : "暂无热点";
-      strip.appendChild(saWrap); strip.appendChild(hotPill); content.appendChild(strip);
+      content.appendChild(rankCard);
 
-      // Row 4 右：智能分析引擎卡片
+      // ===== Row 6：模块 11（智能分析引擎 V2.0） =====
       var aiCard = document.createElement("section");
-      aiCard.className = "rd-card rd-bento-8 rd-anim-in";
+      aiCard.className = "rd-card rd-bento-full rd-anim-in";
       var aiHead = document.createElement("div"); aiHead.className = "rd-card-head"; aiHead.style.marginBottom = "10px";
       var aiTw = document.createElement("div"); aiTw.className = "rd-card-title-wrap"; aiTw.appendChild(createIconSvg("spark"));
       var aiTitle = document.createElement("span"); aiTitle.className = "rd-card-title"; aiTitle.textContent = "智能分析引擎";
       aiTw.appendChild(aiTitle);
-      var aiRep = computeCockpitAnalytics(agg);
+      var aiRep = computeCockpitAnalyticsV2(agg, roadSegments);
       var aiBadge = document.createElement("span");
       aiBadge.className = "rd-ai-score-badge " + (aiRep.hasData ? ("is-" + aiRep.gradeKey) : "is-empty");
       aiBadge.textContent = aiRep.hasData ? ("健康度 " + aiRep.healthScore + "分 · " + aiRep.healthGrade) : "待同步";
       aiHead.appendChild(aiTw); aiHead.appendChild(aiBadge); aiCard.appendChild(aiHead);
       if (!aiRep.hasData) {
         var aiE = document.createElement("div"); aiE.className = "rd-empty-inline";
-        aiE.textContent = "同步数据后自动生成综合健康度评分、交叉研判发现与调度建议。"; aiCard.appendChild(aiE);
+        aiE.textContent = "同步数据不足，暂不生成分析结论。请在数据源同步后查看高风险预警、超期督办与管理建议。";
+        aiCard.appendChild(aiE);
       } else {
-        if (aiRep.correlations.length > 0) {
-          var cs = document.createElement("div"); cs.className = "rd-ai-sub"; cs.textContent = "交叉研判发现"; aiCard.appendChild(cs);
-          aiRep.correlations.forEach(function (c) {
-            var r = document.createElement("div"); r.className = "rd-ai-row";
-            var d = document.createElement("span"); d.className = "rd-dept-dot";
-            d.style.background = c.tone === "danger" ? "#EF4444" : (c.tone === "warning" ? "#F59E0B" : "#38BDF8");
-            var t = document.createElement("span"); t.textContent = c.text;
-            r.appendChild(d); r.appendChild(t); aiCard.appendChild(r);
-          });
-        }
-        if (aiRep.directives.length > 0) {
-          var ds = document.createElement("div"); ds.className = "rd-ai-sub"; ds.style.marginTop = "8px"; ds.textContent = "智能调度建议"; aiCard.appendChild(ds);
-          aiRep.directives.forEach(function (d, idx) {
-            var rd = document.createElement("div"); rd.className = "rd-ai-directive";
-            rd.textContent = (idx + 1) + ". " + d; aiCard.appendChild(rd);
-          });
-        }
+        var bGrid = document.createElement("div"); bGrid.className = "rd-ai-v2-grid";
+        aiRep.blocks.forEach(function (blk) {
+          var box = document.createElement("div"); box.className = "rd-ai-v2-box is-" + blk.tone;
+          var tg = document.createElement("div"); tg.className = "rd-ai-v2-tag"; tg.textContent = blk.tag;
+          var tx = document.createElement("div"); tx.className = "rd-ai-v2-text"; tx.textContent = blk.text;
+          box.appendChild(tg); box.appendChild(tx); bGrid.appendChild(box);
+        });
+        aiCard.appendChild(bGrid);
       }
       content.appendChild(aiCard);
+
+      // ===== Row 7：模块 10（待办事项与快捷操作） =====
+      var qCard = document.createElement("section");
+      qCard.className = "rd-card rd-bento-full rd-anim-in";
+      var qHead = document.createElement("div"); qHead.className = "rd-card-title-wrap"; qHead.style.marginBottom = "10px";
+      qHead.appendChild(createIconSvg("pie"));
+      var qTitle = document.createElement("span"); qTitle.className = "rd-card-title"; qTitle.textContent = "待办事项与快捷操作";
+      qHead.appendChild(qTitle); qCard.appendChild(qHead);
+      var qBar = document.createElement("div"); qBar.className = "rd-quick-bar";
+      [
+        {
+          label: "待处理工单 (" + agg.openIssues.length + ")", cls: "is-blue",
+          fn: function () { openDetailListModal("待处理工单（" + agg.openIssues.length + " 条）", agg.openIssues, []); }
+        },
+        {
+          label: "超期工单 (" + agg.overdueCount + ")", cls: "is-red",
+          fn: function () {
+            var od = agg.openIssues.filter(function (it) { return it.overdue; });
+            openDetailListModal("超期工单（" + od.length + " 条）", od, []);
+          }
+        },
+        {
+          label: "新增养护任务", cls: "is-outline",
+          fn: function () {
+            closeCockpit();
+            if (App && typeof App.switchTab === "function") App.switchTab("issues");
+            if (App.UI && App.UI.showToast) App.UI.showToast("已切换至「事件跟踪」工作台，可新增养护/事件记录", "info");
+          }
+        },
+        {
+          label: "巡查记录", cls: "is-outline",
+          fn: function () {
+            closeCockpit();
+            if (App && typeof App.switchTab === "function") App.switchTab("shift-stats");
+          }
+        },
+        {
+          label: "数据报表导出 (CSV)", cls: "is-green",
+          fn: function () { exportDashboardCsv(focus.squadName, roadSegments, agg); }
+        }
+      ].forEach(function (act) {
+        var b = document.createElement("button"); b.type = "button";
+        b.className = "rd-quick-btn " + act.cls;
+        b.textContent = act.label;
+        b.addEventListener("click", act.fn);
+        qBar.appendChild(b);
+      });
+      qCard.appendChild(qBar);
+      content.appendChild(qCard);
 
       // 错峰入场延迟（60ms 间隔）
       var animCards = content.querySelectorAll ? content.querySelectorAll(".rd-anim-in") : [];
