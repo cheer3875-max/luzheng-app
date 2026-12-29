@@ -778,7 +778,7 @@
     goMonLink.type = "button";
     goMonLink.className = "btn btn-sm btn-ghost-subtle";
     goMonLink.style.cssText = "padding:2px 8px;font-size:12px;color:var(--primary,#1D4ED8);";
-    goMonLink.textContent = "还没发群？去生成监控群话术/回复派单 ›";
+    goMonLink.textContent = "还没发群？去生成监控群话术 ›";
     inputWrap.appendChild(pasteFg);
     goMonRow.appendChild(goMonLink);
     inputWrap.appendChild(goMonRow);
@@ -4454,30 +4454,44 @@
     const counterTitle = document.createElement("h2");
     counterTitle.className = "card-title";
     counterTitle.textContent = "当班数据统计";
-    const counterActions = document.createElement("div");
-    counterActions.style.cssText = "display:flex;align-items:center;gap:6px;flex-shrink:0;";
-    const pasteStatBtn = document.createElement("button");
-    pasteStatBtn.type = "button";
-    pasteStatBtn.className = "btn btn-sm btn-primary shift-compact-pill-btn";
-    pasteStatBtn.textContent = "粘贴统计";
-    pasteStatBtn.addEventListener("click", function () {
-      openObstacleClearModal(current, "input");
-    });
     const copyChecklistBtn = document.createElement("button");
     copyChecklistBtn.type = "button";
     copyChecklistBtn.className = "btn btn-sm btn-secondary shift-compact-pill-btn";
-    copyChecklistBtn.textContent = "复制清单";
+    copyChecklistBtn.textContent = "复制填报清单";
     copyChecklistBtn.addEventListener("click", function () {
       const txt = buildNewSystemChecklistText(current);
       App.Utils.copyText(txt).then(function (ok) {
         App.UI.showToast(ok ? "已复制新系统 23 项填报清单" : "复制失败，请检查剪贴板权限", ok ? "success" : "error");
       });
     });
-    counterActions.appendChild(pasteStatBtn);
-    counterActions.appendChild(copyChecklistBtn);
     counterHead.appendChild(counterTitle);
-    counterHead.appendChild(counterActions);
+    counterHead.appendChild(copyChecklistBtn);
     counterCard.appendChild(counterHead);
+
+    // 独立快捷栏：监控发群（清障/故障车/事故/行人/违停/桥涵） + 粘贴统计（微信记录清洗与路段统计）
+    const quickBar = document.createElement("div");
+    quickBar.style.cssText = "display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px;";
+    const monitorSendBtn = document.createElement("button");
+    monitorSendBtn.type = "button";
+    monitorSendBtn.className = "btn btn-sm btn-primary";
+    monitorSendBtn.style.cssText = "width:100%;font-weight:700;padding:8px 10px;white-space:nowrap;";
+    monitorSendBtn.textContent = "监控发群（记账）";
+    monitorSendBtn.addEventListener("click", function () {
+      if (App.Modules && App.Modules["quick-report"]) {
+        App.Modules["quick-report"].openQuickReportModal({ mode: "monitor" });
+      }
+    });
+    const pasteStatBtn = document.createElement("button");
+    pasteStatBtn.type = "button";
+    pasteStatBtn.className = "btn btn-sm btn-outline";
+    pasteStatBtn.style.cssText = "width:100%;font-weight:700;padding:8px 10px;white-space:nowrap;";
+    pasteStatBtn.textContent = "粘贴统计（清洗）";
+    pasteStatBtn.addEventListener("click", function () {
+      openObstacleClearModal(current, "input");
+    });
+    quickBar.appendChild(monitorSendBtn);
+    quickBar.appendChild(pasteStatBtn);
+    counterCard.appendChild(quickBar);
 
     // 4.0 顶部核心/自动联动汇总区（展示路产赔补偿、事故、检查服务区及各类通知书）
     const linkedCorrected = computeLinkedConstructionCorrected(current.date, current.shiftKey);
@@ -4507,11 +4521,11 @@
       {
         label: "事故（宗）",
         value: effAccTop.total + " 宗",
-        hint: "发群/快报 ›",
+        hint: "快报 ›",
         onHintClick: function (ev) {
           ev.stopPropagation();
           if (App.Modules && App.Modules["quick-report"]) {
-            App.Modules["quick-report"].openQuickReportModal({ mode: "monitor" });
+            App.Modules["quick-report"].openQuickReportModal({ mode: "formal" });
           }
         },
         onClick: function () { activeSubTab = "compensation"; App.renderCurrentTab(); global.scrollTo(0, 0); }

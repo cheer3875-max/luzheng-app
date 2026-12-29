@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.20";
+  const APP_VERSION = "v2.5.21";
   const CHANGELOG = [
+    {
+      version: "v2.5.21",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "精简「监控群快发」面板：移除冗余的「回复监控派单」输入区，直接聚焦主动发监控群（清障/故障车/事故初终报/行人/违停/桥涵）",
+        "将「监控发群（记账）」独立为「当班数据统计」顶部的并排快捷按钮（与「粘贴统计（清洗）」并列），事故卡右侧恢复「快报 ›」专用于正式事故快报"
+      ]
+    },
     {
       version: "v2.5.20",
       date: "2026-12-29",

@@ -1340,7 +1340,7 @@
    * 渲染「监控群快发 / 回复」高频面板（不含出车/归队报备，聚焦回复监控派单与日常巡查一键发群+入账）。
    */
   function renderMonitorGroupPanel(host, shift, dirs, pre) {
-    let subMode = pre && pre.monitorSub === "send" ? "send" : "reply"; // "reply" | "send"
+    let subMode = "send";
     let dirVal = (pre && pre.direction && dirs.indexOf(pre.direction) !== -1) ? pre.direction : (dirs[0] || "广州方向");
     let posVal = "紧急停车带";
     let sendType = "obstacle"; // "obstacle" | "brokenVehicle" | "accidentInit" | "accidentEnd" | "pedestrian" | "parking" | "bridge"
@@ -1378,38 +1378,33 @@
       { key: "track", label: "转入事件跟踪", cat: "track", unit: "处", statDesc: "复制回复并新建「事件跟踪」待办" }
     ];
 
-    // 顶部子模式切换：回复监控派单 | 日常巡查快发
+    // 监控派单日常基本仅回复「收到」，直接聚焦主动发监控群（不含出车/归队与派单回复框）
     const subSwitch = document.createElement("div");
     subSwitch.className = "comp-mode-switch";
+    subSwitch.style.display = "none";
     const replySubBtn = document.createElement("button");
     replySubBtn.type = "button";
-    replySubBtn.className = "comp-mode-btn is-active";
+    replySubBtn.className = "comp-mode-btn";
     replySubBtn.textContent = "回复监控派单";
     const sendSubBtn = document.createElement("button");
     sendSubBtn.type = "button";
-    sendSubBtn.className = "comp-mode-btn";
+    sendSubBtn.className = "comp-mode-btn is-active";
     sendSubBtn.textContent = "日常巡查快发";
     subSwitch.appendChild(replySubBtn);
     subSwitch.appendChild(sendSubBtn);
     host.appendChild(subSwitch);
 
-    // 子模式 A 专属：粘贴监控派单区
+    // 保留占位节点以兼容既有引用（默认隐藏）
     const dispatchPasteBox = document.createElement("div");
-    dispatchPasteBox.className = "card";
-    dispatchPasteBox.style.cssText = "padding:9px 10px;background:var(--primary-soft);border:1px dashed var(--primary-border);";
+    dispatchPasteBox.style.display = "none";
     const dpTa = document.createElement("textarea");
-    dpTa.className = "form-control";
-    dpTa.rows = 2;
-    dpTa.placeholder = "直接粘贴监控群派单（如：广州方向2676超车道有障碍物，中心已通知路政和交警@肇庆交警…），自动识别方向/桩号/车道";
     dispatchPasteBox.appendChild(dpTa);
-    host.appendChild(dispatchPasteBox);
 
-    // 子模式 B 专属：日常巡查快发类型胶囊
+    // 日常巡查快发类型胶囊（清障/故障车/事故/行人/违停/桥涵）
     const sendTypeGroup = document.createElement("div");
-    sendTypeGroup.style.display = "none";
     const sendTypeRow = document.createElement("div");
     sendTypeRow.className = "chip-scroll-x";
-    sendTypeGroup.appendChild(App.UI.createFormGroup("巡查动作类型", sendTypeRow));
+    sendTypeGroup.appendChild(App.UI.createFormGroup("监控群发报类型", sendTypeRow));
     host.appendChild(sendTypeGroup);
 
     // 方向 + 桩号（数字极速补全）+ 时间
@@ -1802,7 +1797,7 @@
     const monitorModeBtn = document.createElement("button");
     monitorModeBtn.type = "button";
     monitorModeBtn.className = "comp-mode-btn";
-    monitorModeBtn.textContent = "监控群快发/回复";
+    monitorModeBtn.textContent = "监控群快发";
     const formalModeBtn = document.createElement("button");
     formalModeBtn.type = "button";
     formalModeBtn.className = "comp-mode-btn";
@@ -2032,7 +2027,7 @@
     briefModeBtn.addEventListener("click", function () { reportMode = "brief"; syncModeUi(); });
 
     const close = App.UI.openModal({
-      title: isUpdatingExisting ? "续报 / 完善快报" : "监控群发报回复 & 突发快报",
+      title: isUpdatingExisting ? "续报 / 完善快报" : "监控群发报 & 突发快报",
       bodyEl: body,
       footerEl: footer
     });
