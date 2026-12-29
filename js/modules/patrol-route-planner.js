@@ -2080,7 +2080,6 @@
             titleLeft.appendChild(sBadge);
             const tEl = document.createElement("span");
             tEl.className = "route-leg-item-title";
-            tEl.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
             tEl.textContent = wp.title;
             titleLeft.appendChild(tEl);
 
@@ -2129,7 +2128,7 @@
               if (cleanSched) {
                 const schedEl = document.createElement("div");
                 schedEl.className = "text-muted";
-                schedEl.style.cssText = "font-size:12px;margin-top:4px;";
+                schedEl.style.cssText = "font-size:12.5px;line-height:1.4;margin-top:4px;";
                 schedEl.textContent = "时段：" + cleanSched;
                 leftInfo.appendChild(schedEl);
               }

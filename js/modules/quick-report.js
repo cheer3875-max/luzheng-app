@@ -1667,7 +1667,7 @@
     const nowTimeBtn = document.createElement("button");
     nowTimeBtn.type = "button";
     nowTimeBtn.className = "btn btn-sm btn-outline";
-    nowTimeBtn.style.cssText = "white-space:nowrap;flex-shrink:0;padding:6px 9px;";
+    nowTimeBtn.style.cssText = "white-space:nowrap;flex-shrink:0;min-height:44px;padding:0 12px;";
     nowTimeBtn.textContent = "此刻";
     nowTimeBtn.addEventListener("click", function () {
       timeIn.value = nowHHMM();
@@ -1686,11 +1686,14 @@
     const stakeIn = document.createElement("input");
     stakeIn.type = "text";
     stakeIn.className = "form-control";
+    stakeIn.setAttribute("autocomplete", "off");
+    stakeIn.setAttribute("autocorrect", "off");
+    stakeIn.setAttribute("spellcheck", "false");
+    stakeIn.enterKeyHint = "next";
     stakeIn.placeholder = "输 688 或 26688 自动补全 K2668+800";
     stakeIn.value = (pre && pre.stake) || "";
     const lmHint = document.createElement("div");
-    lmHint.className = "text-muted";
-    lmHint.style.cssText = "font-size:12px;margin-top:3px;";
+    lmHint.className = "qr-lm-hint";
     const stakeGroup = App.UI.createFormGroup("桩号（纯数字简输，免敲 K 与 +）", stakeIn);
     stakeGroup.appendChild(lmHint);
     host.appendChild(stakeGroup);
@@ -1717,7 +1720,7 @@
       b.type = "button";
       b.setAttribute("data-qty", String(n));
       b.className = "btn btn-sm " + (qtyVal === n ? "btn-primary" : "btn-outline");
-      b.style.cssText = "min-width:34px;padding:5px 8px;";
+      b.style.cssText = "min-width:40px;min-height:44px;padding:0 10px;";
       b.textContent = String(n);
       b.addEventListener("click", function () {
         qtyVal = n;
@@ -1730,10 +1733,11 @@
     });
     const qtyNumIn = document.createElement("input");
     qtyNumIn.type = "number";
+    qtyNumIn.inputMode = "numeric";
     qtyNumIn.min = "1";
     qtyNumIn.step = "1";
     qtyNumIn.className = "form-control";
-    qtyNumIn.style.width = "60px";
+    qtyNumIn.style.cssText = "width:68px;text-align:center;font-variant-numeric:tabular-nums;";
     qtyNumIn.value = "1";
     qtyNumIn.addEventListener("input", function () {
       qtyVal = Math.max(1, Number(qtyNumIn.value) || 1);
@@ -1760,9 +1764,14 @@
     const plateIn = document.createElement("input");
     plateIn.type = "text";
     plateIn.className = "form-control";
+    plateIn.setAttribute("autocapitalize", "characters");
+    plateIn.setAttribute("autocomplete", "off");
+    plateIn.setAttribute("autocorrect", "off");
+    plateIn.setAttribute("spellcheck", "false");
     plateIn.placeholder = "如：粤ADH3875（选填）";
     const peopleCountIn = document.createElement("input");
     peopleCountIn.type = "number";
+    peopleCountIn.inputMode = "numeric";
     peopleCountIn.min = "0";
     peopleCountIn.step = "1";
     peopleCountIn.className = "form-control";
@@ -1809,6 +1818,10 @@
     const rescuePlateIn = document.createElement("input");
     rescuePlateIn.type = "text";
     rescuePlateIn.className = "form-control";
+    rescuePlateIn.setAttribute("autocapitalize", "characters");
+    rescuePlateIn.setAttribute("autocomplete", "off");
+    rescuePlateIn.setAttribute("autocorrect", "off");
+    rescuePlateIn.setAttribute("spellcheck", "false");
     rescuePlateIn.placeholder = "选点上方拯救车牌或手动输入（选填）";
     rescueBox.appendChild(rescueChipRow);
     rescueBox.appendChild(rescuePlateIn);
@@ -1824,7 +1837,7 @@
     const manageTplBtn = document.createElement("button");
     manageTplBtn.type = "button";
     manageTplBtn.className = "btn btn-sm btn-ghost-subtle";
-    manageTplBtn.style.cssText = "padding:2px 8px;font-size:12px;color:var(--primary,#1D4ED8);white-space:nowrap;";
+    manageTplBtn.style.cssText = "min-height:34px;padding:0 10px;font-size:12.5px;color:var(--primary,#1D4ED8);white-space:nowrap;";
     manageTplBtn.textContent = "+ 自定义模板";
     tplHeader.appendChild(tplTitle);
     tplHeader.appendChild(manageTplBtn);
@@ -1836,7 +1849,7 @@
     const msgTa = document.createElement("textarea");
     msgTa.className = "form-control";
     msgTa.rows = 3;
-    msgTa.style.fontSize = "13px";
+    msgTa.style.cssText = "font-size:16px;line-height:1.55;min-height:96px;";
     msgTa.addEventListener("input", function () {
       manualEdited = true;
     });
@@ -1870,16 +1883,16 @@
       list.slice(0, 8).forEach(function (it) {
         const card = document.createElement("div");
         card.className = "card";
-        card.style.cssText = "padding:8px 10px;font-size:12px;";
+        card.style.cssText = "padding:10px 12px;font-size:13px;";
         const txt = document.createElement("div");
-        txt.style.cssText = "line-height:1.5;color:var(--text-main);margin-bottom:6px;word-break:break-word;";
+        txt.style.cssText = "line-height:1.55;color:var(--text-main);margin-bottom:8px;word-break:break-word;";
         txt.textContent = "[" + (it.sentAt || "") + " " + (it.label || "") + "] " + (it.text || "");
         const ops = document.createElement("div");
-        ops.style.cssText = "display:flex;gap:6px;justify-content:flex-end;";
+        ops.style.cssText = "display:flex;gap:8px;justify-content:flex-end;";
         const recopyBtn = document.createElement("button");
         recopyBtn.type = "button";
         recopyBtn.className = "btn btn-sm btn-outline";
-        recopyBtn.style.cssText = "padding:2px 8px;font-size:11px;";
+        recopyBtn.style.cssText = "min-height:34px;padding:0 11px;font-size:12.5px;";
         recopyBtn.textContent = "重发复制";
         recopyBtn.addEventListener("click", function () {
           App.Utils.copyText(it.text || "").then(function (ok) {
@@ -1891,7 +1904,7 @@
           const endBtn = document.createElement("button");
           endBtn.type = "button";
           endBtn.className = "btn btn-sm btn-primary";
-          endBtn.style.cssText = "padding:2px 8px;font-size:11px;";
+          endBtn.style.cssText = "min-height:34px;padding:0 11px;font-size:12.5px;";
           endBtn.textContent = "一键转终报";
           endBtn.addEventListener("click", function () {
             timeIn.value = nowHHMM();

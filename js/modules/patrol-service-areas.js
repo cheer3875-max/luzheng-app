@@ -859,16 +859,14 @@
    */
   function createCompactServiceAreaRow() {
     const row = document.createElement("div");
-    row.style.cssText =
-      "display:flex;align-items:center;gap:6px;padding:6px 10px;border-radius:10px;" +
-      "border:1px solid var(--border);background:var(--bg-card);overflow-x:auto;";
+    row.className = "sa-compact-row";
     const areas = (App.getServiceAreas ? App.getServiceAreas() : []).filter(function (a) { return a && a.name && a.enabled !== false; });
     const logs = getServiceAreaLogs();
     const ctx = getShiftCtx();
     const pendingTotal = logs.filter(function (l) { return l && l.hasIssue && l.rectifyStatus === "待整改"; }).length;
 
     const lbl = document.createElement("span");
-    lbl.style.cssText = "font-size:12px;font-weight:700;color:var(--text-sub);white-space:nowrap;flex-shrink:0;";
+    lbl.className = "sa-compact-label";
     lbl.textContent = "服务区";
     row.appendChild(lbl);
 
@@ -893,10 +891,9 @@
       const shortName = String(area.name || "").replace(/服务区|停车区/g, "");
       const chip = document.createElement("button");
       chip.type = "button";
-      chip.className = "btn btn-sm " + (hasPending ? "btn-danger-outline" : checked ? "btn-outline" : "btn-primary");
-      chip.style.cssText =
-        "padding:4px 9px;font-size:12px;white-space:nowrap;flex-shrink:0;" +
-        (checked && !hasPending ? "border-color:#16A34A;color:#16A34A;" : "");
+      chip.className =
+        "btn btn-sm sa-compact-chip " +
+        (hasPending ? "btn-danger-outline" : checked ? "btn-outline is-checked" : "btn-primary");
       chip.textContent = (hasPending ? "⚠ " : checked ? "✓ " : "") + (shortName || area.name);
       chip.title = area.name + (checked ? "（本班已查）" : "（点击打卡/发群/整改）");
       chip.addEventListener("click", function () {
@@ -907,8 +904,7 @@
 
     const moreBtn = document.createElement("button");
     moreBtn.type = "button";
-    moreBtn.className = "btn btn-sm btn-ghost-subtle";
-    moreBtn.style.cssText = "margin-left:auto;padding:3px 7px;font-size:11px;white-space:nowrap;flex-shrink:0;";
+    moreBtn.className = "btn btn-sm btn-ghost-subtle sa-compact-more";
     moreBtn.textContent = pendingTotal > 0 ? "整改(" + pendingTotal + ")" : "台账 ›";
     moreBtn.addEventListener("click", openServiceAreaLogsModal);
     row.appendChild(moreBtn);

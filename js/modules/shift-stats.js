@@ -3985,7 +3985,7 @@
       const vehList = App.getVehicles ? App.getVehicles() : [];
       const vehSelectTop = document.createElement("select");
       vehSelectTop.className = "form-control";
-      vehSelectTop.style.cssText = "width:100%;height:42px;box-sizing:border-box;";
+      vehSelectTop.style.cssText = "width:100%;height:44px;box-sizing:border-box;";
       vehSelectTop.setAttribute("aria-label", "选择巡查车辆");
       const emptyVehOpt = document.createElement("option");
       emptyVehOpt.value = "";
@@ -4006,7 +4006,7 @@
       }
       // 接班公里数提示（自动从最近归档记录读取同一车辆上次交班公里数）
       const lastEndKmHint = document.createElement("div");
-      lastEndKmHint.style.cssText = "font-size:12px;margin-top:4px;font-weight:600;color:#93C5FD;";
+      lastEndKmHint.className = "km-last-hint";
       function updateLastEndKmHint(vehName, shouldAutoFill) {
         const lastStr = vehName ? String(findLastEndKmForVehicle(vehName, current.editingId || "") || "").trim() : "";
         if (lastStr) {
@@ -4045,7 +4045,7 @@
       quickStartKmInput.min = "1";
       quickStartKmInput.step = "1";
       quickStartKmInput.className = "form-control";
-      quickStartKmInput.style.cssText = "width:100%;height:42px;box-sizing:border-box;";
+      quickStartKmInput.style.cssText = "width:100%;height:44px;box-sizing:border-box;font-variant-numeric:tabular-nums;";
       quickStartKmInput.placeholder = "接班公里数（正整数，如 5900）";
       quickStartKmInput.value = patrolVeh0 ? patrolVeh0.startKm || "" : "";
       quickStartKmInput.addEventListener("input", function () {
@@ -5464,7 +5464,7 @@
       quickEndInput.min = "0";
       quickEndInput.step = "0.1";
       quickEndInput.className = "form-control shift-crew-select";
-      quickEndInput.style.maxWidth = "140px";
+      quickEndInput.style.cssText = "max-width:156px;height:40px;min-height:40px;font-size:16px;font-variant-numeric:tabular-nums;";
       quickEndInput.placeholder = "交班 km";
       quickEndInput.value = pVehBottom.endKm || "";
       quickEndInput.addEventListener("input", function () {
@@ -5503,8 +5503,7 @@
     if (isDutyPhoneLocked() && activeHistList.length > 0 && (activeDaysSinceBak >= 3 || activeNewSinceBak >= 10)) {
       const bakBtn = document.createElement("button");
       bakBtn.type = "button";
-      bakBtn.className = "btn btn-sm btn-outline btn-block";
-      bakBtn.style.cssText = "border-color:#F59E0B;color:#B45309;font-weight:700;";
+      bakBtn.className = "btn btn-sm btn-outline btn-block duty-bak-btn";
       bakBtn.textContent = activeLastBak
         ? ("⚠ 距上次备份已 " + activeDaysSinceBak + " 天（新增 " + activeNewSinceBak + " 班）· 点此立即备份")
         : ("⚠ 尚未备份值班数据（已有 " + activeHistList.length + " 班）· 点此立即备份");
@@ -5516,9 +5515,7 @@
 
     // 交班硬拦截错误提示条（未填交班公里数或小于接班公里数时红字醒目提示）
     const hardErrBanner = document.createElement("div");
-    hardErrBanner.style.cssText =
-      "display:none;padding:9px 12px;border-radius:10px;border:1px solid rgba(239,68,68,0.55);" +
-      "background:rgba(239,68,68,0.12);color:#DC2626;font-size:13px;font-weight:700;";
+    hardErrBanner.className = "duty-hard-err";
     actionRow.appendChild(hardErrBanner);
 
     const SKIP_REASONS = [
