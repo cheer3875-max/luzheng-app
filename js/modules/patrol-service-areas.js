@@ -774,11 +774,155 @@
     });
   }
 
+  function buildServiceAreaGroupMsg(areaName) {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, "0");
+    const mm = String(now.getMinutes()).padStart(2, "0");
+    return hh + "时" + mm + "分巡查" + areaName + "，场区交通秩序、消防安全及危化品车停放情况正常。";
+  }
+
+  function openServiceAreaLogsModal() {
+    const body = document.createElement("div");
+    body.className = "section-stack";
+    renderServiceAreaView(body);
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "btn btn-outline btn-block";
+    closeBtn.textContent = "关闭";
+    const close = App.UI.openModal({
+      title: "服务区巡查与整改台账",
+      bodyEl: body,
+      footerEl: closeBtn
+    });
+    closeBtn.addEventListener("click", close);
+  }
+
+  function openServiceAreaQuickActionModal(area, isCheckedThisShift) {
+    const body = document.createElement("div");
+    body.className = "section-stack";
+    const sub = document.createElement("div");
+    sub.className = "text-muted";
+    sub.style.fontSize = "13px";
+    sub.textContent = [area.name, area.stake || "", area.direction || ""].filter(Boolean).join(" · ");
+    body.appendChild(sub);
+
+    let closeFn = null;
+    const okCopyBtn = document.createElement("button");
+    okCopyBtn.type = "button";
+    okCopyBtn.className = "btn btn-primary btn-block";
+    okCopyBtn.textContent = isCheckedThisShift ? "重新复制发群（正常）" : "巡查正常并复制发群";
+    okCopyBtn.addEventListener("click", function () {
+      if (closeFn) closeFn();
+      markServiceAreaNormal(area);
+      App.Utils.copyText(buildServiceAreaGroupMsg(area.name)).then(function (ok) {
+        App.UI.showToast(ok ? "已打卡并复制发群：" + area.name : "已打卡，复制失败", ok ? "success" : "warning");
+      });
+    });
+
+    const okOnlyBtn = document.createElement("button");
+    okOnlyBtn.type = "button";
+    okOnlyBtn.className = "btn btn-outline btn-block";
+    okOnlyBtn.textContent = "仅记录巡查正常";
+    okOnlyBtn.addEventListener("click", function () {
+      if (closeFn) closeFn();
+      markServiceAreaNormal(area);
+    });
+
+    const issueBtn = document.createElement("button");
+    issueBtn.type = "button";
+    issueBtn.className = "btn btn-danger-outline btn-block";
+    issueBtn.textContent = "发现问题 · 整改登记";
+    issueBtn.addEventListener("click", function () {
+      if (closeFn) closeFn();
+      openServiceAreaRectifyModal(area, null);
+    });
+
+    body.appendChild(okCopyBtn);
+    body.appendChild(okOnlyBtn);
+    body.appendChild(issueBtn);
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-ghost-subtle btn-block";
+    cancelBtn.textContent = "取消";
+    closeFn = App.UI.openModal({
+      title: "服务区快捷打卡",
+      bodyEl: body,
+      footerEl: cancelBtn
+    });
+    cancelBtn.addEventListener("click", closeFn);
+  }
+
+  /**
+   * 创建紧凑单行「服务区打卡」胶囊条（供当班情况与施工检查页共用，替代独立服务区 Tab）。
+   * @returns {HTMLDivElement}
+   */
+  function createCompactServiceAreaRow() {
+    const row = document.createElement("div");
+    row.style.cssText =
+      "display:flex;align-items:center;gap:6px;padding:6px 10px;border-radius:10px;" +
+      "border:1px solid var(--border);background:var(--bg-card);overflow-x:auto;";
+    const areas = (App.getServiceAreas ? App.getServiceAreas() : []).filter(function (a) { return a && a.name && a.enabled !== false; });
+    const logs = getServiceAreaLogs();
+    const ctx = getShiftCtx();
+    const pendingTotal = logs.filter(function (l) { return l && l.hasIssue && l.rectifyStatus === "待整改"; }).length;
+
+    const lbl = document.createElement("span");
+    lbl.style.cssText = "font-size:12px;font-weight:700;color:var(--text-sub);white-space:nowrap;flex-shrink:0;";
+    lbl.textContent = "服务区";
+    row.appendChild(lbl);
+
+    if (areas.length === 0) {
+      const cfgBtn = document.createElement("button");
+      cfgBtn.type = "button";
+      cfgBtn.className = "chip-btn";
+      cfgBtn.style.cssText = "flex-shrink:0;white-space:nowrap;";
+      cfgBtn.textContent = "点击配置服务区";
+      cfgBtn.addEventListener("click", openServiceAreaManagerModal);
+      row.appendChild(cfgBtn);
+      return row;
+    }
+
+    areas.forEach(function (area) {
+      const checked = logs.some(function (l) {
+        return l && l.areaName === area.name && l.shiftDate === ctx.date && l.shiftKey === ctx.shiftKey;
+      });
+      const hasPending = logs.some(function (l) {
+        return l && l.areaName === area.name && l.hasIssue && l.rectifyStatus === "待整改";
+      });
+      const shortName = String(area.name || "").replace(/服务区|停车区/g, "");
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "btn btn-sm " + (hasPending ? "btn-danger-outline" : checked ? "btn-outline" : "btn-primary");
+      chip.style.cssText =
+        "padding:4px 9px;font-size:12px;white-space:nowrap;flex-shrink:0;" +
+        (checked && !hasPending ? "border-color:#16A34A;color:#16A34A;" : "");
+      chip.textContent = (hasPending ? "⚠ " : checked ? "✓ " : "") + (shortName || area.name);
+      chip.title = area.name + (checked ? "（本班已查）" : "（点击打卡/发群/整改）");
+      chip.addEventListener("click", function () {
+        openServiceAreaQuickActionModal(area, checked);
+      });
+      row.appendChild(chip);
+    });
+
+    const moreBtn = document.createElement("button");
+    moreBtn.type = "button";
+    moreBtn.className = "btn btn-sm btn-ghost-subtle";
+    moreBtn.style.cssText = "margin-left:auto;padding:3px 7px;font-size:11px;white-space:nowrap;flex-shrink:0;";
+    moreBtn.textContent = pendingTotal > 0 ? "整改(" + pendingTotal + ")" : "台账 ›";
+    moreBtn.addEventListener("click", openServiceAreaLogsModal);
+    row.appendChild(moreBtn);
+    return row;
+  }
+
   App.Modules = App.Modules || {};
   App.Modules["patrol-service-areas"] = {
     openServiceAreaManagerModal: openServiceAreaManagerModal,
     markServiceAreaNormal: markServiceAreaNormal,
     openServiceAreaRectifyModal: openServiceAreaRectifyModal,
+    openServiceAreaLogsModal: openServiceAreaLogsModal,
+    createCompactServiceAreaRow: createCompactServiceAreaRow,
+    buildServiceAreaGroupMsg: buildServiceAreaGroupMsg,
     renderServiceAreaView: renderServiceAreaView
   };
 })(window);

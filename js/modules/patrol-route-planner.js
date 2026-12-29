@@ -1918,6 +1918,11 @@
       });
       resultBox.appendChild(quickDemoBtn);
     } else {
+      const psaMod = App.Modules && App.Modules["patrol-service-areas"];
+      if (psaMod && typeof psaMod.createCompactServiceAreaRow === "function") {
+        resultBox.appendChild(psaMod.createCompactServiceAreaRow());
+      }
+
       const modSwitch = document.createElement("div");
       modSwitch.className = "comp-mode-switch";
       [

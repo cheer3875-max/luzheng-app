@@ -3208,7 +3208,7 @@
     subTabs.className = "sub-tabs sub-tabs-2";
     [
       { key: "shift", label: "当班台账" },
-      { key: "patrolChecks", label: activeConstructionCount > 0 ? "施工/服务区 (" + activeConstructionCount + ")" : "施工/服务区" }
+      { key: "patrolChecks", label: activeConstructionCount > 0 ? "施工检查 (" + activeConstructionCount + ")" : "施工检查" }
     ].forEach(function (tab) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -4680,7 +4680,16 @@
       {
         label: "检查服务区（自动）",
         value: saChecksTop + " 次",
-        onClick: function () { activeSubTab = "patrolChecks"; App.renderCurrentTab(); global.scrollTo(0, 0); }
+        onClick: function () {
+          const psa = App.Modules && App.Modules["patrol-service-areas"];
+          if (psa && typeof psa.openServiceAreaLogsModal === "function") {
+            psa.openServiceAreaLogsModal();
+          } else {
+            activeSubTab = "patrolChecks";
+            App.renderCurrentTab();
+            global.scrollTo(0, 0);
+          }
+        }
       },
       {
         label: "检查施工点 / 纠正违规",

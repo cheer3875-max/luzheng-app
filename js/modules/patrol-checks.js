@@ -2923,7 +2923,7 @@
   }
 
   /**
-   * 渲染「施工与服务区」主面板（挂载在「当班情况」第 2 个子 Tab）。
+   * 渲染「施工检查」主面板（挂载在「当班情况」第 2 个子 Tab；服务区打卡已收敛为单行快捷条）。
    * @param {HTMLElement} container - 挂载容器
    * @returns {void}
    */
@@ -2931,38 +2931,14 @@
     const wrap = document.createElement("div");
     wrap.className = "section-stack";
 
-    const activeSitesCount = getConstructionSites().filter(function (s) {
-      return s && !isNonLaneWork(s) && s.status !== "已结束" && s.entryStatus !== "不进场";
-    }).length;
-    const saPendingCount = getServiceAreaLogs().filter(function (l) { return l.hasIssue && l.rectifyStatus === "待整改"; }).length;
-
-    // 顶部两模式切换胶囊条（沿线顺路已移至「事件跟踪」）
-    const modeSwitch = document.createElement("div");
-    modeSwitch.className = "comp-mode-switch";
-    [
-      { key: "construction", label: "施工检查 (" + activeSitesCount + ")" },
-      { key: "serviceArea", label: "服务区" + (saPendingCount > 0 ? " (待改" + saPendingCount + ")" : "") }
-    ].forEach(function (tab) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "comp-mode-btn" + (activeView === tab.key ? " is-active" : "");
-      btn.textContent = tab.label;
-      btn.addEventListener("click", function () {
-        if (activeView !== tab.key) {
-          activeView = tab.key;
-          App.renderCurrentTab();
-        }
-      });
-      modeSwitch.appendChild(btn);
-    });
-    wrap.appendChild(modeSwitch);
-
-    if (activeView === "serviceArea") {
-      renderServiceAreaView(wrap);
-    } else {
-      renderConstructionView(wrap);
+    // 单行紧凑「服务区打卡」条（不再额外占用独立 Tab）
+    const psaMod = _psa();
+    if (psaMod && typeof psaMod.createCompactServiceAreaRow === "function") {
+      wrap.appendChild(psaMod.createCompactServiceAreaRow());
     }
 
+    activeView = "construction";
+    renderConstructionView(wrap);
     container.appendChild(wrap);
   }
 

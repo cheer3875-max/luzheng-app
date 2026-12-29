@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.26";
+  const APP_VERSION = "v2.5.27";
   const CHANGELOG = [
+    {
+      version: "v2.5.27",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "将「服务区打卡」收敛为紧凑单行胶囊条，直接置入「当班情况」（施工/事件切换条上方）与「施工检查」页顶部，支持一键正常打卡、打卡发群、问题整改与打开台账弹窗",
+        "移除多余的独立「服务区」子 Tab，原「施工/服务区」子 Tab 正式重命名为「施工检查」；点击「检查服务区（自动）」统计卡直达服务区巡查与整改台账弹窗"
+      ]
+    },
     {
       version: "v2.5.26",
       date: "2026-12-29",
