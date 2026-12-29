@@ -6417,7 +6417,7 @@ body.rd-lock-scroll {
   flex: 1;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: max(20px, env(safe-area-inset-bottom, 20px));
 }
 .rd-hero {
   position: relative;
@@ -6891,25 +6891,6 @@ body.rd-lock-scroll {
   line-height: 1.5;
 }
 [data-theme="light"] .rd-warn-banner { background: #FEF3C7; color: #92400E; border-color: #FDE68A; }
-
-/* 底部固定悬浮主操作栏 */
-.rd-bottom-bar {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 1210;
-  background: rgba(11, 18, 32, 0.88);
-  backdrop-filter: blur(14px);
-  border-top: 1px solid var(--rd-border);
-  padding: 10px 16px max(12px, env(safe-area-inset-bottom, 12px));
-}
-[data-theme="light"] .rd-bottom-bar { background: rgba(255, 255, 255, 0.92); }
-.rd-urge-btn {
-  width: 100%; max-width: 560px; margin: 0 auto; height: 46px;
-  border: none; border-radius: 999px;
-  background: linear-gradient(90deg, #1E3A8A 0%, #2563EB 58%, #0284C7 100%);
-  color: #FFFFFF; font-size: 15px; font-weight: 700;
-  display: flex; align-items: center; justify-content: center; gap: 8px;
-  cursor: pointer; box-shadow: 0 6px 20px rgba(37, 99, 235, 0.4);
-}
-.rd-urge-btn:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .rd-cockpit-overlay *,

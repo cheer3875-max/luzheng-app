@@ -4,7 +4,7 @@
  * - 宽屏 >=1024px 为 12 栅格 Bento 驾驶舱；手机端 <768px 单列流畅滑动
  * - 深岩蓝暗底精密仪表美学（同时完整兼容浅色模式）
  * - 严禁编造假数据：全部指标源自真实同步缓存 dashboardOverviewCache，样本不足显式标示「样本积累中」
- * - 严格只读：保留无 Token 拉取、一键复制脱敏催办单与导出剔除凭据逻辑
+ * - 严格只读：纯查看视图，保留无 Token 拉取与导出剔除凭据逻辑
  */
 (function (global) {
   "use strict";
@@ -636,9 +636,6 @@
     } else if (kind === "settings") {
       svg.appendChild(svgEl("circle", { cx: "12", cy: "12", r: "3" }));
       svg.appendChild(svgEl("path", { d: "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" }));
-    } else if (kind === "copy") {
-      svg.appendChild(svgEl("rect", { x: "9", y: "9", width: "13", height: "13", rx: "2" }));
-      svg.appendChild(svgEl("path", { d: "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" }));
     } else if (kind === "close") {
       svg.appendChild(svgEl("line", { x1: "18", y1: "6", x2: "6", y2: "18" }));
       svg.appendChild(svgEl("line", { x1: "6", y1: "6", x2: "18", y2: "18" }));
@@ -1082,9 +1079,14 @@
     card.appendChild(svg);
     var foot = document.createElement("div");
     foot.className = "rd-radar-tip";
-    foot.textContent = mode === "shift"
-      ? ("口径：历史归档+在途累计（早 " + (agg.shiftCounts.morning || 0) + " / 中 " + (agg.shiftCounts.mid || 0) + " / 晚 " + (agg.shiftCounts.night || 0) + " 班）")
-      : ("均值：" + Math.round(avg) + " km / 日（黄线为趋势）");
+    if (mode === "shift") {
+      var hasCounts = Boolean(agg.hasShiftCounts) || ((agg.shiftCounts.morning || 0) + (agg.shiftCounts.mid || 0) + (agg.shiftCounts.night || 0)) > 0;
+      foot.textContent = hasCounts
+        ? ("口径：历史归档+在途累计（早 " + (agg.shiftCounts.morning || 0) + " / 中 " + (agg.shiftCounts.mid || 0) + " / 晚 " + (agg.shiftCounts.night || 0) + " 班）")
+        : "口径：历史归档+在途累计（点右上角刷新可显示各班次计数）";
+    } else {
+      foot.textContent = "均值：" + Math.round(avg) + " km / 日（黄线为趋势）";
+    }
     card.appendChild(foot);
     return card;
   }
@@ -1205,29 +1207,6 @@
     return wrap;
   }
 
-  function buildUrgeText(squadName, issues, maskOn) {
-    if (!issues || issues.length === 0) return "";
-    var grouped = {};
-    issues.forEach(function (it) {
-      var dName = it.responsibleDept || "未分派";
-      if (!grouped[dName]) grouped[dName] = [];
-      grouped[dName].push(it);
-    });
-    var lines = ["【" + squadName + " · 未闭环事件催办单（共 " + issues.length + " 条）】"];
-    Object.keys(grouped).forEach(function (dept) {
-      lines.push("");
-      lines.push("▶ " + dept + "（" + grouped[dept].length + " 条）");
-      grouped[dept].forEach(function (it, idx) {
-        var loc = [it.direction || "", it.stake || ""].filter(Boolean).join("");
-        var tag = it.overdue ? "[逾期] " : "";
-        lines.push((idx + 1) + ". " + tag + (loc ? loc + " " : "") + maskSensitiveText(it.title, maskOn) + " · 滞留 " + it.daysPending + " 天");
-      });
-    });
-    lines.push("");
-    lines.push("请相关单位核查反馈处置进度。");
-    return lines.join("\n");
-  }
-
   // ==================== 数据源配置弹窗 ====================
 
   function openSourceConfigModal(onSaved) {
@@ -1325,7 +1304,6 @@
     var trendWindow = 14;
     var mileageMode = "shift"; // "shift" | "daily"
     var errExpanded = false;
-    var maskOn = true;
 
     var overlay = document.createElement("div");
     overlay.id = "rd-cockpit-overlay";
@@ -1333,21 +1311,6 @@
     var scroller = document.createElement("div");
     scroller.className = "rd-cockpit-scroll";
     overlay.appendChild(scroller);
-
-    var bottomBar = document.createElement("div");
-    bottomBar.className = "rd-bottom-bar";
-    var urgeBtn = document.createElement("button");
-    urgeBtn.type = "button";
-    urgeBtn.className = "rd-urge-btn";
-    urgeBtn.appendChild(createIconSvg("copy"));
-    var urgeBtnText = document.createElement("span");
-    urgeBtnText.textContent = "一键复制催办单";
-    urgeBtn.appendChild(urgeBtnText);
-    bottomBar.appendChild(urgeBtn);
-    overlay.appendChild(bottomBar);
-
-    var currentOpenForCopy = [];
-    var currentSquadLabel = "三中队";
 
     function closeCockpit() {
       if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
@@ -1361,6 +1324,7 @@
       var dailyMileage = {};
       var closedCount = 0, overdueCount = 0;
       var hotspotMap = {};
+      var hasShiftCounts = false;
 
       targetList.forEach(function (s) {
         if (Array.isArray(s.allIssues)) {
@@ -1372,14 +1336,33 @@
         if (Array.isArray(s.openIssues)) openIssues = openIssues.concat(s.openIssues);
         if (Array.isArray(s.activeSites)) activeSites = activeSites.concat(s.activeSites);
         if (Array.isArray(s.serviceAreas)) saList = saList.concat(s.serviceAreas);
-        if (Array.isArray(s.stakeSamples)) stakeSamples = stakeSamples.concat(s.stakeSamples);
+        if (Array.isArray(s.stakeSamples) && s.stakeSamples.length > 0) {
+          stakeSamples = stakeSamples.concat(s.stakeSamples);
+        } else {
+          // 兼容旧版缓存：实时从已缓存的 allIssues / activeSites / topHotspot 回填桩号密度样本
+          (Array.isArray(s.allIssues) ? s.allIssues : (Array.isArray(s.openIssues) ? s.openIssues : [])).forEach(function (it) {
+            if (!it) return;
+            var ikm = parseStakeKm((it.stake || "") + " " + (it.title || ""));
+            if (ikm !== null) stakeSamples.push({ km: ikm, cat: it.responsibleDept || "事件" });
+          });
+          (Array.isArray(s.activeSites) ? s.activeSites : []).forEach(function (cs) {
+            if (!cs) return;
+            var ckm = parseStakeKm(cs.stake);
+            if (ckm !== null) stakeSamples.push({ km: ckm, cat: "施工" });
+          });
+          if (stakeSamples.length === 0 && s.topHotspot) {
+            var hkm = parseStakeKm(s.topHotspot);
+            if (hkm !== null) stakeSamples.push({ km: hkm, cat: "热点" });
+          }
+        }
         overdueCount += Number(s.overdueCount) || 0;
         if (s.shiftMileage) {
           shiftMileage.morning += Number(s.shiftMileage.morning) || 0;
           shiftMileage.mid += Number(s.shiftMileage.mid) || 0;
           shiftMileage.night += Number(s.shiftMileage.night) || 0;
         }
-        if (s.shiftCounts) {
+        if (s.shiftCounts && typeof s.shiftCounts === "object") {
+          hasShiftCounts = true;
           shiftCounts.morning += Number(s.shiftCounts.morning) || 0;
           shiftCounts.mid += Number(s.shiftCounts.mid) || 0;
           shiftCounts.night += Number(s.shiftCounts.night) || 0;
@@ -1399,7 +1382,7 @@
       return {
         allIssues: allIssues, openIssues: openIssues, closedCount: closedCount, totalCount: totalCount,
         overdueCount: overdueCount, activeSites: activeSites, serviceAreas: saList,
-        shiftMileage: shiftMileage, shiftCounts: shiftCounts, dailyMileage: dailyMileage,
+        shiftMileage: shiftMileage, shiftCounts: shiftCounts, hasShiftCounts: hasShiftCounts, dailyMileage: dailyMileage,
         stakeSamples: stakeSamples, topHotspot: topHotspot
       };
     }
@@ -1439,7 +1422,7 @@
       if (topDept && topDeptCnt > 0) {
         var share = agg.openIssues.length > 0 ? Math.round((topDeptCnt / agg.openIssues.length) * 100) : 0;
         correlations.push({ tone: over7 > 0 ? "warning" : "info", text: "待闭环压力最集中在「" + topDept + "」（" + topDeptCnt + " 条，占未闭环 " + share + "%）。" });
-        if (over7 > 0) directives.push("优先一键复制催办单，督办「" + topDept + "」及超 7 天滞留项（" + over7 + " 条）。");
+        if (over7 > 0) directives.push("重点关注「" + topDept + "」及超 7 天滞留项（" + over7 + " 条）。");
       }
       if (highRiskSites.length > 0) {
         correlations.push({ tone: "warning", text: "当前有 " + highRiskSites.length + " 处涉隧道/超车道高风险占道施工，占在施总量 " + safePct(highRiskSites.length, agg.activeSites.length) + "%。" });
@@ -1471,9 +1454,6 @@
       var targetList = isSingle ? (summaries.length > 0 ? [summaries[0]] : []) : (activeSquadFilter === "all" ? summaries : summaries.filter(function (s) { return s.squadId === activeSquadFilter; }));
       var focus = targetList[0] || { squadName: "三中队", syncedAt: 0, team: "", shiftName: "", totalKm: null };
       var agg = aggregateSummaries(targetList);
-      currentOpenForCopy = agg.openIssues;
-      currentSquadLabel = isSingle ? (focus.squadName || "三中队") : (activeSquadFilter === "all" ? "全队" : focus.squadName);
-      urgeBtn.disabled = agg.openIssues.length === 0;
 
       // 三环指标：闭环率 / 分派完整率 / 按期率
       var closeRate = safePct(agg.closedCount, agg.totalCount);
@@ -1819,14 +1799,6 @@
       }
       scroller.appendChild(content);
     }
-
-    urgeBtn.addEventListener("click", function () {
-      if (!currentOpenForCopy || currentOpenForCopy.length === 0) { App.UI.showToast("当前暂无待催办事件", "info"); return; }
-      var txt = buildUrgeText(currentSquadLabel, currentOpenForCopy, maskOn);
-      App.Utils.copyText(txt).then(function (ok) {
-        App.UI.showToast(ok ? "已复制催办单（共 " + currentOpenForCopy.length + " 条）" : "复制失败", ok ? "success" : "warning");
-      });
-    });
 
     render();
     if (global.document && global.document.body) {

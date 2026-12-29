@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.14";
+  const APP_VERSION = "v2.6.15";
   const CHANGELOG = [
+    {
+      version: "v2.6.15",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "彻底移除只读实时看板底部的「一键复制催办单」悬浮栏与相关文案（单中队主工作台复制功能完整保留），将调度建议改为纯查看型表述并收紧底部留白",
+        "兼容旧版缓存：桩号热点密度矩阵无 stakeSamples 时自动从 allIssues/activeSites/topHotspot 回填；三班里程无 shiftCounts 时显示明确提示，不再误显「早 0 / 中 0 / 晚 0 班」"
+      ]
+    },
     {
       version: "v2.6.14",
       date: "2026-12-30",
