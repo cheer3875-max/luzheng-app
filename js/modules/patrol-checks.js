@@ -2383,7 +2383,8 @@
     ctrlCard.appendChild(summaryRow);
 
     const filterRow = document.createElement("div");
-    filterRow.className = "chip-scroll-x issue-filter-row";
+    filterRow.className = "issue-filter-row";
+    filterRow.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;align-items:center;overflow:visible;";
     [
       { key: "active", label: "在施/待查 (" + activeCount + ")", cls: "" },
       { key: "planned", label: "待进场/计划 (" + plannedCount + ")", cls: "" },
@@ -2396,7 +2397,7 @@
       btn.textContent = f.label;
       btn.addEventListener("click", function () {
         siteFilter = f.key;
-        App.renderCurrentTab();
+        rerenderActiveHost();
       });
       filterRow.appendChild(btn);
     });
@@ -2412,7 +2413,7 @@
       btn.textContent = s.label;
       btn.addEventListener("click", function () {
         siteSort = s.key;
-        App.renderCurrentTab();
+        rerenderActiveHost();
       });
       filterRow.appendChild(btn);
     });
@@ -2423,7 +2424,7 @@
     squadToggleBtn.textContent = "仅看本中队：" + (onlyMySquad ? "开" : "关");
     squadToggleBtn.addEventListener("click", function () {
       onlyMySquad = !onlyMySquad;
-      App.renderCurrentTab();
+      rerenderActiveHost();
     });
     filterRow.appendChild(squadToggleBtn);
 
@@ -2436,7 +2437,7 @@
     exitToggleBtn.addEventListener("click", function () {
       const next = !loadExitCountsAsCheck();
       saveExitCountsAsCheck(next);
-      App.renderCurrentTab();
+      rerenderActiveHost();
       App.UI.showToast(
         next ? "已开启：撤场核查计入当班检查次数（同班进场+撤场算2次）" : "已关闭：仅进场检查计入当班检查次数",
         "info"
@@ -2522,7 +2523,7 @@
           } else {
             expandedArchiveSiteIds.add(site.id);
           }
-          App.renderCurrentTab();
+          rerenderActiveHost();
         });
         badgeRow.appendChild(archBadge);
       }
@@ -3230,14 +3231,27 @@
    * @param {HTMLElement} container - 挂载容器
    * @returns {void}
    */
-  function render(container) {
+  let rerenderHostFn = null;
+  function rerenderActiveHost() {
+    if (typeof rerenderHostFn === "function") {
+      rerenderHostFn();
+    } else if (typeof App.renderCurrentTab === "function") {
+      App.renderCurrentTab();
+    }
+  }
+
+  function render(container, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    rerenderHostFn = typeof o.onRerender === "function" ? o.onRerender : null;
     const wrap = document.createElement("div");
     wrap.className = "section-stack";
 
-    // 单行紧凑「服务区打卡」条（不再额外占用独立 Tab）
-    const psaMod = _psa();
-    if (psaMod && typeof psaMod.createCompactServiceAreaRow === "function") {
-      wrap.appendChild(psaMod.createCompactServiceAreaRow());
+    // 单行紧凑「服务区打卡」条（总体施工详情弹窗传 hideServiceArea: true 时不渲染）
+    if (!o.hideServiceArea) {
+      const psaMod = _psa();
+      if (psaMod && typeof psaMod.createCompactServiceAreaRow === "function") {
+        wrap.appendChild(psaMod.createCompactServiceAreaRow());
+      }
     }
 
     activeView = "construction";

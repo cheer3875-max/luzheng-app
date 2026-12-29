@@ -3961,41 +3961,77 @@
             App.UI.showToast("施工管理模块暂不可用", "warning");
             return;
           }
+          const savedScrollY = global.scrollY || 0;
           const body = document.createElement("div");
           body.className = "section-stack";
-          const allRaw = pcM.getConstructionSites ? pcM.getConstructionSites() : [];
-          const validLane = allRaw.filter(function (s) {
-            if (!s) return false;
-            if (typeof pcM.isNonLaneWork === "function" && pcM.isNonLaneWork(s)) return false;
-            if (s.category === "不占道备查" || s.isNonLane === true || s.jobCategory === "nonLane") return false;
-            return true;
-          });
-          const endedCnt = validLane.filter(function (s) { return s.status === "已结束" || s.exitStatus === "已撤场"; }).length;
-          const activeAllCnt = activeConstructionCount;
-          const routeHitCnt = activeRouteInfo ? Number(activeRouteInfo.constructionCount || 0) : 0;
-          const otherCnt = Math.max(0, activeAllCnt - routeHitCnt);
-
           const sumBar = document.createElement("div");
           sumBar.className = "card-note";
           sumBar.style.cssText = "margin:0;padding:8px 12px;border-radius:10px;border:1px solid var(--border);";
-          sumBar.textContent = "当班沿路命中 " + routeHitCnt + " 处 · 其他时段/路线 " + otherCnt + " 处 · 已撤场 " + endedCnt + " 处";
           body.appendChild(sumBar);
 
           const host = document.createElement("div");
           host.className = "section-stack";
-          pcM.render(host);
           body.appendChild(host);
+
+          function renderModalHost() {
+            const allRaw = pcM.getConstructionSites ? pcM.getConstructionSites() : [];
+            const validLane = allRaw.filter(function (s) {
+              if (!s) return false;
+              if (typeof pcM.isNonLaneWork === "function" && pcM.isNonLaneWork(s)) return false;
+              if (s.category === "不占道备查" || s.isNonLane === true || s.jobCategory === "nonLane") return false;
+              return true;
+            });
+            const endedCnt = validLane.filter(function (s) { return s.status === "已结束" || s.exitStatus === "已撤场"; }).length;
+            const activeAllNow = validLane.filter(function (s) { return s.status !== "已结束" && s.exitStatus !== "已撤场" && s.entryStatus !== "不进场"; }).length;
+            const routeHitCnt = activeRouteInfo ? Number(activeRouteInfo.constructionCount || 0) : 0;
+            const otherCnt = Math.max(0, activeAllNow - routeHitCnt);
+            sumBar.textContent = "当班沿路命中 " + routeHitCnt + " 处 · 其他时段/路线 " + otherCnt + " 处 · 已撤场 " + endedCnt + " 处";
+            host.textContent = "";
+            pcM.render(host, { hideServiceArea: true, onRerender: renderModalHost });
+          }
+          renderModalHost();
 
           const closeBtn = document.createElement("button");
           closeBtn.type = "button";
-          closeBtn.className = "btn btn-outline btn-block";
+          closeBtn.className = "btn btn-primary btn-block";
           closeBtn.textContent = "返回当班巡查";
+
+          // 阻止 Escape 键自动关闭（仅允许通过固定底部「返回当班巡查」退出）
+          const blockEsc = function (ev) {
+            if (ev && ev.key === "Escape") {
+              ev.stopPropagation();
+              ev.preventDefault();
+            }
+          };
+          global.document.addEventListener("keydown", blockEsc, true);
+
           const closeModal = App.UI.openModal({
-            title: "总体施工详情（全量 " + activeAllCnt + " 处未撤场）",
+            title: "总体施工详情（全量 " + activeConstructionCount + " 处未撤场）",
             bodyEl: body,
-            footerEl: closeBtn
+            footerEl: closeBtn,
+            closeOnBackdrop: false
           });
-          closeBtn.addEventListener("click", closeModal);
+          // 隐藏右上角 × 关闭按钮，仅保留固定底部「返回当班巡查」按钮
+          const modalRootEl = global.document && global.document.getElementById("modal-root");
+          if (modalRootEl) {
+            const closeXs = modalRootEl.querySelectorAll(".modal-close-btn");
+            if (closeXs.length > 0) {
+              closeXs[closeXs.length - 1].style.display = "none";
+            }
+          }
+          closeBtn.addEventListener("click", function () {
+            global.document.removeEventListener("keydown", blockEsc, true);
+            if (pcM && typeof pcM.render === "function") {
+              // 清空弹窗重绘钩子
+              const dummy = document.createElement("div");
+              pcM.render(dummy, { hideServiceArea: true, onRerender: null });
+            }
+            closeModal();
+            App.renderCurrentTab();
+            global.requestAnimationFrame(function () {
+              if (typeof global.scrollTo === "function") global.scrollTo(0, savedScrollY);
+            });
+          });
         }
         function jumpToEmbeddedTab(targetKey) {
           lockedRouteExpanded = true;

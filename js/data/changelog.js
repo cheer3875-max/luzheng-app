@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.25";
+  const APP_VERSION = "v2.6.26";
   const CHANGELOG = [
+    {
+      version: "v2.6.26",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "修复「总体施工详情」弹窗内「已撤场」等全部筛选/排序/折叠按钮失效 bug（根因：patrol-checks 按钮调用 App.renderCurrentTab() 只刷新背景页面，未重绘弹窗容器）",
+        "弹窗精简与退出锁定：移除非施工的「服务区」整行（主页面服务区完全保留），禁止点空白遮罩/按 ESC 退出并隐藏右上角 ×，仅保留固定底部「返回当班巡查」主按钮（退出后精准恢复滚动位置）",
+        "修复筛选/排序栏右侧「按桩号 ↑」截断问题：改为 flex-wrap 整齐换行，桌面端与 360px 窄屏均完整可见"
+      ]
+    },
     {
       version: "v2.6.25",
       date: "2026-12-30",
