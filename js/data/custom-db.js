@@ -408,6 +408,8 @@
     return list;
   }
 
+  function _rf() { return App.RoadFeatures || null; }
+
   function loadRawStore() {
     var parsed = null;
     try {
@@ -420,22 +422,34 @@
     var lists = base.lists && typeof base.lists === "object" && !Array.isArray(base.lists) ? base.lists : {};
     var seededTpls = ensureBuiltinTemplates(base.reportTemplates);
     var migratedTpls = migrateLegacyTemplatesOnce(seededTpls);
+    var rf = _rf();
+    var tagDefs = rf ? rf.ensureBuiltinRoadTags(base.roadTagDefs) : (Array.isArray(base.roadTagDefs) ? base.roadTagDefs : []);
+    var zones = Array.isArray(base.roadFeatureZones)
+      ? (rf ? base.roadFeatureZones.map(rf.normalizeRoadZone).filter(Boolean) : base.roadFeatureZones)
+      : [];
     return {
       version: 1,
       updatedAt: Number(base.updatedAt) || 0,
       lists: lists,
       tables: normalizeUserTables(base.tables),
-      reportTemplates: migratedTpls
+      reportTemplates: migratedTpls,
+      roadTagDefs: tagDefs,
+      roadFeatureZones: zones
     };
   }
 
   function saveRawStore(store, opts) {
+    var rf = _rf();
     var normalized = {
       version: 1,
       updatedAt: Date.now(),
       lists: {},
       tables: normalizeUserTables(store && store.tables),
-      reportTemplates: ensureBuiltinTemplates(store && store.reportTemplates)
+      reportTemplates: ensureBuiltinTemplates(store && store.reportTemplates),
+      roadTagDefs: rf ? rf.ensureBuiltinRoadTags(store && store.roadTagDefs) : (Array.isArray(store && store.roadTagDefs) ? store.roadTagDefs : []),
+      roadFeatureZones: Array.isArray(store && store.roadFeatureZones)
+        ? (rf ? store.roadFeatureZones.map(rf.normalizeRoadZone).filter(Boolean) : store.roadFeatureZones)
+        : []
     };
     var srcLists = (store && store.lists) || {};
     Object.keys(srcLists).forEach(function (k) {
@@ -635,7 +649,9 @@
       updatedAt: store.updatedAt || Date.now(),
       lists: fullLists,
       tables: store.tables,
-      reportTemplates: store.reportTemplates
+      reportTemplates: store.reportTemplates,
+      roadTagDefs: store.roadTagDefs || [],
+      roadFeatureZones: store.roadFeatureZones || []
     };
   }
 
@@ -645,7 +661,9 @@
       return saveRawStore({
         lists: incoming.lists || {},
         tables: incoming.tables || [],
-        reportTemplates: incoming.reportTemplates || []
+        reportTemplates: incoming.reportTemplates || [],
+        roadTagDefs: incoming.roadTagDefs || [],
+        roadFeatureZones: incoming.roadFeatureZones || []
       }, { silent: true });
     }
     var local = loadRawStore();
@@ -699,6 +717,42 @@
           if (inTs > exTs) {
             tplMap[incT.id] = Object.assign(ex, incT);
           }
+        }
+      });
+    }
+    // 增量合并路段特征标签字典（固定 ID + updatedAt 胜出 + 严禁覆盖用户修改内置项）
+    var rfMerge = _rf();
+    if (Array.isArray(incoming.roadTagDefs)) {
+      var tagMap = {};
+      (local.roadTagDefs || []).forEach(function (t) { if (t && t.id) tagMap[t.id] = t; });
+      incoming.roadTagDefs.forEach(function (rawTag, idx) {
+        var incTag = rfMerge ? rfMerge.normalizeRoadTag(rawTag, idx) : rawTag;
+        if (!incTag || !incTag.id) return;
+        var exTag = tagMap[incTag.id];
+        if (!exTag) {
+          local.roadTagDefs.push(incTag);
+          tagMap[incTag.id] = incTag;
+        } else {
+          if (exTag.isBuiltin && exTag.userModified && !incTag.userModified) return;
+          if ((Number(incTag.updatedAt) || 0) > (Number(exTag.updatedAt) || 0)) {
+            tagMap[incTag.id] = Object.assign(exTag, incTag);
+          }
+        }
+      });
+    }
+    // 增量合并路段特征区间（id + updatedAt + deleted 墓碑合并，隔离业务统计）
+    if (Array.isArray(incoming.roadFeatureZones)) {
+      var zMap = {};
+      (local.roadFeatureZones || []).forEach(function (z) { if (z && z.id) zMap[z.id] = z; });
+      incoming.roadFeatureZones.forEach(function (rawZ, idx) {
+        var incZ = rfMerge ? rfMerge.normalizeRoadZone(rawZ, idx) : rawZ;
+        if (!incZ || !incZ.id) return;
+        var exZ = zMap[incZ.id];
+        if (!exZ) {
+          local.roadFeatureZones.push(incZ);
+          zMap[incZ.id] = incZ;
+        } else if ((Number(incZ.updatedAt) || 0) > (Number(exZ.updatedAt) || 0)) {
+          zMap[incZ.id] = Object.assign(exZ, incZ);
         }
       });
     }
@@ -1620,8 +1674,25 @@
     });
   }
 
+  function getRoadTagDefs() { return loadRawStore().roadTagDefs || []; }
+  function getRoadFeatureZones() { return loadRawStore().roadFeatureZones || []; }
+  function saveRoadTagDefs(list) {
+    var s = loadRawStore();
+    s.roadTagDefs = list;
+    return saveRawStore(s).roadTagDefs;
+  }
+  function saveRoadFeatureZones(list) {
+    var s = loadRawStore();
+    s.roadFeatureZones = list;
+    return saveRawStore(s).roadFeatureZones;
+  }
+
   App.CustomDB = {
     STORAGE_KEY: STORAGE_KEY,
+    getRoadTagDefs: getRoadTagDefs,
+    getRoadFeatureZones: getRoadFeatureZones,
+    saveRoadTagDefs: saveRoadTagDefs,
+    saveRoadFeatureZones: saveRoadFeatureZones,
     GROUPS: GROUPS,
     SCHEMA: SCHEMA,
     BUILTIN_REPORT_TEMPLATES: BUILTIN_REPORT_TEMPLATES,

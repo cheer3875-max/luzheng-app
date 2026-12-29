@@ -318,10 +318,21 @@
    */
   function normalizeIssues(rawIssues) {
     return normalizeObjectArray(rawIssues).map(function (item) {
-      if (item.status === "已销号") {
-        return Object.assign({}, item, { status: "已闭环" });
+      var out = item.status === "已销号" ? Object.assign({}, item, { status: "已闭环" }) : Object.assign({}, item);
+      // 向后兼容可选路段特征关联字段（旧记录缺失时静默忽略，不报错）
+      if (out.stakeM !== undefined && out.stakeM !== null && !Number.isFinite(Number(out.stakeM))) {
+        delete out.stakeM;
       }
-      return item;
+      if (out.matchedZoneIds !== undefined && !Array.isArray(out.matchedZoneIds)) {
+        out.matchedZoneIds = [];
+      }
+      if (out.autoTagIds !== undefined && !Array.isArray(out.autoTagIds)) {
+        out.autoTagIds = [];
+      }
+      if (out.manualTagIds !== undefined && !Array.isArray(out.manualTagIds)) {
+        out.manualTagIds = [];
+      }
+      return out;
     });
   }
 

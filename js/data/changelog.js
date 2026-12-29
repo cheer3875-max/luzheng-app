@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.32";
+  const APP_VERSION = "v2.6.33";
   const CHANGELOG = [
+    {
+      version: "v2.6.33",
+      date: "2026-12-30",
+      type: "minor",
+      major: false,
+      items: [
+        "预留「路段特征标签字典 (roadTagDefs) + 路段特征区间库 (roadFeatureZones) + 事件关联基座」（js/modules/road-features.js），内置 7 个确定性固定 ID 种子标签（急弯/长下坡/易积水/易团雾/桥隧衔接/高边坡/横向渗水），零地图 SDK 依赖",
+        "抽离 parseStakeToMeters、parseStakeRangeToMeters、matchZonesByStake、buildZoneEventSummary 与 GeoJSON（Point/LineString）导出适配函数，兼容既有方向称谓映射与 id + updatedAt + deleted 墓碑增量合并，零业务统计污染",
+        "storage.js normalizeIssues() 向后兼容可选字段 stakeM / matchedZoneIds / autoTagIds / manualTagIds / weatherContext"
+      ]
+    },
     {
       version: "v2.6.32",
       date: "2026-12-30",
