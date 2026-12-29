@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.17";
+  const APP_VERSION = "v2.6.18";
   const CHANGELOG = [
+    {
+      version: "v2.6.18",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "精简「交接班备注 / 归档交班」区域：移除「一键填入未撤场施工」按钮以及「附带未闭环事件清单 / 在施待查施工点」两个勾选项及报告拼接逻辑，收紧间距",
+        "「填交班 km」支持实时计算并醒目展示「巡查 XX km」（防浮点误差、0 km 正常、小于接班提示异常不显负数、超 500 km 轻提示）",
+        "交接班报告与历史归档快照统一新增「检查服务区：X 次」（复用 getAutoServiceAreaChecks / stats23.检查服务区 单一口径）"
+      ]
+    },
     {
       version: "v2.6.17",
       date: "2026-12-30",

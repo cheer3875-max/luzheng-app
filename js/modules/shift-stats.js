@@ -52,8 +52,7 @@
   let draftToastTimer = null;
   let activeSubTab = "shift";
   let showNewsIdeas = false;
-  let includeOpenIssuesOnCopy = false;
-  let includeActiveConstructionOnCopy = false;
+  // 已移除「附带未闭环事件清单 / 在施待查施工点」两个勾选项，交班报告保持清爽简洁
   let moreStatsExpanded = false;
   let kmManualOverride = null; // null=自动（有车+接班收起、下班前45分钟展开），true=手动展开，false=手动收起
   let lockedRouteExpanded = false;
@@ -2926,6 +2925,14 @@
       statLines.push("冲卡车处置：" + ds.rushGateCount + " 次");
     }
 
+    // 服务区检查次数（优先读取历史归档快照保存的 serviceAreaChecks，未归档时实时复用 getAutoServiceAreaChecks）
+    const reportSaChecks = Number.isFinite(Number(rec.serviceAreaChecks))
+      ? Number(rec.serviceAreaChecks)
+      : (rec.stats23 && rec.stats23["检查服务区"] !== undefined)
+        ? Number(rec.stats23["检查服务区"])
+        : getAutoServiceAreaChecks(dateStr, rec.shiftKey || shiftMeta.key);
+    statLines.push("检查服务区：" + (Number.isFinite(reportSaChecks) ? reportSaChecks : 0) + " 次");
+
     if (statLines.length > 0) {
       statLines.forEach(function (l) {
         lines.push("· " + l);
@@ -2942,21 +2949,6 @@
       if (Array.isArray(patrolLines)) {
         patrolLines.forEach(function (pl) {
           lines.push(pl);
-        });
-      }
-    }
-
-    // 仅在用户主动勾选「附带在施/未撤场施工」时输出占道施工移交
-    if (
-      includeActiveConstructionOnCopy &&
-      patrolMod &&
-      typeof patrolMod.buildConstructionHandoverLines === "function"
-    ) {
-      const handoverLines = patrolMod.buildConstructionHandoverLines(rec.shiftKey || shiftMeta.key);
-      if (Array.isArray(handoverLines) && handoverLines.length > 0) {
-        lines.push("—— 占道施工移交 ——");
-        handoverLines.forEach(function (hl) {
-          lines.push(hl);
         });
       }
     }
@@ -5362,11 +5354,6 @@
     handoverLabel.htmlFor = "shift-handover-note";
     handoverLabel.textContent = "交接班备注";
 
-    const fillHandoverBtn = document.createElement("button");
-    fillHandoverBtn.type = "button";
-    fillHandoverBtn.className = "btn btn-sm btn-outline shift-compact-pill-btn";
-    fillHandoverBtn.textContent = "一键填入未撤场施工";
-
     const handoverInput = document.createElement("textarea");
     handoverInput.id = "shift-handover-note";
     handoverInput.className = "form-control";
@@ -5377,62 +5364,11 @@
       persistDraft();
     });
 
-    fillHandoverBtn.addEventListener("click", function () {
-      const pMod = App.Modules && App.Modules["patrol-checks"];
-      const autoLines =
-        pMod && typeof pMod.buildConstructionHandoverLines === "function"
-          ? pMod.buildConstructionHandoverLines(current.shiftKey)
-          : [];
-      const nextNote = mergeHandoverLinesIntoNote(handoverInput.value, autoLines);
-      current.handoverNote = nextNote;
-      handoverInput.value = nextNote;
-      persistDraft();
-      if (autoLines.length > 0) {
-        App.UI.showToast("已更新 " + autoLines.length + " 条未撤场施工移交文案", "success");
-      } else {
-        App.UI.showToast("当前暂无未撤场占道施工点，已清理旧移交文案", "info");
-      }
-    });
-
     handoverHead.appendChild(handoverLabel);
-    handoverHead.appendChild(fillHandoverBtn);
     handoverGroup.appendChild(handoverHead);
     handoverGroup.appendChild(handoverInput);
+    handoverGroup.style.marginBottom = "8px";
     counterCard.appendChild(handoverGroup);
-
-    const attachRow = document.createElement("label");
-    attachRow.className = "inline-check-row";
-    attachRow.style.marginBottom = "8px";
-    const attachCb = document.createElement("input");
-    attachCb.type = "checkbox";
-    attachCb.className = "routine-checkbox";
-    attachCb.style.marginTop = "0";
-    attachCb.checked = includeOpenIssuesOnCopy;
-    attachCb.addEventListener("change", function () {
-      includeOpenIssuesOnCopy = attachCb.checked;
-    });
-    const attachText = document.createElement("span");
-    attachText.textContent = "复制交接班报告时附带「未闭环事件清单」（供下一班粘贴导入）";
-    attachRow.appendChild(attachCb);
-    attachRow.appendChild(attachText);
-    counterCard.appendChild(attachRow);
-
-    const attachSitesRow = document.createElement("label");
-    attachSitesRow.className = "inline-check-row";
-    attachSitesRow.style.marginBottom = "12px";
-    const attachSitesCb = document.createElement("input");
-    attachSitesCb.type = "checkbox";
-    attachSitesCb.className = "routine-checkbox";
-    attachSitesCb.style.marginTop = "0";
-    attachSitesCb.checked = includeActiveConstructionOnCopy;
-    attachSitesCb.addEventListener("change", function () {
-      includeActiveConstructionOnCopy = attachSitesCb.checked;
-    });
-    const attachSitesText = document.createElement("span");
-    attachSitesText.textContent = "复制交接班报告时附带「在施/待查施工点」（中班交接次日施工计划时可勾选）";
-    attachSitesRow.appendChild(attachSitesCb);
-    attachSitesRow.appendChild(attachSitesText);
-    counterCard.appendChild(attachSitesRow);
 
     function validateBeforeAction() {
       const summary = calculateMileageSummary(current);
@@ -5493,13 +5429,46 @@
 
       const quickEndLbl = document.createElement("span");
       quickEndLbl.className = "shift-crew-label";
+      quickEndLbl.style.cssText = "min-width:0;line-height:1.35;";
       const vehTag = String(pVehBottom.name || "").trim();
-      const sKmTag = String(pVehBottom.startKm || "").trim();
       function updateQuickEndLabel() {
-        const hasVal = String(pVehBottom.endKm || "").trim() !== "";
-        quickEndLbl.textContent =
-          (hasVal ? "交班公里数" : "未填交班公里数") +
-          (vehTag ? "（" + vehTag + (sKmTag ? " · 接班" + sKmTag : "") + "）" : "");
+        const sRaw = String(pVehBottom.startKm || "").trim();
+        const eRaw = String(pVehBottom.endKm || "").trim();
+        const sNum = sRaw !== "" ? Number(sRaw) : NaN;
+        const eNum = eRaw !== "" ? Number(eRaw) : NaN;
+        quickEndLbl.textContent = "";
+        if (eRaw === "") {
+          quickEndLbl.style.color = "";
+          quickEndLbl.textContent = "未填交班公里数" + (vehTag ? "（" + vehTag + (sRaw ? " · 接班" + sRaw : "") + "）" : "");
+          return;
+        }
+        if (!Number.isFinite(eNum) || (Number.isFinite(sNum) && eNum < sNum)) {
+          quickEndLbl.style.color = "var(--danger, #EF4444)";
+          quickEndLbl.textContent = Number.isFinite(sNum) ? ("交班公里数小于接班（" + sRaw + "）") : "交班公里数格式异常";
+          return;
+        }
+        quickEndLbl.style.color = "";
+        if (Number.isFinite(sNum)) {
+          const patrolKm = Math.round((eNum - sNum) * 10) / 10;
+          const kmTxt = Number.isInteger(patrolKm) ? String(patrolKm) : String(patrolKm);
+          const strong = document.createElement("strong");
+          strong.style.color = "#0EA5E9";
+          strong.textContent = "巡查 " + kmTxt + " km";
+          const meta = document.createElement("span");
+          meta.className = "text-muted";
+          meta.style.cssText = "font-size:12px;margin-left:4px;";
+          meta.textContent = "（" + (vehTag ? vehTag + " · " : "") + "接班" + sRaw + " → 交班" + eRaw + "）";
+          quickEndLbl.appendChild(strong);
+          quickEndLbl.appendChild(meta);
+          if (patrolKm > 500) {
+            const warn = document.createElement("div");
+            warn.style.cssText = "font-size:11px;color:#F59E0B;margin-top:2px;";
+            warn.textContent = "单班里程偏大，请核对是否多输位数";
+            quickEndLbl.appendChild(warn);
+          }
+        } else {
+          quickEndLbl.textContent = "交班 " + eRaw + " km" + (vehTag ? "（" + vehTag + "）" : "");
+        }
       }
       updateQuickEndLabel();
 
@@ -5816,30 +5785,8 @@
             return;
           }
           try {
-            // 1. 先组装交接班报告（严格遵守两个复选框；无漏项不追加冗余文字）
+            // 1. 组装清爽交接班报告（不再附带未闭环事件清单与在施施工点清单）
             let reportText = buildHandoverReport(current);
-            if (
-              includeActiveConstructionOnCopy &&
-              App.Modules &&
-              App.Modules["patrol-checks"] &&
-              typeof App.Modules["patrol-checks"].buildActiveConstructionHandoverBlock === "function"
-            ) {
-              const sitesBlock = App.Modules["patrol-checks"].buildActiveConstructionHandoverBlock();
-              if (sitesBlock) {
-                reportText += "\n\n" + sitesBlock;
-              }
-            }
-            if (
-              includeOpenIssuesOnCopy &&
-              App.Modules &&
-              App.Modules.issues &&
-              typeof App.Modules.issues.buildOpenIssuesReport === "function"
-            ) {
-              const openIssuesText = App.Modules.issues.buildOpenIssuesReport(data && data.issues);
-              if (openIssuesText) {
-                reportText += "\n\n" + openIssuesText;
-              }
-            }
             if (gateRes.warnings && gateRes.warnings.length > 0 && gateRes.reason) {
               const crewLabelForNote = String(current.crewName || loadLastCrewName() || "未标注班组").trim();
               const excLines = ["【待核查/异常备注】"];
@@ -5881,6 +5828,7 @@
               mobilePeople: sanitizeCount(current.mobilePeople, false),
               mobileTrips: sanitizeCount(current.mobileTrips, false),
               dailySummary: ds,
+              serviceAreaChecks: getAutoServiceAreaChecks(dateStr, current.shiftKey),
               stats23: stats23,
               obstacleHits: normalizeObstacleHits(current.obstacleHits),
               rushGateLogs: normalizeRushGateLogs(current.rushGateLogs),
