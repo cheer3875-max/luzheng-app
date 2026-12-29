@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.18";
+  const APP_VERSION = "v2.5.19";
   const CHANGELOG = [
+    {
+      version: "v2.5.19",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "「当班数据统计」顶栏新增统一「粘贴统计」按钮，一次粘贴多行巡查话语自动分流识别：障碍物清理、检查桥涵、桥下杂物、劝离行人、违停劝离、故障车、恢复栏杆、分流",
+        "新增「桥涵统计」独立标签页与明细台账（luzheng_bridge_logs_v1），障碍物与桥涵行均保留 -/+ 手动计次并简化右侧为「统计(N)」直达入口"
+      ]
+    },
     {
       version: "v2.5.18",
       date: "2026-12-29",
