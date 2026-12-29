@@ -43,6 +43,9 @@
     return false;
   }
 
+  var READONLY_TIP = "当前为只读模式（未填 GitHub Token），仅支持「仅从云端拉取合并」";
+  var VALID_POLL_SECONDS = [0, 15, 30, 60, 120];
+
   function loadConfig() {
     var raw = readJsonSafe(SYNC_CFG_KEY, {});
     return {
@@ -54,25 +57,41 @@
       restToken: String(raw.restToken || "").trim(),
       roomName: String(raw.roomName || "默认中队同步库").trim(),
       deviceLabel: String(raw.deviceLabel || "").trim(),
-      pollSeconds: [0, 15, 30, 60].indexOf(Number(raw.pollSeconds)) !== -1 ? Number(raw.pollSeconds) : 30,
+      pollSeconds: VALID_POLL_SECONDS.indexOf(Number(raw.pollSeconds)) !== -1 ? Number(raw.pollSeconds) : 30,
       syncShiftDraft: raw.syncShiftDraft !== false
     };
   }
 
   function saveConfig(nextCfg) {
+    var prov = nextCfg.provider === "rest" ? "rest" : "gist";
+    var gToken = String(nextCfg.gistToken || "").trim();
+    var gId = String(nextCfg.gistId || "").trim();
+    var rawPoll = VALID_POLL_SECONDS.indexOf(Number(nextCfg.pollSeconds)) !== -1 ? Number(nextCfg.pollSeconds) : 30;
+    var ro = Boolean(nextCfg.enabled) && prov === "gist" && Boolean(gId) && !gToken;
+    // 只读模式自动防限流：GitHub 未认证 API 约 60 次/小时/IP，低于 120s 时自动降级为「仅切回前台拉取」
+    if (ro && rawPoll > 0 && rawPoll < 120) {
+      rawPoll = 0;
+    }
     var clean = {
       enabled: Boolean(nextCfg.enabled),
-      provider: nextCfg.provider === "rest" ? "rest" : "gist",
-      gistToken: String(nextCfg.gistToken || "").trim(),
-      gistId: String(nextCfg.gistId || "").trim(),
+      provider: prov,
+      gistToken: gToken,
+      gistId: gId,
       restUrl: String(nextCfg.restUrl || "").trim(),
       restToken: String(nextCfg.restToken || "").trim(),
       roomName: String(nextCfg.roomName || "默认中队同步库").trim(),
       deviceLabel: String(nextCfg.deviceLabel || "").trim(),
-      pollSeconds: [0, 15, 30, 60].indexOf(Number(nextCfg.pollSeconds)) !== -1 ? Number(nextCfg.pollSeconds) : 30,
+      pollSeconds: rawPoll,
       syncShiftDraft: nextCfg.syncShiftDraft !== false
     };
     writeJsonSafe(SYNC_CFG_KEY, clean);
+    if (ro) {
+      if (pushTimer) {
+        global.clearTimeout(pushTimer);
+        pushTimer = null;
+      }
+      saveSyncState({ pendingPush: false });
+    }
     restartPolling();
     updateTopBarSyncIndicator();
     return clean;
@@ -351,11 +370,27 @@
     }
   }
 
-  function isConfigured(cfg) {
+  function canPull(cfg) {
     var c = cfg || loadConfig();
     if (!c.enabled) return false;
-    if (c.provider === "gist") return Boolean(c.gistToken && c.gistId);
+    if (c.provider === "gist") return Boolean(c.gistId);
     return Boolean(c.restUrl);
+  }
+
+  function canWrite(cfg) {
+    var c = cfg || loadConfig();
+    if (!c.enabled) return false;
+    if (c.provider === "gist") return Boolean(c.gistId && c.gistToken);
+    return Boolean(c.restUrl);
+  }
+
+  function isReadOnly(cfg) {
+    var c = cfg || loadConfig();
+    return canPull(c) && !canWrite(c);
+  }
+
+  function isConfigured(cfg) {
+    return canPull(cfg);
   }
 
   function createPrivateGist(token, roomName) {
@@ -390,19 +425,39 @@
     if (!global.fetch) return Promise.reject(new Error("当前环境不支持 fetch"));
     if (cfg.provider === "gist") {
       var url = "https://api.github.com/gists/" + encodeURIComponent(cfg.gistId) + "?_t=" + Date.now();
+      var gHeaders = { "Accept": "application/vnd.github+json" };
+      if (cfg.gistToken) {
+        gHeaders["Authorization"] = "Bearer " + cfg.gistToken;
+      }
       return global.fetch(url, {
         method: "GET",
         cache: "no-store",
-        headers: {
-          "Accept": "application/vnd.github+json",
-          "Authorization": "Bearer " + cfg.gistToken
-        }
+        headers: gHeaders
       }).then(function (resp) {
-        if (!resp.ok) throw new Error("云端拉取失败（HTTP " + resp.status + "）");
+        if (!resp.ok) {
+          if (resp.status === 403) {
+            throw new Error("拉取受限（HTTP 403，可能触发 GitHub 未认证频率限制，请稍后重试或切回前台手动拉取）");
+          }
+          if (resp.status === 404) {
+            throw new Error("未找到对应 Gist（HTTP 404），请核对 Gist ID");
+          }
+          throw new Error("云端拉取失败（HTTP " + resp.status + "）");
+        }
         return resp.json();
       }).then(function (gist) {
         var file = gist && gist.files && (gist.files[GIST_FILENAME] || gist.files[Object.keys(gist.files)[0]]);
-        if (!file || !file.content) return null;
+        if (!file) return null;
+        if (file.truncated && file.raw_url) {
+          return global.fetch(file.raw_url, { method: "GET", cache: "no-store" })
+            .then(function (rawResp) {
+              if (!rawResp.ok) throw new Error("拉取完整 raw_url 失败（HTTP " + rawResp.status + "）");
+              return rawResp.text();
+            })
+            .then(function (rawTxt) {
+              return rawTxt && rawTxt.trim() ? JSON.parse(rawTxt) : null;
+            });
+        }
+        if (!file.content) return null;
         return JSON.parse(file.content);
       });
     }
@@ -426,6 +481,9 @@
 
   function pushRemoteSnapshot(cfg, snapshot) {
     if (!global.fetch) return Promise.reject(new Error("当前环境不支持 fetch"));
+    if (cfg.provider === "gist" && !cfg.gistToken) {
+      return Promise.reject(new Error(READONLY_TIP));
+    }
     var bodyStr = JSON.stringify(snapshot);
     if (cfg.provider === "gist") {
       var filesObj = {};
@@ -463,15 +521,25 @@
   function syncNow(opts) {
     var options = opts || {};
     var cfg = loadConfig();
-    if (!isConfigured(cfg)) {
+    if (!canPull(cfg)) {
       return Promise.resolve({ ok: false, skipped: true });
+    }
+    var readOnly = isReadOnly(cfg);
+    if (readOnly && options.direction !== "pull") {
+      if (!options.silent && App.UI) {
+        App.UI.showToast(READONLY_TIP, "warning");
+      }
+      return Promise.resolve({ ok: false, readOnly: true, error: READONLY_TIP });
     }
     if (isSyncingNow) {
       return Promise.resolve({ ok: false, busy: true });
     }
     if (global.navigator && global.navigator.onLine === false) {
-      saveSyncState({ pendingPush: options.direction !== "pull", lastError: "当前处于离线状态，恢复网络后将自动同步" });
-      if (!options.silent && App.UI) App.UI.showToast("当前离线，改动已进入待同步队列", "warning");
+      saveSyncState({
+        pendingPush: !readOnly && options.direction !== "pull",
+        lastError: "当前处于离线状态，恢复网络后将自动同步"
+      });
+      if (!options.silent && App.UI) App.UI.showToast(readOnly ? "当前离线，暂无法拉取云端数据" : "当前离线，改动已进入待同步队列", "warning");
       return Promise.resolve({ ok: false, offline: true });
     }
 
@@ -487,7 +555,7 @@
           remoteDevice = String(remoteSnap.deviceLabel || "");
           mergeStats = applyIncomingSyncSnapshot(remoteSnap);
         }
-        if (options.direction === "pull" && !loadSyncState().pendingPush) {
+        if (readOnly || (options.direction === "pull" && !loadSyncState().pendingPush)) {
           return false;
         }
         var freshSnap = buildLocalSyncSnapshot();
@@ -509,15 +577,15 @@
           var changeTxt = (mergeStats.added + mergeStats.updated) > 0
             ? "（拉取新增 " + mergeStats.added + " / 更新 " + mergeStats.updated + "）"
             : "";
-          App.UI.showToast("云端实时同步成功" + changeTxt, "success");
+          App.UI.showToast((readOnly ? "只读拉取合并成功" : "云端实时同步成功") + changeTxt, "success");
         }
-        return { ok: true, stats: mergeStats };
+        return { ok: true, readOnly: readOnly, stats: mergeStats };
       })
       .catch(function (err) {
         isSyncingNow = false;
         var msg = (err && err.message) ? String(err.message) : "网络同步异常";
         saveSyncState({
-          pendingPush: options.direction !== "pull" ? true : loadSyncState().pendingPush,
+          pendingPush: (!readOnly && options.direction !== "pull") ? true : false,
           lastError: msg
         });
         if (!options.silent && App.UI) {
@@ -543,7 +611,7 @@
     broadcastLocalBus(source || "MUTATION");
 
     var cfg = loadConfig();
-    if (!isConfigured(cfg)) return;
+    if (!canWrite(cfg)) return;
 
     saveSyncState({ pendingPush: true });
     if (pushTimer) global.clearTimeout(pushTimer);
@@ -559,13 +627,15 @@
       pollTimer = null;
     }
     var cfg = loadConfig();
-    if (!isConfigured(cfg) || cfg.pollSeconds <= 0) return;
+    if (!canPull(cfg) || cfg.pollSeconds <= 0) return;
+    var ro = isReadOnly(cfg);
+    if (ro && cfg.pollSeconds < 120) return;
     pollTimer = global.setInterval(function () {
       if (global.document && global.document.visibilityState && global.document.visibilityState !== "visible") {
         return;
       }
       var st = loadSyncState();
-      syncNow({ direction: st.pendingPush ? "both" : "pull", silent: true });
+      syncNow({ direction: (!ro && st.pendingPush) ? "both" : "pull", silent: true });
     }, cfg.pollSeconds * 1000);
   }
 
@@ -596,15 +666,19 @@
       actionsBar.insertBefore(existing, actionsBar.firstChild);
     }
     var st = loadSyncState();
+    var ro = isReadOnly(cfg);
     existing.textContent = "";
     var dot = global.document.createElement("span");
     var txt = global.document.createElement("span");
     if (isSyncingNow) {
       dot.className = "sync-dot is-syncing";
-      txt.textContent = "同步中";
+      txt.textContent = ro ? "拉取中" : "同步中";
     } else if (st.lastError) {
       dot.className = "sync-dot is-error";
-      txt.textContent = st.pendingPush ? "待重传" : "同步异常";
+      txt.textContent = ro ? "只读异常" : (st.pendingPush ? "待重传" : "同步异常");
+    } else if (ro) {
+      dot.className = "sync-dot is-syncing";
+      txt.textContent = st.lastSyncAt ? "只读 " + formatShortTime(st.lastSyncAt) : "只读模式";
     } else if (st.pendingPush) {
       dot.className = "sync-dot is-pending";
       txt.textContent = "待同步";
@@ -612,7 +686,10 @@
       dot.className = "sync-dot";
       txt.textContent = st.lastSyncAt ? formatShortTime(st.lastSyncAt) : "云同步";
     }
-    existing.title = st.lastError || ("云同步已开启 · 上次同步：" + (st.lastSyncAt ? App.Utils.formatDateTime(new Date(st.lastSyncAt)) : "尚未同步"));
+    existing.title = st.lastError || (
+      (ro ? "只读模式（未填 Token，仅支持拉取）" : "云同步已开启") +
+      " · 上次同步：" + (st.lastSyncAt ? App.Utils.formatDateTime(new Date(st.lastSyncAt)) : "尚未同步")
+    );
     existing.appendChild(dot);
     existing.appendChild(txt);
   }
@@ -671,8 +748,9 @@
     var stTitle = document.createElement("h3");
     stTitle.className = "card-title";
     stTitle.textContent = "多端实时同步状态";
-    var badgeTone = !cfg.enabled ? "neutral" : (st.lastError ? "danger" : (st.pendingPush ? "warning" : "success"));
-    var badgeText = !cfg.enabled ? "仅本机多窗口实时同步" : (isSyncingNow ? "同步中…" : (st.lastError ? "待重试" : (st.pendingPush ? "有离线改动待传" : "云端实时在线")));
+    var curRo = isReadOnly(cfg);
+    var badgeTone = !cfg.enabled ? "neutral" : (st.lastError ? "danger" : (curRo ? "info" : (st.pendingPush ? "warning" : "success")));
+    var badgeText = !cfg.enabled ? "仅本机多窗口实时同步" : (isSyncingNow ? (curRo ? "拉取中…" : "同步中…") : (st.lastError ? "待重试" : (curRo ? "只读模式" : (st.pendingPush ? "有离线改动待传" : "云端实时在线"))));
     stHead.appendChild(stTitle);
     stHead.appendChild(App.UI.createBadge(badgeText, badgeTone));
     statusCard.appendChild(stHead);
@@ -680,11 +758,19 @@
     var stDesc = document.createElement("div");
     stDesc.className = "card-note";
     stDesc.style.margin = "0 0 8px";
-    stDesc.textContent =
-      "• 同设备多标签页已默认开启毫秒级 BroadcastChannel 实时同步。\n" +
-      "• 开启下方「跨设备云端实时同步」后，任何录入将在 1.8 秒内自动增量上云，队友解锁手机切回前台或每 " + (cfg.pollSeconds || 30) + " 秒自动无损合并（带删除墓碑防旧数据复活，断网自动排队）。" +
-      (st.lastSyncAt ? ("\n• 最近同步：" + App.Utils.formatDateTime(new Date(st.lastSyncAt)) + (st.lastDevice ? "（来源：" + st.lastDevice + "）" : "")) : "") +
-      (st.lastError ? ("\n• 最近提示：" + st.lastError) : "");
+    stDesc.textContent = curRo
+      ? (
+        "• 当前处于「只读模式」（已填 Gist ID、未填 GitHub Token），仅允许从云端拉取合并，不会向远端发起写入。\n" +
+        "• 为避免触发 GitHub 未认证 REST API 限流（约 60 次/小时/IP），已停用 1.8 秒自动上云并建议仅在切回前台或每 120 秒拉取。" +
+        (st.lastSyncAt ? ("\n• 最近拉取：" + App.Utils.formatDateTime(new Date(st.lastSyncAt)) + (st.lastDevice ? "（来源：" + st.lastDevice + "）" : "")) : "") +
+        (st.lastError ? ("\n• 最近提示：" + st.lastError) : "")
+      )
+      : (
+        "• 同设备多标签页已默认开启毫秒级 BroadcastChannel 实时同步。\n" +
+        "• 开启下方「跨设备云端实时同步」后，带 Token 主控端将在 1.8 秒内自动增量上云；查看端只填 Gist ID 留空 Token 即可免密只读拉取。" +
+        (st.lastSyncAt ? ("\n• 最近同步：" + App.Utils.formatDateTime(new Date(st.lastSyncAt)) + (st.lastDevice ? "（来源：" + st.lastDevice + "）" : "")) : "") +
+        (st.lastError ? ("\n• 最近提示：" + st.lastError) : "")
+      );
     statusCard.appendChild(stDesc);
 
     var syncBtnRow = document.createElement("div");
@@ -893,10 +979,11 @@
     var pollSelect = document.createElement("select");
     pollSelect.className = "form-control";
     [
-      { v: 15, l: "每 15 秒自动轮询（高频准实时）" },
-      { v: 30, l: "每 30 秒自动轮询（推荐·省电均衡）" },
+      { v: 15, l: "每 15 秒自动轮询（主控端高频准实时）" },
+      { v: 30, l: "每 30 秒自动轮询（主控端推荐·省电均衡）" },
       { v: 60, l: "每 60 秒自动轮询（低功耗）" },
-      { v: 0, l: "仅修改自动推送 & 切回前台拉取" }
+      { v: 120, l: "每 120 秒自动轮询（只读防限流推荐）" },
+      { v: 0, l: "仅切回前台拉取（只读推荐·最省流量）" }
     ].forEach(function (o) {
       var opt = document.createElement("option");
       opt.value = String(o.v);
@@ -907,6 +994,20 @@
     var pollGroup = App.UI.createFormGroup("后台自动拉取频率", pollSelect);
     pollGroup.style.marginTop = "8px";
     cloudCard.appendChild(pollGroup);
+
+    function syncAuthModeUi() {
+      var isGist = activeProv === "gist";
+      var hasTok = Boolean(gistTokenIn.value.trim());
+      var roUi = isGist && !hasTok;
+      createGistBtn.disabled = roUi;
+      createGistBtn.style.opacity = roUi ? "0.48" : "";
+      createGistBtn.title = roUi ? "只读模式（未填 Token）不支持建库" : "创建新的 GitHub 私有同步库";
+      syncNowBtn.style.opacity = (roUi && enableCb.checked) ? "0.62" : "";
+      syncNowBtn.title = roUi ? READONLY_TIP : "先拉取合并，再推送最新数据";
+    }
+    gistTokenIn.addEventListener("input", syncAuthModeUi);
+    enableCb.addEventListener("change", syncAuthModeUi);
+    syncAuthModeUi();
 
     var draftSyncCb = document.createElement("input");
     draftSyncCb.type = "checkbox";
@@ -941,8 +1042,12 @@
 
     syncNowBtn.addEventListener("click", function () {
       var saved = saveConfig(collectFormCfg());
-      if (!isConfigured(saved)) {
-        App.UI.showToast("请先勾选启用云同步并填写完整 Gist ID/Token 或接口地址", "warning");
+      if (!canPull(saved)) {
+        App.UI.showToast("请先勾选启用云同步并填写 Gist ID 或接口地址", "warning");
+        return;
+      }
+      if (isReadOnly(saved)) {
+        App.UI.showToast(READONLY_TIP, "warning");
         return;
       }
       syncNowBtn.disabled = true;
@@ -955,8 +1060,8 @@
 
     pullOnlyBtn.addEventListener("click", function () {
       var saved = saveConfig(collectFormCfg());
-      if (!isConfigured(saved)) {
-        App.UI.showToast("请先勾选启用云同步并填写完整同步凭证", "warning");
+      if (!canPull(saved)) {
+        App.UI.showToast("请先勾选启用云同步并填写 Gist ID 或接口地址", "warning");
         return;
       }
       pullOnlyBtn.disabled = true;
@@ -989,7 +1094,10 @@
     saveBtn.addEventListener("click", function () {
       var next = saveConfig(collectFormCfg());
       close();
-      if (isConfigured(next)) {
+      if (isReadOnly(next)) {
+        App.UI.showToast("已保存为只读查看模式（仅支持拉取，防限流已设为切回前台拉取）", "success");
+        syncNow({ direction: "pull", silent: true });
+      } else if (canWrite(next)) {
         syncNow({ direction: "both", silent: false });
       } else {
         App.UI.showToast("同步设置已保存", "success");
@@ -1055,7 +1163,7 @@
       global.addEventListener("online", function () {
         var cfg = loadConfig();
         var st = loadSyncState();
-        if (isConfigured(cfg) && st.pendingPush) {
+        if (canWrite(cfg) && st.pendingPush) {
           syncNow({ direction: "both", silent: true });
         }
       });
@@ -1065,9 +1173,9 @@
       global.document.addEventListener("visibilitychange", function () {
         if (global.document.visibilityState === "visible") {
           var cfg = loadConfig();
-          if (isConfigured(cfg)) {
+          if (canPull(cfg)) {
             var st = loadSyncState();
-            syncNow({ direction: st.pendingPush ? "both" : "pull", silent: true });
+            syncNow({ direction: (!isReadOnly(cfg) && st.pendingPush) ? "both" : "pull", silent: true });
           }
         }
       });
@@ -1076,10 +1184,10 @@
     updateTopBarSyncIndicator();
     restartPolling();
     var initCfg = loadConfig();
-    if (isConfigured(initCfg)) {
+    if (canPull(initCfg)) {
       global.setTimeout(function () {
         var st = loadSyncState();
-        syncNow({ direction: st.pendingPush ? "both" : "pull", silent: true });
+        syncNow({ direction: (!isReadOnly(initCfg) && st.pendingPush) ? "both" : "pull", silent: true });
       }, 900);
     }
   }
@@ -1090,6 +1198,9 @@
     loadConfig: loadConfig,
     saveConfig: saveConfig,
     loadSyncState: loadSyncState,
+    canPull: canPull,
+    canWrite: canWrite,
+    isReadOnly: isReadOnly,
     recordTombstone: recordTombstone,
     buildLocalSyncSnapshot: buildLocalSyncSnapshot,
     applyIncomingSyncSnapshot: applyIncomingSyncSnapshot,

@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.3";
+  const APP_VERSION = "v2.6.4";
   const CHANGELOG = [
+    {
+      version: "v2.6.4",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "修复「实时数据同步中心」GitHub Gist 模式留空 Token 时报错问题，正式放通「主控端带 Token 读写 / 查看端无 Token 只读」流程",
+        "拆分为 canPull / canWrite / isReadOnly 三级校验：仅填 Gist ID 留空 Token 可保存为只读模式并支持无认证 GET 拉取（自动处理 truncated 文件读取 raw_url），写入/建库/1.8s 自动上云与离线重传队列均严格拦截并明确提示",
+        "只读模式防限流与防误操作：自动将低于 120 秒的轮询频率降级为「仅切回前台拉取」，新增 120 秒选项，顶栏与弹窗明确显示「只读模式」"
+      ]
+    },
     {
       version: "v2.6.3",
       date: "2026-12-29",
