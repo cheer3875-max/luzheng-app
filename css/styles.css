@@ -7579,3 +7579,152 @@ body.rd-lock-scroll {
   .rd-kpi5-val { font-size: 22px; }
   .rd-search-input { width: 118px; }
 }
+
+/* ==================== 实时看板 V2.0 手机端全屏防溢出适配 (v2.6.34) ==================== */
+.rd-cockpit-overlay,
+.rd-cockpit-scroll {
+  width: 100%;
+  max-width: 100vw;
+  overflow-x: hidden;
+  box-sizing: border-box;
+}
+.rd-bento-grid {
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  box-sizing: border-box;
+}
+.rd-bento-grid > *,
+.rd-v2-stack,
+.rd-v2-subgrid2 > *,
+.rd-card,
+.rd-kpi5-grid,
+.rd-table-wrap,
+.rd-lifecycle-row {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.rd-hero {
+  width: 100%;
+  box-sizing: border-box;
+}
+.rd-hero-tools {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.rd-hero-pills {
+  flex-wrap: wrap;
+}
+@media (max-width: 767px) {
+  .rd-hero {
+    padding: max(12px, env(safe-area-inset-top, 12px)) 12px 42px;
+  }
+  .rd-hero-tools {
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+  .rd-hero-title {
+    font-size: 19px;
+    word-break: break-word;
+  }
+  .rd-hero-sub {
+    font-size: 12px;
+  }
+  .rd-hero-main {
+    gap: 10px;
+    align-items: center;
+  }
+  .rd-hero-gauge-wrap {
+    width: 96px;
+    height: 96px;
+  }
+  .rd-hero-gauge-wrap svg {
+    width: 96px;
+    height: 96px;
+  }
+  .rd-hero-gauge-num {
+    font-size: 17px;
+  }
+  .rd-bento-grid {
+    padding: 0 10px 20px;
+    gap: 10px;
+  }
+  .rd-card {
+    padding: 12px;
+    border-radius: 14px;
+  }
+  .rd-card-head {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  /* 5 指标卡手机端：2 列 + 末项「路段正常率」占满整行 */
+  .rd-kpi5-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .rd-kpi5-grid .rd-kpi5-card:last-child {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+  }
+  .rd-kpi5-card {
+    padding: 10px 12px;
+  }
+  .rd-kpi5-val {
+    font-size: 22px;
+  }
+  /* 事件闭环进度手机端：自适应折行，不再横向撑爆屏幕 */
+  .rd-lifecycle-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    overflow-x: visible;
+  }
+  .rd-lifecycle-step {
+    min-width: 0;
+    padding: 8px 6px;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .rd-lc-label {
+    font-size: 11.5px;
+  }
+  .rd-lc-val {
+    font-size: 15px;
+  }
+  .rd-lc-arrow {
+    display: none;
+  }
+  /* Donut 与养护环形图手机端紧凑排版 */
+  .rd-donut-layout {
+    gap: 10px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  /* 搜索框与等级筛选满宽适配 */
+  .rd-table-tools {
+    width: 100%;
+  }
+  .rd-search-input {
+    flex: 1 1 120px;
+    width: auto;
+    min-width: 0;
+  }
+  /* 快捷操作按钮手机端 2 列整齐排布 */
+  .rd-quick-bar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .rd-quick-btn {
+    width: 100%;
+    padding: 0 8px;
+    font-size: 12px;
+    justify-content: center;
+  }
+  .rd-quick-bar .rd-quick-btn:last-child {
+    grid-column: 1 / -1;
+  }
+}

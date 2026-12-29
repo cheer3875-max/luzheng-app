@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.33";
+  const APP_VERSION = "v2.6.34";
   const CHANGELOG = [
+    {
+      version: "v2.6.34",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "修复「三中队路政实时看板 V2.0」手机端横向溢出与左侧裁切 bug（根因：.rd-bento-grid 使用 1fr 而非 minmax(0, 1fr)，导致闭环 5 步条与监控宽表撑爆屏幕并使蓝色头图右侧留白）",
+        "全面优化 <=767px 手机布局：头图标题/圆环紧凑缩放、5 指标卡 2×2+通栏、闭环进度 3 列折行去箭头、快捷操作 2 列+通栏导出按钮，表格独立横向滚动不撑破页面"
+      ]
+    },
     {
       version: "v2.6.33",
       date: "2026-12-30",
