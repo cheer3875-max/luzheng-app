@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.6";
+  const APP_VERSION = "v2.6.7";
   const CHANGELOG = [
+    {
+      version: "v2.6.7",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "大幅优化首屏加载速度：Service Worker 由「网络优先」升级为「缓存秒开 + 后台静默更新（Stale-While-Revalidate）」，二次打开无需等待 60+ 文件网络往返",
+        "延后 1.5 秒启动云端同步与只读看板后台轮询，避免与首屏渲染抢占带宽"
+      ]
+    },
     {
       version: "v2.6.6",
       date: "2026-12-29",

@@ -1,5 +1,5 @@
 // 每次更新静态文件或标准数据时递增版本号，触发客户端平滑清理旧缓存
-const CACHE_NAME = "luzheng-workbench-cache-v2.6.6";
+const CACHE_NAME = "luzheng-workbench-cache-v2.6.7";
 
 const CORE_ASSETS = [
   "./",
@@ -112,7 +112,8 @@ self.addEventListener("activate", function (event) {
   );
 });
 
-// 网络优先（绕过 HTTP 强缓存）、断网回退离线缓存：在线必拿最新版，户外断网秒开
+// 缓存秒开 + 后台静默更新（Stale-While-Revalidate）：
+// 本地已有缓存时立即返回实现秒开，同时在后台异步拉取最新版本写入缓存，下次打开自动生效。
 self.addEventListener("fetch", function (event) {
   if (event.request.method !== "GET") {
     return;
@@ -124,21 +125,19 @@ self.addEventListener("fetch", function (event) {
   }
 
   event.respondWith(
-    fetch(event.request, { cache: "no-cache" })
-      .then(function (networkResponse) {
-        if (networkResponse && networkResponse.status === 200) {
-          const clone = networkResponse.clone();
-          caches.open(CACHE_NAME).then(function (cache) {
-            cache.put(event.request, clone);
-          });
-        }
-        return networkResponse;
-      })
-      .catch(function () {
-        return caches.match(event.request).then(function (cached) {
-          if (cached) {
-            return cached;
+    caches.match(event.request).then(function (cached) {
+      const networkPromise = fetch(event.request, { cache: "no-cache" })
+        .then(function (networkResponse) {
+          if (networkResponse && networkResponse.status === 200) {
+            const clone = networkResponse.clone();
+            caches.open(CACHE_NAME).then(function (cache) {
+              cache.put(event.request, clone);
+            });
           }
+          return networkResponse;
+        })
+        .catch(function () {
+          if (cached) return cached;
           if (event.request.mode === "navigate") {
             return caches.match("./index.html");
           }
@@ -147,6 +146,8 @@ self.addEventListener("fetch", function (event) {
             headers: { "Content-Type": "text/plain; charset=utf-8" }
           });
         });
-      })
+
+      return cached || networkPromise;
+    })
   );
 });

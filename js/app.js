@@ -2018,16 +2018,19 @@
     updateUrgentBadge();
     updateBackupReminderDot();
     App.renderCurrentTab();
-    if (App.Sync && typeof App.Sync.init === "function") {
-      App.Sync.init();
-    }
-    if (App.RealtimeDashboard && typeof App.RealtimeDashboard.init === "function") {
-      App.RealtimeDashboard.init();
-    }
     // 主视图首次渲染完成后立即平滑隐藏内联启动等待页
     if (typeof global.hideAppSplash === "function") {
       global.hideAppSplash();
     }
+    // 延后启动云同步与只读看板后台轮询，避免与首屏资源抢占带宽
+    global.setTimeout(function () {
+      if (App.Sync && typeof App.Sync.init === "function") {
+        App.Sync.init();
+      }
+      if (App.RealtimeDashboard && typeof App.RealtimeDashboard.init === "function") {
+        App.RealtimeDashboard.init();
+      }
+    }, 1500);
     if (App.ImageStore && typeof App.ImageStore.requestPersistence === "function") {
       App.ImageStore.requestPersistence();
     }
