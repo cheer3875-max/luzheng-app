@@ -1862,7 +1862,8 @@
     const close = App.UI.openModal({
       title: "施工检查 · 发群信息",
       bodyEl: form,
-      footerEl: footer
+      footerEl: footer,
+      closeOnBackdrop: false
     });
 
     cancelBtn.addEventListener("click", close);

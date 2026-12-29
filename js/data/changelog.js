@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.25";
+  const APP_VERSION = "v2.5.26";
   const CHANGELOG = [
+    {
+      version: "v2.5.26",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "进一步细化发群信息：监控群快发新增一键「此刻」时间、检查桥涵结论胶囊、记忆上次粤运拯救车牌及「最近发群历史」（支持重发复制与故障车/事故初报一键转终报）",
+        "服务区检查卡片新增「打卡发群」按钮（自动记录巡查正常并复制标准服务区巡查群消息）",
+        "施工检查「发群信息」弹窗关闭误点空白处自动退出（closeOnBackdrop: false）"
+      ]
+    },
     {
       version: "v2.5.25",
       date: "2026-12-29",

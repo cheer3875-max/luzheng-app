@@ -612,6 +612,21 @@
           markServiceAreaNormal(area);
         });
 
+        const okCopyBtn = document.createElement("button");
+        okCopyBtn.type = "button";
+        okCopyBtn.className = "btn btn-sm btn-outline";
+        okCopyBtn.textContent = "打卡发群";
+        okCopyBtn.addEventListener("click", function () {
+          markServiceAreaNormal(area);
+          const now = new Date();
+          const hh = String(now.getHours()).padStart(2, "0");
+          const mm = String(now.getMinutes()).padStart(2, "0");
+          const msg = hh + "时" + mm + "分巡查" + area.name + "，场区交通秩序、消防安全及危化品车停放情况正常。";
+          App.Utils.copyText(msg).then(function (ok) {
+            App.UI.showToast(ok ? "已打卡并复制发群：" + area.name : "已打卡，复制失败", ok ? "success" : "warning");
+          });
+        });
+
         const issueBtn = document.createElement("button");
         issueBtn.type = "button";
         issueBtn.className = "btn btn-sm btn-danger-outline";
@@ -621,6 +636,7 @@
         });
 
         right.appendChild(okBtn);
+        right.appendChild(okCopyBtn);
         right.appendChild(issueBtn);
         row.appendChild(left);
         row.appendChild(right);
