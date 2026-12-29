@@ -111,7 +111,43 @@
   let filterStatus = "未闭环";
   let filterSource = "全部";
   let filterTag = "全部";
+  let filterRoadTagId = "";
   let filterKeyStake = null; // { name, centerKm, radiusKm }
+
+  function buildRoadTagMap() {
+    const map = {};
+    const rf = App.RoadFeatures;
+    if (!rf || typeof rf.getTagDefs !== "function") return map;
+    (rf.getTagDefs() || []).forEach(function (t) {
+      if (t && t.id) map[t.id] = t;
+    });
+    return map;
+  }
+
+  function getEventRoadTagIds(item) {
+    if (!item || typeof item !== "object") return [];
+    const out = [];
+    const seen = {};
+    (Array.isArray(item.autoTagIds) ? item.autoTagIds : []).forEach(function (tid) {
+      if (tid && !seen[tid]) { seen[tid] = true; out.push(String(tid)); }
+    });
+    (Array.isArray(item.manualTagIds) ? item.manualTagIds : []).forEach(function (tid) {
+      if (tid && !seen[tid]) { seen[tid] = true; out.push(String(tid)); }
+    });
+    return out;
+  }
+
+  function getCurrentSquadIdForFeatures() {
+    try {
+      if (App.Storage && typeof App.Storage.loadSquadSettings === "function") {
+        const cfg = App.Storage.loadSquadSettings();
+        if (cfg && cfg.squadId) return String(cfg.squadId);
+        if (cfg && /一中队/.test(cfg.squadName || "")) return "squad_1";
+        if (cfg && /二中队/.test(cfg.squadName || "")) return "squad_2";
+      }
+    } catch (_) {}
+    return "squad_3";
+  }
 
   function getCurrentShiftTeam() {
     if (typeof App.getCurrentShiftTeam === "function") {
@@ -513,6 +549,13 @@
             return false;
           }
         } else if (item.source !== source) {
+          return false;
+        }
+      }
+
+      if (options.roadTagId) {
+        const evtRt = getEventRoadTagIds(item);
+        if (evtRt.indexOf(options.roadTagId) === -1) {
           return false;
         }
       }
@@ -1370,6 +1413,179 @@
     afterWrap.appendChild(afterImagePicker.element);
     form.appendChild(afterWrap);
 
+    // ==================== 路段特征匹配（快照保护 + 可选人工补充 + 天气环境） ====================
+    const rfMod = App.RoadFeatures || null;
+    const rfTagMap = buildRoadTagMap();
+    const rfTagListAll = Object.keys(rfTagMap).map(function (k) { return rfTagMap[k]; });
+    const rfZones = rfMod && typeof rfMod.getZones === "function"
+      ? rfMod.getZones({ squadId: getCurrentSquadIdForFeatures() }).filter(function (z) { return z && z.enabled !== false && !z.deleted; })
+      : [];
+    const rfZoneById = {};
+    rfZones.forEach(function (z) { rfZoneById[z.id] = z; });
+
+    let snapStakeM = isEdit && Number.isFinite(Number(existingIssue.stakeM)) ? Math.round(Number(existingIssue.stakeM)) : null;
+    let snapZoneIds = isEdit && Array.isArray(existingIssue.matchedZoneIds) ? existingIssue.matchedZoneIds.slice() : [];
+    let snapAutoTagIds = isEdit && Array.isArray(existingIssue.autoTagIds) ? existingIssue.autoTagIds.slice() : [];
+    let snapManualTagIds = isEdit && Array.isArray(existingIssue.manualTagIds)
+      ? existingIssue.manualTagIds.filter(function (tid) { return snapAutoTagIds.indexOf(tid) === -1; })
+      : [];
+    let snapWeather = isEdit && existingIssue.weatherContext ? String(existingIssue.weatherContext) : "";
+
+    const origStakeStr = isEdit ? String(existingIssue.stake || extractStakeText(existingIssue.description || "") || "") : "";
+    const origDirStr = isEdit && rfMod
+      ? rfMod.normalizeRoadDirection(String(existingIssue.direction || (Array.isArray(existingIssue.autoTags) ? existingIssue.autoTags.join(" ") : "") || ""))
+      : "both";
+    let snapshotDirtyByUser = !isEdit; // 新建默认自动匹配；编辑仅改位置或点「重新匹配」时刷新
+
+    function runZoneMatchNow(force) {
+      if (!rfMod || rfZones.length === 0) return;
+      if (!force && !snapshotDirtyByUser) return;
+      const curStakeStr = (isEdit && existingIssue.stake && descInput.value.trim() === String(existingIssue.description || "").trim())
+        ? String(existingIssue.stake)
+        : (extractStakeText(descInput.value) || (isEdit ? String(existingIssue.stake || "") : ""));
+      const curDirRaw = descInput.value + " " + getMergedTags().join(" ");
+      const res = rfMod.matchZonesByStake(curStakeStr, curDirRaw, rfZones);
+      snapStakeM = res.stakeM;
+      snapZoneIds = res.zones.map(function (z) { return z.id; });
+      snapAutoTagIds = res.autoTagIds;
+      // 去除与 autoTagIds 重复的人工标签
+      snapManualTagIds = snapManualTagIds.filter(function (tid) { return snapAutoTagIds.indexOf(tid) === -1; });
+    }
+
+    const rfBox = document.createElement("div");
+    rfBox.className = "rf-match-box";
+    const hasAnyRfData = rfZones.length > 0 || snapAutoTagIds.length > 0 || snapManualTagIds.length > 0 || Boolean(snapWeather);
+
+    function renderRfBox() {
+      rfBox.textContent = "";
+      const head = document.createElement("div");
+      head.className = "rf-match-head";
+      const title = document.createElement("span");
+      title.className = "rf-match-title";
+      if (snapZoneIds.length > 0) {
+        const zNames = snapZoneIds.map(function (zid) { return rfZoneById[zid] ? rfZoneById[zid].title : "历史区间"; });
+        title.textContent = "已匹配：" + zNames.join("、");
+      } else {
+        title.textContent = isEdit ? "路段特征标签（保留历史快照）" : (rfZones.length > 0 ? "未命中固定特征区间" : "路段特征标签（区间库为空）");
+      }
+      head.appendChild(title);
+
+      if (rfMod && rfZones.length > 0) {
+        const rematchBtn = document.createElement("button");
+        rematchBtn.type = "button";
+        rematchBtn.className = "btn btn-sm btn-ghost-subtle rf-rematch-btn";
+        rematchBtn.textContent = "重新匹配";
+        rematchBtn.addEventListener("click", function () {
+          snapshotDirtyByUser = true;
+          runZoneMatchNow(true);
+          renderRfBox();
+          App.UI.showToast(snapZoneIds.length > 0 ? ("已重新匹配 " + snapZoneIds.length + " 个区间") : "当前桩号未命中区间", "info");
+        });
+        head.appendChild(rematchBtn);
+      }
+      rfBox.appendChild(head);
+
+      if (snapAutoTagIds.length > 0 || snapManualTagIds.length > 0) {
+        const chips = document.createElement("div");
+        chips.className = "rf-chip-group";
+        chips.style.marginTop = "4px";
+        snapAutoTagIds.forEach(function (tid) {
+          const td = rfTagMap[tid];
+          const pill = document.createElement("span");
+          pill.className = "rf-tag-badge" + (td && !td.enabled ? " is-disabled-tag" : "");
+          pill.title = "自动匹配快照" + (td && td.deleted ? "（原标签已删除）" : "");
+          const dt = document.createElement("span");
+          dt.className = "rf-tag-dot";
+          dt.style.background = td && td.color ? td.color : "#64748B";
+          pill.appendChild(dt);
+          pill.appendChild(document.createTextNode((td && !td.deleted ? td.name : "已删标签") + " · 自动"));
+          chips.appendChild(pill);
+        });
+        snapManualTagIds.forEach(function (tid) {
+          const td = rfTagMap[tid];
+          const pill = document.createElement("span");
+          pill.className = "rf-tag-badge" + (td && !td.enabled ? " is-disabled-tag" : "");
+          pill.title = "人工补充标签";
+          const dt = document.createElement("span");
+          dt.className = "rf-tag-dot";
+          dt.style.background = td && td.color ? td.color : "#64748B";
+          pill.appendChild(dt);
+          pill.appendChild(document.createTextNode(td && !td.deleted ? td.name : "已删标签"));
+          chips.appendChild(pill);
+        });
+        rfBox.appendChild(chips);
+      }
+
+      // 默认收起的人工补充标签 + 天气环境，不拖慢一线快录
+      const extraDet = document.createElement("details");
+      extraDet.className = "rf-extra-details";
+      if (!hasAnyRfData) extraDet.open = false;
+      const sum = document.createElement("summary");
+      sum.textContent = "+ 补充路段标签 / 天气环境";
+      extraDet.appendChild(sum);
+
+      const tagPickRow = document.createElement("div");
+      tagPickRow.className = "rf-chip-group";
+      tagPickRow.style.marginTop = "6px";
+      rfTagListAll.forEach(function (tag) {
+        if (!tag || tag.deleted) return;
+        const isAuto = snapAutoTagIds.indexOf(tag.id) !== -1;
+        const isManual = snapManualTagIds.indexOf(tag.id) !== -1;
+        if (!tag.enabled && !isAuto && !isManual) return;
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "rf-select-pill" + ((isAuto || isManual) ? " is-selected" : "") + (!tag.enabled ? " is-disabled-tag" : "");
+        b.disabled = isAuto;
+        const dt = document.createElement("span");
+        dt.className = "rf-tag-dot";
+        dt.style.background = tag.color || "#38BDF8";
+        b.appendChild(dt);
+        b.appendChild(document.createTextNode(tag.name + (isAuto ? "(自动)" : (!tag.enabled ? "(停用)" : ""))));
+        if (!isAuto) {
+          b.addEventListener("click", function () {
+            const idx = snapManualTagIds.indexOf(tag.id);
+            if (idx !== -1) snapManualTagIds.splice(idx, 1);
+            else if (tag.enabled) snapManualTagIds.push(tag.id);
+            renderRfBox();
+          });
+        }
+        tagPickRow.appendChild(b);
+      });
+      extraDet.appendChild(tagPickRow);
+
+      const weatherRow = document.createElement("div");
+      weatherRow.className = "rf-chip-group";
+      weatherRow.style.marginTop = "6px";
+      ["", "晴", "雨", "雾", "夜间"].forEach(function (w) {
+        const wb = document.createElement("button");
+        wb.type = "button";
+        wb.className = "rf-select-pill" + (snapWeather === w ? " is-selected" : "");
+        wb.textContent = w || "未标天气";
+        wb.addEventListener("click", function () {
+          snapWeather = w;
+          renderRfBox();
+        });
+        weatherRow.appendChild(wb);
+      });
+      extraDet.appendChild(weatherRow);
+      rfBox.appendChild(extraDet);
+    }
+
+    descInput.addEventListener("input", function () {
+      if (!rfMod || rfZones.length === 0) return;
+      const newStake = extractStakeText(descInput.value) || "";
+      const newDir = rfMod.normalizeRoadDirection(descInput.value + " " + getMergedTags().join(" "));
+      if (!isEdit || newStake !== origStakeStr || newDir !== origDirStr) {
+        snapshotDirtyByUser = true;
+        runZoneMatchNow(false);
+        renderRfBox();
+      }
+    });
+
+    if (!isEdit) runZoneMatchNow(true);
+    renderRfBox();
+    form.appendChild(rfBox);
+
     // 底部按钮
     const footer = document.createDocumentFragment();
     const cancelBtn = document.createElement("button");
@@ -1481,6 +1697,11 @@
               reportedShiftKey: nextShiftKey,
               archivedInRoute: Boolean(item.archivedInRoute),
               repairPlanDate: item.repairPlanDate || "",
+              stakeM: snapStakeM !== null ? snapStakeM : (item.stakeM !== undefined ? item.stakeM : undefined),
+              matchedZoneIds: snapZoneIds.slice(),
+              autoTagIds: snapAutoTagIds.slice(),
+              manualTagIds: snapManualTagIds.filter(function (tid) { return snapAutoTagIds.indexOf(tid) === -1; }),
+              weatherContext: snapWeather || "",
               closedAt: nextClosedAt,
               createdAt: item.createdAt,
               updatedAt: now
@@ -1522,6 +1743,11 @@
           isUrge: isUrgeVal,
           reportedShiftDate: reportedShiftDate,
           reportedShiftKey: reportedShiftKey,
+          stakeM: snapStakeM !== null ? snapStakeM : undefined,
+          matchedZoneIds: snapZoneIds.slice(),
+          autoTagIds: snapAutoTagIds.slice(),
+          manualTagIds: snapManualTagIds.filter(function (tid) { return snapAutoTagIds.indexOf(tid) === -1; }),
+          weatherContext: snapWeather || "",
           closedAt: isClosedStatus(nextStatus) ? now : "",
           createdAt: now,
           updatedAt: now
@@ -2093,6 +2319,38 @@
       moreFilterDetails.appendChild(tagChips);
     }
 
+    // 路段特征标签交叉筛选（按事件自身的 autoTagIds ∪ manualTagIds 快照集合筛选）
+    const rfFilterMap = buildRoadTagMap();
+    const hasAnyTaggedIssue = data.issues.some(function (it) { return getEventRoadTagIds(it).length > 0; });
+    const rfFilterOptions = Object.keys(rfFilterMap).map(function (k) { return rfFilterMap[k]; }).filter(function (t) {
+      return t && !t.deleted && (t.enabled || filterRoadTagId === t.id);
+    });
+    if (rfFilterOptions.length > 0 || hasAnyTaggedIssue) {
+      const rfFilterRow = document.createElement("div");
+      rfFilterRow.style.cssText = "display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;";
+      const rfSel = document.createElement("select");
+      rfSel.className = "form-control";
+      rfSel.style.cssText = "height:32px;font-size:12.5px;max-width:220px;";
+      rfSel.title = "按事件自身记录的特征标签快照筛选（可与状态/部门叠加）";
+      const allOpt = document.createElement("option");
+      allOpt.value = "";
+      allOpt.textContent = "全部特征标签";
+      rfSel.appendChild(allOpt);
+      rfFilterOptions.forEach(function (t) {
+        const op = document.createElement("option");
+        op.value = t.id;
+        op.textContent = t.name + (!t.enabled ? " (已停用)" : "");
+        rfSel.appendChild(op);
+      });
+      rfSel.value = filterRoadTagId;
+      rfSel.addEventListener("change", function () {
+        filterRoadTagId = rfSel.value || "";
+        App.renderCurrentTab();
+      });
+      rfFilterRow.appendChild(rfSel);
+      moreFilterDetails.appendChild(rfFilterRow);
+    }
+
     filterCard.appendChild(moreFilterDetails);
 
     wrap.appendChild(filterCard);
@@ -2109,6 +2367,7 @@
           status: filterStatus,
           source: filterSource,
           tag: filterTag,
+          roadTagId: filterRoadTagId,
           team: getActiveTeamFilter(),
           keyStake: filterKeyStake,
           keyword: searchKeyword
@@ -2135,9 +2394,10 @@
         return;
       }
 
+      const roadTagMapOnce = buildRoadTagMap();
       const fragment = document.createDocumentFragment();
       filtered.forEach(function (item) {
-        fragment.appendChild(createIssueCard(item));
+        fragment.appendChild(createIssueCard(item, roadTagMapOnce));
       });
       listBox.appendChild(fragment);
     }
@@ -2156,7 +2416,7 @@
    * @param {object} item - 事件对象
    * @returns {HTMLElement} 卡片节点
    */
-  function createIssueCard(item) {
+  function createIssueCard(item, roadTagMap) {
     const card = document.createElement("article");
     card.className = "card" + (highlightedIssueId === item.id ? " is-flash" : "");
     card.setAttribute("data-issue-id", item.id);
@@ -2257,6 +2517,41 @@
       metaRow.appendChild(App.UI.createBadge(meta.label, tone));
     }
     card.appendChild(metaRow);
+
+    // 路段特征标签紧凑展示（仅在事件有 autoTagIds / manualTagIds 时渲染，零多余高度）
+    const evAutoIds = Array.isArray(item.autoTagIds) ? item.autoTagIds : [];
+    const evManIds = Array.isArray(item.manualTagIds) ? item.manualTagIds : [];
+    if (evAutoIds.length > 0 || evManIds.length > 0) {
+      const rtMap = roadTagMap || buildRoadTagMap();
+      const rtRow = document.createElement("div");
+      rtRow.className = "rf-event-tag-row";
+      evAutoIds.forEach(function (tid) {
+        const td = rtMap[tid];
+        const sp = document.createElement("span");
+        sp.className = "rf-tag-badge" + (td && !td.enabled ? " is-disabled-tag" : "");
+        sp.title = "自动匹配快照";
+        const dt = document.createElement("span");
+        dt.className = "rf-tag-dot";
+        dt.style.background = td && td.color ? td.color : "#64748B";
+        sp.appendChild(dt);
+        sp.appendChild(document.createTextNode(td && !td.deleted ? td.name : "已删标签"));
+        rtRow.appendChild(sp);
+      });
+      evManIds.forEach(function (tid) {
+        if (evAutoIds.indexOf(tid) !== -1) return;
+        const td = rtMap[tid];
+        const sp = document.createElement("span");
+        sp.className = "rf-tag-badge" + (td && !td.enabled ? " is-disabled-tag" : "");
+        sp.title = "人工补充标签";
+        const dt = document.createElement("span");
+        dt.className = "rf-tag-dot";
+        dt.style.background = td && td.color ? td.color : "#64748B";
+        sp.appendChild(dt);
+        sp.appendChild(document.createTextNode(td && !td.deleted ? td.name : "已删标签"));
+        rtRow.appendChild(sp);
+      });
+      card.appendChild(rtRow);
+    }
 
     if (item.note) {
       const cleanNote = String(item.note).trim().replace(/^(?:备注[：:]\s*)+/, "");

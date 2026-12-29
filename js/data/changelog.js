@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.35";
+  const APP_VERSION = "v2.6.36";
   const CHANGELOG = [
+    {
+      version: "v2.6.36",
+      date: "2026-12-30",
+      type: "minor",
+      major: false,
+      items: [
+        "完成第 3 步「路段特征库 ↔ 事件跟踪（issues）」双向联动：新建事件自动匹配桩号+方向写入 stakeM / matchedZoneIds / autoTagIds，编辑旧事件仅修改非位置字段时严禁覆盖原历史快照（改桩号/方向或点「重新匹配」才刷新）",
+        "事件弹窗新增默认折叠的「+ 补充路段标签 / 天气环境」（manualTagIds 不与 autoTagIds 重复，停用/已删标签安全降级不报错）",
+        "事件跟踪列表卡片轻量展示彩色特征标签胶囊（单次渲染缓存 roadTagDefs）并支持特征标签交叉筛选；路段特征区间卡片展示「关联事件 X 条（未闭环 Y · 逾期 Z）」支持反查与一键打开事件编辑弹窗"
+      ]
+    },
     {
       version: "v2.6.35",
       date: "2026-12-30",

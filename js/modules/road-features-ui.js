@@ -715,6 +715,8 @@
 
       function renderZoneListOnly() {
         listBox.textContent = "";
+        var rfForSum = _rf();
+        var allIssuesForSum = (App.getData && App.getData().issues) ? App.getData().issues : [];
         var filtered = zonesAll.filter(function (z) {
           if (filterKind !== "all" && z.featureKind !== filterKind) return false;
           if (filterDir !== "all" && z.direction !== filterDir) return false;
@@ -809,6 +811,21 @@
             tip.style.marginTop = "6px";
             tip.textContent = z.inspectTip;
             card.appendChild(tip);
+          }
+
+          // 双向联动：按区间起止桩号与方向实时汇总关联事件（兼容无 stakeM 历史旧事件）
+          if (rfForSum && typeof rfForSum.buildZoneEventSummary === "function") {
+            var evSum = rfForSum.buildZoneEventSummary(z, allIssuesForSum, tagsAll);
+            var sumBar = document.createElement("button");
+            sumBar.type = "button";
+            sumBar.className = "rf-event-summary-bar" + (evSum.totalCount > 0 ? " has-events" : "");
+            sumBar.setAttribute("data-action", "view-zone-events");
+            sumBar.setAttribute("data-id", z.id);
+            sumBar.title = "口径：按本区间起止桩号+方向实时匹配（可能与事件历史快照筛选数有差异）";
+            sumBar.textContent = evSum.totalCount > 0
+              ? ("关联事件 " + evSum.totalCount + " 条（未闭环 " + evSum.openCount + " · 逾期 " + evSum.overdueCount + "） ›")
+              : "关联事件 0 条";
+            card.appendChild(sumBar);
           }
 
           var ops = document.createElement("div");
@@ -947,6 +964,66 @@
       if (act === "filter-tag") { filterTagId = filterTagId === id ? "" : id; renderAll(); return; }
       if (act === "add-zone") { openZoneEditorModal(null, false, renderAll); return; }
       if (act === "add-tag") { openTagEditorModal(null, renderAll); return; }
+
+      if (act === "view-zone-events") {
+        var zEv = readZonesAll().find(function (z) { return z.id === id; });
+        var rfEv = _rf();
+        if (!zEv || !rfEv || typeof rfEv.buildZoneEventSummary !== "function") return;
+        var allIssuesNow = (App.getData && App.getData().issues) ? App.getData().issues : [];
+        var sumRes = rfEv.buildZoneEventSummary(zEv, allIssuesNow, readTagsAll());
+        var evBody = document.createElement("div");
+        evBody.className = "section-stack";
+        var noteTip = document.createElement("p");
+        noteTip.className = "text-muted";
+        noteTip.style.cssText = "margin:0;font-size:12px;";
+        noteTip.textContent = "口径说明：按该区间当前桩号与方向实时匹配（未闭环 " + sumRes.openCount + " / 逾期 " + sumRes.overdueCount + " / 已闭环 " + sumRes.closedCount + "），可能与事件历史标签快照筛选结果不同。";
+        evBody.appendChild(noteTip);
+        if (sumRes.events.length === 0) {
+          var empE = document.createElement("div");
+          empE.className = "card-note";
+          empE.style.cssText = "text-align:center;padding:16px;";
+          empE.textContent = "当前区间内暂无匹配事件记录";
+          evBody.appendChild(empE);
+        } else {
+          sumRes.events.forEach(function (evItem) {
+            var ec = document.createElement("div");
+            ec.className = "card";
+            ec.style.cssText = "padding:10px 12px;gap:4px;";
+            var et = document.createElement("div");
+            et.style.cssText = "font-size:13.5px;font-weight:700;";
+            et.textContent = String(evItem.description || evItem.title || "未命名事件");
+            var em = document.createElement("div");
+            em.className = "text-muted";
+            em.style.fontSize = "12px";
+            em.textContent = [evItem.stake || "", evItem.status || "", evItem.responsibleDept || ""].filter(Boolean).join(" · ");
+            var eBtn = document.createElement("button");
+            eBtn.type = "button";
+            eBtn.className = "btn btn-sm btn-outline";
+            eBtn.style.alignSelf = "flex-start";
+            eBtn.textContent = "打开编辑/复查";
+            eBtn.addEventListener("click", function () {
+              if (App.Modules && App.Modules.issues && typeof App.Modules.issues.openIssueModal === "function") {
+                App.Modules.issues.openIssueModal(evItem);
+              }
+            });
+            ec.appendChild(et);
+            ec.appendChild(em);
+            ec.appendChild(eBtn);
+            evBody.appendChild(ec);
+          });
+        }
+        var evCloseBtn = document.createElement("button");
+        evCloseBtn.type = "button";
+        evCloseBtn.className = "btn btn-outline btn-block";
+        evCloseBtn.textContent = "关闭";
+        var closeEvModal = App.UI.openModal({
+          title: zEv.title + " · 关联事件 (" + sumRes.totalCount + ")",
+          bodyEl: evBody,
+          footerEl: evCloseBtn
+        });
+        evCloseBtn.addEventListener("click", closeEvModal);
+        return;
+      }
 
       if (act === "edit-zone" || act === "copy-zone") {
         var zObj = readZonesAll().find(function (z) { return z.id === id; });
