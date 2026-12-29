@@ -151,43 +151,16 @@
     const body = document.createElement("div");
     body.className = "section-stack";
 
-    // 1. 采集按钮栏（后置摄像头连拍 + 相册多选）
+    // 纯文本轻量化模式：已停用拍照/相册图片采集入口
     const cameraInput = document.createElement("input");
     cameraInput.type = "file";
-    cameraInput.accept = "image/*";
-    cameraInput.setAttribute("capture", "environment");
-    cameraInput.multiple = true;
     cameraInput.hidden = true;
-
     const albumInput = document.createElement("input");
     albumInput.type = "file";
-    albumInput.accept = "image/*";
-    albumInput.multiple = true;
     albumInput.hidden = true;
-
     const captureRow = document.createElement("div");
-    captureRow.className = "form-row-2";
-
-    const cameraBtn = document.createElement("button");
-    cameraBtn.type = "button";
-    cameraBtn.className = "btn btn-sm btn-primary btn-block";
-    cameraBtn.textContent = "拍照连拍（后置）";
-    cameraBtn.addEventListener("click", function () {
-      cameraInput.value = "";
-      cameraInput.click();
-    });
-
-    const albumBtn = document.createElement("button");
-    albumBtn.type = "button";
-    albumBtn.className = "btn btn-sm btn-secondary btn-block";
-    albumBtn.textContent = "从相册多选";
-    albumBtn.addEventListener("click", function () {
-      albumInput.value = "";
-      albumInput.click();
-    });
-
-    captureRow.appendChild(cameraBtn);
-    captureRow.appendChild(albumBtn);
+    captureRow.className = "card-note";
+    captureRow.textContent = "当前版本已停用业务图片上传，请直接保存文字整改记录。";
     body.appendChild(cameraInput);
     body.appendChild(albumInput);
     body.appendChild(captureRow);

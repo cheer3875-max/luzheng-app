@@ -1063,6 +1063,33 @@
         });
         syncCard.appendChild(aiAnalyticsBtn);
       }
+      // 一次性清理残留图片缓存（仅删除历史图片库与图片大字段，不动任何文字记录）
+      const cleanImgBtn = document.createElement("button");
+      cleanImgBtn.type = "button";
+      cleanImgBtn.className = "btn btn-sm btn-danger-outline btn-block";
+      cleanImgBtn.style.marginTop = "8px";
+      cleanImgBtn.textContent = "清理残留图片缓存（不影响文字）";
+      cleanImgBtn.addEventListener("click", function () {
+        App.UI.confirmDialog(
+          "清理残留图片缓存",
+          "将清理历史残留的本地图片缓存库（IndexedDB）与业务记录中的图片大字段（images/photos/photoData/imgBase64/imageIds/data:image/ 等）。所有核心文字记录完全保留。",
+          { confirmText: "确认清理", danger: true }
+        ).then(function (ok) {
+          if (!ok) return;
+          if (App.Storage && typeof App.Storage.stripImageFieldsDeep === "function" && App.getData) {
+            const cleaned = App.Storage.stripImageFieldsDeep(App.getData());
+            Object.assign(state.data, cleaned);
+            App.commitData();
+          }
+          const p = (App.ImageStore && typeof App.ImageStore.clearAllImages === "function")
+            ? App.ImageStore.clearAllImages()
+            : Promise.resolve(false);
+          p.then(function () {
+            App.UI.showToast("已清理残留图片缓存，文字记录完整保留", "success");
+          });
+        });
+      });
+      syncCard.appendChild(cleanImgBtn);
       body.appendChild(syncCard);
     }
 

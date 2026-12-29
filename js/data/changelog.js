@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.12";
+  const APP_VERSION = "v2.6.13";
   const CHANGELOG = [
+    {
+      version: "v2.6.13",
+      date: "2026-12-30",
+      type: "minor",
+      major: false,
+      items: [
+        "全面移除业务图片上传、压缩、Base64 存储、缩略图与预览弹窗功能，应用回归纯文本轻量化（保留 PWA 图标、内联 SVG 图标与看板纯 SVG/CSS 图表）",
+        "云同步上传与导出 JSON 备份自动递归剔除残留图片大字段（images/photos/photoData/imgBase64/imageUrls/imageIds 等及 data:image/ 字符串），杜绝撑爆 Gist 导致截断",
+        "在「设置 / 备份」中新增一次性「清理残留图片缓存」按钮（二次确认，仅清理历史图片字段与 IndexedDB 图片库，绝不影响文字记录）"
+      ]
+    },
     {
       version: "v2.6.12",
       date: "2026-12-30",

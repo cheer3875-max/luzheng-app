@@ -1036,6 +1036,46 @@
    * @param {Record<string, string[]>} [currentWeekdayReminders] - 当前固定日工作提醒
    * @returns {object} 可序列化导出的备份包
    */
+  const IMAGE_FIELD_KEYS = {
+    images: true,
+    photos: true,
+    photoData: true,
+    imgBase64: true,
+    imageUrls: true,
+    imageIds: true,
+    afterImageIds: true,
+    docImages: true,
+    caseDocImageIds: true,
+    photoBase64: true,
+    thumbnail: true
+  };
+
+  /**
+   * 递归剔除备份/同步载荷中的业务图片大字段与 data:image/ 内联 Base64 字符串，
+   * 保留全部核心文本字段，防止大体积图片塞入 GitHub Gist 导致截断。
+   */
+  function stripImageFieldsDeep(val) {
+    if (val === null || val === undefined) return val;
+    if (typeof val === "string") {
+      if (val.indexOf("data:image/") === 0) return "";
+      return val;
+    }
+    if (Array.isArray(val)) {
+      return val.map(function (item) { return stripImageFieldsDeep(item); });
+    }
+    if (typeof val === "object") {
+      const out = {};
+      Object.keys(val).forEach(function (k) {
+        if (IMAGE_FIELD_KEYS[k]) return;
+        const v = val[k];
+        if (typeof v === "string" && v.indexOf("data:image/") === 0) return;
+        out[k] = stripImageFieldsDeep(v);
+      });
+      return out;
+    }
+    return val;
+  }
+
   function buildBackupPayload(
     currentData,
     currentQuickTags,
@@ -1044,7 +1084,7 @@
     currentWeekdayReminders,
     currentServiceAreas
   ) {
-    return {
+    return stripImageFieldsDeep({
       app: "luzheng-workbench",
       version: SCHEMA_VERSION,
       exportedAt: new Date().toISOString(),
@@ -1056,7 +1096,7 @@
       serviceAreas: normalizeServiceAreasList(currentServiceAreas || loadServiceAreas()),
       compQuickTags: loadCompQuickTags(),
       squadSettings: loadSquadSettings()
-    };
+    });
   }
 
   /**
@@ -1764,6 +1804,7 @@
     loadLastBackupAt: loadLastBackupAt,
     saveLastBackupAt: saveLastBackupAt,
     buildBackupPayload: buildBackupPayload,
+    stripImageFieldsDeep: stripImageFieldsDeep,
     parseBackupPayload: parseBackupPayload,
     mergeBackupPayload: mergeBackupPayload
   };

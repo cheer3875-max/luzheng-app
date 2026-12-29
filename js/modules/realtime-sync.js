@@ -261,7 +261,9 @@
         };
       }
     }
-    return payload;
+    return (App.Storage && typeof App.Storage.stripImageFieldsDeep === "function")
+      ? App.Storage.stripImageFieldsDeep(payload)
+      : payload;
   }
 
   /**

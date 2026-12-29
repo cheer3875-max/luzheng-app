@@ -1719,18 +1719,13 @@
 
       const idFileInput = document.createElement("input");
       idFileInput.type = "file";
-      idFileInput.accept = "image/*";
-      idFileInput.setAttribute("capture", "environment");
-      idFileInput.multiple = true;
       idFileInput.hidden = true;
 
       const idUploadBtn = document.createElement("button");
       idUploadBtn.type = "button";
       idUploadBtn.className = "btn btn-sm btn-outline";
-      idUploadBtn.textContent = "拍照/上传 身份证照片（" + idIds.length + "）";
-      idUploadBtn.addEventListener("click", function () {
-        idFileInput.click();
-      });
+      idUploadBtn.style.display = "none";
+      idUploadBtn.textContent = "已停用图片上传";
 
       const ocrBtn = document.createElement("button");
       ocrBtn.type = "button";
@@ -1857,18 +1852,13 @@
       licRow.style.marginTop = "8px";
       const licFileInput = document.createElement("input");
       licFileInput.type = "file";
-      licFileInput.accept = "image/*";
-      licFileInput.setAttribute("capture", "environment");
-      licFileInput.multiple = true;
       licFileInput.hidden = true;
 
       const licUploadBtn = document.createElement("button");
       licUploadBtn.type = "button";
       licUploadBtn.className = "btn btn-sm btn-outline";
-      licUploadBtn.textContent = "拍照/上传 驾驶证 / 行驶证照片（" + licIds.length + "）";
-      licUploadBtn.addEventListener("click", function () {
-        licFileInput.click();
-      });
+      licUploadBtn.style.display = "none";
+      licUploadBtn.textContent = "已停用图片上传";
 
       licFileInput.addEventListener("change", function () {
         const files = Array.from(licFileInput.files || []);

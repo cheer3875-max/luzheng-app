@@ -190,39 +190,21 @@
     tip.textContent = "可导入通知截图/拍照，或复制微信/Word 文字一键读取。系统会自动按编号拆分并提取截止日期、责任班组和桩号。";
     body.appendChild(tip);
 
-    // 隐藏图片选择器
-    const imgInput = document.createElement("input");
-    imgInput.type = "file";
-    imgInput.accept = "image/*";
-    imgInput.hidden = true;
-    body.appendChild(imgInput);
-
-    // 顶部双快捷按钮：导入图片识别 / 读取剪贴板文字
+    // 纯文本轻量化模式：仅保留文字粘贴/剪贴板读取，不再渲染图片上传入口
     const toolRow = document.createElement("div");
-    toolRow.className = "form-row-2";
-
-    const pickImgBtn = document.createElement("button");
-    pickImgBtn.type = "button";
-    pickImgBtn.className = "btn btn-sm btn-secondary btn-block";
-    pickImgBtn.textContent = "导入图片 / 拍照识别";
-    pickImgBtn.addEventListener("click", function () {
-      imgInput.click();
-    });
-
     const readClipBtn = document.createElement("button");
     readClipBtn.type = "button";
     readClipBtn.className = "btn btn-sm btn-outline btn-block";
     readClipBtn.textContent = "读取剪贴板文字";
-
-    toolRow.appendChild(pickImgBtn);
     toolRow.appendChild(readClipBtn);
     body.appendChild(toolRow);
 
-    // 图片预览与识别状态提示区
+    // 保留空占位节点以兼容后续状态逻辑
+    const imgInput = document.createElement("input");
+    imgInput.type = "file";
+    imgInput.hidden = true;
     const imgStatusBox = document.createElement("div");
-    imgStatusBox.className = "section-stack";
     imgStatusBox.style.display = "none";
-    body.appendChild(imgStatusBox);
 
     const textarea = document.createElement("textarea");
     textarea.className = "form-control";
