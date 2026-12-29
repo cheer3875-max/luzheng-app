@@ -1620,6 +1620,278 @@ textarea.form-control {
   background: var(--bg-card-strong);
 }
 
+/* 弹窗副标题与沉稳全屏返回按钮 */
+.modal-title-group {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.modal-subtitle {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--text-sub);
+}
+.modal-panel.is-fullscreen .modal-title {
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+.modal-panel.is-fullscreen .modal-footer {
+  justify-content: center;
+}
+.modal-return-btn {
+  width: 100%;
+  max-width: 360px;
+  height: 42px;
+  min-height: 42px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 700;
+  box-shadow: none;
+  border-color: var(--primary-border);
+  background: rgba(29, 78, 216, 0.08);
+  color: var(--primary);
+}
+[data-theme="dark"] .modal-return-btn {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.35);
+  color: #BAE6FD;
+}
+.modal-return-btn:active {
+  transform: scale(0.985);
+}
+
+/* 总体施工详情：全面对齐「当班巡查」视觉与克制层级 */
+.comp-mode-switch-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.comp-mode-btn.is-danger-text {
+  color: #DC2626;
+}
+[data-theme="dark"] .comp-mode-btn.is-danger-text {
+  color: #FCA5A5;
+}
+.pc-ctrl-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+}
+.pc-top-action-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pc-top-btn {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.pc-summary-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pc-summary-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-main);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+[data-theme="dark"] .pc-summary-main {
+  background: rgba(14, 165, 233, 0.08);
+  border-color: rgba(56, 189, 248, 0.22);
+}
+.pc-summary-more {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--primary);
+  flex-shrink: 0;
+}
+[data-theme="dark"] .pc-summary-more {
+  color: #7DD3FC;
+}
+.pc-copy-sum-btn {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 12px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.pc-status-switch {
+  margin-bottom: 0;
+}
+.pc-sub-ctrl-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pc-sort-group,
+.pc-toggle-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pc-mini-pill {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-sub);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pc-mini-pill.is-selected {
+  border-color: var(--primary-border);
+  background: rgba(29, 78, 216, 0.08);
+  color: var(--primary);
+}
+[data-theme="dark"] .pc-mini-pill.is-selected {
+  border-color: rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.12);
+  color: #BAE6FD;
+}
+.pc-toggle-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-sub);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pc-toggle-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(148, 163, 184, 0.55);
+  flex-shrink: 0;
+}
+.pc-toggle-pill.is-on {
+  border-color: rgba(22, 163, 74, 0.45);
+  background: rgba(22, 163, 74, 0.08);
+  color: #15803D;
+}
+.pc-toggle-pill.is-on .pc-toggle-dot {
+  background: #16A34A;
+}
+[data-theme="dark"] .pc-toggle-pill.is-on {
+  border-color: rgba(74, 222, 128, 0.42);
+  background: rgba(16, 185, 129, 0.12);
+  color: #86EFAC;
+}
+[data-theme="dark"] .pc-toggle-pill.is-on .pc-toggle-dot {
+  background: #22C55E;
+}
+
+/* 施工点位卡：青蓝桩号胶囊 + 信息分层 + 主次操作栏收敛 */
+.pc-site-card {
+  padding: 12px 14px;
+}
+.pc-site-head {
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.pc-site-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.pc-site-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.pc-site-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+.pc-site-time {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.pc-site-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.pc-actions-left,
+.pc-actions-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pc-op-subtle {
+  min-height: 30px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+.pc-op-del {
+  min-height: 30px;
+  padding: 0 9px;
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+@media (max-width: 480px) {
+  .comp-mode-switch-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pc-top-action-row .pc-top-btn {
+    flex: 1 1 auto;
+  }
+  .pc-site-actions {
+    gap: 6px;
+  }
+  .pc-actions-right {
+    margin-left: 0;
+  }
+}
+
 /* Toast 轻提示 */
 .toast-root {
   position: fixed;

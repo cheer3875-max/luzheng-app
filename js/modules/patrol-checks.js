@@ -2302,15 +2302,16 @@
     const rectifyCount = allSites.filter(function (s) { return s.status === "待整改"; }).length;
     const endedCount = allSites.filter(function (s) { return s.status === "已结束"; }).length;
 
-    // 顶部操作与筛选卡片
+    // 顶部操作与筛选卡片（对齐「当班巡查」克制层次：1 紧凑操作与汇总行 → 2 暗底分段 Tab 条 → 3 排序与轻量开关栏）
     const ctrlCard = document.createElement("section");
-    ctrlCard.className = "card issue-filter-card";
+    ctrlCard.className = "card pc-ctrl-card";
 
+    // 第 1 层：紧凑操作按钮 + 轻量单行汇总条
     const topBtnRow = document.createElement("div");
-    topBtnRow.className = "form-row-2";
+    topBtnRow.className = "pc-top-action-row";
     const addBtn = document.createElement("button");
     addBtn.type = "button";
-    addBtn.className = "btn btn-sm btn-primary btn-block";
+    addBtn.className = "btn btn-sm btn-primary pc-top-btn";
     addBtn.textContent = "+ 登记施工点";
     addBtn.addEventListener("click", function () {
       openConstructionModal(null, null);
@@ -2318,7 +2319,7 @@
 
     const pasteBtn = document.createElement("button");
     pasteBtn.type = "button";
-    pasteBtn.className = "btn btn-sm btn-secondary btn-block";
+    pasteBtn.className = "btn btn-sm btn-outline pc-top-btn";
     pasteBtn.textContent = "粘贴施工报备计划";
     pasteBtn.addEventListener("click", openPasteConstructionModal);
 
@@ -2327,28 +2328,25 @@
     ctrlCard.appendChild(topBtnRow);
 
     const summaryRow = document.createElement("div");
-    summaryRow.style.display = "flex";
-    summaryRow.style.gap = "8px";
-    summaryRow.style.marginTop = "8px";
+    summaryRow.className = "pc-summary-bar";
 
     const summaryBtn = document.createElement("button");
     summaryBtn.type = "button";
-    summaryBtn.className = "btn btn-sm btn-outline";
-    summaryBtn.style.flex = "1";
-    summaryBtn.style.minWidth = "0";
+    summaryBtn.className = "pc-summary-main";
     const todaySum = computeDailyConstructionSummary(ctx.date);
-    summaryBtn.textContent =
-      "施工汇总（已查 " +
-      todaySum.checkedSitesCount +
-      " / 未进场 " +
-      todaySum.notEnteredCount +
-      " · 月度）";
+    const sumLeftTxt = document.createElement("span");
+    sumLeftTxt.textContent =
+      "施工汇总 · 已查 " + todaySum.checkedSitesCount + " / 未进场 " + todaySum.notEnteredCount;
+    const sumRightTxt = document.createElement("span");
+    sumRightTxt.className = "pc-summary-more";
+    sumRightTxt.textContent = "月度 ›";
+    summaryBtn.appendChild(sumLeftTxt);
+    summaryBtn.appendChild(sumRightTxt);
     summaryBtn.addEventListener("click", openConstructionSummaryModal);
 
     const copySumBtn = document.createElement("button");
     copySumBtn.type = "button";
-    copySumBtn.className = "btn btn-sm btn-secondary";
-    copySumBtn.style.flexShrink = "0";
+    copySumBtn.className = "btn btn-sm btn-secondary pc-copy-sum-btn";
     copySumBtn.textContent = "复制汇总";
     copySumBtn.addEventListener("click", function () {
       const listToCopy = (onlyMySquad
@@ -2382,58 +2380,81 @@
     summaryRow.appendChild(copySumBtn);
     ctrlCard.appendChild(summaryRow);
 
-    const filterRow = document.createElement("div");
-    filterRow.className = "issue-filter-row";
-    filterRow.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;align-items:center;overflow:visible;";
+    // 第 2 层：复用「当班巡查」同款暗底圆角分段 Tab 条（comp-mode-switch）
+    const statusSwitch = document.createElement("div");
+    statusSwitch.className = "comp-mode-switch comp-mode-switch-4 pc-status-switch";
     [
-      { key: "active", label: "在施/待查 (" + activeCount + ")", cls: "" },
-      { key: "planned", label: "待进场/计划 (" + plannedCount + ")", cls: "" },
-      { key: "rectify", label: "待整改 (" + rectifyCount + ")", cls: rectifyCount > 0 ? " chip-btn-danger" : "" },
-      { key: "ended", label: "已撤场 (" + endedCount + ")", cls: "" }
+      { key: "active", label: "在施/待查 (" + activeCount + ")", danger: false },
+      { key: "planned", label: "待进场/计划 (" + plannedCount + ")", danger: false },
+      { key: "rectify", label: "待整改 (" + rectifyCount + ")", danger: rectifyCount > 0 },
+      { key: "ended", label: "已撤场 (" + endedCount + ")", danger: false }
     ].forEach(function (f) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "chip-btn" + f.cls + (siteFilter === f.key ? " is-active" : "");
+      btn.className = "comp-mode-btn" + (siteFilter === f.key ? " is-active" : "") + (f.danger ? " is-danger-text" : "");
       btn.textContent = f.label;
       btn.addEventListener("click", function () {
         siteFilter = f.key;
         rerenderActiveHost();
       });
-      filterRow.appendChild(btn);
+      statusSwitch.appendChild(btn);
     });
+    ctrlCard.appendChild(statusSwitch);
 
+    // 第 3 层：低对比度排序分段 + 轻量状态开关
+    const subCtrlRow = document.createElement("div");
+    subCtrlRow.className = "pc-sub-ctrl-row";
+
+    const sortGroup = document.createElement("div");
+    sortGroup.className = "pc-sort-group";
     [
-      { key: "stake_asc", label: "按桩号↑" },
-      { key: "stake_desc", label: "按桩号↓" },
+      { key: "stake_asc", label: "按桩号 ↑" },
+      { key: "stake_desc", label: "按桩号 ↓" },
       { key: "updated", label: "按最新" }
     ].forEach(function (s) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "chip-btn" + (siteSort === s.key ? " is-active" : "");
+      btn.className = "pc-mini-pill" + (siteSort === s.key ? " is-selected" : "");
       btn.textContent = s.label;
       btn.addEventListener("click", function () {
         siteSort = s.key;
         rerenderActiveHost();
       });
-      filterRow.appendChild(btn);
+      sortGroup.appendChild(btn);
     });
+    subCtrlRow.appendChild(sortGroup);
+
+    const toggleGroup = document.createElement("div");
+    toggleGroup.className = "pc-toggle-group";
 
     const squadToggleBtn = document.createElement("button");
     squadToggleBtn.type = "button";
-    squadToggleBtn.className = "chip-btn" + (onlyMySquad ? " is-active" : "");
-    squadToggleBtn.textContent = "仅看本中队：" + (onlyMySquad ? "开" : "关");
+    squadToggleBtn.className = "pc-toggle-pill" + (onlyMySquad ? " is-on" : "");
+    squadToggleBtn.setAttribute("aria-pressed", onlyMySquad ? "true" : "false");
+    const squadDot = document.createElement("span");
+    squadDot.className = "pc-toggle-dot";
+    const squadTxt = document.createElement("span");
+    squadTxt.textContent = "仅看本中队";
+    squadToggleBtn.appendChild(squadDot);
+    squadToggleBtn.appendChild(squadTxt);
     squadToggleBtn.addEventListener("click", function () {
       onlyMySquad = !onlyMySquad;
       rerenderActiveHost();
     });
-    filterRow.appendChild(squadToggleBtn);
+    toggleGroup.appendChild(squadToggleBtn);
 
     const exitCountOn = loadExitCountsAsCheck();
     const exitToggleBtn = document.createElement("button");
     exitToggleBtn.type = "button";
-    exitToggleBtn.className = "chip-btn" + (exitCountOn ? " is-active" : "");
-    exitToggleBtn.textContent = "撤场计次：" + (exitCountOn ? "开" : "关");
+    exitToggleBtn.className = "pc-toggle-pill" + (exitCountOn ? " is-on" : "");
+    exitToggleBtn.setAttribute("aria-pressed", exitCountOn ? "true" : "false");
     exitToggleBtn.title = "开启后，标记「已撤场」会再计入当班「检查施工点」+1（同班查进场+已撤场共算2次；正在撤场不计次）";
+    const exitDot = document.createElement("span");
+    exitDot.className = "pc-toggle-dot";
+    const exitTxt = document.createElement("span");
+    exitTxt.textContent = "撤场计次";
+    exitToggleBtn.appendChild(exitDot);
+    exitToggleBtn.appendChild(exitTxt);
     exitToggleBtn.addEventListener("click", function () {
       const next = !loadExitCountsAsCheck();
       saveExitCountsAsCheck(next);
@@ -2443,9 +2464,10 @@
         "info"
       );
     });
-    filterRow.appendChild(exitToggleBtn);
+    toggleGroup.appendChild(exitToggleBtn);
 
-    ctrlCard.appendChild(filterRow);
+    subCtrlRow.appendChild(toggleGroup);
+    ctrlCard.appendChild(subCtrlRow);
     wrap.appendChild(ctrlCard);
 
     const filtered = allSites
@@ -2488,15 +2510,37 @@
       const checkedThisShift = site.lastCheckShiftDate === ctx.date && site.lastCheckShiftKey === ctx.shiftKey;
 
       const card = document.createElement("article");
-      card.className = "card" + (isPendingRect ? " patrol-rectify-card" : "");
+      card.className = "card pc-site-card" + (isPendingRect ? " patrol-rectify-card" : "");
 
+      // 第 1 行：青蓝桩号胶囊 + 简洁标题 + 右侧状态描边徽章（完全对齐「当班巡查」内嵌点位卡）
       const head = document.createElement("div");
-      head.className = "card-header";
+      head.className = "card-header pc-site-head";
 
+      const titleWrap = document.createElement("div");
+      titleWrap.className = "pc-site-title-wrap";
+      if (site.stake) {
+        const sBadge = App.UI.createBadge(site.stake, "primary");
+        sBadge.classList.add("route-stake-pill");
+        sBadge.style.flexShrink = "0";
+        titleWrap.appendChild(sBadge);
+      }
+      const titleEl = document.createElement("h3");
+      titleEl.className = "card-title pc-site-title";
+      titleEl.textContent = site.title || "";
+      titleWrap.appendChild(titleEl);
+      head.appendChild(titleWrap);
+
+      const mainStatus = getDisplayStatusBadge(site);
+      const statusBadge = App.UI.createBadge(mainStatus.label, mainStatus.tone);
+      statusBadge.style.flexShrink = "0";
+      head.appendChild(statusBadge);
+      card.appendChild(head);
+
+      // 第 2 行：方向 / 长期 / 本班已查 / PDF 归档徽章 + 右侧淡灰「最近检查」时间
+      const subHead = document.createElement("div");
+      subHead.className = "pc-site-subhead";
       const badgeRow = document.createElement("div");
       badgeRow.className = "badge-row";
-      const mainStatus = getDisplayStatusBadge(site);
-      badgeRow.appendChild(App.UI.createBadge(mainStatus.label, mainStatus.tone));
       badgeRow.appendChild(App.UI.createBadge(normalizeDirection(site.direction), "neutral"));
       const isLtSite = Boolean(site.isLongTerm || /长期/.test(String(site.termType || "")));
       if (isLtSite) {
@@ -2527,20 +2571,14 @@
         });
         badgeRow.appendChild(archBadge);
       }
-
-      head.appendChild(badgeRow);
+      subHead.appendChild(badgeRow);
       if (site.lastCheckedAt) {
         const timeEl = document.createElement("span");
-        timeEl.className = "text-muted";
+        timeEl.className = "text-muted pc-site-time";
         timeEl.textContent = "最近检查 " + site.lastCheckedAt;
-        head.appendChild(timeEl);
+        subHead.appendChild(timeEl);
       }
-      card.appendChild(head);
-
-      const titleEl = document.createElement("h3");
-      titleEl.className = "card-title";
-      titleEl.textContent = (site.stake ? site.stake + " " : "") + site.title;
-      card.appendChild(titleEl);
+      card.appendChild(subHead);
 
       const metaParts = [
         site.schedule ? "时段：" + site.schedule : "",
@@ -2721,10 +2759,13 @@
       }
 
       const actions = document.createElement("div");
-      actions.className = "card-actions";
+      actions.className = "card-actions pc-site-actions";
+
+      const leftOps = document.createElement("div");
+      leftOps.className = "pc-actions-left";
 
       if (!isEnded) {
-        appendConstructionActionButtons(actions, site, { checkedThisShift: checkedThisShift });
+        appendConstructionActionButtons(leftOps, site, { checkedThisShift: checkedThisShift });
       } else {
         const reopenBtn = document.createElement("button");
         reopenBtn.type = "button";
@@ -2740,8 +2781,9 @@
           App.commitData();
           App.UI.showToast("已恢复为在施未撤场状态", "info");
         });
-        actions.appendChild(reopenBtn);
+        leftOps.appendChild(reopenBtn);
       }
+      actions.appendChild(leftOps);
 
       // 只有存在问题整改记录（待整改 / 有整改历史 / 已有归档PDF）时，才显示整改通知书归档按钮
       const hasRectifyRecord = rectLogs.length > 0 || isPendingRect || sitePdfs.length > 0;
@@ -2765,9 +2807,12 @@
         });
       }
 
+      const rightOps = document.createElement("div");
+      rightOps.className = "pc-actions-right";
+
       const copyBtn = document.createElement("button");
       copyBtn.type = "button";
-      copyBtn.className = "btn btn-sm btn-outline";
+      copyBtn.className = "btn btn-sm btn-ghost-subtle pc-op-subtle";
       copyBtn.textContent = "复制";
       copyBtn.addEventListener("click", function () {
         App.Utils.copyText(formatSingleConstructionText(site)).then(function (ok) {
@@ -2777,7 +2822,7 @@
 
       const editBtn = document.createElement("button");
       editBtn.type = "button";
-      editBtn.className = "btn btn-sm btn-outline";
+      editBtn.className = "btn btn-sm btn-ghost-subtle pc-op-subtle";
       editBtn.textContent = "编辑";
       editBtn.addEventListener("click", function () {
         openConstructionModal(site, null);
@@ -2785,7 +2830,7 @@
 
       const delBtn = document.createElement("button");
       delBtn.type = "button";
-      delBtn.className = "btn btn-sm btn-danger-outline";
+      delBtn.className = "btn btn-sm btn-danger-outline pc-op-del";
       delBtn.textContent = "删除";
       delBtn.addEventListener("click", function () {
         App.UI.confirmDialog("删除施工点", "确认删除「" + site.stake + " " + site.title + "」记录吗？", {
@@ -2821,14 +2866,15 @@
       });
 
       if (scanPdfBtn) {
-        actions.appendChild(scanPdfBtn);
+        rightOps.appendChild(scanPdfBtn);
       }
       if (importPdfBtn) {
-        actions.appendChild(importPdfBtn);
+        rightOps.appendChild(importPdfBtn);
       }
-      actions.appendChild(copyBtn);
-      actions.appendChild(editBtn);
-      actions.appendChild(delBtn);
+      rightOps.appendChild(copyBtn);
+      rightOps.appendChild(editBtn);
+      rightOps.appendChild(delBtn);
+      actions.appendChild(rightOps);
       card.appendChild(actions);
 
       // 若存在转场历史，卡片底部显示可折叠的「转场记录 (X)」，按时间倒序展示历次方向与桩号变化

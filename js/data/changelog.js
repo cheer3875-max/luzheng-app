@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.29";
+  const APP_VERSION = "v2.6.30";
   const CHANGELOG = [
+    {
+      version: "v2.6.30",
+      date: "2026-12-30",
+      type: "minor",
+      major: false,
+      items: [
+        "「总体施工详情」全面对齐「当班巡查」视觉风格与组件层级：顶栏合并副标题摘要（省去多余矩形框），复用同款 max-width: 760px 居中容器与安全区固定底栏",
+        "重构施工工具栏为克制 3 层：紧凑「+ 登记施工点 / 粘贴施工报备计划」+ 单行轻量「施工汇总 · 已查 X / 未进场 Y（月度 ›）」，状态栏复用同款暗底分段 bar（comp-mode-switch），排序与「仅看本中队 / 撤场计次」弱化为轻量小胶囊与绿点开关",
+        "施工点位卡还原青蓝圆角桩号胶囊（route-stake-pill）+ 简洁标题，操作栏左侧主操作、右侧弱化次操作（复制 / 编辑 / 删除），底部「返回当班巡查」去霓虹阴影改为沉稳次级主按钮（保留唯一退出入口）"
+      ]
+    },
     {
       version: "v2.6.29",
       date: "2026-12-30",

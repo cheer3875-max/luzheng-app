@@ -92,9 +92,20 @@
     const header = document.createElement("div");
     header.className = "modal-header";
 
+    const titleGroup = document.createElement("div");
+    titleGroup.className = "modal-title-group";
+
     const titleEl = document.createElement("h2");
     titleEl.className = "modal-title";
     titleEl.textContent = options.title || "";
+    titleGroup.appendChild(titleEl);
+
+    if (options.subtitle !== undefined && options.subtitle !== null) {
+      const subEl = document.createElement("div");
+      subEl.className = "modal-subtitle";
+      subEl.textContent = options.subtitle;
+      titleGroup.appendChild(subEl);
+    }
 
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
@@ -102,7 +113,7 @@
     closeBtn.setAttribute("aria-label", "关闭弹窗");
     closeBtn.textContent = "×";
 
-    header.appendChild(titleEl);
+    header.appendChild(titleGroup);
     header.appendChild(closeBtn);
     panel.appendChild(header);
 

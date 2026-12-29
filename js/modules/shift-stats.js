@@ -3269,16 +3269,13 @@
       const savedScrollY = global.scrollY || 0;
       const body = document.createElement("div");
       body.className = "section-stack";
-      const sumBar = document.createElement("div");
-      sumBar.className = "card-note";
-      sumBar.style.cssText = "margin:0;padding:8px 12px;border-radius:10px;border:1px solid var(--border);";
-      body.appendChild(sumBar);
 
       const host = document.createElement("div");
       host.className = "section-stack";
       body.appendChild(host);
 
-      function renderModalHost() {
+      let subtitleElRef = null;
+      function computeHeaderSubtitle() {
         const allRaw = pcM.getConstructionSites ? pcM.getConstructionSites() : [];
         const validLane = allRaw.filter(function (s) {
           if (!s) return false;
@@ -3291,7 +3288,13 @@
         const routeSummaryNow = typeof pcM.getActiveRouteSummary === "function" ? pcM.getActiveRouteSummary() : null;
         const routeHitCnt = routeSummaryNow ? Number(routeSummaryNow.constructionCount || 0) : 0;
         const otherCnt = Math.max(0, activeAllNow - routeHitCnt);
-        sumBar.textContent = "当班沿路命中 " + routeHitCnt + " 处 · 其他时段/路线 " + otherCnt + " 处 · 已撤场 " + endedCnt + " 处";
+        return "全量 " + activeAllNow + " 处未撤场 · 当班命中 " + routeHitCnt + " 处 · 其他时段/路线 " + otherCnt + " 处 · 已撤场 " + endedCnt + " 处";
+      }
+
+      function renderModalHost() {
+        if (subtitleElRef) {
+          subtitleElRef.textContent = computeHeaderSubtitle();
+        }
         host.textContent = "";
         pcM.render(host, { hideServiceArea: true, onRerender: renderModalHost });
       }
@@ -3299,7 +3302,7 @@
 
       const closeBtn = document.createElement("button");
       closeBtn.type = "button";
-      closeBtn.className = "btn btn-primary btn-block";
+      closeBtn.className = "btn btn-outline modal-return-btn";
       closeBtn.textContent = "返回当班巡查";
 
       // 阻止 Escape 键自动关闭（仅允许通过固定底部「返回当班巡查」退出）
@@ -3312,15 +3315,18 @@
       global.document.addEventListener("keydown", blockEsc, true);
 
       const closeModal = App.UI.openModal({
-        title: "总体施工详情（全量 " + activeConstructionCount + " 处未撤场）",
+        title: "总体施工详情",
+        subtitle: computeHeaderSubtitle(),
         bodyEl: body,
         footerEl: closeBtn,
         closeOnBackdrop: false,
         fullscreen: true
       });
-      // 隐藏右上角 × 关闭按钮，仅保留固定底部「返回当班巡查」按钮
+      // 绑定动态副标题节点，隐藏右上角 × 关闭按钮，仅保留固定底部「返回当班巡查」按钮
       const modalRootEl = global.document && global.document.getElementById("modal-root");
       if (modalRootEl) {
+        const subs = modalRootEl.querySelectorAll(".modal-subtitle");
+        if (subs.length > 0) subtitleElRef = subs[subs.length - 1];
         const closeXs = modalRootEl.querySelectorAll(".modal-close-btn");
         if (closeXs.length > 0) {
           closeXs[closeXs.length - 1].style.display = "none";
