@@ -607,6 +607,126 @@
   }
 
   /**
+   * 极速桩号数字补全工具：告别手机切换大写 K 与 + 号。
+   * 支持示例（默认结合广贺/二广辖区 K2585–K2715 智能推断前缀）：
+   * - "2668800" -> "K2668+800"
+   * - "26688"   -> "K2668+800"
+   * - "6688"    -> "K2668+800"；"7005" -> "K2700+500"
+   * - "688"     -> "K2668+800"；"055"  -> "K2705+500"
+   * - "2668"    -> "K2668+000"
+   * - "2668+8" / "2668.8" / "k2668 800" -> "K2668+800"
+   * 非纯数字地标（如“龙甫服务区”）或区间桩号保持原意规范化。
+   * @param {string} raw - 用户输入文本
+   * @returns {string} 补全后的桩号或原文本
+   */
+  function normalizeQuickStake(raw) {
+    const s = String(raw === undefined || raw === null ? "" : raw).trim();
+    if (!s) return "";
+    // 若包含区间连接符（如 K2668+800-K2670+000），分段补全
+    if (/^k?\d[\d+.\s]*[-~～至到]k?\d[\d+.\s]*$/i.test(s)) {
+      const sepMatch = s.match(/[-~～至到]/);
+      const sep = sepMatch ? sepMatch[0] : "-";
+      const parts = s.split(/[-~～至到]/);
+      if (parts.length === 2) {
+        return normalizeQuickStake(parts[0]) + (sep === "~" || sep === "～" ? "-" : sep) + normalizeQuickStake(parts[1]);
+      }
+    }
+    // 含有中文汉字（如收费站/服务区/互通），不强转纯桩号
+    if (/[\u4e00-\u9fa5]/.test(s)) {
+      return s.replace(/k(\d{3,4})\s*[+＋]\s*(\d{1,3})/gi, function (_, km, m) {
+        return "K" + km + "+" + String(m).padEnd(3, "0").slice(0, 3);
+      });
+    }
+
+    const clean = s.replace(/＋/g, "+").replace(/\s+/g, "");
+    // 已带 + 或小数点：如 k2668+8 / 2668+80 / 2668.8 / 68+800
+    const plusMatch = clean.match(/^k?(\d{2,4})[+.](\d{1,3})$/i);
+    if (plusMatch) {
+      let kmNum = Number(plusMatch[1]);
+      if (plusMatch[1].length === 2) {
+        kmNum = kmNum >= 50 ? 2600 + kmNum : 2700 + kmNum;
+      } else if (plusMatch[1].length === 3) {
+        kmNum = kmNum >= 500 ? 2000 + kmNum : 2700 + kmNum;
+      }
+      const mRaw = plusMatch[2];
+      const mStr = mRaw.length === 1 ? mRaw + "00" : mRaw.length === 2 ? mRaw + "0" : mRaw.slice(0, 3);
+      return "K" + kmNum + "+" + mStr;
+    }
+
+    // 纯数字（可选前缀 K）
+    const numMatch = clean.match(/^k?(\d{3,7})$/i);
+    if (!numMatch) return s;
+    const digits = numMatch[1];
+
+    if (digits.length === 7) {
+      return "K" + digits.slice(0, 4) + "+" + digits.slice(4, 7);
+    }
+    if (digits.length === 6) {
+      // 如 266880 -> K2668+800 或 668800 -> K2668+800
+      if (digits.indexOf("25") === 0 || digits.indexOf("26") === 0 || digits.indexOf("27") === 0) {
+        return "K" + digits.slice(0, 4) + "+" + digits.slice(4, 6) + "0";
+      }
+      return "K2" + digits.slice(0, 3) + "+" + digits.slice(3, 6);
+    }
+    if (digits.length === 5) {
+      // 如 26688 -> K2668+800
+      return "K" + digits.slice(0, 4) + "+" + digits.slice(4) + "00";
+    }
+    if (digits.length === 4) {
+      const n4 = Number(digits);
+      // 2580~2720 视为整公里桩号 K2668+000
+      if (n4 >= 2580 && n4 <= 2720) {
+        return "K" + digits + "+000";
+      }
+      // 否则如 6688 -> K2668+800，7005 -> K2700+500，5952 -> K2595+200
+      const kmCand = Number("2" + digits.slice(0, 3));
+      if (kmCand >= 2580 && kmCand <= 2720) {
+        return "K" + kmCand + "+" + digits.slice(3) + "00";
+      }
+      // 如 6880 -> K2668+800，0550 -> K2705+500
+      const km2 = Number(digits.slice(0, 2));
+      const fullKm = km2 >= 50 ? 2600 + km2 : 2700 + km2;
+      return "K" + fullKm + "+" + digits.slice(2, 4) + "0";
+    }
+    if (digits.length === 3) {
+      // 如 688 -> K2668+800，055 -> K2705+500（三中队 K2655-K2707 最顺手的三位简码）
+      const km2 = Number(digits.slice(0, 2));
+      const fullKm = km2 >= 50 ? 2600 + km2 : 2700 + km2;
+      return "K" + fullKm + "+" + digits.slice(2) + "00";
+    }
+    return s;
+  }
+
+  /**
+   * 为桩号输入框绑定失焦/回车自动补全（支持输入 688 / 26688 自动转 K2668+800）。
+   * @param {HTMLInputElement} inputEl - 输入框元素
+   * @param {Function} [onNormalized] - 补全后的回调
+   * @returns {HTMLInputElement}
+   */
+  function bindQuickStakeInput(inputEl, onNormalized) {
+    if (!inputEl || inputEl._quickStakeBound) return inputEl;
+    inputEl._quickStakeBound = true;
+    function applyNorm() {
+      const before = inputEl.value;
+      const after = normalizeQuickStake(before);
+      if (after && after !== before) {
+        inputEl.value = after;
+        if (typeof onNormalized === "function") {
+          onNormalized(after);
+        }
+      }
+    }
+    inputEl.addEventListener("blur", applyNorm);
+    inputEl.addEventListener("change", applyNorm);
+    inputEl.addEventListener("keydown", function (ev) {
+      if (ev && ev.key === "Enter") {
+        applyNorm();
+      }
+    });
+    return inputEl;
+  }
+
+  /**
    * 生成简短的“MM-DD HH:mm”时间文本。
    * @param {Date} [d=new Date()] - 时间对象
    * @returns {string}
@@ -636,6 +756,8 @@
     parseExactStake: parseExactStake,
     formatExactStake: formatExactStake,
     parseStakeRange: parseStakeRange,
+    normalizeQuickStake: normalizeQuickStake,
+    bindQuickStakeInput: bindQuickStakeInput,
     downloadIssueIcs: downloadIssueIcs,
     triggerBlobDownload: triggerBlobDownload,
     copyText: copyText,

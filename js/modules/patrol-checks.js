@@ -712,8 +712,11 @@
     const stakeInput = document.createElement("input");
     stakeInput.type = "text";
     stakeInput.className = "form-control";
-    stakeInput.placeholder = "如：K2615+300 或 K2610-K2612";
+    stakeInput.placeholder = "输 688 / K2668+800 或区间";
     stakeInput.value = isEdit ? existing.stake || "" : (pre && pre.stake) || "";
+    if (App.Utils && typeof App.Utils.bindQuickStakeInput === "function") {
+      App.Utils.bindQuickStakeInput(stakeInput);
+    }
     form.appendChild(App.UI.createFormGroup("施工桩号 / 区间", stakeInput, { required: true }));
 
     let selectedDir = isEdit
@@ -1032,8 +1035,11 @@
     const newStakeInput = document.createElement("input");
     newStakeInput.type = "text";
     newStakeInput.className = "form-control";
-    newStakeInput.placeholder = "如：K2685+200-K2686+500 或 K2685+200";
+    newStakeInput.placeholder = "输 6852-6865 或 K2685+200";
     newStakeInput.value = "";
+    if (App.Utils && typeof App.Utils.bindQuickStakeInput === "function") {
+      App.Utils.bindQuickStakeInput(newStakeInput);
+    }
     body.appendChild(App.UI.createFormGroup("新起止桩号", newStakeInput, { required: true }));
 
     // 转场备注（选填）

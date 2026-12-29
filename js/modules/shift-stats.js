@@ -332,22 +332,167 @@
     return "K" + bucket + "–K" + (bucket + 2);
   }
 
+  /**
+   * 将监控大群整段连粘消息（分号 ； 或多事件句号连写）拆分为独立事件片段，
+   * 同时将同一宗事故的后续时间节点句（如“08时03分粤运拯救到达现场。08时25分…事故处理完毕。”）合并到前一条。
+   * @param {string} rawText
+   * @returns {string[]}
+   */
+  function splitMonitorGroupMessages(rawText) {
+    const preSplit = String(rawText || "")
+      .replace(/；/g, "\n")
+      .replace(/。\s*(?=(?:更正[:：]\s*)?(?:广州方向|广西方向|双向|北行|南行|路政[一二三123]中队|\d{1,2}时\d{2}分(?:到达|巡查至)))/g, "。\n")
+      .replace(/。\s*(?=(?:粤运拯救将事故车辆拖走|粤运拯救已将事故车辆拖离))/g, "。\n")
+      .split(/\r?\n/);
+
+    const merged = [];
+    preSplit.forEach(function (seg) {
+      const s = seg.trim();
+      if (!s) return;
+      // 若本句没有独立方向+桩号，且是前一条事故的拯救到达/拖离解封续句，则并入前一条防止拆散或漏终报信息
+      const hasOwnDirStake = /(?:广州方向|广西方向|北行|南行)\s*(?:K?\s*2[567]\d{2}|[\u4e00-\u9fa5]{2,8}(?:隧道|收费站|服务区|互通))/i.test(s);
+      if (
+        !hasOwnDirStake &&
+        merged.length > 0 &&
+        /^(?:\d{1,2}时\d{2}分)?(?:粤运拯救|高速交警|120|消防|事故处理完毕|现场解封)/.test(s)
+      ) {
+        merged[merged.length - 1] = merged[merged.length - 1] + " " + s;
+      } else {
+        merged.push(s);
+      }
+    });
+    return merged;
+  }
+
+  /**
+   * 根据桩号或隧道/收费站地标判定所属中队（默认对照当前中队设置，识别外中队记录）。
+   * @param {string} stakeStr - 标准桩号如 K2679+610
+   * @param {string} rawText - 原始文本
+   * @returns {{stake: string, km: number|null, squadLabel: string, isLocalSquad: boolean}}
+   */
+  function resolveStakeAndSquad(stakeStr, rawText) {
+    let stake = stakeStr || "";
+    const text = String(rawText || "");
+    const sqCfg = App.Storage && typeof App.Storage.loadSquadSettings === "function" ? App.Storage.loadSquadSettings() : {};
+    const mySquadKey = (App.Data && App.Data.StakeLibrary && App.Data.StakeLibrary.detectSquadKey)
+      ? App.Data.StakeLibrary.detectSquadKey(sqCfg.squadName || "三中队")
+      : "squad3";
+
+    let matchedLmSquad = "";
+    if (!stake && App.Data && App.Data.StakeLibrary && typeof App.Data.StakeLibrary.getSquadStakes === "function") {
+      const allSt = App.Data.StakeLibrary.getSquadStakes("all") || [];
+      const hit = allSt.find(function (it) {
+        if (!it || !it.name) return false;
+        const coreName = it.name.replace(/收费站$/, "");
+        return coreName.length >= 2 && text.indexOf(coreName) !== -1;
+      });
+      if (hit) {
+        stake = hit.stake || "";
+        matchedLmSquad = hit.squadKey || "";
+      }
+    }
+
+    let km = null;
+    const m = String(stake || "").match(/K?(\d{3,4})(?:\+(\d{1,3}))?/i);
+    if (m) {
+      km = Number(m[1]) + (m[2] ? Number(String(m[2]).padEnd(3, "0").slice(0, 3)) / 1000 : 0);
+    }
+
+    let itemSquad = matchedLmSquad;
+    if (/路政一中队|1中队/.test(text)) itemSquad = "squad1";
+    else if (/路政二中队|2中队/.test(text)) itemSquad = "squad2";
+    else if (/路政三中队|3中队/.test(text)) itemSquad = "squad3";
+    else if (km !== null) {
+      if (km < 2619.008) itemSquad = "squad1";
+      else if (km < 2658.639) itemSquad = "squad2";
+      else itemSquad = "squad3";
+    }
+
+    const squadNames = { squad1: "一中队", squad2: "二中队", squad3: "三中队" };
+    const isLocal = !itemSquad || itemSquad === mySquadKey;
+    return {
+      stake: stake,
+      km: km,
+      squadLabel: squadNames[itemSquad] || "",
+      isLocalSquad: isLocal
+    };
+  }
+
+  /**
+   * 清洗微信多选合并复制的聊天头、表情占位与 @ 标记，并过滤监控派单原话、纯续终报与空跑无异常回复。
+   * @param {string} rawLine
+   * @returns {{clean: string, skippedReason: string}}
+   */
+  function cleanWeChatPatrolLine(rawLine) {
+    let s = String(rawLine || "").replace(/[\u2005\u00A0]+/g, " ").trim();
+    if (!s) return { clean: "", skippedReason: "" };
+
+    // 1. 纯微信发送人+时间戳头行：如 "潘晓东 14:22" / "黎炳劲 2026-12-29 14:22:08" / "昨天 23:10" / "12-29 09:15"
+    if (/^(?:[\u4e00-\u9fa5A-Za-z0-9_-]{1,16}\s+)?(?:(?:\d{4}[-/年])?\d{1,2}[-/月]\d{1,2}日?\s+)?(?:昨天|今天|前天|上午|下午|晚上|凌晨)?\s*\d{1,2}:\d{2}(?::\d{2})?$/.test(s)) {
+      return { clean: "", skippedReason: "header" };
+    }
+    if (/^—+\s*以上是历史消息\s*—+$/.test(s)) {
+      return { clean: "", skippedReason: "header" };
+    }
+
+    // 2. 剥离行首 "更正："、"姓名: "、"@肇庆交警高速第二大队指挥室"、"[图片]" 等占位
+    s = s
+      .replace(/^更正[:：]\s*/, "")
+      .replace(/^[\u4e00-\u9fa5A-Za-z]{2,10}:\s+(?=\d{1,2}[:时]|收到|巡查|已到|广州|广西|北行|南行|检查|清理|劝离)/, "")
+      .replace(/\[(?:图片|视频|语音|表情|文件|位置|链接)\]/g, "")
+      .replace(/@[^\s；;。，,]+/g, "")
+      .replace(/^收到[。，,！!\s]*/, "")
+      .trim();
+
+    if (!s || /^(?:好的|明白|收到|ok|OK|1)+[。！!]*$/.test(s)) {
+      return { clean: "", skippedReason: "noise" };
+    }
+
+    // 3. 过滤监控中心派单/通报原话（如 "中心已通知交警和路政"、"请路政前往核查"，避免与路政现场反馈重复统计）
+    if (/中心已通知|(?:请|麻烦)路政.*(?:核查|核实|前往|查看|跟进)|监控(?:中心)?(?:发现|接报|巡查发现).*请/.test(s)) {
+      return { clean: "", skippedReason: "dispatch" };
+    }
+    // 4. 过滤空跑无异常核查回复 & 纯续报/终报解封（无新发事件主体，防止同一宗事故初报+终报算成2宗）
+    if (/未发现(?:所述)?异常|未见异常|未发现(?:所述)?(?:散落物|故障车|行人|障碍物|情况)/.test(s)) {
+      return { clean: "", skippedReason: "empty" };
+    }
+    if (/司机正在处理故障，暂时不需要拖车/.test(s)) {
+      return { clean: "", skippedReason: "followup" };
+    }
+    if (/(?:事故现场车辆|粤运拯救将事故车辆).*(?:拖离现场|拖走).*事故处理完毕/.test(s) && !/发生.*事故|碰撞|追尾|侧翻|刮蹭/.test(s)) {
+      return { clean: "", skippedReason: "followup" };
+    }
+
+    return { clean: s, skippedReason: "" };
+  }
+
   function parseObstacleClearLine(line) {
-    const raw = String(line || "").trim();
+    const cleaned = cleanWeChatPatrolLine(line);
+    const raw = cleaned.clean;
     if (!raw) return null;
     const norm = raw.replace(/＋/g, "+").replace(/\s+/g, "");
     let direction = "";
     if (/广州|北行|上行/.test(norm)) direction = "广州方向";
-    else if (/广西|南行|下行/.test(norm)) direction = "广西方向";
+    else if (/广西|怀集|南行|下行/.test(norm)) direction = "广西方向";
 
-    const stakeMatch = norm.match(/K\d+(?:\+\d{1,3})?/i);
-    const stake = stakeMatch ? stakeMatch[0].toUpperCase() : "";
+    // 支持带 K 或不带 K 的 4 位桩号（如 K2679+610、2672+730、2676）以及隧道/收费站地标反查
+    const stakeMatch = norm.match(/(?:K)?(2[567]\d{2})(?:\+(\d{1,3}))?/i);
+    let initialStake = "";
+    if (stakeMatch) {
+      const rawSt = "K" + stakeMatch[1] + (stakeMatch[2] !== undefined ? "+" + stakeMatch[2] : "");
+      initialStake = App.Utils && App.Utils.normalizeQuickStake ? App.Utils.normalizeQuickStake(rawSt) : rawSt.toUpperCase();
+    }
+    const resolved = resolveStakeAndSquad(initialStake, raw);
+    const stake = resolved.stake;
 
     let position = "";
-    const posMatch = norm.match(/(中分带|中央分隔带|超车道|第一车道|第二车道|第三车道|第四车道|慢车道|快车道|应急车道|路肩|行车道|匝道)/);
+    const posMatch = norm.match(/(中分带|中央分隔带|超车道|第一车道|第二车道|第三车道|第四车道|慢车道|快车道|紧急停车带|应急车道|路肩|行车道|出口匝道|入口匝道|匝道)/);
     if (posMatch) {
       position = posMatch[1] === "中央分隔带" ? "中分带" : posMatch[1];
     }
+
+    const tm = raw.match(/(\d{1,2})\s*(?:时|:)\s*(\d{2})/);
+    const msgTime = tm ? String(tm[1]).padStart(2, "0") + ":" + tm[2] : "";
 
     let category = "obstacle";
     let categoryLabel = "障碍物";
@@ -355,15 +500,43 @@
     let type = "";
     let qty = 1;
 
+    // 0a. 交通事故现场报告（兼容“追尾交通故”漏字、碰撞防护栏、侧翻、刮蹭；自动区分有无路产损坏）
+    if (/交通事故|交通故|追尾事故|碰撞事故|(?:碰撞|撞向).*(?:防护栏|护栏|水马|盖板)|失控侧翻/.test(norm)) {
+      const noDamage = /无路产损坏|无路产受损/.test(norm);
+      const hasDamage = !noDamage && /有路产损坏|路产受损|损坏公路路产|路产损坏|路产待勘查|导致路产损坏/.test(norm);
+      const plates = raw.toUpperCase().match(/[粤桂湘赣闽浙苏沪京津渝川鄂皖豫鲁晋陕甘青云贵琼黑吉辽蒙新宁藏港澳][A-Z][A-Z0-9挂]{4,6}/g) || [];
+      const uniqPlates = Array.from(new Set(plates));
+      const plateDesc = uniqPlates.length > 0 ? (uniqPlates.length > 2 ? uniqPlates.slice(0, 2).join("、") + "等" + uniqPlates.length + "车" : uniqPlates.join("、")) : "交通事故";
+      if (hasDamage) {
+        category = "accidentDamage";
+        categoryLabel = "事故(有路产受损)";
+        unit = "宗";
+        type = plateDesc + "（请登记赔补）";
+      } else {
+        category = "accidentNoDamage";
+        categoryLabel = "事故(无路产损)";
+        unit = "宗";
+        type = plateDesc;
+      }
+      qty = 1;
+    }
+    // 0b. 施工现场检查发群话术
+    else if (/施工现场.*(?:结束检查|秩序情况正常|符合方案要求|许可证件)|检查.*施工现场/.test(norm)) {
+      category = "constructionCheck";
+      categoryLabel = "检查施工";
+      unit = "处";
+      type = "占道施工检查";
+      qty = 1;
+    }
     // 1. 清理桥下杂物
-    if (/桥下.*(?:清理|清除|杂物|堆积)|清理桥下/.test(norm)) {
+    else if (/桥下.*(?:清理|清除|杂物|堆积)|清理桥下/.test(norm)) {
       category = "bridgeDebris";
       categoryLabel = "桥下杂物";
       const m = norm.match(/(\d+)(?:处|个|堆|次)?/);
       qty = m ? Math.max(1, Number(m[1]) || 1) : 1;
       type = "桥下杂物";
     }
-    // 2. 检查桥涵（大桥/中桥/小桥/高架桥/跨线桥/桥涵/涵洞/通道）
+    // 2. 检查桥涵
     else if (/桥涵|检查.*(?:桥|涵洞|通道)|巡查.*(?:桥|涵洞)|(?:大桥|中桥|小桥|高架桥|跨线桥|涵洞).*(?:检查|巡查|正常|无异常|无隐患)/.test(norm)) {
       category = "bridge";
       categoryLabel = "检查桥涵";
@@ -374,7 +547,7 @@
       qty = qm ? Math.max(1, Number(qm[1]) || 1) : 1;
     }
     // 3. 劝离行人
-    else if (/劝离行人|行人.*劝离/.test(norm)) {
+    else if (/劝离.*行人|行人.*劝离/.test(norm)) {
       category = "pedestrian";
       categoryLabel = "劝离行人";
       unit = "人";
@@ -391,14 +564,15 @@
       qty = m ? Math.max(1, Number(m[1]) || 1) : 1;
       type = "违停车辆";
     }
-    // 5. 帮助故障车/救障车
-    else if (/故障车|救障车/.test(norm)) {
+    // 5. 帮助故障车/救障车（兼容“因机械故障停在紧急停车带...当班人员在现场警戒”）
+    else if (/故障车|救障车|机械故障.*(?:警戒|围蔽|故障)/.test(norm)) {
       category = "brokenVehicle";
       categoryLabel = "故障车";
       unit = "次";
-      const m = norm.match(/(\d+)\s*(?:辆|台|起|处|次)/);
+      const pl = raw.toUpperCase().match(/[粤桂湘赣闽浙苏沪京津渝川鄂皖豫鲁晋陕甘青云贵琼黑吉辽蒙新宁藏港澳][A-Z][A-Z0-9挂]{4,6}/);
+      const m = norm.match(/故障车\D{0,3}(\d+)\s*(?:辆|台|起|处|次)/);
       qty = m ? Math.max(1, Number(m[1]) || 1) : 1;
-      type = "故障车";
+      type = pl ? pl[0] + "故障车" : "故障车";
     }
     // 6. 恢复中央活动栏杆
     else if (/活动栏杆|中央.*栏杆/.test(norm)) {
@@ -418,14 +592,17 @@
       qty = m ? Math.max(1, Number(m[1]) || 1) : 1;
       type = "分流";
     }
-    // 8. 默认：清理路面障碍物
+    // 8. 清理路面障碍物
     else {
-      const mainMatch = norm.match(/(?:发现并清理|并清理|清理|清除|清障|拾取)(?:中分带|中央分隔带|超车道|第一车道|第二车道|第三车道|第四车道|慢车道|快车道|应急车道|路肩|行车道|匝道|路面)?(?:处|上|内|旁|边)?([^0-9。，；,.;]{1,12}?)(\d+)(?:处|个|块|根|条|件|张|箱|袋|堆|只|米)?/);
+      const mainMatch = norm.match(/(?:发现并清理|并清理|清理|清除|清障|拾取)(?:中分带|中央分隔带|超车道|第一车道|第二车道|第三车道|第四车道|慢车道|快车道|紧急停车带|应急车道|路肩|行车道|匝道|路面)?(?:处|上|内|旁|边)?([^0-9。，；,.;]{1,12}?)(\d+)(?:处|个|块|根|条|件|张|箱|袋|堆|只|米)?/);
+      const kwMatch = norm.match(/(铁块|铁皮|铁片|钢管|钢筋|轮胎皮|轮胎|胎皮|木方|木板|木块|纸箱|纸皮|塑料袋|编织袋|蛇皮袋|垃圾|石块|石头|碎石|砖块|散落物|抛洒物|障碍物|泡沫|玻璃|油污|动物尸体|狗|猫|树枝|树干|篷布|防水布|帆布|锥桶|反光锥|水马)/);
+      if (!mainMatch && !kwMatch && !/清理|清除|清障|拾取/.test(norm)) {
+        return null;
+      }
       if (mainMatch) {
         type = mainMatch[1].replace(/^(?:处|上|内|的|发现|并)+/, "").trim();
         qty = Math.max(1, Number(mainMatch[2]) || 1);
       } else {
-        const kwMatch = norm.match(/(铁块|铁皮|铁片|钢管|钢筋|轮胎皮|轮胎|胎皮|木方|木板|木块|纸箱|纸皮|塑料袋|编织袋|蛇皮袋|垃圾|石块|石头|碎石|砖块|散落物|泡沫|玻璃|油污|动物尸体|狗|猫|树枝|树干|篷布|防水布|帆布|锥桶|反光锥|水马)/);
         if (kwMatch) type = kwMatch[1];
         const qMatch = norm.match(/(\d+)(?:处|个|块|根|条|件|张|箱|袋|堆|只)/);
         if (qMatch) qty = Math.max(1, Number(qMatch[1]) || 1);
@@ -444,16 +621,117 @@
       position: position,
       type: type,
       qty: qty,
+      msgTime: msgTime,
+      squadLabel: resolved.squadLabel,
+      outOfSquad: !resolved.isLocalSquad,
       raw: raw,
+      checked: resolved.isLocalSquad,
+      isDuplicate: false,
       createdAt: Date.now()
     };
   }
 
-  function parseObstacleClearText(text) {
-    return String(text || "")
-      .split(/\r?\n/)
-      .map(parseObstacleClearLine)
-      .filter(Boolean);
+  function buildPatrolLogDedupKey(it) {
+    if (!it) return "";
+    return [it.category || "", it.direction || "", it.stake || "", it.type || "", it.msgTime || ""].join("|");
+  }
+
+  /**
+   * 批量解析微信多选聊天记录或监控大群整段连粘消息，支持清洗聊天头/派单/空跑、外中队自动跳过与本班防重标记。
+   * @param {string} text
+   * @param {{shiftDate?: string, shiftKey?: string}} [ctx]
+   * @returns {Array<object>}
+   */
+  function parseObstacleClearText(text, ctx) {
+    const lines = splitMonitorGroupMessages(text);
+    const existingKeys = new Set();
+    if (ctx && ctx.shiftDate) {
+      loadObstacleLogs().concat(loadBridgeLogs()).forEach(function (ex) {
+        if (ex && ex.date === ctx.shiftDate && (!ctx.shiftKey || ex.shiftKey === ctx.shiftKey)) {
+          existingKeys.add([ex.category || "obstacle", ex.direction || "", ex.stake || "", ex.type || ""].join("|"));
+        }
+      });
+    }
+    const batchKeys = new Set();
+    const out = [];
+    lines.forEach(function (line) {
+      const parsed = parseObstacleClearLine(line);
+      if (!parsed) return;
+      const strictKey = buildPatrolLogDedupKey(parsed);
+      const looseKey = [parsed.category, parsed.direction, parsed.stake, parsed.type].join("|");
+      const hasStake = Boolean(parsed.stake);
+      const isDup = batchKeys.has(strictKey) || (hasStake && (batchKeys.has(looseKey) || existingKeys.has(looseKey)));
+      if (isDup) {
+        parsed.isDuplicate = true;
+        parsed.checked = false;
+      } else {
+        batchKeys.add(strictKey);
+        if (hasStake) batchKeys.add(looseKey);
+      }
+      out.push(parsed);
+    });
+    return out;
+  }
+
+  /**
+   * 供「监控群快发/回复」一键入账调用：同步更新当班统计与障碍物/桥涵路段台账。
+   * @param {object} payload - {category, direction, stake, position, type, qty, unit, text}
+   * @returns {string} 简短入账提示
+   */
+  function recordPatrolQuickAction(payload) {
+    if (!payload || !payload.category || payload.category === "none") return "";
+    const cur = ensureDraft();
+    cur.dailySummary = normalizeDailySummary(cur);
+    const q = Math.max(1, Number(payload.qty) || 1);
+    const normStake = App.Utils && App.Utils.normalizeQuickStake
+      ? App.Utils.normalizeQuickStake(payload.stake || "")
+      : String(payload.stake || "").trim().toUpperCase();
+    const logItem = {
+      id: "log_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
+      category: payload.category,
+      direction: payload.direction || "",
+      stake: normStake,
+      section: getObstacleSectionBucket(normStake),
+      position: payload.position || "",
+      type: payload.type || "障碍物",
+      qty: q,
+      raw: payload.text || "",
+      date: cur.date || "",
+      shiftKey: cur.shiftKey || "",
+      createdAt: Date.now()
+    };
+    let label = "";
+    if (payload.category === "obstacle") {
+      const logs = loadObstacleLogs();
+      logs.push(logItem);
+      saveObstacleLogs(logs);
+      cur.dailySummary.roadObstacles = sanitizeCount(cur.dailySummary.roadObstacles, false) + q;
+      label = "障碍物 +" + q;
+    } else if (payload.category === "bridge") {
+      const logs = loadBridgeLogs();
+      logs.push(logItem);
+      saveBridgeLogs(logs);
+      cur.dailySummary.bridgeChecks = sanitizeCount(cur.dailySummary.bridgeChecks, false) + q;
+      label = "检查桥涵 +" + q;
+    } else if (payload.category === "pedestrian") {
+      cur.dailySummary.pedestriansRemoved = sanitizeCount(cur.dailySummary.pedestriansRemoved, false) + q;
+      cur.dailySummary.pedestriansRemovedTimes = sanitizeCount(cur.dailySummary.pedestriansRemovedTimes, false) + 1;
+      label = "劝离行人 +" + q + "人";
+    } else if (payload.category === "parking") {
+      cur.dailySummary.shoulderVehicleRemoved = sanitizeCount(cur.dailySummary.shoulderVehicleRemoved, false) + q;
+      label = "违停劝离 +" + q + "辆";
+    } else if (payload.category === "brokenVehicle") {
+      cur.dailySummary.brokenVehicleHelped = sanitizeCount(cur.dailySummary.brokenVehicleHelped, false) + q;
+      label = "帮助故障车 +" + q + "次";
+    } else if (payload.category === "constructionCheck") {
+      cur.dailySummary.constructionChecked = sanitizeCount(cur.dailySummary.constructionChecked, false) + q;
+      label = "检查施工 +" + q + "处";
+    }
+    persistDraft({ silent: true });
+    if (typeof App.renderCurrentTab === "function") {
+      App.renderCurrentTab();
+    }
+    return label;
   }
 
   function openObstacleClearModal(targetDraft, initialTab) {
@@ -489,32 +767,62 @@
     pasteArea.className = "form-control";
     pasteArea.rows = 4;
     pasteArea.placeholder =
-      "一次性粘贴多条巡查话语，自动分类：\n" +
+      "支持在微信监控群多选聊天记录直接整段粘贴（自动剔除姓名时间头、[图片]、监控派单原话与空跑回复，并自动防重）：\n" +
+      "潘晓东 10:15\n" +
       "巡查至广州方向K2668+800发现并清理中分带处铁块1处。\n" +
-      "巡查至广西方向K2670+500检查大桥1次，无异常。\n" +
-      "劝离行人2名 / 劝离违停车辆1辆 / 帮助故障车1次";
-    inputWrap.appendChild(App.UI.createFormGroup("统一粘贴识别（自动分流障碍物/桥涵/行人/违停等）", pasteArea));
+      "巡查至广西方向K2670+500检查大桥1次，无异常。";
+    const pasteFg = App.UI.createFormGroup("粘贴微信群记录（自动清洗聊天头 & 去重分流）", pasteArea);
+    const goMonRow = document.createElement("div");
+    goMonRow.style.cssText = "display:flex;justify-content:flex-end;margin-top:-2px;";
+    const goMonLink = document.createElement("button");
+    goMonLink.type = "button";
+    goMonLink.className = "btn btn-sm btn-ghost-subtle";
+    goMonLink.style.cssText = "padding:2px 8px;font-size:12px;color:var(--primary,#1D4ED8);";
+    goMonLink.textContent = "还没发群？去生成监控群话术/回复派单 ›";
+    inputWrap.appendChild(pasteFg);
+    goMonRow.appendChild(goMonLink);
+    inputWrap.appendChild(goMonRow);
 
     const previewBox = document.createElement("div");
     previewBox.className = "card";
-    previewBox.style.cssText = "padding:8px 10px;font-size:12px;line-height:1.65;white-space:pre-line;";
+    previewBox.style.cssText = "padding:8px 10px;font-size:12px;line-height:1.6;";
     inputWrap.appendChild(previewBox);
 
     let parsedItems = [];
     function refreshPreview() {
-      parsedItems = parseObstacleClearText(pasteArea.value);
+      previewBox.textContent = "";
+      parsedItems = parseObstacleClearText(pasteArea.value, { shiftDate: targetDraft.date, shiftKey: targetDraft.shiftKey });
       if (parsedItems.length === 0) {
-        previewBox.textContent = "自动识别：障碍物清理、检查桥涵、劝离行人、违停劝离、故障车、恢复栏杆、分流、桥下杂物。";
+        previewBox.textContent = pasteArea.value.trim()
+          ? "已自动过滤聊天头/派单询问/空跑回复，未检测到需计入台账的业务数据。"
+          : "自动识别：障碍物、检查桥涵、施工检查、劝离行人、违停劝离、故障车、恢复栏杆、分流、桥下杂物。";
         return;
       }
-      previewBox.textContent = parsedItems.map(function (it, i) {
-        return (
-          (i + 1) + ". [" + (it.categoryLabel || "障碍物") + "] " +
+      parsedItems.forEach(function (it) {
+        const skipped = it.isDuplicate || it.outOfSquad;
+        const row = document.createElement("label");
+        row.style.cssText = "display:flex;align-items:center;gap:6px;padding:3px 0;cursor:pointer;" + (skipped ? "opacity:0.7;" : "");
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = it.checked !== false;
+        cb.addEventListener("change", function () {
+          it.checked = cb.checked;
+        });
+        const txt = document.createElement("span");
+        const skipTag = it.outOfSquad
+          ? "（" + (it.squadLabel || "外中队") + "·已跳过）"
+          : (it.isDuplicate ? "（疑似重复·已跳过）" : "");
+        txt.textContent =
+          "[" + (it.categoryLabel || "障碍物") + "] " +
           [it.direction || "", it.stake || "", it.position || "", it.type + " ×" + it.qty + (it.unit || "")]
             .filter(Boolean)
-            .join(" · ")
-        );
-      }).join("\n");
+            .join(" · ") +
+          skipTag;
+        if (skipped) txt.style.color = "var(--warning, #D97706)";
+        row.appendChild(cb);
+        row.appendChild(txt);
+        previewBox.appendChild(row);
+      });
     }
     pasteArea.addEventListener("input", refreshPreview);
     refreshPreview();
@@ -554,7 +862,10 @@
     const mStake = document.createElement("input");
     mStake.type = "text";
     mStake.className = "form-control";
-    mStake.placeholder = "如：K2668+800";
+    mStake.placeholder = "输 688 或 K2668+800";
+    if (App.Utils && typeof App.Utils.bindQuickStakeInput === "function") {
+      App.Utils.bindQuickStakeInput(mStake);
+    }
     mRow1.appendChild(App.UI.createFormGroup("方向", mDir));
     mRow1.appendChild(App.UI.createFormGroup("桩号", mStake));
 
@@ -760,13 +1071,24 @@
       footerEl: footer
     });
     cancelBtn.addEventListener("click", close);
+    goMonLink.addEventListener("click", function () {
+      close();
+      if (App.Modules && App.Modules["quick-report"]) {
+        App.Modules["quick-report"].openQuickReportModal({ mode: "monitor" });
+      }
+    });
     syncTab(tab);
 
     okBtn.addEventListener("click", function () {
-      let toAdd = parsedItems.slice();
+      let toAdd = parsedItems.filter(function (it) { return it && it.checked !== false; });
       if (toAdd.length === 0) {
+        if (parsedItems.length > 0) {
+          App.UI.showToast("识别到的条目均为重复项并已跳过，如需强制计入请勾选复选框", "warning");
+          return;
+        }
         const mTypeVal = mType.value.trim();
-        const mStakeVal = mStake.value.trim().toUpperCase();
+        const mStakeRaw = mStake.value.trim();
+        const mStakeVal = App.Utils && App.Utils.normalizeQuickStake ? App.Utils.normalizeQuickStake(mStakeRaw) : mStakeRaw.toUpperCase();
         if (!mTypeVal && !mStakeVal) {
           App.UI.showToast("请先粘贴巡查话语或展开手动填写", "warning");
           return;
@@ -821,6 +1143,14 @@
         } else if (it.category === "medianBarrier") {
           targetDraft.dailySummary.medianBarrierRestored = sanitizeCount(targetDraft.dailySummary.medianBarrierRestored, false) + q;
           deltaMap["恢复栏杆"] = (deltaMap["恢复栏杆"] || 0) + q;
+        } else if (it.category === "accidentNoDamage") {
+          targetDraft.dailySummary.accidentNoDamageExtra = sanitizeCount(targetDraft.dailySummary.accidentNoDamageExtra, false) + q;
+          deltaMap["无损事故"] = (deltaMap["无损事故"] || 0) + q;
+        } else if (it.category === "accidentDamage") {
+          deltaMap["有路产受损事故(请去赔补登记)"] = (deltaMap["有路产受损事故(请去赔补登记)"] || 0) + q;
+        } else if (it.category === "constructionCheck") {
+          targetDraft.dailySummary.constructionChecked = sanitizeCount(targetDraft.dailySummary.constructionChecked, false) + q;
+          deltaMap["检查施工"] = (deltaMap["检查施工"] || 0) + q;
         } else if (it.category === "diversion") {
           targetDraft.dailySummary.diversionCount = sanitizeCount(targetDraft.dailySummary.diversionCount, false) + q;
           deltaMap["分流"] = (deltaMap["分流"] || 0) + q;
@@ -4177,11 +4507,11 @@
       {
         label: "事故（宗）",
         value: effAccTop.total + " 宗",
-        hint: "快报 ›",
+        hint: "发群/快报 ›",
         onHintClick: function (ev) {
           ev.stopPropagation();
           if (App.Modules && App.Modules["quick-report"]) {
-            App.Modules["quick-report"].openQuickReportModal();
+            App.Modules["quick-report"].openQuickReportModal({ mode: "monitor" });
           }
         },
         onClick: function () { activeSubTab = "compensation"; App.renderCurrentTab(); global.scrollTo(0, 0); }
@@ -5403,6 +5733,8 @@
     adjustLegalDocsManual: adjustLegalDocsManual,
     adjustServiceAreaNotices: adjustServiceAreaNotices,
     adjustBridgeStats: adjustBridgeStats,
+    recordPatrolQuickAction: recordPatrolQuickAction,
+    parseObstacleClearText: parseObstacleClearText,
     getWeekdayFixedReminder: getWeekdayFixedReminder,
     openWeekdayReminderModal: openWeekdayReminderModal,
     getFabConfig: getFabConfig,
