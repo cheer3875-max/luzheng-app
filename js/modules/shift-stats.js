@@ -284,6 +284,408 @@
     });
   }
 
+  // ==================== 障碍物清障话语粘贴解析与路段统计 ====================
+  const OBSTACLE_LOGS_KEY = "luzheng_obstacle_logs_v1";
+
+  function loadObstacleLogs() {
+    try {
+      const raw = global.localStorage ? global.localStorage.getItem(OBSTACLE_LOGS_KEY) : null;
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function saveObstacleLogs(logs) {
+    try {
+      if (global.localStorage) {
+        global.localStorage.setItem(OBSTACLE_LOGS_KEY, JSON.stringify(Array.isArray(logs) ? logs : []));
+      }
+    } catch (e) {}
+  }
+
+  function getObstacleSectionBucket(stakeStr) {
+    const m = String(stakeStr || "").toUpperCase().match(/K(\d+)(?:\+(\d+))?/);
+    if (!m) return "未标桩号";
+    const km = Number(m[1]);
+    const bucket = Math.floor(km / 2) * 2;
+    return "K" + bucket + "–K" + (bucket + 2);
+  }
+
+  function parseObstacleClearLine(line) {
+    const raw = String(line || "").trim();
+    if (!raw) return null;
+    const norm = raw.replace(/＋/g, "+").replace(/\s+/g, "");
+    let direction = "";
+    if (/广州|北行|上行/.test(norm)) direction = "广州方向";
+    else if (/广西|南行|下行/.test(norm)) direction = "广西方向";
+
+    const stakeMatch = norm.match(/K\d+(?:\+\d{1,3})?/i);
+    const stake = stakeMatch ? stakeMatch[0].toUpperCase() : "";
+
+    let position = "";
+    const posMatch = norm.match(/(中分带|中央分隔带|超车道|第一车道|第二车道|第三车道|第四车道|慢车道|快车道|应急车道|路肩|行车道|匝道)/);
+    if (posMatch) {
+      position = posMatch[1] === "中央分隔带" ? "中分带" : posMatch[1];
+    }
+
+    let type = "";
+    let qty = 1;
+    // 例如：清理中分带处铁块1处 / 清理第二车道轮胎皮2块 / 清除路面纸箱1个
+    const mainMatch = norm.match(/(?:发现并清理|并清理|清理|清除|清障|拾取)(?:中分带|中央分隔带|超车道|第一车道|第二车道|第三车道|第四车道|慢车道|快车道|应急车道|路肩|行车道|匝道|路面)?(?:处|上|内|旁|边)?([^0-9。，；,.;]{1,12}?)(\d+)(?:处|个|块|根|条|件|张|箱|袋|堆|只|米)?/);
+    if (mainMatch) {
+      type = mainMatch[1].replace(/^(?:处|上|内|的|发现|并)+/, "").trim();
+      qty = Math.max(1, Number(mainMatch[2]) || 1);
+    } else {
+      const kwMatch = norm.match(/(铁块|铁皮|铁片|钢管|钢筋|轮胎皮|轮胎|胎皮|木方|木板|木块|纸箱|纸皮|塑料袋|编织袋|蛇皮袋|垃圾|石块|石头|碎石|砖块|散落物|泡沫|玻璃|油污|动物尸体|狗|猫|树枝|树干|篷布|防水布|帆布|锥桶|反光锥|水马)/);
+      if (kwMatch) type = kwMatch[1];
+      const qMatch = norm.match(/(\d+)(?:处|个|块|根|条|件|张|箱|袋|堆|只)/);
+      if (qMatch) qty = Math.max(1, Number(qMatch[1]) || 1);
+    }
+    if (!type) type = "障碍物";
+
+    return {
+      id: "obs_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
+      direction: direction,
+      stake: stake,
+      section: getObstacleSectionBucket(stake),
+      position: position,
+      type: type,
+      qty: qty,
+      raw: raw,
+      createdAt: Date.now()
+    };
+  }
+
+  function parseObstacleClearText(text) {
+    return String(text || "")
+      .split(/\r?\n/)
+      .map(parseObstacleClearLine)
+      .filter(Boolean);
+  }
+
+  function openObstacleClearModal(targetDraft) {
+    let tab = "input"; // "input" | "stats"
+    let statsScope = "all"; // "all" | "30d" | "shift"
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    const modeSwitch = document.createElement("div");
+    modeSwitch.className = "comp-mode-switch";
+    const inputTabBtn = document.createElement("button");
+    inputTabBtn.type = "button";
+    inputTabBtn.className = "comp-mode-btn is-active";
+    inputTabBtn.textContent = "粘贴 / 登记";
+    const statsTabBtn = document.createElement("button");
+    statsTabBtn.type = "button";
+    statsTabBtn.className = "comp-mode-btn";
+    statsTabBtn.textContent = "路段与类型统计";
+    modeSwitch.appendChild(inputTabBtn);
+    modeSwitch.appendChild(statsTabBtn);
+    body.appendChild(modeSwitch);
+
+    // Tab 1: 粘贴录入 + 手动快速登记
+    const inputWrap = document.createElement("div");
+    inputWrap.className = "section-stack";
+
+    const pasteArea = document.createElement("textarea");
+    pasteArea.className = "form-control";
+    pasteArea.rows = 3;
+    pasteArea.placeholder = "粘贴清障话语（支持多行），如：\n巡查至广州方向K2668+800发现并清理中分带处铁块1处。";
+    inputWrap.appendChild(App.UI.createFormGroup("粘贴清障话语（自动识别方向/桩号/位置/障碍物）", pasteArea));
+
+    const previewBox = document.createElement("div");
+    previewBox.className = "card";
+    previewBox.style.cssText = "padding:8px 10px;font-size:12px;line-height:1.6;white-space:pre-line;";
+    inputWrap.appendChild(previewBox);
+
+    let parsedItems = [];
+    function refreshPreview() {
+      parsedItems = parseObstacleClearText(pasteArea.value);
+      if (parsedItems.length === 0) {
+        previewBox.textContent = "粘贴后自动提取：方向、桩号、位置、障碍物类型及数量。";
+        return;
+      }
+      previewBox.textContent = parsedItems.map(function (it, i) {
+        return (
+          (i + 1) + ". " +
+          [it.direction || "未标方向", it.stake || "未标桩号", it.position, it.type + " ×" + it.qty]
+            .filter(Boolean)
+            .join(" · ")
+        );
+      }).join("\n");
+    }
+    pasteArea.addEventListener("input", refreshPreview);
+    refreshPreview();
+
+    const manualDetails = document.createElement("details");
+    manualDetails.className = "issue-collapse-filter";
+    const manualSum = document.createElement("summary");
+    manualSum.textContent = "不粘贴，手动添加一条明细";
+    manualDetails.appendChild(manualSum);
+
+    const mWrap = document.createElement("div");
+    mWrap.className = "section-stack";
+    mWrap.style.marginTop = "8px";
+    const mRow1 = document.createElement("div");
+    mRow1.className = "form-row-2";
+    const mDir = document.createElement("select");
+    mDir.className = "form-control";
+    ["广州方向", "广西方向", ""].forEach(function (v) {
+      const o = document.createElement("option");
+      o.value = v;
+      o.textContent = v || "不限方向";
+      mDir.appendChild(o);
+    });
+    const mStake = document.createElement("input");
+    mStake.type = "text";
+    mStake.className = "form-control";
+    mStake.placeholder = "如：K2668+800";
+    mRow1.appendChild(App.UI.createFormGroup("方向", mDir));
+    mRow1.appendChild(App.UI.createFormGroup("桩号", mStake));
+
+    const mRow2 = document.createElement("div");
+    mRow2.className = "form-row-2";
+    const mType = document.createElement("input");
+    mType.type = "text";
+    mType.className = "form-control";
+    mType.placeholder = "如：铁块 / 轮胎皮";
+    const mQty = document.createElement("input");
+    mQty.type = "number";
+    mQty.min = "1";
+    mQty.step = "1";
+    mQty.className = "form-control";
+    mQty.value = "1";
+    mRow2.appendChild(App.UI.createFormGroup("障碍物类型", mType));
+    mRow2.appendChild(App.UI.createFormGroup("数量（处）", mQty));
+    mWrap.appendChild(mRow1);
+    mWrap.appendChild(mRow2);
+    manualDetails.appendChild(mWrap);
+    inputWrap.appendChild(manualDetails);
+
+    // Tab 2: 统计与明细
+    const statsWrap = document.createElement("div");
+    statsWrap.className = "section-stack";
+    statsWrap.style.display = "none";
+
+    function renderRankBars(title, entries, emptyText) {
+      const card = document.createElement("div");
+      card.className = "card";
+      card.style.cssText = "padding:10px 12px;";
+      const h = document.createElement("div");
+      h.style.cssText = "font-size:13px;font-weight:700;margin-bottom:8px;";
+      h.textContent = title;
+      card.appendChild(h);
+      if (entries.length === 0) {
+        const em = document.createElement("div");
+        em.className = "text-muted";
+        em.style.fontSize = "12px";
+        em.textContent = emptyText;
+        card.appendChild(em);
+        return card;
+      }
+      const maxVal = entries[0].count || 1;
+      entries.forEach(function (e) {
+        const row = document.createElement("div");
+        row.style.cssText = "margin-bottom:7px;";
+        const top = document.createElement("div");
+        top.style.cssText = "display:flex;justify-content:space-between;align-items:center;font-size:12px;margin-bottom:3px;gap:8px;";
+        const left = document.createElement("span");
+        left.textContent = e.label;
+        const right = document.createElement("strong");
+        right.textContent = e.count + " 处" + (e.extra ? "（" + e.extra + "）" : "");
+        top.appendChild(left);
+        top.appendChild(right);
+        const barBg = document.createElement("div");
+        barBg.style.cssText = "height:6px;border-radius:999px;background:rgba(148,163,184,0.22);overflow:hidden;";
+        const barFill = document.createElement("div");
+        barFill.style.cssText = "height:100%;border-radius:999px;background:var(--primary,#2563EB);width:" + Math.max(8, Math.round((e.count / maxVal) * 100)) + "%;";
+        barBg.appendChild(barFill);
+        row.appendChild(top);
+        row.appendChild(barBg);
+        card.appendChild(row);
+      });
+      return card;
+    }
+
+    function renderStatsView() {
+      statsWrap.innerHTML = "";
+      const scopeRow = document.createElement("div");
+      scopeRow.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;";
+      [
+        { k: "all", l: "全部累计" },
+        { k: "30d", l: "近30天" },
+        { k: "shift", l: "本班" }
+      ].forEach(function (sc) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn btn-sm " + (statsScope === sc.k ? "btn-primary" : "btn-outline");
+        b.textContent = sc.l;
+        b.addEventListener("click", function () {
+          statsScope = sc.k;
+          renderStatsView();
+        });
+        scopeRow.appendChild(b);
+      });
+      statsWrap.appendChild(scopeRow);
+
+      const allLogs = loadObstacleLogs();
+      const cutoff30 = Date.now() - 30 * 24 * 3600 * 1000;
+      const filtered = allLogs.filter(function (it) {
+        if (statsScope === "30d") return Number(it.createdAt || 0) >= cutoff30;
+        if (statsScope === "shift") return it.date === targetDraft.date && it.shiftKey === targetDraft.shiftKey;
+        return true;
+      });
+
+      const secMap = {};
+      const typeMap = {};
+      let totalQty = 0;
+      filtered.forEach(function (it) {
+        const q = Math.max(1, Number(it.qty) || 1);
+        totalQty += q;
+        const secKey = (it.direction ? it.direction.replace(/方向$/, "") + " " : "") + (it.section || "未标桩号");
+        if (!secMap[secKey]) secMap[secKey] = { count: 0, types: {} };
+        secMap[secKey].count += q;
+        const t = it.type || "障碍物";
+        secMap[secKey].types[t] = (secMap[secKey].types[t] || 0) + q;
+        typeMap[t] = (typeMap[t] || 0) + q;
+      });
+
+      const sumTip = document.createElement("div");
+      sumTip.className = "text-muted";
+      sumTip.style.fontSize = "12px";
+      sumTip.textContent = "共 " + filtered.length + " 条明细，合计 " + totalQty + " 处（按 2km 区间聚合同路段高发点）";
+      statsWrap.appendChild(sumTip);
+
+      const secEntries = Object.keys(secMap).map(function (k) {
+        const tObj = secMap[k].types;
+        const topType = Object.keys(tObj).sort(function (a, b) { return tObj[b] - tObj[a]; })[0] || "";
+        return { label: k, count: secMap[k].count, extra: topType ? "多为" + topType : "" };
+      }).sort(function (a, b) { return b.count - a.count; }).slice(0, 5);
+
+      const typeEntries = Object.keys(typeMap).map(function (k) {
+        return {
+          label: k,
+          count: typeMap[k],
+          extra: totalQty > 0 ? Math.round((typeMap[k] / totalQty) * 100) + "%" : ""
+        };
+      }).sort(function (a, b) { return b.count - a.count; }).slice(0, 5);
+
+      statsWrap.appendChild(renderRankBars("高发路段 Top 5", secEntries, "暂无明细，粘贴清障话语后自动生成路段分布"));
+      statsWrap.appendChild(renderRankBars("常见障碍物 Top 5", typeEntries, "暂无障碍物类型记录"));
+
+      if (filtered.length > 0) {
+        const listCard = document.createElement("div");
+        listCard.className = "card";
+        listCard.style.cssText = "padding:10px 12px;";
+        const lh = document.createElement("div");
+        lh.style.cssText = "font-size:13px;font-weight:700;margin-bottom:6px;";
+        lh.textContent = "最近明细（可删除误录）";
+        listCard.appendChild(lh);
+        filtered.slice().reverse().slice(0, 15).forEach(function (it) {
+          const r = document.createElement("div");
+          r.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;border-top:1px solid var(--border);font-size:12px;";
+          const txt = document.createElement("span");
+          txt.textContent = [it.date || "", it.direction || "", it.stake || "", it.type + " ×" + (it.qty || 1)].filter(Boolean).join(" · ");
+          const del = document.createElement("button");
+          del.type = "button";
+          del.className = "btn btn-sm btn-ghost-subtle";
+          del.style.cssText = "padding:2px 8px;font-size:11px;flex-shrink:0;";
+          del.textContent = "删除";
+          del.addEventListener("click", function () {
+            const next = loadObstacleLogs().filter(function (x) { return x.id !== it.id; });
+            saveObstacleLogs(next);
+            renderStatsView();
+          });
+          r.appendChild(txt);
+          r.appendChild(del);
+          listCard.appendChild(r);
+        });
+        statsWrap.appendChild(listCard);
+      }
+    }
+
+    body.appendChild(inputWrap);
+    body.appendChild(statsWrap);
+
+    function syncTab(nextTab) {
+      tab = nextTab;
+      inputTabBtn.classList.toggle("is-active", tab === "input");
+      statsTabBtn.classList.toggle("is-active", tab === "stats");
+      inputWrap.style.display = tab === "input" ? "" : "none";
+      statsWrap.style.display = tab === "stats" ? "" : "none";
+      okBtn.style.display = tab === "input" ? "" : "none";
+      if (tab === "stats") renderStatsView();
+    }
+    inputTabBtn.addEventListener("click", function () { syncTab("input"); });
+    statsTabBtn.addEventListener("click", function () { syncTab("stats"); });
+
+    const footer = document.createElement("div");
+    footer.className = "modal-footer-actions";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-outline";
+    cancelBtn.textContent = "关闭";
+    const okBtn = document.createElement("button");
+    okBtn.type = "button";
+    okBtn.className = "btn btn-primary";
+    okBtn.textContent = "记入本班并统计";
+    footer.appendChild(cancelBtn);
+    footer.appendChild(okBtn);
+
+    const close = App.UI.openModal({
+      title: "路面障碍物清障录入与统计",
+      bodyEl: body,
+      footerEl: footer
+    });
+    cancelBtn.addEventListener("click", close);
+
+    okBtn.addEventListener("click", function () {
+      let toAdd = parsedItems.slice();
+      if (toAdd.length === 0) {
+        const mTypeVal = mType.value.trim();
+        const mStakeVal = mStake.value.trim().toUpperCase();
+        if (!mTypeVal && !mStakeVal) {
+          App.UI.showToast("请先粘贴清障话语或展开手动填写", "warning");
+          return;
+        }
+        toAdd = [{
+          id: "obs_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
+          direction: mDir.value,
+          stake: mStakeVal,
+          section: getObstacleSectionBucket(mStakeVal),
+          position: "",
+          type: mTypeVal || "障碍物",
+          qty: Math.max(1, Number(mQty.value) || 1),
+          raw: "",
+          createdAt: Date.now()
+        }];
+      }
+
+      const logs = loadObstacleLogs();
+      let addQty = 0;
+      toAdd.forEach(function (it) {
+        it.date = targetDraft.date || "";
+        it.shiftKey = targetDraft.shiftKey || "";
+        logs.push(it);
+        addQty += Math.max(1, Number(it.qty) || 1);
+      });
+      saveObstacleLogs(logs);
+      targetDraft.dailySummary = normalizeDailySummary(targetDraft);
+      targetDraft.dailySummary.roadObstacles = sanitizeCount(targetDraft.dailySummary.roadObstacles, false) + addQty;
+      persistDraft({ silent: true });
+      App.renderCurrentTab();
+      pasteArea.value = "";
+      refreshPreview();
+      mStake.value = "";
+      mType.value = "";
+      mQty.value = "1";
+      App.UI.showToast("已录入 " + toAdd.length + " 条，本班障碍物 +" + addQty + " 处", "success");
+      syncTab("stats");
+    });
+  }
+
   /**
    * 统一「+ 机动」弹窗：支持在「粘贴信息识别」与「直接输入车辆公里数」两种模式间一键切换。
    * @param {object} targetDraft - 当前班次草稿
@@ -3588,10 +3990,10 @@
     autoGrid.className = "auto-stats-grid sys23-top-grid";
     autoGrid.style.gridTemplateColumns = "repeat(2, minmax(0, 1fr))";
 
-    // 顶部自动联动汇总区：「路产赔补偿」通栏置顶；「检查施工点/纠正违规」与「发现/纠正违法行为」固定卡片；三类整改归为一类汇总
+    // 顶部自动联动汇总区：「路产赔补偿」通栏置顶；整改通知书直接分列四项（施工/停工/服务区/拯救），不做汇总相加
     const stopWorkCount = sanitizeCount(current.dailySummary.stopWorkNotices, false);
     const serviceAreaNoticeCount = sanitizeCount(current.dailySummary.serviceAreaNotices, false);
-    const totalRectifyNotices = displayCorrected + stopWorkCount + serviceAreaNoticeCount;
+    const rescueNoticeCount = sanitizeCount(current.dailySummary.rescueNotices, false);
     [
       {
         label: "路产赔补偿",
@@ -3628,8 +4030,8 @@
         onClick: function () { activeSubTab = "compensation"; App.renderCurrentTab(); global.scrollTo(0, 0); }
       },
       {
-        label: "整改通知书汇总（施工/停工/服务区）",
-        value: totalRectifyNotices + " 份（施工" + displayCorrected + " · 停工" + stopWorkCount + " · 服务区" + serviceAreaNoticeCount + "）",
+        label: "整改通知书（施工 / 停工 / 服务区 / 拯救）",
+        value: "施工 " + displayCorrected + " · 停工 " + stopWorkCount + " · 服务区 " + serviceAreaNoticeCount + " · 拯救 " + rescueNoticeCount,
         fullRow: true,
         onClick: function () { activeSubTab = "patrolChecks"; App.renderCurrentTab(); global.scrollTo(0, 0); }
       }
@@ -3729,6 +4131,17 @@
     );
     tuneGrid.appendChild(
       createStatSingleCell({
+        label: "拯救整改通知（微调）",
+        unit: "份",
+        value: current.dailySummary.rescueNotices,
+        onChange: function (val) {
+          current.dailySummary.rescueNotices = val;
+          persistDraft();
+        }
+      })
+    );
+    tuneGrid.appendChild(
+      createStatSingleCell({
         label: "报修缺陷（微调）",
         unit: "处",
         value: current.dailySummary.facilityDefects,
@@ -3747,16 +4160,37 @@
     statStack.style.marginTop = "8px";
     statStack.style.gap = "6px";
 
+    const obstacleLogCount = loadObstacleLogs().length;
     STAT_SCHEMA.filter(function (f) { return f.group === "high"; }).forEach(function (it) {
-      statStack.appendChild(
-        createStatSingleCell({
-          label: it.label,
-          unit: it.unit || "",
-          compact: true,
-          value: current.dailySummary[it.key],
-          onChange: function (val) { current.dailySummary[it.key] = val; persistDraft(); }
-        })
-      );
+      const rowCell = createStatSingleCell({
+        label: it.label,
+        unit: it.unit || "",
+        compact: true,
+        value: current.dailySummary[it.key],
+        onChange: function (val) { current.dailySummary[it.key] = val; persistDraft(); }
+      });
+      if (it.key === "roadObstacles") {
+        const obsQuickBtn = document.createElement("button");
+        obsQuickBtn.type = "button";
+        obsQuickBtn.className = "btn btn-sm btn-outline";
+        obsQuickBtn.style.cssText = "padding:3px 9px;font-size:12px;white-space:nowrap;flex-shrink:0;margin-left:auto;";
+        obsQuickBtn.textContent = obstacleLogCount > 0 ? "粘贴/统计(" + obstacleLogCount + ")" : "粘贴/统计";
+        obsQuickBtn.addEventListener("click", function () {
+          openObstacleClearModal(current);
+        });
+        const headEl = rowCell.querySelector(".gd-stat-head");
+        if (headEl) {
+          headEl.style.display = "flex";
+          headEl.style.alignItems = "center";
+          headEl.style.gap = "6px";
+          headEl.style.flex = "1";
+          headEl.style.minWidth = "0";
+          headEl.appendChild(obsQuickBtn);
+        } else {
+          rowCell.appendChild(obsQuickBtn);
+        }
+      }
+      statStack.appendChild(rowCell);
     });
 
     counterCard.appendChild(statStack);

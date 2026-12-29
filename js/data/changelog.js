@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.17";
+  const APP_VERSION = "v2.5.18";
   const CHANGELOG = [
+    {
+      version: "v2.5.18",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "「整改通知书」改为直接分列「施工 / 停工 / 服务区 / 拯救」四项，不再汇总相加；手动微调补充「拯救整改通知」",
+        "「处理路面障碍物」新增「粘贴/统计」入口：支持粘贴清障话语（自动识别方向/桩号/位置/障碍物类型/数量）或手动记明细，并按 2km 路段区间与障碍物类型生成 Top 5 统计图；原有 -/+ 手动计次保留不变"
+      ]
+    },
     {
       version: "v2.5.17",
       date: "2026-12-29",
