@@ -629,7 +629,17 @@
     const body = document.createElement("div");
     body.className = "section-stack";
 
-    // 顶部紧凑版本信息栏 + 可折叠更新记录
+    // 顶部极紧凑「检查更新并刷新缓存」操作条（原位于底部 PWA 卡片，上移至首行）
+    const topRefreshBtn = document.createElement("button");
+    topRefreshBtn.type = "button";
+    topRefreshBtn.className = "btn btn-sm btn-outline btn-block settings-top-refresh-btn";
+    topRefreshBtn.textContent = "↻ 检查更新并刷新缓存";
+    topRefreshBtn.addEventListener("click", function () {
+      forceCheckUpdate();
+    });
+    body.appendChild(topRefreshBtn);
+
+    // 底部版本信息栏 + 可折叠更新记录（稍后挂载到弹窗最底部）
     const versionCard = document.createElement("div");
     versionCard.className = "card version-bar-card";
     const latestEntry = CHANGELOG[0] || { version: APP_VERSION, date: "" };
@@ -719,111 +729,41 @@
       changelogPanel.style.display = changelogExpanded ? "flex" : "none";
       changelogBtn.textContent = changelogExpanded ? "收起 ▲" : "更新记录 ▼";
       changelogBtn.setAttribute("aria-expanded", changelogExpanded ? "true" : "false");
+      if (changelogExpanded && typeof changelogPanel.scrollIntoView === "function") {
+        global.requestAnimationFrame(function () {
+          changelogPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        });
+      }
     });
 
     versionCard.appendChild(changelogPanel);
-    body.appendChild(versionCard);
 
-    const infoCard = document.createElement("div");
-    infoCard.className = "card";
-    const d = state.data;
-    const rem = App.getShiftReminders();
-    const totalReminders = rem.morning.length + rem.middle.length + rem.night.length;
-    const routineItems = Array.isArray(d.routine.items) ? d.routine.items : [];
-    const dailyCount = routineItems.filter(function (x) {
-      return x && x.cycle === "daily";
-    }).length;
-    const weeklyCount = routineItems.filter(function (x) {
-      return x && x.cycle === "weekly";
-    }).length;
-    const monthlyCount = routineItems.filter(function (x) {
-      return x && x.cycle === "monthly";
-    }).length;
-    const summaryLines = [
-      "事件跟踪：" + d.issues.length + " 条（快捷标签 " + state.quickTags.length + " 个）",
-      "赔补偿记录：" + d.compensations.length + " 条（已记单价 " + d.priceMemory.length + " 项）",
-      "建控区台账：巡查点位 " +
-        (d.controlZone.records || []).length +
-        " 条 / 村委负责人 " +
-        d.controlZone.villages.length +
-        " 位",
-      "固定工作清单：" +
-        routineItems.length +
-        " 项（每日 " +
-        dailyCount +
-        " / 每周 " +
-        weeklyCount +
-        " / 每月 " +
-        monthlyCount +
-        "）",
-      "协作联系人：" + d.contacts.length + " 位",
-      "当班归档：" + ((d.shiftHistory || []).length + (d.shiftLogs || []).length) + " 条（班次提醒 " + totalReminders + " 条 · 常用车辆 " + App.getVehicles().length + " 台）",
-      "施工与服务区：施工点 " +
-        (d.constructionSites || []).length +
-        " 处 / 服务区记录 " +
-        (d.serviceAreaLogs || []).length +
-        " 条（常用站区 " +
-        App.getServiceAreas().length +
-        " 个）",
-      "桥下空间台账：" + (d.underBridgeSites || []).length + " 座",
-      "路政文件学习：" + (d.studyDocs || []).length + " 份",
-      "通讯稿灵感：" + (d.newsIdeas || []).length + " 条"
-    ];
-    const infoDetails = document.createElement("details");
-    infoDetails.className = "issue-collapse-filter";
-    const infoSummary = document.createElement("summary");
-    infoSummary.textContent =
-      "本机数据概览（事件 " +
-      d.issues.length +
-      " · 固定工作 " +
-      routineItems.length +
-      " · 施工 " +
-      (d.constructionSites || []).length +
-      " · 文件 " +
-      (d.studyDocs || []).length +
-      "）";
-    infoDetails.appendChild(infoSummary);
-
-    const p = document.createElement("p");
-    p.className = "card-note";
-    p.style.marginTop = "8px";
-    p.style.marginBottom = "0";
-    p.style.whiteSpace = "pre-line";
-    p.textContent = summaryLines.join("\n");
-    infoDetails.appendChild(p);
-    infoCard.appendChild(infoDetails);
-    body.appendChild(infoCard);
-
-    // 页面显示比例调节（仅缩放内容与弹窗，顶栏/底栏保持固定贴边）
+    // 紧凑「显示比例」调节卡（约 72px 高，5 档单行预设）
     const scaleCard = document.createElement("div");
-    scaleCard.className = "card";
+    scaleCard.className = "card ui-scale-compact-card";
+    scaleCard.title = "仅缩放页面内容与弹窗，顶栏和底部导航保持固定贴边";
     const scaleHead = document.createElement("div");
-    scaleHead.className = "ui-scale-head";
-    const scaleTitle = document.createElement("h3");
-    scaleTitle.className = "card-title";
-    scaleTitle.style.marginBottom = "0";
-    scaleTitle.textContent = "页面显示比例";
+    scaleHead.className = "ui-scale-compact-head";
+    const scaleLeft = document.createElement("div");
+    scaleLeft.className = "ui-scale-compact-left";
+    const scaleTitle = document.createElement("span");
+    scaleTitle.className = "ui-scale-compact-title";
+    scaleTitle.textContent = "显示比例";
     let currentScale = loadUiScale();
     let scaleLocked = loadUiScaleLocked();
-    const scaleHeadRight = document.createElement("div");
-    scaleHeadRight.style.cssText = "display:flex;align-items:center;gap:6px;";
     const scaleBadge = App.UI.createBadge(Math.round(currentScale * 100) + "%", currentScale === 1 ? "neutral" : "primary");
+    scaleLeft.appendChild(scaleTitle);
+    scaleLeft.appendChild(scaleBadge);
+
     const scaleLockBtn = document.createElement("button");
     scaleLockBtn.type = "button";
-    scaleLockBtn.className = "btn btn-sm " + (scaleLocked ? "btn-primary" : "btn-outline");
-    scaleLockBtn.textContent = scaleLocked ? "已锁定" : "锁定比例";
-    scaleHeadRight.appendChild(scaleBadge);
-    scaleHeadRight.appendChild(scaleLockBtn);
-    scaleHead.appendChild(scaleTitle);
-    scaleHead.appendChild(scaleHeadRight);
-
-    const scaleSub = document.createElement("p");
-    scaleSub.className = "text-muted";
-    scaleSub.style.cssText = "margin:0 0 6px;font-size:12px;";
-    scaleSub.textContent = "仅缩放页面内容与弹窗，顶栏和底部导航保持固定贴边；调好后建议点击「锁定比例」防误触。";
+    scaleLockBtn.className = "btn btn-sm ui-scale-lock-btn " + (scaleLocked ? "btn-primary" : "btn-outline");
+    scaleLockBtn.textContent = scaleLocked ? "已锁定" : "锁定";
+    scaleHead.appendChild(scaleLeft);
+    scaleHead.appendChild(scaleLockBtn);
 
     const sliderRow = document.createElement("div");
-    sliderRow.className = "ui-scale-slider-row";
+    sliderRow.className = "ui-scale-slider-row ui-scale-compact-slider";
     const minLbl = document.createElement("span");
     minLbl.className = "ui-scale-edge";
     minLbl.textContent = "80%";
@@ -841,8 +781,9 @@
     sliderRow.appendChild(maxLbl);
 
     const chipRow = document.createElement("div");
-    chipRow.className = "ui-scale-chips";
+    chipRow.className = "ui-scale-chips-compact";
     const presetButtons = [];
+    const COMPACT_SCALE_PRESETS = [0.85, 0.9, 1.0, 1.1, 1.2];
 
     function syncScaleUi(val) {
       const pct = Math.round(val * 100);
@@ -851,8 +792,8 @@
       scaleSlider.style.opacity = scaleLocked ? "0.45" : "";
       scaleBadge.textContent = pct + "%";
       scaleBadge.className = "badge badge-" + (Math.abs(val - 1) < 0.001 ? "neutral" : "primary");
-      scaleLockBtn.className = "btn btn-sm " + (scaleLocked ? "btn-primary" : "btn-outline");
-      scaleLockBtn.textContent = scaleLocked ? "已锁定（点此解锁）" : "锁定比例";
+      scaleLockBtn.className = "btn btn-sm ui-scale-lock-btn " + (scaleLocked ? "btn-primary" : "btn-outline");
+      scaleLockBtn.textContent = scaleLocked ? "已锁定" : "锁定";
       presetButtons.forEach(function (entry) {
         entry.btn.classList.toggle("is-active", Math.abs(entry.value - val) < 0.001);
         entry.btn.disabled = scaleLocked;
@@ -866,17 +807,17 @@
       App.UI.showToast(scaleLocked ? "已锁定当前显示比例（防误触）" : "已解锁显示比例，可自由调节", "info");
     });
 
-    UI_SCALE_PRESETS.forEach(function (preset) {
+    COMPACT_SCALE_PRESETS.forEach(function (val) {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = "chip-btn" + (Math.abs(preset.value - currentScale) < 0.001 ? " is-active" : "");
-      b.textContent = preset.label;
+      b.className = "chip-btn ui-scale-chip-mini" + (Math.abs(val - currentScale) < 0.001 ? " is-active" : "");
+      b.textContent = Math.round(val * 100) + "%";
       b.addEventListener("click", function () {
         if (scaleLocked) return;
-        currentScale = setUiScale(preset.value);
+        currentScale = setUiScale(val);
         syncScaleUi(currentScale);
       });
-      presetButtons.push({ value: preset.value, btn: b });
+      presetButtons.push({ value: val, btn: b });
       chipRow.appendChild(b);
     });
 
@@ -889,7 +830,6 @@
     syncScaleUi(currentScale);
 
     scaleCard.appendChild(scaleHead);
-    scaleCard.appendChild(scaleSub);
     scaleCard.appendChild(sliderRow);
     scaleCard.appendChild(chipRow);
     body.appendChild(scaleCard);
@@ -926,21 +866,9 @@
         ss.openSquadSettingsModal();
       }
     });
-    const squadDashboardBtn = document.createElement("button");
-    squadDashboardBtn.type = "button";
-    squadDashboardBtn.className = "btn btn-outline btn-block";
-    squadDashboardBtn.style.marginTop = "8px";
-    squadDashboardBtn.textContent = "多中队数据合并看板（大队汇总）";
-    squadDashboardBtn.addEventListener("click", function () {
-      const sd = App.Modules && App.Modules["squad-dashboard"];
-      if (sd && typeof sd.openSquadDashboardModal === "function") {
-        sd.openSquadDashboardModal();
-      }
-    });
     squadCard.appendChild(squadTitle);
     squadCard.appendChild(squadSub);
     squadCard.appendChild(squadBtn);
-    squadCard.appendChild(squadDashboardBtn);
     body.appendChild(squadCard);
 
     // 自定义数据库与全局动态标签中心（19 类动态标签 + 自建速查资料表）
@@ -1463,16 +1391,9 @@
       "• 离线生效前提：通过 HTTPS 网址或局域网 HTTP 首次打开后，页面与两份赔偿标准将自动缓存在本机。";
     pwaCard.appendChild(pwaGuide);
 
-    const updateBtn = document.createElement("button");
-    updateBtn.type = "button";
-    updateBtn.className = "btn btn-outline btn-block";
-    updateBtn.style.marginTop = "10px";
-    updateBtn.textContent = "检查更新并刷新缓存";
-    updateBtn.addEventListener("click", function () {
-      forceCheckUpdate();
-    });
-    pwaCard.appendChild(updateBtn);
     body.appendChild(pwaCard);
+    // 将「版本与更新记录」卡片统一置底
+    body.appendChild(versionCard);
 
     const footer = document.createElement("button");
     footer.type = "button";

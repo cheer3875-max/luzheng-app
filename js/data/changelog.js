@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.15";
+  const APP_VERSION = "v2.6.16";
   const CHANGELOG = [
+    {
+      version: "v2.6.16",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "精简并重排「设置」弹窗：移除「多中队数据合并看板（大队汇总）」旧入口按钮与「本机数据概览」折叠卡（不触碰任何业务数据与新版实时看板）",
+        "将「页面显示比例」压缩为紧凑三段式（去掉冗长说明，5 档预设 85%/90%/100%/110%/120% 单行均分防折行）",
+        "将「↻ 检查更新并刷新缓存」上移至设置弹窗最顶部；将「版本与更新记录」卡片移至最底部并在展开时自动 scrollIntoView 滚动可见"
+      ]
+    },
     {
       version: "v2.6.15",
       date: "2026-12-30",

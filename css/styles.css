@@ -6899,3 +6899,60 @@ body.rd-lock-scroll {
     transition: none !important;
   }
 }
+
+/* ==================== 设置弹窗紧凑化样式（v2.6.16） ==================== */
+.settings-top-refresh-btn {
+  min-height: 36px;
+  padding: 6px 12px;
+  font-weight: 600;
+}
+.ui-scale-compact-card {
+  padding: 10px 12px;
+}
+.ui-scale-compact-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: nowrap;
+  margin-bottom: 6px;
+}
+.ui-scale-compact-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.ui-scale-compact-title {
+  font-size: 14px;
+  font-weight: 700;
+}
+.ui-scale-lock-btn {
+  min-height: 28px;
+  padding: 2px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.ui-scale-compact-slider {
+  margin: 0 0 6px;
+  gap: 6px;
+}
+.ui-scale-chips-compact {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+.ui-scale-chip-mini {
+  min-height: 28px;
+  height: 28px;
+  padding: 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  border-radius: 999px;
+}
