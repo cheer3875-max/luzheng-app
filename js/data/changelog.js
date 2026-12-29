@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.27";
+  const APP_VERSION = "v2.6.28";
   const CHANGELOG = [
+    {
+      version: "v2.6.28",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "「总体施工详情」升级为全屏铺满视图（App.UI.openModal 新增 fullscreen 模式，自适应手机 100dvh 与顶部/底部安全区，顶栏与底部「返回当班巡查」固定，中间列表独立滚动）"
+      ]
+    },
     {
       version: "v2.6.27",
       date: "2026-12-30",

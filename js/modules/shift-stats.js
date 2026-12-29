@@ -3315,7 +3315,8 @@
         title: "总体施工详情（全量 " + activeConstructionCount + " 处未撤场）",
         bodyEl: body,
         footerEl: closeBtn,
-        closeOnBackdrop: false
+        closeOnBackdrop: false,
+        fullscreen: true
       });
       // 隐藏右上角 × 关闭按钮，仅保留固定底部「返回当班巡查」按钮
       const modalRootEl = global.document && global.document.getElementById("modal-root");

@@ -1581,6 +1581,45 @@ textarea.form-control {
   flex: 1;
 }
 
+/* 全屏铺满弹窗模式（如「总体施工详情」）：顶栏与底栏固定、中间内容独立滚动、自适应安全区 */
+.modal-backdrop.is-fullscreen {
+  padding: 0;
+  align-items: stretch;
+  justify-content: stretch;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.modal-panel.is-fullscreen {
+  width: 100%;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  max-height: none;
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+  background: var(--bg-page, var(--bg-card-strong));
+}
+
+.modal-panel.is-fullscreen .modal-header {
+  flex-shrink: 0;
+  padding: max(12px, env(safe-area-inset-top, 0px)) 16px 12px;
+  background: var(--bg-card-strong);
+}
+
+.modal-panel.is-fullscreen .modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 12px 14px;
+}
+
+.modal-panel.is-fullscreen .modal-footer {
+  flex-shrink: 0;
+  padding: 10px 16px max(12px, env(safe-area-inset-bottom, 0px));
+  background: var(--bg-card-strong);
+}
+
 /* Toast 轻提示 */
 .toast-root {
   position: fixed;

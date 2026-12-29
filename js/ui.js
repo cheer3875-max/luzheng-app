@@ -82,10 +82,10 @@
     }
 
     const backdrop = document.createElement("div");
-    backdrop.className = "modal-backdrop";
+    backdrop.className = "modal-backdrop" + (options.fullscreen ? " is-fullscreen" : "");
 
     const panel = document.createElement("div");
-    panel.className = "modal-panel";
+    panel.className = "modal-panel" + (options.fullscreen ? " is-fullscreen" : "");
     panel.setAttribute("role", "dialog");
     panel.setAttribute("aria-modal", "true");
 
