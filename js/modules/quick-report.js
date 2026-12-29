@@ -1380,6 +1380,15 @@
   ];
 
   function loadCustomMonitorTemplates() {
+    if (App.CustomDB && typeof App.CustomDB.getReportTemplates === "function") {
+      const grouped = {};
+      App.CustomDB.getReportTemplates({ enabledOnly: true }).forEach(function (t) {
+        if (!t || !t.sendType) return;
+        if (!grouped[t.sendType]) grouped[t.sendType] = [];
+        grouped[t.sendType].push(t);
+      });
+      return grouped;
+    }
     try {
       const raw = global.localStorage ? global.localStorage.getItem(MONITOR_TEMPLATES_KEY) : null;
       const obj = raw ? JSON.parse(raw) : {};
@@ -1398,6 +1407,9 @@
   }
 
   function fillMonitorTemplate(tplStr, vars) {
+    if (App.CustomDB && typeof App.CustomDB.renderReportTemplate === "function") {
+      return App.CustomDB.renderReportTemplate(tplStr, vars);
+    }
     return String(tplStr || "")
       .replace(/\{([^}]+)\}/g, function (_, key) {
         return vars[key] !== undefined && vars[key] !== null ? String(vars[key]) : "";
@@ -2324,6 +2336,16 @@
     }
 
     manageTplBtn.addEventListener("click", function () {
+      if (App.CustomDB && typeof App.CustomDB.openManagerModal === "function") {
+        App.CustomDB.openManagerModal({
+          initialGroup: "templates",
+          onChanged: function () {
+            renderMonitorChips();
+            refreshMonitorText();
+          }
+        });
+        return;
+      }
       const meta = getActiveMeta();
       openMonitorTemplateManagerModal(sendType, meta.label, msgTa.value, function (savedId) {
         if (savedId) activeTplId = savedId;

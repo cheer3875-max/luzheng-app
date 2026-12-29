@@ -8,10 +8,75 @@
 
   var App = (global.LuzhengApp = global.LuzhengApp || {});
   var STORAGE_KEY = "luzheng_custom_db_v1";
+  var LEGACY_MONITOR_TPL_KEY = "luzheng_monitor_templates_v1";
+  var LEGACY_TPL_MIGRATED_KEY = "luzheng_monitor_tpl_migrated_v1";
+
+  var REPORT_PLACEHOLDERS = [
+    "{时间}", "{方向}", "{桩号}", "{车道}", "{车牌}", "{车型}", "{物品}", "{数量}",
+    "{原因}", "{人员}", "{联动}", "{拯救车牌}", "{处置}"
+  ];
+
+  var REPORT_TYPE_LABELS = {
+    obstacle: "清障",
+    brokenVehicle: "故障车",
+    accidentInit: "事故到场",
+    accidentEnd: "事故解封",
+    pedestrian: "劝离行人",
+    parking: "劝离违停"
+  };
+
+  /**
+   * 出厂只读内置话术模板（固定 id 与 builtinKey，防多端同步重复）。
+   */
+  var BUILTIN_REPORT_TEMPLATES = Object.freeze([
+    Object.freeze({
+      id: "tpl_builtin_obstacle",
+      builtinKey: "obstacle_default",
+      sendType: "obstacle",
+      name: "默认话术 · 清障",
+      content: "{时间}巡查至{方向}{桩号}发现并清理{车道}处{物品}{数量}处，{处置}。"
+    }),
+    Object.freeze({
+      id: "tpl_builtin_broken",
+      builtinKey: "broken_default",
+      sendType: "brokenVehicle",
+      name: "默认话术 · 故障车",
+      content: "{时间}巡查至{方向}{桩号}，发现{车牌}{车型}因{原因}停在{车道}，{人员}，{联动}，{处置}。"
+    }),
+    Object.freeze({
+      id: "tpl_builtin_acc_init",
+      builtinKey: "accident_init_default",
+      sendType: "accidentInit",
+      name: "默认话术 · 事故到场",
+      content: "{时间}到达{方向}{桩号}，发现{车牌}{车型}发生交通事故，车辆停在{车道}，{处置}，现场暂时封闭{车道}，{联动}。"
+    }),
+    Object.freeze({
+      id: "tpl_builtin_acc_end",
+      builtinKey: "accident_end_default",
+      sendType: "accidentEnd",
+      name: "默认话术 · 事故解封",
+      content: "{时间}{联动}已将{方向}{桩号}{车牌}事故车辆拖离现场，现场解封{车道}，事故处理完毕，交通恢复正常。"
+    }),
+    Object.freeze({
+      id: "tpl_builtin_ped",
+      builtinKey: "pedestrian_default",
+      sendType: "pedestrian",
+      name: "默认话术 · 劝离行人",
+      content: "{时间}巡查至{方向}{桩号}{车道}发现并安全劝离行人{数量}名，现场交通正常。"
+    }),
+    Object.freeze({
+      id: "tpl_builtin_park",
+      builtinKey: "parking_default",
+      sendType: "parking",
+      name: "默认话术 · 劝离违停",
+      content: "{时间}巡查至{方向}{桩号}{车道}劝离违停车辆{数量}辆，现场交通正常。"
+    })
+  ]);
 
   var GROUPS = [
     { key: "issues", label: "事件与报修" },
     { key: "monitor", label: "发群与处警" },
+    { key: "templates", label: "发报话术" },
     { key: "patrol", label: "巡查与专项" },
     { key: "compensation", label: "赔补与勘验" },
     { key: "office", label: "资料与分类" },
@@ -203,6 +268,120 @@
       });
   }
 
+  function renderReportTemplate(tplStr, vars) {
+    var v = vars && typeof vars === "object" ? vars : {};
+    return String(tplStr || "")
+      .replace(/\{([^}]+)\}/g, function (_, key) {
+        var val = v[key];
+        return val !== undefined && val !== null ? String(val) : "";
+      })
+      .replace(/，{2,}/g, "，")
+      .replace(/。{2,}/g, "。")
+      .replace(/，。/g, "。")
+      .replace(/。，/g, "。")
+      .replace(/\s{2,}/g, " ")
+      .replace(/^，+/, "")
+      .trim();
+  }
+
+  function normalizeReportTemplate(raw, idx) {
+    if (!raw || typeof raw !== "object") return null;
+    var id = String(raw.id || ("tpl_" + (idx + 1))).trim();
+    var content = String(raw.content || "").trim();
+    if (!id || (!content && !raw.deleted)) return null;
+    var builtinMatch = raw.builtinKey
+      ? BUILTIN_REPORT_TEMPLATES.find(function (b) { return b.builtinKey === raw.builtinKey; })
+      : BUILTIN_REPORT_TEMPLATES.find(function (b) { return b.id === id; });
+    return {
+      id: builtinMatch ? builtinMatch.id : id,
+      builtinKey: builtinMatch ? builtinMatch.builtinKey : String(raw.builtinKey || ""),
+      isBuiltin: Boolean(builtinMatch || raw.isBuiltin),
+      userModified: Boolean(raw.userModified),
+      sendType: String(raw.sendType || (builtinMatch ? builtinMatch.sendType : "obstacle")).trim(),
+      name: String(raw.name || (builtinMatch ? builtinMatch.name : "自定义模板")).trim().slice(0, 40),
+      content: content.slice(0, 600),
+      enabled: raw.enabled !== false,
+      deleted: Boolean(raw.deleted) && !Boolean(builtinMatch || raw.isBuiltin),
+      sortOrder: Number.isFinite(Number(raw.sortOrder)) ? Number(raw.sortOrder) : (idx + 1) * 10,
+      updatedAt: Number(raw.updatedAt) || 0
+    };
+  }
+
+  function ensureBuiltinTemplates(rawList) {
+    var list = (Array.isArray(rawList) ? rawList : [])
+      .map(function (it, idx) { return normalizeReportTemplate(it, idx); })
+      .filter(Boolean);
+    var byBuiltin = {};
+    list.forEach(function (t) {
+      if (t.builtinKey) byBuiltin[t.builtinKey] = t;
+    });
+    BUILTIN_REPORT_TEMPLATES.forEach(function (b, bIdx) {
+      if (!byBuiltin[b.builtinKey]) {
+        list.push({
+          id: b.id,
+          builtinKey: b.builtinKey,
+          isBuiltin: true,
+          userModified: false,
+          sendType: b.sendType,
+          name: b.name,
+          content: b.content,
+          enabled: true,
+          deleted: false,
+          sortOrder: (bIdx + 1) * 10,
+          updatedAt: 0
+        });
+      }
+    });
+    return list.sort(function (a, b) {
+      return (a.sortOrder || 0) - (b.sortOrder || 0);
+    });
+  }
+
+  function migrateLegacyTemplatesOnce(existingList) {
+    var list = existingList.slice();
+    try {
+      if (!global.localStorage) return list;
+      if (global.localStorage.getItem(LEGACY_TPL_MIGRATED_KEY) === "1") return list;
+      var rawLegacy = global.localStorage.getItem(LEGACY_MONITOR_TPL_KEY);
+      if (!rawLegacy) {
+        global.localStorage.setItem(LEGACY_TPL_MIGRATED_KEY, "1");
+        return list;
+      }
+      var parsed = JSON.parse(rawLegacy);
+      if (parsed && typeof parsed === "object") {
+        var existingIds = {};
+        list.forEach(function (t) { existingIds[t.id] = true; });
+        var nextOrder = list.reduce(function (m, t) { return Math.max(m, Number(t.sortOrder) || 0); }, 0) + 10;
+        Object.keys(parsed).forEach(function (sendType) {
+          var arr = Array.isArray(parsed[sendType]) ? parsed[sendType] : [];
+          arr.forEach(function (old) {
+            if (!old || !old.content) return;
+            var oid = String(old.id || ("tpl_mig_" + nextOrder));
+            if (existingIds[oid]) return;
+            existingIds[oid] = true;
+            list.push({
+              id: oid,
+              builtinKey: "",
+              isBuiltin: false,
+              userModified: true,
+              sendType: sendType,
+              name: String(old.name || "旧版模板").trim().slice(0, 40),
+              content: String(old.content).trim().slice(0, 600),
+              enabled: true,
+              deleted: false,
+              sortOrder: nextOrder,
+              updatedAt: Date.now()
+            });
+            nextOrder += 10;
+          });
+        });
+      }
+      // 保留旧键作为只读备份，仅写迁移完成标记防重复迁移
+      global.localStorage.setItem(LEGACY_TPL_MIGRATED_KEY, "1");
+    } catch (_) {}
+    return list;
+  }
+
   function loadRawStore() {
     var parsed = null;
     try {
@@ -213,11 +392,14 @@
     }
     var base = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
     var lists = base.lists && typeof base.lists === "object" && !Array.isArray(base.lists) ? base.lists : {};
+    var seededTpls = ensureBuiltinTemplates(base.reportTemplates);
+    var migratedTpls = migrateLegacyTemplatesOnce(seededTpls);
     return {
       version: 1,
       updatedAt: Number(base.updatedAt) || 0,
       lists: lists,
-      tables: normalizeUserTables(base.tables)
+      tables: normalizeUserTables(base.tables),
+      reportTemplates: migratedTpls
     };
   }
 
@@ -226,7 +408,8 @@
       version: 1,
       updatedAt: Date.now(),
       lists: {},
-      tables: normalizeUserTables(store && store.tables)
+      tables: normalizeUserTables(store && store.tables),
+      reportTemplates: ensureBuiltinTemplates(store && store.reportTemplates)
     };
     var srcLists = (store && store.lists) || {};
     Object.keys(srcLists).forEach(function (k) {
@@ -324,6 +507,97 @@
     return store.tables;
   }
 
+  function getReportTemplates(opts) {
+    var o = opts || {};
+    var store = loadRawStore();
+    return store.reportTemplates.filter(function (t) {
+      if (!t || t.deleted) return false;
+      if (o.enabledOnly && t.enabled === false) return false;
+      if (o.sendType && t.sendType !== o.sendType) return false;
+      return true;
+    }).sort(function (a, b) {
+      return (a.sortOrder || 0) - (b.sortOrder || 0);
+    });
+  }
+
+  function saveReportTemplate(tplObj) {
+    var store = loadRawStore();
+    var list = store.reportTemplates.slice();
+    var incoming = tplObj && typeof tplObj === "object" ? tplObj : {};
+    var idx = incoming.id ? list.findIndex(function (x) { return x && x.id === incoming.id; }) : -1;
+    var now = Date.now();
+    if (idx !== -1) {
+      var prev = list[idx];
+      list[idx] = Object.assign({}, prev, {
+        name: String(incoming.name !== undefined ? incoming.name : prev.name).trim().slice(0, 40) || prev.name,
+        sendType: String(incoming.sendType || prev.sendType).trim(),
+        content: String(incoming.content !== undefined ? incoming.content : prev.content).trim().slice(0, 600),
+        enabled: incoming.enabled !== undefined ? Boolean(incoming.enabled) : prev.enabled,
+        userModified: prev.isBuiltin ? true : true,
+        updatedAt: now
+      });
+    } else {
+      var maxOrder = list.reduce(function (m, t) { return Math.max(m, Number(t.sortOrder) || 0); }, 0);
+      list.push({
+        id: String(incoming.id || ("tpl_u_" + now + "_" + Math.floor(Math.random() * 1000))),
+        builtinKey: "",
+        isBuiltin: false,
+        userModified: true,
+        sendType: String(incoming.sendType || "obstacle").trim(),
+        name: String(incoming.name || "自定义话术").trim().slice(0, 40),
+        content: String(incoming.content || "").trim().slice(0, 600),
+        enabled: true,
+        deleted: false,
+        sortOrder: maxOrder + 10,
+        updatedAt: now
+      });
+    }
+    store.reportTemplates = list;
+    saveRawStore(store);
+    return store.reportTemplates;
+  }
+
+  function deleteReportTemplate(id) {
+    var store = loadRawStore();
+    var target = store.reportTemplates.find(function (t) { return t && t.id === id; });
+    if (!target || target.isBuiltin) return false;
+    target.deleted = true;
+    target.updatedAt = Date.now();
+    saveRawStore(store);
+    return true;
+  }
+
+  function restoreBuiltinTemplate(id) {
+    var store = loadRawStore();
+    var target = store.reportTemplates.find(function (t) { return t && t.id === id; });
+    if (!target || !target.builtinKey) return false;
+    var seed = BUILTIN_REPORT_TEMPLATES.find(function (b) { return b.builtinKey === target.builtinKey; });
+    if (!seed) return false;
+    target.name = seed.name;
+    target.content = seed.content;
+    target.enabled = true;
+    target.userModified = false;
+    target.updatedAt = Date.now();
+    saveRawStore(store);
+    return true;
+  }
+
+  function moveReportTemplate(id, dir) {
+    var store = loadRawStore();
+    var active = store.reportTemplates.filter(function (t) { return t && !t.deleted; })
+      .sort(function (a, b) { return (a.sortOrder || 0) - (b.sortOrder || 0); });
+    var idx = active.findIndex(function (t) { return t.id === id; });
+    var swapIdx = idx + (dir < 0 ? -1 : 1);
+    if (idx === -1 || swapIdx < 0 || swapIdx >= active.length) return false;
+    var tmpOrder = active[idx].sortOrder;
+    active[idx].sortOrder = active[swapIdx].sortOrder;
+    active[swapIdx].sortOrder = tmpOrder;
+    active[idx].updatedAt = Date.now();
+    active[swapIdx].updatedAt = Date.now();
+    saveRawStore(store);
+    return true;
+  }
+
   function exportPayload() {
     var store = loadRawStore();
     var fullLists = {};
@@ -334,7 +608,8 @@
       version: 1,
       updatedAt: store.updatedAt || Date.now(),
       lists: fullLists,
-      tables: store.tables
+      tables: store.tables,
+      reportTemplates: store.reportTemplates
     };
   }
 
@@ -343,7 +618,8 @@
     if (mode === "overwrite") {
       return saveRawStore({
         lists: incoming.lists || {},
-        tables: incoming.tables || []
+        tables: incoming.tables || [],
+        reportTemplates: incoming.reportTemplates || []
       }, { silent: true });
     }
     var local = loadRawStore();
@@ -379,6 +655,27 @@
         }
       }
     });
+    // 增量合并发报话术模板（固定 id 防重 + updatedAt 胜出 + deleted 墓碑 + 严禁覆盖 userModified）
+    if (Array.isArray(incoming.reportTemplates)) {
+      var tplMap = {};
+      local.reportTemplates.forEach(function (t) { tplMap[t.id] = t; });
+      incoming.reportTemplates.forEach(function (rawT, idx) {
+        var incT = normalizeReportTemplate(rawT, idx);
+        if (!incT) return;
+        var ex = tplMap[incT.id];
+        if (!ex) {
+          local.reportTemplates.push(incT);
+          tplMap[incT.id] = incT;
+        } else {
+          var exTs = Number(ex.updatedAt) || 0;
+          var inTs = Number(incT.updatedAt) || 0;
+          if (ex.isBuiltin && ex.userModified && !incT.userModified) return;
+          if (inTs > exTs) {
+            tplMap[incT.id] = Object.assign(ex, incT);
+          }
+        }
+      });
+    }
     return saveRawStore(local, { silent: true });
   }
 
@@ -511,7 +808,9 @@
       GROUPS.forEach(function (g) {
         var count = g.key === "tables"
           ? getTables().length
-          : SCHEMA.filter(function (s) { return s.group === g.key; }).length;
+          : g.key === "templates"
+            ? getReportTemplates().length
+            : SCHEMA.filter(function (s) { return s.group === g.key; }).length;
         var b = document.createElement("button");
         b.type = "button";
         b.className = "chip-btn" + (!searchKw && activeGroup === g.key ? " is-active" : "");
@@ -1067,6 +1366,165 @@
         return;
       }
 
+    function renderReportTemplatesSection() {
+      var editingId = "";
+      var editorCard = document.createElement("div");
+      editorCard.className = "card";
+      var eTitle = document.createElement("h3");
+      eTitle.className = "card-title";
+      eTitle.style.marginBottom = "8px";
+      eTitle.textContent = "发报话术模板（独立集合 · 不计入业务统计）";
+      editorCard.appendChild(eTitle);
+
+      var typeSel = document.createElement("select");
+      typeSel.className = "form-control";
+      Object.keys(REPORT_TYPE_LABELS).forEach(function (k) {
+        var opt = document.createElement("option");
+        opt.value = k;
+        opt.textContent = REPORT_TYPE_LABELS[k];
+        typeSel.appendChild(opt);
+      });
+      var nameIn = document.createElement("input");
+      nameIn.type = "text";
+      nameIn.className = "form-control";
+      nameIn.placeholder = "模板名称（如：清障 · 通知养护）";
+      var bodyTa = document.createElement("textarea");
+      bodyTa.className = "form-control";
+      bodyTa.rows = 3;
+      bodyTa.placeholder = "输入话术模板，可点下方变量胶囊插入…";
+
+      var phBar = document.createElement("div");
+      phBar.className = "chip-scroll-x";
+      phBar.style.marginBottom = "8px";
+      REPORT_PLACEHOLDERS.forEach(function (ph) {
+        var pb = document.createElement("button");
+        pb.type = "button";
+        pb.className = "chip-btn";
+        pb.textContent = ph;
+        pb.addEventListener("click", function () {
+          var s = bodyTa.selectionStart || bodyTa.value.length;
+          var e = bodyTa.selectionEnd || s;
+          bodyTa.value = bodyTa.value.slice(0, s) + ph + bodyTa.value.slice(e);
+          bodyTa.focus();
+        });
+        phBar.appendChild(pb);
+      });
+
+      var saveBtn = document.createElement("button");
+      saveBtn.type = "button";
+      saveBtn.className = "btn btn-sm btn-primary btn-block";
+      saveBtn.textContent = "保存新模板";
+      saveBtn.addEventListener("click", function () {
+        if (!bodyTa.value.trim()) {
+          App.UI.showToast("请先输入模板内容", "warning");
+          return;
+        }
+        saveReportTemplate({
+          id: editingId || "",
+          sendType: typeSel.value,
+          name: nameIn.value.trim() || (REPORT_TYPE_LABELS[typeSel.value] + "自定义话术"),
+          content: bodyTa.value.trim()
+        });
+        editingId = "";
+        nameIn.value = "";
+        bodyTa.value = "";
+        saveBtn.textContent = "保存新模板";
+        markMutated();
+        renderGroupTabs();
+        renderContent();
+        App.UI.showToast("已保存发报话术模板", "success");
+      });
+
+      editorCard.appendChild(App.UI.createFormGroup("适用类型", typeSel));
+      editorCard.appendChild(App.UI.createFormGroup("模板名称", nameIn));
+      editorCard.appendChild(App.UI.createFormGroup("模板内容", bodyTa));
+      editorCard.appendChild(phBar);
+      editorCard.appendChild(saveBtn);
+      contentWrap.appendChild(editorCard);
+
+      var list = getReportTemplates();
+      list.forEach(function (tpl, idx) {
+        var card = document.createElement("div");
+        card.className = "card";
+        card.style.padding = "10px 12px";
+        var top = document.createElement("div");
+        top.className = "card-header";
+        top.style.marginBottom = "4px";
+        var titleBox = document.createElement("div");
+        titleBox.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
+        var st = document.createElement("strong");
+        st.style.fontSize = "13.5px";
+        st.textContent = tpl.name;
+        titleBox.appendChild(st);
+        titleBox.appendChild(App.UI.createBadge(REPORT_TYPE_LABELS[tpl.sendType] || tpl.sendType, "info"));
+        if (tpl.isBuiltin) titleBox.appendChild(App.UI.createBadge("内置", "neutral"));
+        if (!tpl.enabled) titleBox.appendChild(App.UI.createBadge("已停用", "warning"));
+
+        var ops = document.createElement("div");
+        ops.className = "badge-row";
+        var editB = document.createElement("button");
+        editB.type = "button"; editB.className = "btn btn-sm btn-outline"; editB.textContent = "编辑";
+        editB.addEventListener("click", function () {
+          editingId = tpl.id;
+          typeSel.value = tpl.sendType;
+          nameIn.value = tpl.name;
+          bodyTa.value = tpl.content;
+          saveBtn.textContent = "更新此模板";
+          editorCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        });
+        var toggleB = document.createElement("button");
+        toggleB.type = "button"; toggleB.className = "btn btn-sm btn-outline"; toggleB.textContent = tpl.enabled ? "停用" : "启用";
+        toggleB.addEventListener("click", function () {
+          saveReportTemplate({ id: tpl.id, enabled: !tpl.enabled });
+          markMutated(); renderContent();
+        });
+        var upB = document.createElement("button");
+        upB.type = "button"; upB.className = "btn btn-sm btn-outline"; upB.textContent = "↑"; upB.disabled = idx === 0;
+        upB.addEventListener("click", function () { moveReportTemplate(tpl.id, -1); markMutated(); renderContent(); });
+        var dnB = document.createElement("button");
+        dnB.type = "button"; dnB.className = "btn btn-sm btn-outline"; dnB.textContent = "↓"; dnB.disabled = idx === list.length - 1;
+        dnB.addEventListener("click", function () { moveReportTemplate(tpl.id, 1); markMutated(); renderContent(); });
+
+        ops.appendChild(editB);
+        ops.appendChild(toggleB);
+        ops.appendChild(upB);
+        ops.appendChild(dnB);
+        if (tpl.isBuiltin) {
+          var rstB = document.createElement("button");
+          rstB.type = "button"; rstB.className = "btn btn-sm btn-outline"; rstB.textContent = "恢复默认";
+          rstB.addEventListener("click", function () {
+            restoreBuiltinTemplate(tpl.id);
+            markMutated(); renderContent();
+            App.UI.showToast("已恢复内置默认句式", "info");
+          });
+          ops.appendChild(rstB);
+        } else {
+          var delB = document.createElement("button");
+          delB.type = "button"; delB.className = "btn btn-sm btn-danger-outline"; delB.textContent = "删除";
+          delB.addEventListener("click", function () {
+            deleteReportTemplate(tpl.id);
+            markMutated(); renderGroupTabs(); renderContent();
+            App.UI.showToast("已删除自定义模板", "info");
+          });
+          ops.appendChild(delB);
+        }
+        top.appendChild(titleBox);
+        top.appendChild(ops);
+        var txt = document.createElement("div");
+        txt.className = "text-muted";
+        txt.style.cssText = "font-size:12.5px;line-height:1.5;white-space:pre-wrap;";
+        txt.textContent = tpl.content;
+        card.appendChild(top);
+        card.appendChild(txt);
+        contentWrap.appendChild(card);
+      });
+    }
+
+    if (activeGroup === "templates") {
+        renderReportTemplatesSection();
+        return;
+      }
+
       if (activeGroup === "tables") {
         renderUserTablesSection();
         return;
@@ -1140,11 +1598,19 @@
     STORAGE_KEY: STORAGE_KEY,
     GROUPS: GROUPS,
     SCHEMA: SCHEMA,
+    BUILTIN_REPORT_TEMPLATES: BUILTIN_REPORT_TEMPLATES,
+    REPORT_PLACEHOLDERS: REPORT_PLACEHOLDERS,
     getList: getList,
     setList: setList,
     resetList: resetList,
     getTables: getTables,
     saveTables: saveTables,
+    getReportTemplates: getReportTemplates,
+    saveReportTemplate: saveReportTemplate,
+    deleteReportTemplate: deleteReportTemplate,
+    restoreBuiltinTemplate: restoreBuiltinTemplate,
+    moveReportTemplate: moveReportTemplate,
+    renderReportTemplate: renderReportTemplate,
     exportPayload: exportPayload,
     mergePayload: mergePayload,
     getSummaryStats: getSummaryStats,

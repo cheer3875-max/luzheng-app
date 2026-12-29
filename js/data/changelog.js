@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.16";
+  const APP_VERSION = "v2.6.17";
   const CHANGELOG = [
+    {
+      version: "v2.6.17",
+      date: "2026-12-30",
+      type: "minor",
+      major: false,
+      items: [
+        "将「监控群发报 & 突发快报」所有话术模板（含 6 套固定 ID 内置默认话术与自定义模板）统一收口至「自定义数据库」独立集合 reportTemplates（完全隔离业务统计与实时看板 KPI）",
+        "支持一次性无损迁移旧键 luzheng_monitor_templates_v1（保留旧键作只读备份）、幂等初始化内置模板（不覆盖 userModified 修改）、云同步 id + updatedAt + deleted 墓碑合并",
+        "自定义数据库新增「发报话术」页签：内置模板支持编辑/排序/停用/恢复默认（无删除按钮），自定义模板支持完整增删改排，并附变量占位符点选插入与安全纯字符串渲染"
+      ]
+    },
     {
       version: "v2.6.16",
       date: "2026-12-30",
