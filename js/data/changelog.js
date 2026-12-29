@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.34";
+  const APP_VERSION = "v2.6.35";
   const CHANGELOG = [
+    {
+      version: "v2.6.35",
+      date: "2026-12-30",
+      type: "minor",
+      major: false,
+      items: [
+        "新增「路段特征库」UI 管理界面（js/modules/road-features-ui.js），挂载于「设置」弹窗与自定义数据库同级，含「区间与观察点」与「标签字典」双子页签",
+        "标签字典支持内置标签编辑（写 userModified: true）/停用/恢复默认（无删除按钮）与自定义标签增删改排（带区间引用计数确认提示与软墓碑删除）",
+        "区间与观察点支持单点/区间切换、自动升序交换桩号、整数米排序、缓冲距离校验 (0–1000m)、停用标签兼容保留、重叠与越界非阻断提醒，零假数据与零百度地图 SDK 依赖"
+      ]
+    },
     {
       version: "v2.6.34",
       date: "2026-12-30",

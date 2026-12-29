@@ -899,6 +899,31 @@
       body.appendChild(dbCard);
     }
 
+    // 路段特征库入口（弯道 · 下坡 · 积水与重点观察区间）
+    if (App.RoadFeaturesUI && typeof App.RoadFeaturesUI.openManagerModal === "function") {
+      const rfCard = document.createElement("div");
+      rfCard.className = "card";
+      const rfTitle = document.createElement("h3");
+      rfTitle.className = "card-title";
+      rfTitle.style.marginBottom = "4px";
+      rfTitle.textContent = "路段特征库";
+      const rfSub = document.createElement("p");
+      rfSub.className = "text-muted";
+      rfSub.style.margin = "0 0 10px";
+      rfSub.textContent = "弯道 · 下坡 · 积水与重点观察区间";
+      const openRfBtn = document.createElement("button");
+      openRfBtn.type = "button";
+      openRfBtn.className = "btn btn-sm btn-secondary btn-block";
+      openRfBtn.textContent = "打开路段特征库";
+      openRfBtn.addEventListener("click", function () {
+        App.RoadFeaturesUI.openManagerModal();
+      });
+      rfCard.appendChild(rfTitle);
+      rfCard.appendChild(rfSub);
+      rfCard.appendChild(openRfBtn);
+      body.appendChild(rfCard);
+    }
+
     // 多端实时同步中心 + AI 多源智能研判快捷卡
     if (App.Sync && typeof App.Sync.openSyncModal === "function") {
       const syncCard = document.createElement("div");

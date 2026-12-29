@@ -7728,3 +7728,52 @@ body.rd-lock-scroll {
     grid-column: 1 / -1;
   }
 }
+
+/* ==================== 路段特征库 UI (v2.6.35 · 双主题适配) ==================== */
+.rf-top-note { margin: 0; font-size: 12.5px; line-height: 1.45; }
+.rf-ctrl-card { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; }
+.rf-search-in { flex: 1 1 160px; min-width: 0; max-width: 260px; height: 34px; font-size: 13px; }
+.rf-chip-group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.rf-select-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 28px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--bg-subtle);
+  color: var(--text-sub); font-size: 12px; font-weight: 600;
+  cursor: pointer; white-space: nowrap;
+}
+.rf-select-pill.is-selected {
+  border-color: var(--primary-border);
+  background: rgba(29, 78, 216, 0.10);
+  color: var(--primary);
+}
+[data-theme="dark"] .rf-select-pill.is-selected {
+  border-color: rgba(56, 189, 248, 0.42);
+  background: rgba(56, 189, 248, 0.14);
+  color: #BAE6FD;
+}
+.rf-select-pill.is-disabled-tag { opacity: 0.65; border-style: dashed; }
+.rf-tag-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
+.rf-tag-dot-lg { width: 11px; height: 11px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
+.rf-tag-badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 8px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--bg-subtle);
+  color: var(--text-main); font-size: 11.5px; font-weight: 600;
+}
+.rf-tag-badge.is-disabled-tag { opacity: 0.58; border-style: dashed; }
+.rf-item-card { padding: 12px 14px; }
+.rf-item-card.is-disabled { opacity: 0.62; }
+.rf-item-head { align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+.rf-item-title-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.rf-item-title { margin: 0; font-size: 14.5px; font-weight: 700; }
+.rf-item-ops { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.rf-empty-card { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 24px 14px; text-align: center; }
+.rf-color-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rf-color-picker { width: 38px; height: 34px; padding: 2px; border: 1px solid var(--border); border-radius: 8px; background: transparent; cursor: pointer; }
+.rf-palette { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.rf-swatch { width: 22px; height: 22px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.35); cursor: pointer; padding: 0; }
+.rf-inline-error { padding: 7px 10px; border-radius: 8px; border: 1px solid rgba(239, 68, 68, 0.45); background: rgba(239, 68, 68, 0.10); color: #DC2626; font-size: 12.5px; font-weight: 600; }
+[data-theme="dark"] .rf-inline-error { color: #FCA5A5; }
+@media (max-width: 420px) {
+  .rf-search-in { max-width: none; width: 100%; }
+}
