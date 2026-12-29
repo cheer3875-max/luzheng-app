@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.27";
+  const APP_VERSION = "v2.5.28";
   const CHANGELOG = [
+    {
+      version: "v2.5.28",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "全面升级待接班页「上一班交接摘要卡」：补齐 4 格核心数据（检查施工/障碍物/服务区/赔补或事故）、其他非零业务标签、接班→交班公里数与归档时间，并新增「查看全文 ›」弹窗查看与复制完整交班报告",
+        "修复浅色（蓝白）主题下「上一班交接卡」与「未备份提醒黄条」文字对比度过低问题，抽离为双主题自适应样式"
+      ]
+    },
     {
       version: "v2.5.27",
       date: "2026-12-29",

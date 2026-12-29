@@ -3293,43 +3293,148 @@
         idleStage.appendChild(handoverHint);
       }
 
-      // 上一班交接摘要卡（值班手机轮换时，接班班组一眼看清交班车辆/公里数/备注与未修故障）
+      // 上一班交接摘要卡（蓝白/深色双主题适配，完整展示上一班核心数据、车辆里程、其他非零项、备注与未修故障）
       const lastHist = (Array.isArray(data.shiftHistory) && data.shiftHistory.length > 0)
         ? data.shiftHistory[0]
         : null;
       const openFaults = typeof getAllVehicleFaults === "function" ? (getAllVehicleFaults() || []) : [];
       if (lastHist) {
         const lastCard = document.createElement("div");
-        lastCard.style.cssText =
-          "width:100%;max-width:380px;text-align:left;padding:11px 13px;border-radius:14px;" +
-          "background:rgba(15,23,42,0.34);border:1px solid rgba(255,255,255,0.22);" +
-          "color:#F8FAFC;font-size:12.5px;line-height:1.58;margin:4px 0 8px;";
+        lastCard.className = "duty-last-card";
         const lMeta = SHIFT_MAP[lastHist.shiftKey] || { name: lastHist.shiftName || "" };
         const lVehs = Array.isArray(lastHist.vehicles) ? lastHist.vehicles : [];
         const lP0 = lVehs.find(function (v) { return v && v.role !== "mobile" && v.name; }) || lVehs[0] || null;
+        const lSt = lastHist.stats23 || {};
+        const lDs = lastHist.dailySummary || {};
+
+        const headRow = document.createElement("div");
+        headRow.className = "duty-last-head";
         const lTitle = document.createElement("div");
-        lTitle.style.cssText = "font-weight:700;font-size:13px;color:#BAE6FD;margin-bottom:3px;";
+        lTitle.className = "duty-last-title";
         lTitle.textContent =
-          "上一班交接：" + (lastHist.date || "") + " " + (lMeta.name || "") + " · " + (lastHist.crewName || "未标注");
-        lastCard.appendChild(lTitle);
+          "上一班：" + (lastHist.date || "") + " " + (lMeta.name || "") + " · " + (lastHist.crewName || "未标注");
+        const detailBtn = document.createElement("button");
+        detailBtn.type = "button";
+        detailBtn.className = "duty-last-detail-btn";
+        detailBtn.textContent = "查看全文 ›";
+        detailBtn.addEventListener("click", function () {
+          const dBody = document.createElement("div");
+          dBody.className = "section-stack";
+          const reportBox = document.createElement("pre");
+          reportBox.className = "card";
+          reportBox.style.cssText = "white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.65;margin:0;padding:12px;";
+          reportBox.textContent = buildHandoverReport(lastHist);
+          dBody.appendChild(reportBox);
+          const fRow = document.createElement("div");
+          fRow.className = "modal-footer-actions";
+          const cBtn = document.createElement("button");
+          cBtn.type = "button";
+          cBtn.className = "btn btn-outline";
+          cBtn.textContent = "关闭";
+          const cpBtn = document.createElement("button");
+          cpBtn.type = "button";
+          cpBtn.className = "btn btn-primary";
+          cpBtn.textContent = "复制交班报告";
+          fRow.appendChild(cBtn);
+          fRow.appendChild(cpBtn);
+          const closeD = App.UI.openModal({
+            title: (lastHist.date || "") + " " + (lMeta.name || "") + " 交班详情",
+            bodyEl: dBody,
+            footerEl: fRow
+          });
+          cBtn.addEventListener("click", closeD);
+          cpBtn.addEventListener("click", function () {
+            App.Utils.copyText(buildHandoverReport(lastHist)).then(function (ok) {
+              App.UI.showToast(ok ? "已复制上一班交班报告" : "复制失败", ok ? "success" : "warning");
+            });
+          });
+        });
+        headRow.appendChild(lTitle);
+        headRow.appendChild(detailBtn);
+        lastCard.appendChild(headRow);
+
         if (lP0 && lP0.name) {
           const lVehLine = document.createElement("div");
+          lVehLine.className = "duty-last-veh";
+          const archTime = lastHist.archivedAt ? String(lastHist.archivedAt).slice(11, 16) : "";
+          const kmSeg = (lP0.startKm ? "接班 " + lP0.startKm + " → " : "") +
+            (lP0.endKm ? "交班 " + lP0.endKm + " km" : "未填交班公里数");
           lVehLine.textContent =
-            "巡查车：" + lP0.name + (lP0.endKm ? " · 交班 " + lP0.endKm + " km" : " · 未填交班公里数") +
-            (Number(lastHist.totalDistance || 0) > 0 ? "（本班 " + formatKm(Number(lastHist.totalDistance)) + " km）" : "");
+            "巡查车：" + lP0.name + " · " + kmSeg +
+            (Number(lastHist.totalDistance || 0) > 0 ? "（行驶 " + formatKm(Number(lastHist.totalDistance)) + " km）" : "") +
+            (archTime ? " · " + archTime + "归档" : "");
           lastCard.appendChild(lVehLine);
         }
+
+        // 4 格核心数据概览（施工 / 障碍物 / 服务区 / 赔补偿与事故）
+        const kSites = Number(lSt.检查施工点个 !== undefined ? lSt.检查施工点个 : (lDs.constructionChecked || 0));
+        const kObs = Number(lSt.处理路面障碍物处 !== undefined ? lSt.处理路面障碍物处 : (lDs.roadObstacles || 0));
+        const kSa = Number(lSt.检查服务区 !== undefined ? lSt.检查服务区 : 0);
+        const kAcc = Number(lSt.交通事故宗 !== undefined ? lSt.交通事故宗 : (lDs.accidentTotal || 0));
+        const kComp = Number(lSt.路产赔补偿元 !== undefined ? lSt.路产赔补偿元 : (lDs.compensationAmount || 0));
+        const kCompCases = Number(lSt.路产赔补偿宗 !== undefined ? lSt.路产赔补偿宗 : (lDs.compensationCases || 0));
+
+        const kpiGrid = document.createElement("div");
+        kpiGrid.className = "duty-last-kpis";
+        [
+          { v: kSites + " 处", l: "检查施工" },
+          { v: kObs + " 处", l: "障碍物" },
+          { v: kSa + " 次", l: "服务区" },
+          { v: kComp > 0 ? ("¥" + Math.round(kComp)) : (kAcc + " 宗"), l: kComp > 0 ? ("赔补" + kCompCases + "宗") : "交通事故" }
+        ].forEach(function (item) {
+          const box = document.createElement("div");
+          box.className = "duty-last-kpi";
+          const s = document.createElement("strong");
+          s.textContent = item.v;
+          const sp = document.createElement("span");
+          sp.textContent = item.l;
+          box.appendChild(s);
+          box.appendChild(sp);
+          kpiGrid.appendChild(box);
+        });
+        lastCard.appendChild(kpiGrid);
+
+        // 其他非零业务标签（仅显示 >0 的项目，一目了然）
+        const extraTags = [];
+        const corr = Number(lSt.纠正施工违规次 !== undefined ? lSt.纠正施工违规次 : (lDs.constructionCorrected || 0));
+        if (corr > 0) extraTags.push("纠正施工 " + corr + "次");
+        const legal = Number(lSt.发出法律文书份 !== undefined ? lSt.发出法律文书份 : (lDs.legalDocsIssued || 0));
+        if (legal > 0) extraTags.push("法律文书 " + legal + "份");
+        const defects = Number(lSt.报修缺陷处数 !== undefined ? lSt.报修缺陷处数 : (lDs.facilityDefects || 0));
+        if (defects > 0) extraTags.push("报修缺陷 " + defects + "处");
+        const broken = Number(lSt.帮助故障车辆 !== undefined ? lSt.帮助故障车辆 : (lDs.brokenVehicleHelped || 0));
+        if (broken > 0) extraTags.push("故障车 " + broken + "辆");
+        const ped = Number(lSt.劝离行人次 !== undefined ? lSt.劝离行人次 : (lDs.pedestriansRemoved || 0));
+        if (ped > 0) extraTags.push("劝离行人 " + ped + "人");
+        const br = Number(lDs.bridgeChecks || 0);
+        if (br > 0) extraTags.push("检查桥涵 " + br + "次");
+        const mp = Number(lastHist.mobilePeople || 0);
+        const mt = Number(lastHist.mobileTrips || 0);
+        if (mp > 0 || mt > 0) extraTags.push("机动 " + mp + "人/" + mt + "趟");
+        if (kComp > 0 && kAcc > 0) extraTags.push("事故 " + kAcc + "宗");
+        if (extraTags.length > 0) {
+          const tagsWrap = document.createElement("div");
+          tagsWrap.className = "duty-last-tags";
+          extraTags.forEach(function (t) {
+            const tg = document.createElement("span");
+            tg.className = "duty-last-tag";
+            tg.textContent = t;
+            tagsWrap.appendChild(tg);
+          });
+          lastCard.appendChild(tagsWrap);
+        }
+
         const cleanNote = stripAutoHandoverLines(lastHist.handoverNote || "").trim();
         if (cleanNote) {
           const lNote = document.createElement("div");
-          lNote.style.cssText = "margin-top:3px;color:#FDE68A;";
-          lNote.textContent = "交班备注：" + (cleanNote.length > 72 ? cleanNote.slice(0, 72) + "…" : cleanNote);
+          lNote.className = "duty-last-note";
+          lNote.textContent = "交班备注：" + (cleanNote.length > 90 ? cleanNote.slice(0, 90) + "…" : cleanNote);
           lastCard.appendChild(lNote);
         }
         if (openFaults.length > 0) {
           const lFault = document.createElement("div");
-          lFault.style.cssText = "margin-top:3px;color:#FCA5A5;";
-          lFault.textContent = "未修车辆故障：" + openFaults.length + " 项（" + openFaults.slice(0, 2).map(function (f) { return f.vehicleName || "车辆"; }).join("、") + "）";
+          lFault.className = "duty-last-fault";
+          lFault.textContent = "⚠ 未修车辆故障：" + openFaults.length + " 项（" + openFaults.slice(0, 2).map(function (f) { return f.vehicleName || "车辆"; }).join("、") + "）";
           lastCard.appendChild(lFault);
         }
         idleStage.appendChild(lastCard);
@@ -3345,10 +3450,7 @@
       if (allHistArr.length > 0 && (daysSinceBak >= 3 || shiftsSinceBak >= 10)) {
         const bakAlert = document.createElement("button");
         bakAlert.type = "button";
-        bakAlert.style.cssText =
-          "width:100%;max-width:380px;text-align:center;padding:7px 12px;border-radius:10px;" +
-          "background:rgba(245,158,11,0.22);border:1px solid rgba(251,191,36,0.55);" +
-          "color:#FEF3C7;font-size:12px;font-weight:700;cursor:pointer;margin-bottom:6px;";
+        bakAlert.className = "duty-bak-alert";
         bakAlert.textContent = lastBakAt
           ? ("⚠ 距上次备份已 " + daysSinceBak + " 天（新增 " + shiftsSinceBak + " 班），点此立即备份")
           : ("⚠ 尚未备份数据（已有 " + allHistArr.length + " 班归档），点此立即备份");
