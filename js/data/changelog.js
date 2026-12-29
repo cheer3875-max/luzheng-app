@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.22";
+  const APP_VERSION = "v2.5.23";
   const CHANGELOG = [
+    {
+      version: "v2.5.23",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "全面升级「监控群快发」录入逻辑：按类型动态切换输入项（清障/桥涵显示对应物品胶囊，故障车与事故分离「涉事车牌 + 车型」并补充故障原因、司乘人数/状态及处置情况）",
+        "新增「协同/联动单位」多选胶囊（粤运拯救/高速交警/养护单位/120/消防），勾选粤运拯救自动展开本中队拯救车牌快选（三中队优先）",
+        "新增「自定义话术模板」管理（支持 {时间}{方向}{桩号}{车道}{车牌}{车型}{原因}{人员}{联动}{拯救车牌}{处置} 等占位符，独立持久化至 luzheng_monitor_templates_v1）"
+      ]
+    },
     {
       version: "v2.5.22",
       date: "2026-12-29",

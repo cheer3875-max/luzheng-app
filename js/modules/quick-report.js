@@ -1336,17 +1336,239 @@
     };
   }
 
+  const MONITOR_TEMPLATES_KEY = "luzheng_monitor_templates_v1";
+  const MONITOR_PLACEHOLDERS = [
+    "{时间}", "{方向}", "{桩号}", "{车道}", "{车牌}", "{车型}", "{物品}", "{数量}",
+    "{原因}", "{人员}", "{联动}", "{拯救车牌}", "{处置}"
+  ];
+
+  function loadCustomMonitorTemplates() {
+    try {
+      const raw = global.localStorage ? global.localStorage.getItem(MONITOR_TEMPLATES_KEY) : null;
+      const obj = raw ? JSON.parse(raw) : {};
+      return obj && typeof obj === "object" ? obj : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function saveCustomMonitorTemplates(map) {
+    try {
+      if (global.localStorage) {
+        global.localStorage.setItem(MONITOR_TEMPLATES_KEY, JSON.stringify(map || {}));
+      }
+    } catch (_) {}
+  }
+
+  function fillMonitorTemplate(tplStr, vars) {
+    return String(tplStr || "")
+      .replace(/\{([^}]+)\}/g, function (_, key) {
+        return vars[key] !== undefined && vars[key] !== null ? String(vars[key]) : "";
+      })
+      .replace(/，{2,}/g, "，")
+      .replace(/，。/g, "。")
+      .replace(/\s{2,}/g, " ")
+      .replace(/^，+/, "")
+      .trim();
+  }
+
+  function openMonitorTemplateManagerModal(typeKey, typeLabel, currentText, onChanged) {
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    let editingId = "";
+    const nameIn = document.createElement("input");
+    nameIn.type = "text";
+    nameIn.className = "form-control";
+    nameIn.placeholder = "如：拯救已围蔽 / 通知养护清障";
+
+    const contentTa = document.createElement("textarea");
+    contentTa.className = "form-control";
+    contentTa.rows = 4;
+    contentTa.placeholder = "如：{时间}巡查至{方向}{桩号}，发现{车牌}{车型}因{原因}停在{车道}，{人员}，{联动}在场{处置}。";
+
+    const phRow = document.createElement("div");
+    phRow.className = "chip-scroll-x";
+    phRow.style.marginBottom = "4px";
+    MONITOR_PLACEHOLDERS.forEach(function (ph) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "quick-tag-btn";
+      b.style.cssText = "flex-shrink:0;white-space:nowrap;";
+      b.textContent = ph;
+      b.addEventListener("click", function () {
+        const start = typeof contentTa.selectionStart === "number" ? contentTa.selectionStart : contentTa.value.length;
+        const end = typeof contentTa.selectionEnd === "number" ? contentTa.selectionEnd : start;
+        contentTa.value = contentTa.value.slice(0, start) + ph + contentTa.value.slice(end);
+        contentTa.focus();
+      });
+      phRow.appendChild(b);
+    });
+
+    const fillCurBtn = document.createElement("button");
+    fillCurBtn.type = "button";
+    fillCurBtn.className = "btn btn-sm btn-outline";
+    fillCurBtn.textContent = "填入当前预览话术";
+    fillCurBtn.addEventListener("click", function () {
+      contentTa.value = currentText || "";
+      contentTa.focus();
+    });
+
+    const editorHead = document.createElement("div");
+    editorHead.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px;";
+    const editorLbl = document.createElement("span");
+    editorLbl.style.cssText = "font-size:12px;color:var(--text-sub);font-weight:600;";
+    editorLbl.textContent = "点选下方占位符自动插入：";
+    editorHead.appendChild(editorLbl);
+    editorHead.appendChild(fillCurBtn);
+
+    const saveTplBtn = document.createElement("button");
+    saveTplBtn.type = "button";
+    saveTplBtn.className = "btn btn-primary btn-block";
+    saveTplBtn.textContent = "保存为「" + typeLabel + "」模板";
+
+    body.appendChild(App.UI.createFormGroup("模板名称", nameIn));
+    body.appendChild(editorHead);
+    body.appendChild(phRow);
+    body.appendChild(App.UI.createFormGroup("模板内容", contentTa));
+    body.appendChild(saveTplBtn);
+
+    const listWrap = document.createElement("div");
+    listWrap.className = "section-stack";
+    body.appendChild(listWrap);
+
+    function renderList() {
+      listWrap.textContent = "";
+      const all = loadCustomMonitorTemplates();
+      const list = Array.isArray(all[typeKey]) ? all[typeKey] : [];
+      if (list.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "text-muted";
+        empty.style.fontSize = "12px";
+        empty.textContent = "当前「" + typeLabel + "」暂无自定义模板，可在上方保存常用话术。";
+        listWrap.appendChild(empty);
+        return;
+      }
+      list.forEach(function (tpl) {
+        const card = document.createElement("div");
+        card.className = "card";
+        card.style.cssText = "padding:10px 12px;";
+        const top = document.createElement("div");
+        top.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;";
+        const title = document.createElement("strong");
+        title.style.fontSize = "13px";
+        title.textContent = tpl.name || "未命名模板";
+        const ops = document.createElement("div");
+        ops.style.cssText = "display:flex;gap:6px;flex-shrink:0;";
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "btn btn-sm btn-outline";
+        editBtn.style.padding = "2px 8px";
+        editBtn.textContent = "编辑";
+        editBtn.addEventListener("click", function () {
+          editingId = tpl.id;
+          nameIn.value = tpl.name || "";
+          contentTa.value = tpl.content || "";
+          saveTplBtn.textContent = "更新此模板";
+        });
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-sm btn-danger-outline";
+        delBtn.style.padding = "2px 8px";
+        delBtn.textContent = "删";
+        delBtn.addEventListener("click", function () {
+          const map = loadCustomMonitorTemplates();
+          map[typeKey] = (Array.isArray(map[typeKey]) ? map[typeKey] : []).filter(function (x) { return x.id !== tpl.id; });
+          saveCustomMonitorTemplates(map);
+          if (editingId === tpl.id) {
+            editingId = "";
+            nameIn.value = "";
+            contentTa.value = "";
+            saveTplBtn.textContent = "保存为「" + typeLabel + "」模板";
+          }
+          renderList();
+          if (typeof onChanged === "function") onChanged("");
+        });
+        ops.appendChild(editBtn);
+        ops.appendChild(delBtn);
+        top.appendChild(title);
+        top.appendChild(ops);
+        const bodyTxt = document.createElement("div");
+        bodyTxt.className = "text-muted";
+        bodyTxt.style.cssText = "font-size:12px;line-height:1.5;word-break:break-word;";
+        bodyTxt.textContent = tpl.content || "";
+        card.appendChild(top);
+        card.appendChild(bodyTxt);
+        listWrap.appendChild(card);
+      });
+    }
+
+    saveTplBtn.addEventListener("click", function () {
+      const nm = nameIn.value.trim();
+      const ct = contentTa.value.trim();
+      if (!nm || !ct) {
+        App.UI.showToast("请填写模板名称和内容", "warning");
+        return;
+      }
+      const map = loadCustomMonitorTemplates();
+      if (!Array.isArray(map[typeKey])) map[typeKey] = [];
+      let savedId = editingId;
+      if (editingId) {
+        const hit = map[typeKey].find(function (x) { return x.id === editingId; });
+        if (hit) { hit.name = nm; hit.content = ct; }
+      } else {
+        savedId = "mtpl_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+        map[typeKey].push({ id: savedId, name: nm, content: ct });
+      }
+      saveCustomMonitorTemplates(map);
+      editingId = "";
+      nameIn.value = "";
+      contentTa.value = "";
+      saveTplBtn.textContent = "保存为「" + typeLabel + "」模板";
+      renderList();
+      if (typeof onChanged === "function") onChanged(savedId);
+      App.UI.showToast("已保存模板「" + nm + "」", "success");
+    });
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "btn btn-outline btn-block";
+    closeBtn.textContent = "完成";
+    const close = App.UI.openModal({
+      title: "自定义话术模板（" + typeLabel + "）",
+      bodyEl: body,
+      footerEl: closeBtn,
+      closeOnBackdrop: false
+    });
+    closeBtn.addEventListener("click", close);
+    renderList();
+  }
+
   /**
-   * 渲染「监控群快发 / 回复」高频面板（不含出车/归队报备，聚焦回复监控派单与日常巡查一键发群+入账）。
+   * 渲染「监控群快发」高频面板：
+   * - 按发报类型动态切换相关输入项（清障/故障车/事故分离车牌与车型）
+   * - 支持协同单位多选（粤运拯救/高速交警/养护/120/消防），勾选粤运拯救自动展开本中队拯救车牌快选
+   * - 支持用户自定义话术模板（占位符自动替换，持久化至 luzheng_monitor_templates_v1）
    */
   function renderMonitorGroupPanel(host, shift, dirs, pre) {
-    let subMode = "send";
     let dirVal = (pre && pre.direction && dirs.indexOf(pre.direction) !== -1) ? pre.direction : (dirs[0] || "广州方向");
-    let posVal = "紧急停车带";
-    let sendType = "obstacle"; // "obstacle" | "brokenVehicle" | "accidentInit" | "accidentEnd" | "pedestrian" | "parking" | "bridge"
-    let replyResult = "cleared"; // "cleared" | "empty" | "pedestrian" | "parking" | "broken_leave" | "broken_rescue" | "track"
+    let posVal = "中分带";
+    let sendType = (pre && pre.sendType) || "obstacle"; // "obstacle" | "brokenVehicle" | "accidentInit" | "accidentEnd" | "pedestrian" | "parking" | "bridge"
     let qtyVal = 1;
     let manualEdited = false;
+    let activeTplId = ""; // "" 表示内置默认话术
+
+    // 细分状态：车牌/车型/故障原因/人员/协同单位/拯救车牌/处置方式/事故伤亡路产
+    let vehicleTypeVal = "小型轿车";
+    let faultReasonVal = "机械故障";
+    let peopleStatusVal = "司乘人员已在护栏外";
+    let disposalVal = "路政已清理完毕";
+    let accidentImpactVal = "无人员伤亡，有路产损坏（稍后电话上报）";
+    let rescuePlateVal = "";
+    let selectedUnits = new Set(); // "粤运拯救" | "高速交警" | "养护单位" | "120" | "消防"
+
+    const sqCfg = App.Storage && typeof App.Storage.loadSquadSettings === "function" ? App.Storage.loadSquadSettings() : {};
+    const rescueInfo = getOrderedRescueVehicles(sqCfg.squadName || "三中队");
 
     const POS_OPTIONS = [
       { label: "一道/超车", value: "第一车道" },
@@ -1358,69 +1580,51 @@
       { label: "匝道", value: "匝道" },
       { label: "不标车道", value: "" }
     ];
-    const QUICK_ITEMS = ["铁块", "轮胎皮", "木方", "水马", "散落物", "小型轿车", "大型客车", "轻型货车", "重型半挂车", "行人", "大桥"];
+    const DEBRIS_ITEMS = ["铁块", "轮胎皮", "木方", "纸箱", "塑料袋", "水马", "锥桶", "散落物"];
+    const VEHICLE_TYPES = ["小型轿车", "小型普通客车", "大型客车", "轻型货车", "重型半挂车"];
+    const BRIDGE_ITEMS = ["大桥", "中桥", "小桥", "高架桥", "涵洞", "通道"];
+    const FAULT_REASONS = ["机械故障", "爆胎", "没油/没电", "水温过高", "其他故障"];
+    const PEOPLE_OPTIONS = ["司乘人员已在护栏外", "车内无人员", "现场暂无人员滞留"];
+    const UNIT_OPTIONS = ["粤运拯救", "高速交警", "养护单位", "120", "消防"];
+    const DISPOSAL_BY_TYPE = {
+      obstacle: ["路政已清理完毕", "通知养护清理", "协同拯救协助清理", "已临时移至护栏外"],
+      brokenVehicle: ["现场围蔽警戒", "司机自修暂不拖车", "已自行驶离", "已由拯救拖离现场"]
+    };
+    const ACCIDENT_IMPACTS = [
+      "无人员伤亡，有路产损坏（稍后电话上报）",
+      "无人员伤亡，无路产损坏",
+      "有人员受伤，已通知120"
+    ];
+
     const SEND_TYPES = [
-      { key: "obstacle", label: "清障发群", defaultItem: "铁块", defaultPos: "中分带", unit: "处", statDesc: "处理路面障碍物 +N（含路段统计）" },
-      { key: "brokenVehicle", label: "故障车警戒", defaultItem: "小型轿车", defaultPos: "紧急停车带", unit: "辆", statDesc: "帮助救障车 +N 次" },
-      { key: "accidentInit", label: "事故到场初报", defaultItem: "小型轿车", defaultPos: "第三车道与紧急停车带", unit: "宗", statDesc: "可复制发监控群（有路产损坏请到赔补偿登记，无损事故可点无损+1）" },
-      { key: "accidentEnd", label: "事故解封终报", defaultItem: "小型轿车", defaultPos: "第三车道与紧急停车带", unit: "", statDesc: "仅复制终报解封话术，不重复加事故数" },
-      { key: "pedestrian", label: "劝离行人", defaultItem: "行人", defaultPos: "紧急停车带", unit: "名", statDesc: "劝离行人 +N 人 / +1 次" },
-      { key: "parking", label: "劝离违停", defaultItem: "违停车辆", defaultPos: "紧急停车带", unit: "辆", statDesc: "劝离路肩停放车辆 +N 辆" },
-      { key: "bridge", label: "检查桥涵", defaultItem: "大桥", defaultPos: "", unit: "次", statDesc: "检查桥涵 +N 次（含桥涵统计）" }
-    ];
-    const REPLY_RESULTS = [
-      { key: "cleared", label: "已清理完毕", cat: "obstacle", unit: "处", statDesc: "处理路面障碍物 +N（含路段统计）" },
-      { key: "empty", label: "未发现异常（空跑）", cat: "none", unit: "", statDesc: "仅复制回复，不增加台账计数" },
-      { key: "pedestrian", label: "行人已劝离", cat: "pedestrian", unit: "名", statDesc: "劝离行人 +N 人 / +1 次" },
-      { key: "parking", label: "违停已劝离", cat: "parking", unit: "辆", statDesc: "劝离路肩停放车辆 +N 辆" },
-      { key: "broken_leave", label: "故障车已撤离", cat: "brokenVehicle", unit: "辆", statDesc: "帮助救障车 +N 次" },
-      { key: "broken_rescue", label: "交粤运拯救拖离", cat: "brokenVehicle", unit: "辆", statDesc: "帮助救障车 +N 次" },
-      { key: "track", label: "转入事件跟踪", cat: "track", unit: "处", statDesc: "复制回复并新建「事件跟踪」待办" }
+      { key: "obstacle", label: "清障发群", defaultItem: "铁块", defaultPos: "中分带", defaultUnits: [], defaultDisposal: "路政已清理完毕", unit: "处", statDesc: "处理路面障碍物 +N（含路段统计）" },
+      { key: "brokenVehicle", label: "故障车警戒", defaultItem: "小型轿车", defaultPos: "紧急停车带", defaultUnits: ["粤运拯救"], defaultDisposal: "现场围蔽警戒", unit: "辆", statDesc: "帮助救障车 +N 次" },
+      { key: "accidentInit", label: "事故到场初报", defaultItem: "小型轿车", defaultPos: "第三车道与紧急停车带", defaultUnits: ["粤运拯救", "高速交警"], defaultDisposal: "", unit: "宗", statDesc: "仅复制发群（有路产损请去赔补登记）" },
+      { key: "accidentEnd", label: "事故解封终报", defaultItem: "小型轿车", defaultPos: "第三车道与紧急停车带", defaultUnits: ["粤运拯救"], defaultDisposal: "", unit: "", statDesc: "仅复制终报解封话术，不重复加事故数" },
+      { key: "pedestrian", label: "劝离行人", defaultItem: "行人", defaultPos: "紧急停车带", defaultUnits: [], defaultDisposal: "", unit: "名", statDesc: "劝离行人 +N 人 / +1 次" },
+      { key: "parking", label: "劝离违停", defaultItem: "违停车辆", defaultPos: "紧急停车带", defaultUnits: [], defaultDisposal: "", unit: "辆", statDesc: "劝离路肩停放车辆 +N 辆" },
+      { key: "bridge", label: "检查桥涵", defaultItem: "大桥", defaultPos: "", defaultUnits: [], defaultDisposal: "", unit: "次", statDesc: "检查桥涵 +N 次（含桥涵统计）" }
     ];
 
-    // 监控派单日常基本仅回复「收到」，直接聚焦主动发监控群（不含出车/归队与派单回复框）
-    const subSwitch = document.createElement("div");
-    subSwitch.className = "comp-mode-switch";
-    subSwitch.style.display = "none";
-    const replySubBtn = document.createElement("button");
-    replySubBtn.type = "button";
-    replySubBtn.className = "comp-mode-btn";
-    replySubBtn.textContent = "回复监控派单";
-    const sendSubBtn = document.createElement("button");
-    sendSubBtn.type = "button";
-    sendSubBtn.className = "comp-mode-btn is-active";
-    sendSubBtn.textContent = "日常巡查快发";
-    subSwitch.appendChild(replySubBtn);
-    subSwitch.appendChild(sendSubBtn);
-    host.appendChild(subSwitch);
-
-    // 保留占位节点以兼容既有引用（默认隐藏）
-    const dispatchPasteBox = document.createElement("div");
-    dispatchPasteBox.style.display = "none";
-    const dpTa = document.createElement("textarea");
-    dispatchPasteBox.appendChild(dpTa);
-
-    // 日常巡查快发类型胶囊（清障/故障车/事故/行人/违停/桥涵）
-    const sendTypeGroup = document.createElement("div");
+    // 1. 发报类型胶囊
     const sendTypeRow = document.createElement("div");
     sendTypeRow.className = "chip-scroll-x";
-    sendTypeGroup.appendChild(App.UI.createFormGroup("监控群发报类型", sendTypeRow));
-    host.appendChild(sendTypeGroup);
+    host.appendChild(App.UI.createFormGroup("监控群发报类型", sendTypeRow));
 
-    // 方向 + 桩号（数字极速补全）+ 时间
+    // 2. 方向 + 时间
     const dirChipRow = document.createElement("div");
     dirChipRow.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;";
     const timeIn = document.createElement("input");
     timeIn.type = "time";
     timeIn.className = "form-control";
     timeIn.value = nowHHMM();
-
     const rowTop = document.createElement("div");
     rowTop.className = "form-row-2";
     rowTop.appendChild(App.UI.createFormGroup("行驶方向", dirChipRow));
     rowTop.appendChild(App.UI.createFormGroup("时间", timeIn));
     host.appendChild(rowTop);
 
+    // 3. 桩号（纯数字简输）
     const stakeIn = document.createElement("input");
     stakeIn.type = "text";
     stakeIn.className = "form-control";
@@ -1429,25 +1633,25 @@
     const lmHint = document.createElement("div");
     lmHint.className = "text-muted";
     lmHint.style.cssText = "font-size:12px;margin-top:3px;";
-    const stakeGroup = App.UI.createFormGroup("桩号（支持纯数字简输，免敲 K 与 +）", stakeIn);
+    const stakeGroup = App.UI.createFormGroup("桩号（纯数字简输，免敲 K 与 +）", stakeIn);
     stakeGroup.appendChild(lmHint);
     host.appendChild(stakeGroup);
 
-    // 位置胶囊
+    // 4. 车道 / 位置胶囊
     const posChipRow = document.createElement("div");
     posChipRow.className = "chip-scroll-x";
-    host.appendChild(App.UI.createFormGroup("车道 / 位置（点选）", posChipRow));
+    host.appendChild(App.UI.createFormGroup("车道 / 位置", posChipRow));
 
-    // 常见项胶囊 + 自定义名称 + 数量
+    // 5A. 清障 / 行人 / 违停 / 桥涵 专属区（物品名称 + 对应类型胶囊 + 数量）
+    const simpleWrap = document.createElement("div");
+    simpleWrap.className = "section-stack";
     const itemChipRow = document.createElement("div");
     itemChipRow.className = "chip-scroll-x";
-    itemChipRow.style.marginBottom = "6px";
     const itemIn = document.createElement("input");
     itemIn.type = "text";
     itemIn.className = "form-control";
-    itemIn.value = "散落物";
-    itemIn.placeholder = "事项或物品名称（如：铁块 / 粤Hxxxx故障车）";
-
+    itemIn.value = "铁块";
+    itemIn.placeholder = "输入物品/桥涵名称";
     const qtyRow = document.createElement("div");
     qtyRow.style.cssText = "display:flex;gap:6px;align-items:center;";
     [1, 2, 3].forEach(function (n) {
@@ -1455,7 +1659,7 @@
       b.type = "button";
       b.setAttribute("data-qty", String(n));
       b.className = "btn btn-sm " + (qtyVal === n ? "btn-primary" : "btn-outline");
-      b.style.cssText = "min-width:36px;padding:5px 8px;";
+      b.style.cssText = "min-width:34px;padding:5px 8px;";
       b.textContent = String(n);
       b.addEventListener("click", function () {
         qtyVal = n;
@@ -1471,7 +1675,7 @@
     qtyNumIn.min = "1";
     qtyNumIn.step = "1";
     qtyNumIn.className = "form-control";
-    qtyNumIn.style.width = "64px";
+    qtyNumIn.style.width = "60px";
     qtyNumIn.value = "1";
     qtyNumIn.addEventListener("input", function () {
       qtyVal = Math.max(1, Number(qtyNumIn.value) || 1);
@@ -1480,23 +1684,93 @@
       refreshMonitorText();
     });
     qtyRow.appendChild(qtyNumIn);
-
     const itemQtyGrid = document.createElement("div");
     itemQtyGrid.className = "form-row-2";
-    const itemFg = App.UI.createFormGroup("事项 / 物品名称", itemIn);
-    itemQtyGrid.appendChild(itemFg);
+    itemQtyGrid.appendChild(App.UI.createFormGroup("名称 / 物品", itemIn));
     itemQtyGrid.appendChild(App.UI.createFormGroup("数量", qtyRow));
-    host.appendChild(itemChipRow);
-    host.appendChild(itemQtyGrid);
+    simpleWrap.appendChild(itemChipRow);
+    simpleWrap.appendChild(itemQtyGrid);
+    host.appendChild(simpleWrap);
 
-    // 回复监控专属：核查结果胶囊
-    const replyResGroup = document.createElement("div");
-    const replyResRow = document.createElement("div");
-    replyResRow.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;";
-    replyResGroup.appendChild(App.UI.createFormGroup("现场核查结果（点选即换回复话术）", replyResRow));
-    host.appendChild(replyResGroup);
+    // 5B. 故障车 / 事故 专属区（车牌与车型分离！）
+    const vehicleWrap = document.createElement("div");
+    vehicleWrap.className = "section-stack";
+    const plateIn = document.createElement("input");
+    plateIn.type = "text";
+    plateIn.className = "form-control";
+    plateIn.placeholder = "如：粤ADH3875（选填）";
+    const peopleCountIn = document.createElement("input");
+    peopleCountIn.type = "number";
+    peopleCountIn.min = "0";
+    peopleCountIn.step = "1";
+    peopleCountIn.className = "form-control";
+    peopleCountIn.placeholder = "选填，如：17";
+    const vehRowTop = document.createElement("div");
+    vehRowTop.className = "form-row-2";
+    vehRowTop.appendChild(App.UI.createFormGroup("涉事车牌（自动大写）", plateIn));
+    const peopleCountFg = App.UI.createFormGroup("司乘人数（选填）", peopleCountIn);
+    vehRowTop.appendChild(peopleCountFg);
+    const vehTypeRow = document.createElement("div");
+    vehTypeRow.className = "chip-scroll-x";
+    vehicleWrap.appendChild(vehRowTop);
+    vehicleWrap.appendChild(App.UI.createFormGroup("车型", vehTypeRow));
 
-    // 预览与可微调文本框 + 自动入账提示条
+    const faultRow = document.createElement("div");
+    faultRow.className = "chip-scroll-x";
+    const faultGroup = App.UI.createFormGroup("故障原因", faultRow);
+    const peopleStatusRow = document.createElement("div");
+    peopleStatusRow.className = "chip-scroll-x";
+    const peopleStatusGroup = App.UI.createFormGroup("人员状态", peopleStatusRow);
+    const accImpactRow = document.createElement("div");
+    accImpactRow.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;";
+    const accImpactGroup = App.UI.createFormGroup("伤亡与路产情况", accImpactRow);
+    vehicleWrap.appendChild(faultGroup);
+    vehicleWrap.appendChild(peopleStatusGroup);
+    vehicleWrap.appendChild(accImpactGroup);
+    host.appendChild(vehicleWrap);
+
+    // 6. 处置方式胶囊（清障 / 故障车）
+    const disposalRow = document.createElement("div");
+    disposalRow.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;";
+    const disposalGroup = App.UI.createFormGroup("处置情况", disposalRow);
+    host.appendChild(disposalGroup);
+
+    // 7. 联动单位（多选胶囊）+ 粤运拯救车牌快选（勾选粤运拯救自动展开）
+    const unitRow = document.createElement("div");
+    unitRow.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;";
+    const unitGroup = App.UI.createFormGroup("协同 / 联动单位（可多选）", unitRow);
+    const rescueBox = document.createElement("div");
+    rescueBox.style.cssText = "margin-top:6px;padding:8px;border-radius:10px;border:1px solid var(--border);background:var(--bg-subtle);";
+    const rescueChipRow = document.createElement("div");
+    rescueChipRow.className = "chip-scroll-x";
+    rescueChipRow.style.marginBottom = "6px";
+    const rescuePlateIn = document.createElement("input");
+    rescuePlateIn.type = "text";
+    rescuePlateIn.className = "form-control";
+    rescuePlateIn.placeholder = "选点上方拯救车牌或手动输入（选填）";
+    rescueBox.appendChild(rescueChipRow);
+    rescueBox.appendChild(rescuePlateIn);
+    unitGroup.appendChild(rescueBox);
+    host.appendChild(unitGroup);
+
+    // 8. 自定义话术模板栏 + 预览文本框
+    const tplHeader = document.createElement("div");
+    tplHeader.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;";
+    const tplTitle = document.createElement("span");
+    tplTitle.style.cssText = "font-size:12px;font-weight:700;color:var(--text-sub);";
+    tplTitle.textContent = "话术模板（点选切换）";
+    const manageTplBtn = document.createElement("button");
+    manageTplBtn.type = "button";
+    manageTplBtn.className = "btn btn-sm btn-ghost-subtle";
+    manageTplBtn.style.cssText = "padding:2px 8px;font-size:12px;color:var(--primary,#1D4ED8);white-space:nowrap;";
+    manageTplBtn.textContent = "+ 自定义模板";
+    tplHeader.appendChild(tplTitle);
+    tplHeader.appendChild(manageTplBtn);
+
+    const tplChipRow = document.createElement("div");
+    tplChipRow.className = "chip-scroll-x";
+    tplChipRow.style.marginBottom = "6px";
+
     const msgTa = document.createElement("textarea");
     msgTa.className = "form-control";
     msgTa.rows = 3;
@@ -1506,73 +1780,125 @@
     });
     const statHintBar = document.createElement("div");
     statHintBar.style.cssText = "font-size:12px;color:var(--primary,#1D4ED8);font-weight:600;margin-top:4px;";
-    const previewGroup = App.UI.createFormGroup("发监控群话术（可直接微调文字）", msgTa);
-    previewGroup.appendChild(statHintBar);
-    host.appendChild(previewGroup);
+
+    const previewWrap = document.createElement("div");
+    previewWrap.className = "form-group";
+    previewWrap.appendChild(tplHeader);
+    previewWrap.appendChild(tplChipRow);
+    previewWrap.appendChild(msgTa);
+    previewWrap.appendChild(statHintBar);
+    host.appendChild(previewWrap);
 
     function getActiveMeta() {
-      if (subMode === "reply") {
-        const r = REPLY_RESULTS.find(function (x) { return x.key === replyResult; }) || REPLY_RESULTS[0];
-        return { category: r.cat, unit: r.unit, statDesc: r.statDesc, isTrack: r.key === "track" };
-      }
       const s = SEND_TYPES.find(function (x) { return x.key === sendType; }) || SEND_TYPES[0];
       const cat = (s.key === "accidentInit" || s.key === "accidentEnd") ? "none" : s.key;
-      return { category: cat, unit: s.unit, statDesc: s.statDesc, isTrack: false };
+      return { category: cat, unit: s.unit, statDesc: s.statDesc, isTrack: false, label: s.label };
     }
 
-    function buildMonitorSentence() {
+    function getTemplateVars() {
       const tCn = toChineseTime(timeIn.value || nowHHMM());
       const rawStake = stakeIn.value.trim();
       const normStake = App.Utils && App.Utils.normalizeQuickStake ? App.Utils.normalizeQuickStake(rawStake) : rawStake;
-      const loc = [dirVal, normStake || "相关路段"].filter(Boolean).join("");
-      const posPart = posVal ? posVal + "处" : "";
-      const posPlain = posVal || "紧急停车带";
-      const item = itemIn.value.trim() || "散落物";
-      const q = Math.max(1, Number(qtyVal) || 1);
+      const unitsArr = Array.from(selectedUnits);
+      const rPlate = rescuePlateVal.trim().toUpperCase();
+      const unitsText = unitsArr.map(function (u) {
+        return (u === "粤运拯救" && rPlate) ? ("粤运拯救（" + rPlate + "）") : u;
+      }).join("、");
+      const pCount = peopleCountIn.value.trim();
+      const peopleText = (pCount && Number(pCount) > 0 ? "司乘共" + pCount + "人，" : "") + peopleStatusVal;
+      const cleanPlate = plateIn.value.trim().toUpperCase();
+      return {
+        时间: tCn,
+        方向: dirVal,
+        桩号: normStake || "相关路段",
+        车道: posVal || "紧急停车带",
+        车牌: cleanPlate,
+        车型: vehicleTypeVal,
+        物品: itemIn.value.trim() || "障碍物",
+        数量: String(Math.max(1, Number(qtyVal) || 1)),
+        原因: faultReasonVal,
+        人员: peopleText,
+        联动: unitsText,
+        拯救车牌: rPlate,
+        处置: disposalVal || accidentImpactVal
+      };
+    }
 
-      if (subMode === "reply") {
-        if (replyResult === "empty") {
-          return "收到。" + tCn + "巡查至" + loc + "路段核查，未发现所述异常情况，现场交通正常。";
+    function buildMonitorSentence() {
+      const v = getTemplateVars();
+      // 若用户选中了自定义模板，优先按占位符渲染
+      if (activeTplId) {
+        const allTpls = loadCustomMonitorTemplates();
+        const found = (Array.isArray(allTpls[sendType]) ? allTpls[sendType] : []).find(function (x) { return x.id === activeTplId; });
+        if (found && found.content) {
+          return fillMonitorTemplate(found.content, v);
         }
-        if (replyResult === "pedestrian") {
-          return "收到。" + tCn + "巡查至" + loc + (posVal || "") + "核查，已现场安全劝离行人" + q + "名，道路通行正常。";
-        }
-        if (replyResult === "parking") {
-          return "收到。" + tCn + "巡查至" + loc + (posVal || "") + "核查，已现场劝离" + (item.indexOf("车") !== -1 ? item : "违停车辆") + q + "辆，道路恢复正常通行。";
-        }
-        if (replyResult === "broken_leave") {
-          return "收到。" + tCn + "到达" + loc + "，现场" + (item.indexOf("车") !== -1 ? item : "故障车") + "停在" + posPlain + "，司机已自行处理完毕撤离，交通恢复正常。";
-        }
-        if (replyResult === "broken_rescue") {
-          return "收到。" + tCn + "到达" + loc + "，发现" + item + "因机械故障停在" + posPlain + "，司乘人员已在护栏外，粤运拯救已在现场围蔽处理，当班人员在现场警戒。";
-        }
-        if (replyResult === "track") {
-          return "收到。" + tCn + "已到" + loc + (posVal || "") + "核查，现场" + item + "已做好安全警示措施并持续跟进处理。";
-        }
-        return "收到。" + tCn + "巡查至" + loc + "核查，发现并清理" + (posPart || "路面") + item + q + "处，道路恢复正常通行。";
       }
 
-      // 日常巡查主动快发（严格对齐三中队监控群真实话术，不含出车/归队）
+      const loc = v.方向 + v.桩号;
+      const unitPhrase = v.联动 ? (v.联动 + "在场") : "";
+
+      if (sendType === "obstacle") {
+        const posStr = posVal ? (posVal + "处") : "路面";
+        if (disposalVal === "通知养护清理") {
+          return v.时间 + "巡查至" + loc + "发现" + posStr + v.物品 + v.数量 + "处，已做好安全警示并" + (v.联动 ? "通知" + v.联动 : "通知养护单位") + "前往清理。";
+        }
+        if (disposalVal === "协同拯救协助清理") {
+          return v.时间 + "巡查至" + loc + "发现" + posStr + v.物品 + v.数量 + "处，已协同" + (v.联动 || "粤运拯救") + "清理完毕，道路恢复正常通行。";
+        }
+        if (disposalVal === "已临时移至护栏外") {
+          return v.时间 + "巡查至" + loc + "发现" + posStr + v.物品 + v.数量 + "处，已临时移至护栏外安全区域，道路恢复正常通行。";
+        }
+        return v.时间 + "巡查至" + loc + "发现并清理" + posStr + v.物品 + v.数量 + "处" + (v.联动 ? "（" + v.联动 + "协同）" : "") + "。";
+      }
+
       if (sendType === "brokenVehicle") {
-        return loc + "，发现" + item + "因机械故障停在" + posPlain + "，司乘人员已在护栏外，粤运拯救已在现场围蔽，当班人员在现场警戒。";
+        const vehDesc = (v.车牌 ? v.车牌 : "") + v.车型;
+        if (disposalVal === "司机自修暂不拖车") {
+          return v.时间 + "巡查至" + loc + "，发现" + vehDesc + "因" + v.原因 + "停在" + v.车道 + "，" + v.人员 + "，司机正在自行处理故障，暂不需要拖车。";
+        }
+        if (disposalVal === "已自行驶离") {
+          return v.时间 + "巡查至" + loc + "，现场" + vehDesc + "故障已排除并自行驶离，交通恢复正常。";
+        }
+        if (disposalVal === "已由拯救拖离现场") {
+          return v.时间 + "巡查至" + loc + "，现场" + vehDesc + "已由" + (v.联动 || "粤运拯救") + "拖离现场，交通恢复正常。";
+        }
+        return v.时间 + "巡查至" + loc + "，发现" + vehDesc + "因" + v.原因 + "停在" + v.车道 + "，" + v.人员 + "，" + (unitPhrase ? unitPhrase + "围蔽，" : "") + "当班人员在现场警戒。";
       }
+
       if (sendType === "accidentInit") {
-        return tCn + "到达" + loc + "，发现" + item + "因驾驶不当碰撞防护栏发生交通事故，事故发生后车辆停在" + posPlain + "，事故中无人员伤亡，有路产损坏（稍后电话上报），现场暂时封闭" + posPlain + "，粤运拯救、高速交警已在现场处理。";
+        const vehDesc = (v.车牌 ? v.车牌 : "") + v.车型;
+        return v.时间 + "到达" + loc + "，发现" + vehDesc + "发生交通事故，事故发生后车辆停在" + v.车道 + "，" + accidentImpactVal + "，现场暂时封闭" + v.车道 + (v.联动 ? "，" + v.联动 + "已在现场处理。" : "。");
       }
+
       if (sendType === "accidentEnd") {
-        return tCn + "粤运拯救已将" + loc + "事故车辆拖离现场，现场解封" + posPlain + "，事故处理完毕，交通恢复正常。";
+        const rName = v.拯救车牌 ? ("粤运拯救（" + v.拯救车牌 + "）") : (v.联动 || "粤运拯救");
+        return v.时间 + rName + "已将" + loc + (v.车牌 ? v.车牌 : "") + "事故车辆拖离现场，现场解封" + v.车道 + "，事故处理完毕，交通恢复正常。";
       }
+
       if (sendType === "pedestrian") {
-        return tCn + "巡查至" + loc + (posVal || "") + "发现并安全劝离行人" + q + "名，现场交通正常。";
+        return v.时间 + "巡查至" + loc + (posVal || "") + "发现并安全劝离行人" + v.数量 + "名，现场交通正常。";
       }
+
       if (sendType === "parking") {
-        return tCn + "巡查至" + loc + (posVal || "") + "劝离违停车辆" + q + "辆，现场交通正常。";
+        return v.时间 + "巡查至" + loc + (posVal || "") + "劝离违停车辆" + v.数量 + "辆，现场交通正常。";
       }
-      if (sendType === "bridge") {
-        const bName = /桥|涵|通道/.test(item) ? item : "桥涵";
-        return tCn + "巡查至" + loc + "检查" + bName + q + "次，桥面及附属设施正常。";
+
+      const bName = /桥|涵|通道/.test(v.物品) ? v.物品 : "桥涵";
+      return v.时间 + "巡查至" + loc + "检查" + bName + v.数量 + "次，桥面及附属设施正常。";
+    }
+
+    function applyTypeDefaults(typeKey) {
+      const st = SEND_TYPES.find(function (x) { return x.key === typeKey; }) || SEND_TYPES[0];
+      sendType = st.key;
+      activeTplId = "";
+      posVal = st.defaultPos;
+      if (st.key === "obstacle" || st.key === "pedestrian" || st.key === "parking" || st.key === "bridge") {
+        itemIn.value = st.defaultItem;
       }
-      return "巡查至" + loc + "发现并清理" + (posPart || "路面") + item + q + "处。";
+      disposalVal = st.defaultDisposal || "";
+      selectedUnits = new Set(st.defaultUnits || []);
+      manualEdited = false;
     }
 
     function refreshMonitorText() {
@@ -1587,13 +1913,39 @@
     }
 
     function renderMonitorChips() {
-      replySubBtn.classList.toggle("is-active", subMode === "reply");
-      sendSubBtn.classList.toggle("is-active", subMode === "send");
-      dispatchPasteBox.style.display = subMode === "reply" ? "" : "none";
-      replyResGroup.style.display = subMode === "reply" ? "" : "none";
-      sendTypeGroup.style.display = subMode === "send" ? "" : "none";
+      const isVehMode = sendType === "brokenVehicle" || sendType === "accidentInit" || sendType === "accidentEnd";
+      const isBroken = sendType === "brokenVehicle";
+      const isAccInit = sendType === "accidentInit";
+      const showDisposal = Boolean(DISPOSAL_BY_TYPE[sendType]);
+      const showUnits = sendType === "obstacle" || isVehMode;
+      const showRescuePicker = showUnits && selectedUnits.has("粤运拯救");
 
-      // 方向胶囊
+      simpleWrap.style.display = isVehMode ? "none" : "flex";
+      vehicleWrap.style.display = isVehMode ? "flex" : "none";
+      peopleCountFg.style.display = isBroken ? "" : "none";
+      faultGroup.style.display = isBroken ? "" : "none";
+      peopleStatusGroup.style.display = isBroken ? "" : "none";
+      accImpactGroup.style.display = isAccInit ? "" : "none";
+      disposalGroup.style.display = showDisposal ? "" : "none";
+      unitGroup.style.display = showUnits ? "" : "none";
+      rescueBox.style.display = showRescuePicker ? "" : "none";
+
+      // 发报类型
+      sendTypeRow.textContent = "";
+      SEND_TYPES.forEach(function (st) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "chip-btn" + (sendType === st.key ? " is-active" : "");
+        b.textContent = st.label;
+        b.addEventListener("click", function () {
+          applyTypeDefaults(st.key);
+          renderMonitorChips();
+          refreshMonitorText();
+        });
+        sendTypeRow.appendChild(b);
+      });
+
+      // 方向
       dirChipRow.textContent = "";
       dirs.filter(function (d) { return d !== "双向"; }).forEach(function (d) {
         const b = document.createElement("button");
@@ -1609,25 +1961,7 @@
         dirChipRow.appendChild(b);
       });
 
-      // 日常快发动作类型
-      sendTypeRow.textContent = "";
-      SEND_TYPES.forEach(function (st) {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "chip-btn" + (sendType === st.key ? " is-active" : "");
-        b.textContent = st.label;
-        b.addEventListener("click", function () {
-          sendType = st.key;
-          itemIn.value = st.defaultItem;
-          posVal = st.defaultPos;
-          manualEdited = false;
-          renderMonitorChips();
-          refreshMonitorText();
-        });
-        sendTypeRow.appendChild(b);
-      });
-
-      // 车道胶囊
+      // 车道
       posChipRow.textContent = "";
       POS_OPTIONS.forEach(function (po) {
         const b = document.createElement("button");
@@ -1643,29 +1977,18 @@
         posChipRow.appendChild(b);
       });
 
-      // 常见项胶囊
+      // 对应模式下的物品胶囊（不再把铁块/轮胎皮和车型混在一起）
       itemChipRow.textContent = "";
-      QUICK_ITEMS.forEach(function (name) {
+      const activeList = sendType === "obstacle" ? DEBRIS_ITEMS : (sendType === "bridge" ? BRIDGE_ITEMS : []);
+      itemChipRow.style.display = activeList.length > 0 ? "" : "none";
+      activeList.forEach(function (name) {
         const b = document.createElement("button");
         b.type = "button";
         b.className = "quick-tag-btn" + (itemIn.value.trim() === name ? " is-dir" : "");
-        b.style.flexShrink = "0";
-        b.style.whiteSpace = "nowrap";
+        b.style.cssText = "flex-shrink:0;white-space:nowrap;";
         b.textContent = name;
         b.addEventListener("click", function () {
           itemIn.value = name;
-          if (subMode === "reply") {
-            if (name === "行人") replyResult = "pedestrian";
-            else if (name === "违停车辆") replyResult = "parking";
-            else if (name === "故障车") replyResult = "broken_leave";
-            else if (replyResult !== "cleared" && replyResult !== "track") replyResult = "cleared";
-          } else {
-            if (name === "行人") sendType = "pedestrian";
-            else if (name === "违停车辆") sendType = "parking";
-            else if (name === "故障车") sendType = "brokenVehicle";
-            else if (name === "大桥" || name === "涵洞") { sendType = "bridge"; posVal = ""; }
-            else sendType = "obstacle";
-          }
           manualEdited = false;
           renderMonitorChips();
           refreshMonitorText();
@@ -1673,20 +1996,150 @@
         itemChipRow.appendChild(b);
       });
 
-      // 核查结果胶囊
-      replyResRow.textContent = "";
-      REPLY_RESULTS.forEach(function (rr) {
+      // 车型胶囊
+      vehTypeRow.textContent = "";
+      VEHICLE_TYPES.forEach(function (vt) {
         const b = document.createElement("button");
         b.type = "button";
-        b.className = "btn btn-sm " + (replyResult === rr.key ? "btn-primary" : "btn-outline");
-        b.textContent = rr.label;
+        b.className = "chip-btn" + (vehicleTypeVal === vt ? " is-active" : "");
+        b.textContent = vt;
         b.addEventListener("click", function () {
-          replyResult = rr.key;
+          vehicleTypeVal = vt;
           manualEdited = false;
           renderMonitorChips();
           refreshMonitorText();
         });
-        replyResRow.appendChild(b);
+        vehTypeRow.appendChild(b);
+      });
+
+      // 故障原因
+      faultRow.textContent = "";
+      FAULT_REASONS.forEach(function (fr) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "chip-btn" + (faultReasonVal === fr ? " is-active" : "");
+        b.textContent = fr;
+        b.addEventListener("click", function () {
+          faultReasonVal = fr;
+          manualEdited = false;
+          renderMonitorChips();
+          refreshMonitorText();
+        });
+        faultRow.appendChild(b);
+      });
+
+      // 人员状态
+      peopleStatusRow.textContent = "";
+      PEOPLE_OPTIONS.forEach(function (po) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "chip-btn" + (peopleStatusVal === po ? " is-active" : "");
+        b.textContent = po;
+        b.addEventListener("click", function () {
+          peopleStatusVal = po;
+          manualEdited = false;
+          renderMonitorChips();
+          refreshMonitorText();
+        });
+        peopleStatusRow.appendChild(b);
+      });
+
+      // 事故伤亡与路产
+      accImpactRow.textContent = "";
+      ACCIDENT_IMPACTS.forEach(function (imp) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn btn-sm " + (accidentImpactVal === imp ? "btn-primary" : "btn-outline");
+        b.textContent = imp;
+        b.addEventListener("click", function () {
+          accidentImpactVal = imp;
+          manualEdited = false;
+          renderMonitorChips();
+          refreshMonitorText();
+        });
+        accImpactRow.appendChild(b);
+      });
+
+      // 处置情况
+      disposalRow.textContent = "";
+      (DISPOSAL_BY_TYPE[sendType] || []).forEach(function (dp) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn btn-sm " + (disposalVal === dp ? "btn-primary" : "btn-outline");
+        b.textContent = dp;
+        b.addEventListener("click", function () {
+          disposalVal = dp;
+          if (dp === "通知养护清理") selectedUnits.add("养护单位");
+          if (dp === "协同拯救协助清理" || dp === "已由拯救拖离现场") selectedUnits.add("粤运拯救");
+          manualEdited = false;
+          renderMonitorChips();
+          refreshMonitorText();
+        });
+        disposalRow.appendChild(b);
+      });
+
+      // 联动单位（多选）
+      unitRow.textContent = "";
+      UNIT_OPTIONS.forEach(function (u) {
+        const on = selectedUnits.has(u);
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn btn-sm " + (on ? "btn-primary" : "btn-outline");
+        b.textContent = on ? "✓ " + u : u;
+        b.addEventListener("click", function () {
+          if (selectedUnits.has(u)) selectedUnits.delete(u);
+          else selectedUnits.add(u);
+          manualEdited = false;
+          renderMonitorChips();
+          refreshMonitorText();
+        });
+        unitRow.appendChild(b);
+      });
+
+      // 粤运拯救车牌快选（本中队优先）
+      rescueChipRow.textContent = "";
+      rescueInfo.localPlates.forEach(function (rp) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "quick-tag-btn" + (rescuePlateVal === rp ? " is-dir" : "");
+        b.style.cssText = "flex-shrink:0;white-space:nowrap;";
+        b.textContent = rp;
+        b.addEventListener("click", function () {
+          rescuePlateVal = rescuePlateVal === rp ? "" : rp;
+          rescuePlateIn.value = rescuePlateVal;
+          manualEdited = false;
+          renderMonitorChips();
+          refreshMonitorText();
+        });
+        rescueChipRow.appendChild(b);
+      });
+
+      // 模板快捷切换胶囊
+      tplChipRow.textContent = "";
+      const defChip = document.createElement("button");
+      defChip.type = "button";
+      defChip.className = "chip-btn" + (!activeTplId ? " is-active" : "");
+      defChip.textContent = "默认话术";
+      defChip.addEventListener("click", function () {
+        activeTplId = "";
+        manualEdited = false;
+        renderMonitorChips();
+        refreshMonitorText();
+      });
+      tplChipRow.appendChild(defChip);
+      const customList = (loadCustomMonitorTemplates()[sendType]) || [];
+      customList.forEach(function (tpl) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "chip-btn" + (activeTplId === tpl.id ? " is-active" : "");
+        b.textContent = tpl.name;
+        b.addEventListener("click", function () {
+          activeTplId = tpl.id;
+          manualEdited = false;
+          renderMonitorChips();
+          refreshMonitorText();
+        });
+        tplChipRow.appendChild(b);
       });
 
       Array.from(qtyRow.querySelectorAll("button[data-qty]")).forEach(function (b) {
@@ -1695,34 +2148,15 @@
       });
     }
 
-    replySubBtn.addEventListener("click", function () {
-      subMode = "reply";
-      manualEdited = false;
-      renderMonitorChips();
-      refreshMonitorText();
+    manageTplBtn.addEventListener("click", function () {
+      const meta = getActiveMeta();
+      openMonitorTemplateManagerModal(sendType, meta.label, msgTa.value, function (savedId) {
+        if (savedId) activeTplId = savedId;
+        manualEdited = false;
+        renderMonitorChips();
+        refreshMonitorText();
+      });
     });
-    sendSubBtn.addEventListener("click", function () {
-      subMode = "send";
-      const st = SEND_TYPES.find(function (x) { return x.key === sendType; }) || SEND_TYPES[0];
-      if (!itemIn.value.trim() || itemIn.value === "散落物") itemIn.value = st.defaultItem;
-      manualEdited = false;
-      renderMonitorChips();
-      refreshMonitorText();
-    });
-
-    function applyDispatchPaste() {
-      const p = parseMonitorDispatchText(dpTa.value);
-      if (!p.direction && !p.stake && !p.itemName) return;
-      if (p.direction && dirs.indexOf(p.direction) !== -1) dirVal = p.direction;
-      if (p.stake) stakeIn.value = p.stake;
-      if (p.position !== undefined && p.position !== "") posVal = p.position;
-      if (p.itemName) itemIn.value = p.itemName;
-      if (p.replyResult) replyResult = p.replyResult;
-      manualEdited = false;
-      renderMonitorChips();
-      refreshMonitorText();
-    }
-    dpTa.addEventListener("input", applyDispatchPaste);
 
     if (App.Utils && typeof App.Utils.bindQuickStakeInput === "function") {
       App.Utils.bindQuickStakeInput(stakeIn, function () {
@@ -1730,13 +2164,24 @@
         refreshMonitorText();
       });
     }
-    [stakeIn, timeIn, itemIn].forEach(function (el) {
+    plateIn.addEventListener("input", function () {
+      plateIn.value = plateIn.value.toUpperCase();
+      manualEdited = false;
+      refreshMonitorText();
+    });
+    rescuePlateIn.addEventListener("input", function () {
+      rescuePlateVal = rescuePlateIn.value.toUpperCase();
+      manualEdited = false;
+      refreshMonitorText();
+    });
+    [stakeIn, timeIn, itemIn, peopleCountIn].forEach(function (el) {
       el.addEventListener("input", function () {
         manualEdited = false;
         refreshMonitorText();
       });
     });
 
+    applyTypeDefaults(sendType);
     renderMonitorChips();
     refreshMonitorText();
 
@@ -1754,14 +2199,19 @@
       getActionPayload: function () {
         const normStake = App.Utils && App.Utils.normalizeQuickStake ? App.Utils.normalizeQuickStake(stakeIn.value.trim()) : stakeIn.value.trim();
         const meta = getActiveMeta();
+        const isVehMode = sendType === "brokenVehicle" || sendType === "accidentInit" || sendType === "accidentEnd";
+        const cleanPlate = plateIn.value.trim().toUpperCase();
+        const typeDesc = isVehMode
+          ? ((cleanPlate ? cleanPlate + " " : "") + vehicleTypeVal)
+          : (itemIn.value.trim() || "障碍物");
         return {
           category: meta.category,
           isTrack: meta.isTrack,
           direction: dirVal,
           stake: normStake,
           position: posVal,
-          type: itemIn.value.trim() || "障碍物",
-          qty: Math.max(1, Number(qtyVal) || 1),
+          type: typeDesc,
+          qty: isVehMode ? 1 : Math.max(1, Number(qtyVal) || 1),
           unit: meta.unit || "处",
           text: msgTa.value.trim()
         };
