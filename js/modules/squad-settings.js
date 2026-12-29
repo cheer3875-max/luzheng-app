@@ -1274,6 +1274,88 @@
     customExtCard.appendChild(extHint);
     body.appendChild(customExtCard);
 
+    // 施工统计口径配置（按中队隔离，零硬编码）
+    const csrMod = App.ConstructionStatRules;
+    const initStatRule = csrMod
+      ? csrMod.normalizeRule(cfg.constructionStatRule, cfg.squadName)
+      : (cfg.constructionStatRule || { includeTypes: "both", triggerTiming: "on_check_or_withdraw", dedupMode: "per_site_per_shift", unclassifiedFallback: "daily", targetStatKey: "constructionChecked" });
+    const ruleCard = document.createElement("div");
+    ruleCard.className = "card";
+    const ruleTitle = document.createElement("h3");
+    ruleTitle.className = "card-title";
+    ruleTitle.style.marginBottom = "8px";
+    ruleTitle.textContent = "施工统计口径（按中队配置）";
+    ruleCard.appendChild(ruleTitle);
+
+    const ruleGrid = document.createElement("div");
+    ruleGrid.className = "form-row-2";
+    const incSel = document.createElement("select");
+    incSel.className = "form-control";
+    [
+      { v: "special_only", l: "仅专项施工" },
+      { v: "daily_only", l: "仅日常施工" },
+      { v: "both", l: "日常 + 专项" }
+    ].forEach(function (o) { const opt = document.createElement("option"); opt.value = o.v; opt.textContent = o.l; incSel.appendChild(opt); });
+    incSel.value = initStatRule.includeTypes;
+
+    const trigSel = document.createElement("select");
+    trigSel.className = "form-control";
+    [
+      { v: "on_withdraw", l: "仅撤场时计入" },
+      { v: "on_check", l: "检查/进场即计入" },
+      { v: "on_check_or_withdraw", l: "检查/进场或撤场触发" }
+    ].forEach(function (o) { const opt = document.createElement("option"); opt.value = o.v; opt.textContent = o.l; trigSel.appendChild(opt); });
+    trigSel.value = initStatRule.triggerTiming;
+    ruleGrid.appendChild(App.UI.createFormGroup("计入施工类别", incSel));
+    ruleGrid.appendChild(App.UI.createFormGroup("触发时机", trigSel));
+
+    const ruleGrid2 = document.createElement("div");
+    ruleGrid2.className = "form-row-2";
+    const dedupSel = document.createElement("select");
+    dedupSel.className = "form-control";
+    [
+      { v: "per_site_per_shift", l: "同点位单班去重（最多1）" },
+      { v: "per_action", l: "按每次动作累计" }
+    ].forEach(function (o) { const opt = document.createElement("option"); opt.value = o.v; opt.textContent = o.l; dedupSel.appendChild(opt); });
+    dedupSel.value = initStatRule.dedupMode;
+
+    const fbSel = document.createElement("select");
+    fbSel.className = "form-control";
+    [
+      { v: "daily", l: "未分类旧记录视作日常" },
+      { v: "special", l: "未分类旧记录视作专项" }
+    ].forEach(function (o) { const opt = document.createElement("option"); opt.value = o.v; opt.textContent = o.l; fbSel.appendChild(opt); });
+    fbSel.value = initStatRule.unclassifiedFallback;
+    ruleGrid2.appendChild(App.UI.createFormGroup("去重模式", dedupSel));
+    ruleGrid2.appendChild(App.UI.createFormGroup("旧记录兜底", fbSel));
+
+    const rulePreview = document.createElement("div");
+    rulePreview.className = "card-note";
+    rulePreview.style.margin = "6px 0 0";
+    function collectStatRule() {
+      return {
+        includeTypes: incSel.value,
+        triggerTiming: trigSel.value,
+        dedupMode: dedupSel.value,
+        unclassifiedFallback: fbSel.value,
+        targetStatKey: "constructionChecked"
+      };
+    }
+    function refreshRulePreview() {
+      const r = collectStatRule();
+      rulePreview.textContent = "当前口径：" + (csrMod
+        ? csrMod.formatRuleSummary(r, nameInput.value.trim() || cfg.squadName || "当前中队")
+        : "已配置自定义施工统计规则");
+    }
+    [incSel, trigSel, dedupSel, fbSel].forEach(function (sel) { sel.addEventListener("change", refreshRulePreview); });
+    nameInput.addEventListener("input", refreshRulePreview);
+    refreshRulePreview();
+
+    ruleCard.appendChild(ruleGrid);
+    ruleCard.appendChild(ruleGrid2);
+    ruleCard.appendChild(rulePreview);
+    body.appendChild(ruleCard);
+
     pkgCard.appendChild(importPkgInput);
     pkgCard.appendChild(pkgRow);
     body.appendChild(pkgCard);
@@ -1317,6 +1399,7 @@
         gapNormalKm: Number(gapNormalInput.value),
         gapEmergencyKm: Number(gapEmergencyInput.value),
         exitCountsAsCheck: Boolean(exitCountCb.checked),
+        constructionStatRule: collectStatRule(),
         holidayMode: {
           enabled: Boolean(holidayCb.checked),
           label: holidayLabelInput.value.trim(),
@@ -1359,6 +1442,11 @@
       };
       if (App.Storage && App.Storage.saveSquadSettings) {
         App.Storage.saveSquadSettings(next);
+      }
+      // 切换规则后立即按当前班次动作日志无漂移重算施工统计
+      const pcMod = App.Modules && App.Modules["patrol-checks"];
+      if (pcMod && typeof pcMod.recomputeCurrentShiftConstructionStat === "function") {
+        pcMod.recomputeCurrentShiftConstructionStat();
       }
       // 同步兼容旧的「撤场计次」与「辖区范围」键，确保全局一致
       try {

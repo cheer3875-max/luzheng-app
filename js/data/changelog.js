@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.18";
+  const APP_VERSION = "v2.6.19";
   const CHANGELOG = [
+    {
+      version: "v2.6.19",
+      date: "2026-12-30",
+      type: "minor",
+      major: false,
+      items: [
+        "新增「施工日常/专项分类 + 按中队可配置施工统计口径」（App.ConstructionStatRules）：支持在「中队与路段自定义设置」独立配置计入类别、触发时机、去重模式与未分类旧记录兜底（三中队默认「仅专项 + 仅撤场 + 单班去重」，一/二中队默认兼容历史全计）",
+        "施工点位卡片新增一键「日常 / 专项 / 未分类」切换胶囊与「已计入统计 / 仅记录」徽章；动作日志全量留痕，支持修改分类、切换规则与撤销撤场时纯函数无漂移派生重算",
+        "归档快照保存 statRuleSummary 口径说明并在实时看板「施工风险占比」卡片下方透出，防止跨中队误读等量对比"
+      ]
+    },
     {
       version: "v2.6.18",
       date: "2026-12-30",

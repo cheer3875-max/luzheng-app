@@ -1610,6 +1610,7 @@
       gapNormalKm: 5,
       gapEmergencyKm: 3,
       exitCountsAsCheck: true,
+      constructionStatRule: null,
       crewPresets: ["A班", "B班", "C班"],
       holidayMode: {
         enabled: false,
@@ -1727,7 +1728,10 @@
         : def.repairHandlers,
       rescueVehiclesBySquad: raw.rescueVehiclesBySquad && typeof raw.rescueVehiclesBySquad === "object" && !Array.isArray(raw.rescueVehiclesBySquad)
         ? raw.rescueVehiclesBySquad
-        : null
+        : null,
+      constructionStatRule: App.ConstructionStatRules && typeof App.ConstructionStatRules.normalizeRule === "function"
+        ? App.ConstructionStatRules.normalizeRule(raw.constructionStatRule, raw.squadName)
+        : (raw.constructionStatRule && typeof raw.constructionStatRule === "object" ? raw.constructionStatRule : null)
     };
   }
 

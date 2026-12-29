@@ -487,6 +487,7 @@
       stakeSamples: stakeSamples,
       topHotspot: topHotspot,
       topHotspotCount: topHotCnt,
+      statRuleSummary: (draft && draft.statRuleSummary) || (latestShift && latestShift.statRuleSummary) || "",
       error: ""
     };
   }
@@ -1725,6 +1726,13 @@
         var rp = document.createElement("span"); rp.className = "rd-risk-pct"; rp.textContent = rk.pct + "%";
         rr.appendChild(rl); rr.appendChild(rt); rr.appendChild(rp); riskCard.appendChild(rr);
       });
+      if (focus.statRuleSummary) {
+        var srNote = document.createElement("div");
+        srNote.className = "rd-radar-tip";
+        srNote.style.textAlign = "left";
+        srNote.textContent = "统计口径：" + focus.statRuleSummary;
+        riskCard.appendChild(srNote);
+      }
       content.appendChild(riskCard);
 
       // Row 3 右：辖区桩号热点密度矩阵

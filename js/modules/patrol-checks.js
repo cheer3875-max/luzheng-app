@@ -615,53 +615,86 @@
    * @param {number} correctedDelta - 本次纠正违规增量（0 或 1）
    * @returns {{checkedAdded: number, correctedAdded: number}} 实际联动增量
    */
+  function getConstructionActionLogs() {
+    const d = App.getData ? App.getData() : null;
+    if (!d) return [];
+    if (!Array.isArray(d.constructionActionLogs)) d.constructionActionLogs = [];
+    return d.constructionActionLogs;
+  }
+
+  function recomputeShiftConstructionStat(dateStr, shiftKey) {
+    const csr = App.ConstructionStatRules;
+    const sm = App.Modules && App.Modules["shift-stats"];
+    if (!csr || !sm || typeof sm.setConstructionCheckedCount !== "function") return 0;
+    const shiftId = dateStr + "_" + shiftKey;
+    const rule = csr.getActiveRule();
+    const allLogs = getConstructionActionLogs();
+    const shiftLogs = allLogs.filter(function (l) { return l && l.shiftId === shiftId && !l.revoked; });
+    const evalRes = csr.evaluateConstructionCount(shiftLogs, rule);
+    const countedSet = {};
+    evalRes.countedIds.forEach(function (id) { countedSet[id] = true; });
+    shiftLogs.forEach(function (l) { l.isCounted = Boolean(countedSet[l.id]); });
+    sm.setConstructionCheckedCount(dateStr, shiftKey, evalRes.count);
+    return evalRes.count;
+  }
+
+  function recomputeCurrentShiftConstructionStat() {
+    const ctx = getShiftCtx();
+    if (!ctx || !ctx.date || !ctx.shiftKey) return 0;
+    return recomputeShiftConstructionStat(ctx.date, ctx.shiftKey);
+  }
+
+  function recordConstructionAction(site, actionName) {
+    if (!site || isNonLaneWork(site)) return { counted: false, feedback: "" };
+    const csr = App.ConstructionStatRules;
+    const ctx = getShiftCtx();
+    const shiftId = ctx.date + "_" + ctx.shiftKey;
+    const rule = csr ? csr.getActiveRule() : null;
+    const logs = getConstructionActionLogs();
+    const prevCount = csr ? csr.evaluateConstructionCount(logs.filter(function (l) { return l && l.shiftId === shiftId && !l.revoked; }), rule).count : 0;
+    const entry = {
+      id: (App.Utils && App.Utils.generateId ? App.Utils.generateId("cal") : ("cal_" + Date.now() + "_" + Math.floor(Math.random() * 999))),
+      siteId: String(site.id || ""),
+      shiftId: shiftId,
+      workType: site.workCategory === "special" ? "special" : (site.workCategory === "daily" ? "daily" : "unclassified"),
+      action: actionName,
+      timestamp: Date.now(),
+      isCounted: false,
+      revoked: false
+    };
+    logs.push(entry);
+    const nextCount = recomputeShiftConstructionStat(ctx.date, ctx.shiftKey);
+    const counted = nextCount > prevCount;
+    const feedback = csr ? csr.getActionFeedbackText(entry, rule, counted) : "";
+    return { counted: counted, feedback: feedback, entry: entry, count: nextCount };
+  }
+
   function syncConstructionCheckToShift(site, correctedDelta) {
     if (isNonLaneWork(site)) {
       return { checkedAdded: 0, correctedAdded: 0 };
     }
     const ctx = getShiftCtx();
-    if (!Array.isArray(site.countedShiftTokens)) {
-      site.countedShiftTokens = [];
-    }
+    const prevCount = (App.ConstructionStatRules ? recomputeShiftConstructionStat(ctx.date, ctx.shiftKey) : 0);
     let checkedAdd = 0;
-    // 仅在施工点已进场时才自动计入当班「检查施工点」次数
-    if (getEntryStatus(site) === "已进场" && site.countedShiftTokens.indexOf(ctx.token) === -1) {
-      site.countedShiftTokens.push(ctx.token);
-      checkedAdd = 1;
+    if (getEntryStatus(site) === "已进场") {
+      const rec = recordConstructionAction(site, "check");
+      checkedAdd = rec.counted ? 1 : 0;
     }
     const corrAdd = Number(correctedDelta) > 0 ? Math.floor(Number(correctedDelta)) : 0;
-
     const sm = App.Modules && App.Modules["shift-stats"];
-    if ((checkedAdd > 0 || corrAdd > 0) && sm && typeof sm.adjustConstructionStats === "function") {
-      sm.adjustConstructionStats(ctx.date, ctx.shiftKey, checkedAdd, corrAdd);
+    if (corrAdd > 0 && sm && typeof sm.adjustConstructionStats === "function") {
+      sm.adjustConstructionStats(ctx.date, ctx.shiftKey, 0, corrAdd);
     }
-    return { checkedAdded: checkedAdd, correctedAdded: corrAdd };
+    if (App.ConstructionStatRules) {
+      recomputeShiftConstructionStat(ctx.date, ctx.shiftKey);
+    }
+    return { checkedAdded: checkedAdd, correctedAdded: corrAdd, prevCount: prevCount };
   }
 
-  /**
-   * 撤场检查独立计次：开启「撤场计入检查次数」时，同一班次内查了进场又查了撤场共算 2 次。
-   * 使用独立令牌 `${date}_${shift}_exit` 去重，防止连点重复累加。
-   * @param {object} site - 施工点对象
-   * @returns {number} 本次实际新增的检查次数（0 或 1）
-   */
   function syncConstructionExitToShift(site) {
-    if (isNonLaneWork(site) || !loadExitCountsAsCheck()) {
-      return 0;
-    }
-    const ctx = getShiftCtx();
-    if (!Array.isArray(site.countedExitShiftTokens)) {
-      site.countedExitShiftTokens = [];
-    }
-    const exitToken = ctx.token + "_exit";
-    if (site.countedExitShiftTokens.indexOf(exitToken) !== -1) {
-      return 0;
-    }
-    site.countedExitShiftTokens.push(exitToken);
-    const sm = App.Modules && App.Modules["shift-stats"];
-    if (sm && typeof sm.adjustConstructionStats === "function") {
-      sm.adjustConstructionStats(ctx.date, ctx.shiftKey, 1, 0);
-    }
-    return 1;
+    if (isNonLaneWork(site)) return 0;
+    const rec = recordConstructionAction(site, "withdraw");
+    return rec.counted ? 1 : 0;
   }
 
   function confirmConstructionEntry(site) {
@@ -670,37 +703,54 @@
     site.manualEnteredAt = Date.now();
     site.enteredAt = shortNow();
     site.updatedAt = Date.now();
+    // 撤销可能存在的本班撤场动作并按当前口径重算
+    const ctx = getShiftCtx();
+    const shiftId = ctx.date + "_" + ctx.shiftKey;
+    getConstructionActionLogs().forEach(function (l) {
+      if (l && l.siteId === site.id && l.shiftId === shiftId && l.action === "withdraw" && !l.revoked) {
+        l.revoked = true;
+      }
+    });
+    const rec = recordConstructionAction(site, "enter");
     App.commitData();
-    App.UI.showToast("已确认进场，检查后将自动计入当班「检查施工点」", "success");
+    App.UI.showToast(rec.feedback || "已确认进场", rec.counted ? "success" : "info");
   }
 
   function setConstructionExitStatus(site, nextExit) {
     site.exitStatus = nextExit;
     const nowText = shortNow();
-    let added = 0;
+    const ctx = getShiftCtx();
+    const shiftId = ctx.date + "_" + ctx.shiftKey;
     if (nextExit === "正在撤场") {
       site.exitingAt = nowText;
-      if (site.status === "已结束") {
-        site.status = "在施";
-      }
-      // 仅「已撤场」计入撤场检查次数，“正在撤场”只做状态标记并结转下一班跟进
+      if (site.status === "已结束") site.status = "在施";
+      getConstructionActionLogs().forEach(function (l) {
+        if (l && l.siteId === site.id && l.shiftId === shiftId && l.action === "withdraw" && !l.revoked) {
+          l.revoked = true;
+        }
+      });
+      recomputeShiftConstructionStat(ctx.date, ctx.shiftKey);
       site.updatedAt = Date.now();
       App.commitData();
-      App.UI.showToast("已标记「正在撤场」（不计次），将自动带入下一班跟进", "info");
+      App.UI.showToast("已标记「正在撤场」，将自动带入下一班跟进", "info");
       return;
     }
     if (nextExit === "已撤场") {
       site.exitedAt = nowText;
       site.status = "已结束";
-      added = syncConstructionExitToShift(site);
+      const rec = recordConstructionAction(site, "withdraw");
       site.updatedAt = Date.now();
       App.commitData();
-      App.UI.showToast(
-        added > 0 ? "已标记「已撤场」（当班检查 +1 个）并归档" : "已归档为撤场结束",
-        "success"
-      );
+      App.UI.showToast(rec.feedback || "已标记「已撤场」并归档", rec.counted ? "success" : "info");
       return;
     }
+    // 撤销撤场恢复为在施
+    getConstructionActionLogs().forEach(function (l) {
+      if (l && l.siteId === site.id && l.shiftId === shiftId && l.action === "withdraw" && !l.revoked) {
+        l.revoked = true;
+      }
+    });
+    recomputeShiftConstructionStat(ctx.date, ctx.shiftKey);
     site.updatedAt = Date.now();
     App.commitData();
   }
@@ -2313,6 +2363,43 @@
         card.appendChild(meta);
       }
 
+      // 展示「日常 / 专项 / 未分类」一键切换胶囊 + 「已计入统计 / 仅记录」徽章
+      const csrCard = App.ConstructionStatRules;
+      if (csrCard) {
+        const clsRow = document.createElement("div");
+        clsRow.className = "badge-row";
+        clsRow.style.marginTop = "6px";
+        const curCat = site.workCategory === "special" ? "special" : (site.workCategory === "daily" ? "daily" : "");
+        const toggleCatBtn = document.createElement("button");
+        toggleCatBtn.type = "button";
+        toggleCatBtn.className = "btn btn-sm " + (curCat === "special" ? "btn-primary" : "btn-outline");
+        toggleCatBtn.style.cssText = "min-height:24px;padding:1px 8px;font-size:11px;border-radius:999px;" + (curCat === "" ? "border-style:dashed;" : "");
+        toggleCatBtn.textContent = curCat === "special" ? "专项" : (curCat === "daily" ? "日常" : "未分类 · 点此归类");
+        toggleCatBtn.title = "点击一键切换 日常 / 专项 分类";
+        toggleCatBtn.addEventListener("click", function () {
+          site.workCategory = curCat === "special" ? "daily" : "special";
+          site.updatedAt = Date.now();
+          const ctxNow = getShiftCtx();
+          const shiftIdNow = ctxNow.date + "_" + ctxNow.shiftKey;
+          getConstructionActionLogs().forEach(function (l) {
+            if (l && l.siteId === site.id && l.shiftId === shiftIdNow) {
+              l.workType = site.workCategory;
+            }
+          });
+          recomputeShiftConstructionStat(ctxNow.date, ctxNow.shiftKey);
+          App.commitData();
+          App.UI.showToast("已归类为「" + (site.workCategory === "special" ? "专项" : "日常") + "」，统计已重算", "info");
+        });
+        clsRow.appendChild(toggleCatBtn);
+
+        const ctxBadge = getShiftCtx();
+        const isSiteCounted = getConstructionActionLogs().some(function (l) {
+          return l && l.siteId === site.id && l.shiftId === (ctxBadge.date + "_" + ctxBadge.shiftKey) && !l.revoked && l.isCounted;
+        });
+        clsRow.appendChild(App.UI.createBadge(isSiteCounted ? "已计入统计" : "仅记录", isSiteCounted ? "success" : "neutral"));
+        card.appendChild(clsRow);
+      }
+
       // 展示问题整改记录
       const rectLogs = Array.isArray(site.rectifyLogs) ? site.rectifyLogs : [];
       if (rectLogs.length > 0) {
@@ -3061,6 +3148,8 @@
     parseStakeRangeMeters: parseStakeRangeMeters,
     isStakeInJurisdiction: isStakeInJurisdiction,
     isNonLaneWork: isNonLaneWork,
+    recomputeCurrentShiftConstructionStat: recomputeCurrentShiftConstructionStat,
+    getConstructionActionLogs: getConstructionActionLogs,
     buildActiveConstructionHandoverBlock: buildActiveConstructionHandoverBlock
   };
 })(window);

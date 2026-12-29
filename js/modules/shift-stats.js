@@ -1949,6 +1949,29 @@
    * @param {number} correctedDelta - 纠正违规增量
    * @returns {boolean} 是否触发同步
    */
+  function setConstructionCheckedCount(dateStr, shiftKey, exactCount) {
+    const val = Math.max(0, Math.floor(Number(exactCount) || 0));
+    if (!dateStr || !shiftKey) return false;
+    const data = App.getData ? App.getData() : null;
+    if (data && Array.isArray(data.shiftLogs)) {
+      data.shiftLogs.forEach(function (log) {
+        if (log && log.date === dateStr && log.shiftKey === shiftKey) {
+          log.dailySummary = normalizeDailySummary(log);
+          log.dailySummary.constructionChecked = val;
+          log.constructionChecks = val;
+          log.updatedAt = Date.now();
+        }
+      });
+    }
+    const cur = ensureDraft();
+    if (cur.date === dateStr && cur.shiftKey === shiftKey) {
+      cur.dailySummary = normalizeDailySummary(cur);
+      cur.dailySummary.constructionChecked = val;
+      persistDraft({ silent: true });
+    }
+    return true;
+  }
+
   function adjustConstructionStats(dateStr, shiftKey, checkedDelta, correctedDelta) {
     const chkStep = Number(checkedDelta) || 0;
     const corStep = Number(correctedDelta) || 0;
@@ -5829,6 +5852,9 @@
               mobileTrips: sanitizeCount(current.mobileTrips, false),
               dailySummary: ds,
               serviceAreaChecks: getAutoServiceAreaChecks(dateStr, current.shiftKey),
+              statRuleSummary: (App.ConstructionStatRules && typeof App.ConstructionStatRules.formatRuleSummary === "function")
+                ? App.ConstructionStatRules.formatRuleSummary(App.ConstructionStatRules.getActiveRule(), (App.Storage && App.Storage.loadSquadSettings ? App.Storage.loadSquadSettings().squadName : ""))
+                : "",
               stats23: stats23,
               obstacleHits: normalizeObstacleHits(current.obstacleHits),
               rushGateLogs: normalizeRushGateLogs(current.rushGateLogs),
@@ -6308,6 +6334,7 @@
     buildNewSystemChecklistText: buildNewSystemChecklistText,
     adjustFacilityDefects: adjustFacilityDefects,
     adjustConstructionStats: adjustConstructionStats,
+    setConstructionCheckedCount: setConstructionCheckedCount,
     adjustStopWorkNotices: adjustStopWorkNotices,
     adjustLegalDocsManual: adjustLegalDocsManual,
     adjustServiceAreaNotices: adjustServiceAreaNotices,
