@@ -525,10 +525,12 @@
    * - 升序方向（默认广州方向）：从小到大升序
    * - 降序方向（默认广西方向）：从大到小降序
    * @param {Array<object>} sites - 当前筛选后的施工点数组
+   * @param {string} [filterLabel] - 当前筛选范围文案（如：在施/待查、待进场/计划）
    * @returns {string}
    */
-  function formatFilteredConstructionSummary(sites) {
+  function formatFilteredConstructionSummary(sites, filterLabel) {
     const list = Array.isArray(sites) ? sites : [];
+    const ctx = getShiftCtx();
     const dm =
       App.Utils && typeof App.Utils.getDirectionMapping === "function"
         ? App.Utils.getDirectionMapping()
@@ -560,18 +562,23 @@
       });
     }
 
-    function formatRow(s) {
+    function formatRow(s, idx) {
       const isLt = Boolean(s.isLongTerm || /长期/.test(String(s.termType || "")));
-      const parts = [
-        (isLt ? "[长期] " : "") + (s.stake || ""),
-        s.title || "涉路施工作业"
-      ];
-      if (s.schedule) parts.push("时段：" + s.schedule);
-      if (s.contractor) parts.push("施工单位/安全员：" + s.contractor);
-      return parts.filter(Boolean).join(" | ");
+      const head = (idx + 1) + ". " + (isLt ? "[长期] " : "") + [s.stake || "", s.title || "涉路施工作业"].filter(Boolean).join(" ");
+      const details = [];
+      if (s.lanes) details.push("占道：" + s.lanes);
+      if (s.schedule) details.push("时段：" + s.schedule);
+      if (details.length > 0) {
+        return head + "\n   " + details.join(" ｜ ");
+      }
+      return head;
     }
 
-    const sections = ["【当班涉路施工报备汇总（共 " + list.length + " 处）】"];
+    const titleMeta = [ctx.date || "", ctx.shiftName || ""].filter(Boolean).join(" ");
+    const sections = [
+      "【涉路施工汇总" + (titleMeta ? " · " + titleMeta : "") + "】",
+      filterLabel ? "范围：" + filterLabel + "（共 " + list.length + " 处）" : "共 " + list.length + " 处"
+    ];
     const sortedAsc = sortByStake(ascGroup, true);
     const sortedDesc = sortByStake(descGroup, false);
     const sortedOther = sortByStake(other, true);
@@ -579,22 +586,22 @@
     if (sortedAsc.length > 0) {
       sections.push("");
       sections.push("▶ " + dm.ascLabel + "（" + sortedAsc.length + " 处）");
-      sortedAsc.forEach(function (s) {
-        sections.push(formatRow(s));
+      sortedAsc.forEach(function (s, idx) {
+        sections.push(formatRow(s, idx));
       });
     }
     if (sortedDesc.length > 0) {
       sections.push("");
       sections.push("▶ " + dm.descLabel + "（" + sortedDesc.length + " 处）");
-      sortedDesc.forEach(function (s) {
-        sections.push(formatRow(s));
+      sortedDesc.forEach(function (s, idx) {
+        sections.push(formatRow(s, idx));
       });
     }
     if (sortedOther.length > 0) {
       sections.push("");
       sections.push("▶ 双向/其他（" + sortedOther.length + " 处）");
-      sortedOther.forEach(function (s) {
-        sections.push(formatRow(s));
+      sortedOther.forEach(function (s, idx) {
+        sections.push(formatRow(s, idx));
       });
     }
 

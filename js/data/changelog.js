@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.4";
+  const APP_VERSION = "v2.6.5";
   const CHANGELOG = [
+    {
+      version: "v2.6.5",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "新增服务区检查发群模板库（内置「怀城服务区北区（现场整改）」与「龙甫服务区北区（正常）」两套模板），支持打卡弹窗一键套用、自动按服务区名匹配与自定义增删",
+        "优化「涉路施工汇总」与「施工检查日报/月报」复制输出模板：补齐日期与班次标题、筛选范围说明，改为分方向编号排版并精简冗长施工单位/安全员信息"
+      ]
+    },
     {
       version: "v2.6.4",
       date: "2026-12-29",

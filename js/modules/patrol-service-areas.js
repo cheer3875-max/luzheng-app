@@ -801,11 +801,187 @@
     });
   }
 
+  const SA_TPL_STORAGE_KEY = "luzheng_sa_msg_templates_v1";
+  const DEFAULT_SA_TEMPLATES = [
+    {
+      id: "sa_tpl_hc_north",
+      name: "怀城服务区北区（现场整改）",
+      areaHint: "怀城服务区北区",
+      text: "结束检查怀城服务区北区，车辆停放有序，保洁和保安在岗，部省站三级调度系统在线。检查发现：第三卫生间有异味，已现场整改完毕，现往广西方向继续巡查。"
+    },
+    {
+      id: "sa_tpl_lf_north",
+      name: "龙甫服务区北区（正常）",
+      areaHint: "龙甫服务区北区",
+      text: "结束对龙甫服务区北区检查，区内卫生良好，车辆停放有序，保洁和保安在岗。掉头往广州方向继续巡查。"
+    }
+  ];
+
+  function loadServiceAreaTemplates() {
+    try {
+      const raw = global.localStorage ? global.localStorage.getItem(SA_TPL_STORAGE_KEY) : null;
+      if (!raw) return DEFAULT_SA_TEMPLATES.map(function (t) { return Object.assign({}, t); });
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed) || parsed.length === 0) {
+        return DEFAULT_SA_TEMPLATES.map(function (t) { return Object.assign({}, t); });
+      }
+      return parsed.filter(function (t) { return t && typeof t.text === "string" && t.text.trim(); });
+    } catch (_) {
+      return DEFAULT_SA_TEMPLATES.map(function (t) { return Object.assign({}, t); });
+    }
+  }
+
+  function saveServiceAreaTemplates(list) {
+    try {
+      if (global.localStorage) {
+        global.localStorage.setItem(SA_TPL_STORAGE_KEY, JSON.stringify(list));
+      }
+    } catch (_) {}
+  }
+
   function buildServiceAreaGroupMsg(areaName) {
+    const cleanName = String(areaName || "").trim();
+    if (cleanName) {
+      const tpls = loadServiceAreaTemplates();
+      const matched = tpls.find(function (t) {
+        return (t.areaHint && t.areaHint === cleanName) ||
+          (t.name && t.name.indexOf(cleanName) === 0);
+      });
+      if (matched && matched.text) {
+        return matched.text;
+      }
+    }
     const now = new Date();
     const hh = String(now.getHours()).padStart(2, "0");
     const mm = String(now.getMinutes()).padStart(2, "0");
-    return hh + "时" + mm + "分巡查" + areaName + "，场区交通秩序、消防安全及危化品车停放情况正常。";
+    return hh + "时" + mm + "分巡查" + cleanName + "，场区交通秩序、消防安全及危化品车停放情况正常。";
+  }
+
+  function openServiceAreaTemplatesModal(onChanged) {
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    const addCard = document.createElement("div");
+    addCard.className = "card";
+    const nameIn = document.createElement("input");
+    nameIn.type = "text";
+    nameIn.className = "form-control";
+    nameIn.placeholder = "如：龙甫服务区北区（正常）";
+    const areaIn = document.createElement("input");
+    areaIn.type = "text";
+    areaIn.className = "form-control";
+    areaIn.placeholder = "匹配服务区名（选填），如：龙甫服务区北区";
+    const textIn = document.createElement("textarea");
+    textIn.className = "form-control";
+    textIn.rows = 3;
+    textIn.placeholder = "输入检查服务区发群模板文案…";
+
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "btn btn-primary btn-block";
+    addBtn.textContent = "保存新模板";
+
+    addCard.appendChild(App.UI.createFormGroup("模板名称", nameIn));
+    addCard.appendChild(App.UI.createFormGroup("对应服务区（选填，用于自动匹配）", areaIn));
+    addCard.appendChild(App.UI.createFormGroup("模板内容", textIn));
+    addCard.appendChild(addBtn);
+    body.appendChild(addCard);
+
+    const listBox = document.createElement("div");
+    listBox.className = "section-stack";
+    body.appendChild(listBox);
+
+    function renderTplList() {
+      listBox.textContent = "";
+      const list = loadServiceAreaTemplates();
+      if (list.length === 0) {
+        listBox.appendChild(App.UI.createEmptyState("暂无模板", "可在上方新增服务区发群模板。"));
+        return;
+      }
+      list.forEach(function (tpl, idx) {
+        const card = document.createElement("div");
+        card.className = "card";
+        card.style.padding = "10px 12px";
+
+        const head = document.createElement("div");
+        head.className = "card-header";
+        head.style.marginBottom = "6px";
+        const title = document.createElement("strong");
+        title.textContent = tpl.name || ("模板 " + (idx + 1));
+
+        const ops = document.createElement("div");
+        ops.className = "badge-row";
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "btn btn-sm btn-outline";
+        copyBtn.textContent = "复制";
+        copyBtn.addEventListener("click", function () {
+          App.Utils.copyText(tpl.text).then(function (ok) {
+            App.UI.showToast(ok ? "已复制模板：" + (tpl.name || "") : "复制失败", ok ? "success" : "warning");
+          });
+        });
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-sm btn-danger-outline";
+        delBtn.textContent = "删除";
+        delBtn.addEventListener("click", function () {
+          const next = loadServiceAreaTemplates().filter(function (_, i) { return i !== idx; });
+          saveServiceAreaTemplates(next);
+          renderTplList();
+          if (typeof onChanged === "function") onChanged();
+          App.UI.showToast("已删除模板", "info");
+        });
+        ops.appendChild(copyBtn);
+        ops.appendChild(delBtn);
+        head.appendChild(title);
+        head.appendChild(ops);
+
+        const content = document.createElement("div");
+        content.className = "text-muted";
+        content.style.cssText = "font-size:13px;line-height:1.55;white-space:pre-wrap;";
+        content.textContent = tpl.text;
+
+        card.appendChild(head);
+        card.appendChild(content);
+        listBox.appendChild(card);
+      });
+    }
+
+    addBtn.addEventListener("click", function () {
+      const txt = textIn.value.trim();
+      if (!txt) {
+        App.UI.showToast("请先输入模板内容", "warning");
+        textIn.focus();
+        return;
+      }
+      const list = loadServiceAreaTemplates();
+      list.unshift({
+        id: App.Utils.generateId ? App.Utils.generateId("satpl") : ("satpl_" + Date.now()),
+        name: nameIn.value.trim() || (areaIn.value.trim() ? areaIn.value.trim() + "模板" : "服务区检查模板"),
+        areaHint: areaIn.value.trim(),
+        text: txt
+      });
+      saveServiceAreaTemplates(list);
+      nameIn.value = "";
+      areaIn.value = "";
+      textIn.value = "";
+      renderTplList();
+      if (typeof onChanged === "function") onChanged();
+      App.UI.showToast("已保存服务区发群模板", "success");
+    });
+
+    renderTplList();
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "btn btn-outline btn-block";
+    closeBtn.textContent = "关闭";
+    const close = App.UI.openModal({
+      title: "服务区检查发群模板",
+      bodyEl: body,
+      footerEl: closeBtn
+    });
+    closeBtn.addEventListener("click", close);
   }
 
   function openServiceAreaLogsModal() {
@@ -879,6 +1055,69 @@
     body.appendChild(okCopyBtn);
     body.appendChild(okOnlyBtn);
     body.appendChild(issueBtn);
+
+    // 快捷发群模板（自动置顶匹配当前服务区）
+    const tplWrap = document.createElement("div");
+    tplWrap.style.marginTop = "4px";
+    const tplHead = document.createElement("div");
+    tplHead.style.cssText = "display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;";
+    const tplTitle = document.createElement("span");
+    tplTitle.className = "text-muted";
+    tplTitle.style.fontSize = "12px";
+    tplTitle.textContent = "常用检查发群模板";
+    const manageTplBtn = document.createElement("button");
+    manageTplBtn.type = "button";
+    manageTplBtn.className = "btn btn-sm btn-ghost-subtle";
+    manageTplBtn.style.cssText = "min-height:28px;padding:2px 8px;font-size:12px;";
+    manageTplBtn.textContent = "管理/新增模板";
+    manageTplBtn.addEventListener("click", function () {
+      openServiceAreaTemplatesModal(renderQuickTpls);
+    });
+    tplHead.appendChild(tplTitle);
+    tplHead.appendChild(manageTplBtn);
+    tplWrap.appendChild(tplHead);
+
+    const tplListEl = document.createElement("div");
+    tplListEl.className = "section-stack";
+    tplListEl.style.gap = "6px";
+    function renderQuickTpls() {
+      tplListEl.textContent = "";
+      const allTpls = loadServiceAreaTemplates();
+      const sorted = allTpls.slice().sort(function (a, b) {
+        const aMatch = (a.areaHint && a.areaHint === area.name) || (a.name && a.name.indexOf(area.name) === 0) ? 1 : 0;
+        const bMatch = (b.areaHint && b.areaHint === area.name) || (b.name && b.name.indexOf(area.name) === 0) ? 1 : 0;
+        return bMatch - aMatch;
+      });
+      sorted.forEach(function (tpl) {
+        const tb = document.createElement("button");
+        tb.type = "button";
+        tb.className = "btn btn-sm btn-secondary btn-block";
+        tb.style.cssText = "text-align:left;justify-content:flex-start;line-height:1.4;white-space:normal;";
+        tb.textContent = "模板发群 · " + (tpl.name || "服务区检查模板");
+        tb.addEventListener("click", function () {
+          if (closeFn) closeFn();
+          markServiceAreaNormal(area);
+          if (App.ActionBus && typeof App.ActionBus.copyGroupMessage === "function") {
+            App.ActionBus.copyGroupMessage({
+              text: tpl.text,
+              sendType: "serviceArea",
+              label: tpl.name || "服务区巡查",
+              stake: area.stake || "",
+              direction: area.direction || "",
+              successMsg: "已打卡并复制模板：" + (tpl.name || area.name)
+            });
+          } else {
+            App.Utils.copyText(tpl.text).then(function (ok) {
+              App.UI.showToast(ok ? "已打卡并复制模板：" + (tpl.name || area.name) : "已打卡，复制失败", ok ? "success" : "warning");
+            });
+          }
+        });
+        tplListEl.appendChild(tb);
+      });
+    }
+    renderQuickTpls();
+    tplWrap.appendChild(tplListEl);
+    body.appendChild(tplWrap);
 
     const cancelBtn = document.createElement("button");
     cancelBtn.type = "button";
@@ -958,6 +1197,8 @@
     openServiceAreaLogsModal: openServiceAreaLogsModal,
     createCompactServiceAreaRow: createCompactServiceAreaRow,
     buildServiceAreaGroupMsg: buildServiceAreaGroupMsg,
+    loadServiceAreaTemplates: loadServiceAreaTemplates,
+    openServiceAreaTemplatesModal: openServiceAreaTemplatesModal,
     renderServiceAreaView: renderServiceAreaView
   };
 })(window);

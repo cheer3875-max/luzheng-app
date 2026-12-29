@@ -177,24 +177,28 @@
       if (mode === "daily") {
         const d = computeDailyConstructionSummary(selectedDate);
         const lines = [
-          "【当日施工检查汇总 · " + d.date + "】",
-          "当日已检查施工：" + d.checkedSitesCount + " 处（计 " + d.totalCheckCount + " 次，含已撤场 " + d.exitCheckCount + " 次）",
-          "当日未进场施工：" + d.notEnteredCount + " 处",
-          "正在撤场：" + d.exitingCount + " 处 ｜ 当日已撤场：" + d.exitedTodayCount + " 处"
+          "【施工检查日报 · " + d.date + "】",
+          "· 已检查占道施工：" + d.checkedSitesCount + " 处（共 " + d.totalCheckCount + " 次，含撤场 " + d.exitCheckCount + " 次）",
+          "· 当日未进场：" + d.notEnteredCount + " 处",
+          "· 正在撤场 / 已撤场：" + d.exitingCount + " 处 / " + d.exitedTodayCount + " 处"
         ];
         if (d.notEnteredItems.length > 0) {
-          lines.push("未进场明细：" + d.notEnteredItems.map(function (s) { return (s.stake || "") + (s.title || ""); }).join("；"));
+          lines.push("");
+          lines.push("未进场明细：");
+          d.notEnteredItems.forEach(function (s, idx) {
+            lines.push((idx + 1) + ". " + [s.stake || "", normalizeDirection(s.direction), s.title || "涉路施工"].filter(Boolean).join(" "));
+          });
         }
         return lines.join("\n");
       }
       const m = computeMonthlyConstructionSummary(selectedMonth);
       return [
-        "【月度施工检查汇总 · " + m.month + "】",
-        "本月涉及施工点：" + m.totalSites + " 处",
-        "本月已检查施工：" + m.checkedSitesCount + " 处（累计检查 " + m.totalCheckCount + " 次）",
-        "当前未进场施工：" + m.notEnteredCount + " 处",
-        "本月已撤场：" + m.exitedCount + " 处",
-        "本月施工整改：" + m.rectifyTotal + " 条（待整改 " + m.rectifyPending + " 条）"
+        "【施工检查月报 · " + m.month + "】",
+        "· 涉及占道施工：" + m.totalSites + " 处",
+        "· 已检查施工：" + m.checkedSitesCount + " 处（累计 " + m.totalCheckCount + " 次）",
+        "· 当前未进场：" + m.notEnteredCount + " 处",
+        "· 本月已撤场：" + m.exitedCount + " 处",
+        "· 施工整改：" + m.rectifyTotal + " 条（待整改 " + m.rectifyPending + " 条）"
       ].join("\n");
     }
 
