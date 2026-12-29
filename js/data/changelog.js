@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.30";
+  const APP_VERSION = "v2.6.31";
   const CHANGELOG = [
+    {
+      version: "v2.6.31",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "移除日期栏右上角重复的「全部施工N」胶囊按钮（保留班组卡下方「全部施工N」作为唯一入口，顶栏更简洁）",
+        "班组卡下方「事件 X」胶囊点击改为直接跳转至底部导航「事件跟踪」Tab"
+      ]
+    },
     {
       version: "v2.6.30",
       date: "2026-12-30",

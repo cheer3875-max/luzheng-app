@@ -3945,20 +3945,6 @@
       ideaQuickBtn.addEventListener("click", openNewsIdeasView);
       headOps.appendChild(ideaQuickBtn);
 
-      // 日期栏紧凑型「施工」入口（解耦顶部宽 Tab 隐藏开关，与班组卡「施工 X」共用同一全量视图与计数源）
-      if (!SHOW_CONSTRUCTION_CHECK_TAB) {
-        const headConstructionBtn = document.createElement("button");
-        headConstructionBtn.type = "button";
-        headConstructionBtn.className =
-          "btn btn-sm shift-head-construction-btn " +
-          (activeConstructionCount > 0 ? "btn-secondary" : "btn-ghost-subtle");
-        headConstructionBtn.textContent = "全部施工" + activeConstructionCount;
-        headConstructionBtn.title = "打开总体施工详情（全量未撤场 " + activeConstructionCount + " 处）";
-        headConstructionBtn.setAttribute("aria-label", "打开总体施工详情，当前未撤场 " + activeConstructionCount + " 处");
-        headConstructionBtn.addEventListener("click", openAllConstructionDetailsModal);
-        shiftHead.appendChild(headConstructionBtn);
-      }
-
       shiftHead.appendChild(headOps);
     }
     shiftCard.appendChild(shiftHead);
@@ -4079,11 +4065,17 @@
 
         const eBtn = document.createElement("button");
         eBtn.type = "button";
-        const eActive = lockedRouteExpanded && curRouteTab === "events";
-        eBtn.className = "btn btn-sm " + (eActive ? "btn-primary" : (activeRouteInfo.eventCount > 0 ? "btn-outline" : "btn-ghost-subtle"));
+        eBtn.className = "btn btn-sm " + (activeRouteInfo.eventCount > 0 ? "btn-outline" : "btn-ghost-subtle");
         eBtn.style.cssText = chipPillCss;
         eBtn.textContent = "事件 " + activeRouteInfo.eventCount;
-        eBtn.addEventListener("click", function () { jumpToEmbeddedTab("events"); });
+        eBtn.title = "跳转至底部「事件跟踪」页面";
+        eBtn.addEventListener("click", function () {
+          if (App && typeof App.switchTab === "function") {
+            App.switchTab("issues");
+          } else {
+            jumpToEmbeddedTab("events");
+          }
+        });
         rightWrap.appendChild(eBtn);
       }
 
