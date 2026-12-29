@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.1";
+  const APP_VERSION = "v2.6.2";
   const CHANGELOG = [
+    {
+      version: "v2.6.2",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "修复执勤态底部「未填交班公里数」输入框在填入任意数字、误填小于接班值或触发刷新后消失的问题：现始终常驻底部归档按钮上方（未填显示「未填交班公里数」，已填显示「交班公里数」），拦截失败时自动红框聚焦方便立即修正"
+      ]
+    },
     {
       version: "v2.6.1",
       date: "2026-12-29",

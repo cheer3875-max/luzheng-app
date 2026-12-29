@@ -5485,9 +5485,14 @@
     actionRow.className = "section-stack";
     actionRow.style.marginTop = "10px";
 
-    // 若已点击「开始巡查」且巡查班车辆尚未填写交班公里数，在底部主按钮上方直接补填
-    const pVehBottom = current.vehicles && current.vehicles[0] ? current.vehicles[0] : null;
-    if (isShiftLocked && pVehBottom && !String(pVehBottom.endKm || "").trim()) {
+    // 执勤态下始终在底部主按钮上方保留「交班公里数」输入框（避免填了一位、填错或小于接班值后输入框消失）
+    let pVehBottom = current.vehicles && current.vehicles[0] ? current.vehicles[0] : null;
+    let quickEndInput = null;
+    if (isShiftLocked) {
+      if (!pVehBottom) {
+        current.vehicles = [createVehicleEntry("", "patrol")];
+        pVehBottom = current.vehicles[0];
+      }
       const quickEndRow = document.createElement("div");
       quickEndRow.className = "shift-crew-row";
       quickEndRow.style.marginTop = "0";
@@ -5496,20 +5501,29 @@
       quickEndLbl.className = "shift-crew-label";
       const vehTag = String(pVehBottom.name || "").trim();
       const sKmTag = String(pVehBottom.startKm || "").trim();
-      quickEndLbl.textContent =
-        "补填交班公里数" + (vehTag ? "（" + vehTag + (sKmTag ? " · 接班" + sKmTag : "") + "）" : "");
+      function updateQuickEndLabel() {
+        const hasVal = String(pVehBottom.endKm || "").trim() !== "";
+        quickEndLbl.textContent =
+          (hasVal ? "交班公里数" : "未填交班公里数") +
+          (vehTag ? "（" + vehTag + (sKmTag ? " · 接班" + sKmTag : "") + "）" : "");
+      }
+      updateQuickEndLabel();
 
-      const quickEndInput = document.createElement("input");
+      quickEndInput = document.createElement("input");
       quickEndInput.type = "number";
       quickEndInput.inputMode = "decimal";
       quickEndInput.min = "0";
       quickEndInput.step = "0.1";
       quickEndInput.className = "form-control shift-crew-select";
       quickEndInput.style.cssText = "max-width:156px;height:40px;min-height:40px;font-size:16px;font-variant-numeric:tabular-nums;";
-      quickEndInput.placeholder = "交班 km";
+      quickEndInput.placeholder = "填交班 km";
       quickEndInput.value = pVehBottom.endKm || "";
       quickEndInput.addEventListener("input", function () {
         pVehBottom.endKm = quickEndInput.value;
+        quickEndInput.style.borderColor = "";
+        quickEndInput.style.boxShadow = "";
+        hardErrBanner.style.display = "none";
+        updateQuickEndLabel();
         persistDraft();
       });
 
@@ -5770,12 +5784,22 @@
       if (!endStr || !Number.isFinite(endNum) || endNum <= 0) {
         hardErrBanner.textContent = "✕ 无法归档：请先在上方填写主巡查车「交班公里数」（必须为有效正数）";
         hardErrBanner.style.display = "";
+        if (quickEndInput) {
+          quickEndInput.style.borderColor = "#EF4444";
+          quickEndInput.style.boxShadow = "0 0 0 2px rgba(239,68,68,0.22)";
+          quickEndInput.focus();
+        }
         App.UI.showToast("请先填写交班公里数再归档", "error");
         return;
       }
       if (startStr && Number.isFinite(startNum) && endNum < startNum) {
         hardErrBanner.textContent = "✕ 无法归档：交班公里数（" + endNum + " km）小于接班公里数（" + startNum + " km），请核对修正！";
         hardErrBanner.style.display = "";
+        if (quickEndInput) {
+          quickEndInput.style.borderColor = "#EF4444";
+          quickEndInput.style.boxShadow = "0 0 0 2px rgba(239,68,68,0.22)";
+          quickEndInput.focus();
+        }
         App.UI.showToast("交班公里数小于接班公里数，请核对修正", "error");
         return;
       }
