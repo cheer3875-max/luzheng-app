@@ -490,8 +490,185 @@
     });
   }
 
+  function getDefaultKmDigits() {
+    try {
+      if (App.Storage && typeof App.Storage.loadSquadSettings === "function") {
+        var cfg = App.Storage.loadSquadSettings();
+        if (cfg && cfg.jurisdictionStart) {
+          var sm = parseStakeToMeters(cfg.jurisdictionStart);
+          if (sm !== null) {
+            var km = Math.floor(sm / 1000);
+            return km < 1000 ? 3 : String(km).length;
+          }
+        }
+      }
+    } catch (_) {}
+    return 4;
+  }
+
+  function toHalfWidthStakeChars(str) {
+    return String(str || "")
+      .replace(/[０-９]/g, function (ch) { return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0); })
+      .replace(/[Ａ-Ｚａ-ｚ]/g, function (ch) { return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0); })
+      .replace(/[＋]/g, "+")
+      .replace(/[－–—～]/g, function (ch) { return ch === "～" ? "~" : "-"; })
+      .replace(/[。．]/g, ".");
+  }
+
+  function formatSingleStakePart(rawPart, kmDigits, stage) {
+    var s = toHalfWidthStakeChars(rawPart).trim();
+    if (!s) return "";
+    // 将空格、点、逗号作为 + 的快捷输入
+    s = s.replace(/[\s.,，]+/g, "+");
+    // 识别可选前缀 ZK / YK / AK / BK / CK / DK / K
+    var prefixMatch = s.match(/^([zZyYaAbBcCdD]?[kK])/);
+    var prefix = prefixMatch ? prefixMatch[1].toUpperCase() : "K";
+    var rest = prefixMatch ? s.slice(prefixMatch[0].length) : s;
+    rest = rest.replace(/[^0-9+]/g, "");
+
+    // 若没有任何数字，返回空串避免孤立 K / K+
+    if (!/\d/.test(rest)) return "";
+
+    var plusIdx = rest.indexOf("+");
+    var kmPart = "";
+    var mPart = "";
+    var hasPlus = plusIdx !== -1;
+
+    if (hasPlus) {
+      kmPart = rest.slice(0, plusIdx).replace(/\+/g, "");
+      mPart = rest.slice(plusIdx + 1).replace(/\+/g, "");
+      // 异常 4 位以上米数：保留原值交由行内校验报错，禁止静默进位
+      if (mPart.length >= 4) {
+        return prefix + kmPart + "+" + mPart;
+      }
+      if (stage === "blur" && mPart.length > 0 && mPart.length < 3) {
+        mPart = mPart.padStart(3, "0");
+      } else if (stage === "blur" && mPart.length === 0) {
+        mPart = "000";
+      }
+      return prefix + kmPart + "+" + mPart;
+    }
+
+    // 纯数字输入
+    if (rest.length > kmDigits) {
+      kmPart = rest.slice(0, kmDigits);
+      mPart = rest.slice(kmDigits);
+      if (mPart.length >= 4) {
+        return prefix + kmPart + "+" + mPart;
+      }
+      if (stage === "blur" && mPart.length > 0 && mPart.length < 3) {
+        mPart = mPart.padStart(3, "0");
+      }
+      return prefix + kmPart + "+" + mPart;
+    }
+    if (stage === "blur") {
+      return prefix + rest + "+000";
+    }
+    return prefix + rest;
+  }
+
+  /**
+   * 统一桩号输入框格式化纯函数。
+   * - mode: 'single' | 'hybrid'（hybrid 含中文原样保留，含区间分隔符逐段格式化且不交换起止顺序）
+   * - stage: 'input' | 'blur'
+   */
+  function formatStakeInput(rawValue, options) {
+    if (rawValue === null || rawValue === undefined) return "";
+    var opts = options && typeof options === "object" ? options : {};
+    var mode = opts.mode === "hybrid" ? "hybrid" : "single";
+    var stage = opts.stage === "blur" ? "blur" : "input";
+    var kmDigits = Number.isFinite(Number(opts.kmDigits)) && Number(opts.kmDigits) >= 1
+      ? Math.round(Number(opts.kmDigits))
+      : getDefaultKmDigits();
+
+    var rawStr = String(rawValue);
+    if (!rawStr.trim()) return "";
+
+    if (mode === "hybrid") {
+      // 含中文等明显非桩号文本原样返回，不得篡改
+      if (/[\u4e00-\u9fa5]/.test(rawStr)) return rawStr;
+      var hw = toHalfWidthStakeChars(rawStr);
+      // 区间分隔符 - 或 ~（保留原始起止顺序，绝不交换）
+      var rangeMatch = hw.match(/^([^-~]+)([-~])(.*)$/);
+      if (rangeMatch) {
+        var left = formatSingleStakePart(rangeMatch[1], kmDigits, stage);
+        var sep = rangeMatch[2];
+        var rightRaw = rangeMatch[3];
+        var right = rightRaw.trim() ? formatSingleStakePart(rightRaw, kmDigits, stage) : "";
+        if (!left && !right) return "";
+        return left + sep + right;
+      }
+    }
+    return formatSingleStakePart(rawStr, kmDigits, stage);
+  }
+
+  /**
+   * 给输入框绑定实时自动补 K/+、IME 中文组合安全、退格防死循环与光标位置保持。
+   */
+  function bindStakeAutoFormat(inputEl, options) {
+    if (!inputEl || inputEl.getAttribute("data-stake-bound") === "1") return;
+    inputEl.setAttribute("data-stake-bound", "1");
+    var opts = options && typeof options === "object" ? options : {};
+    var mode = opts.mode === "hybrid" ? "hybrid" : "single";
+    inputEl.setAttribute("autocomplete", "off");
+    if (mode === "single") {
+      inputEl.type = "text";
+      inputEl.setAttribute("inputmode", "numeric");
+      if (!inputEl.placeholder) inputEl.placeholder = "如 2674650 → K2674+650";
+    } else {
+      inputEl.setAttribute("inputmode", "text");
+    }
+
+    var isComposing = false;
+    function applyFormat(stage, isBackspace) {
+      var prev = inputEl.value;
+      if (!prev) return;
+      // 退格时若刚删掉 '+' 或处于前缀边界，仅在只剩孤立 K 时清空，不强制立刻补回 '+'
+      if (isBackspace && stage === "input") {
+        if (/^[ZYaAbBcCdD]?[kK]\+?$/.test(prev.trim())) {
+          inputEl.value = "";
+        }
+        return;
+      }
+      var selStart = typeof inputEl.selectionStart === "number" ? inputEl.selectionStart : prev.length;
+      var digitsBefore = prev.slice(0, selStart).replace(/[^0-9]/g, "").length;
+      var next = formatStakeInput(prev, {
+        mode: mode,
+        stage: stage,
+        kmDigits: opts.kmDigits
+      });
+      if (next === prev) return;
+      inputEl.value = next;
+      if (stage === "input" && selStart < prev.length && typeof inputEl.setSelectionRange === "function") {
+        var newPos = 0, seen = 0;
+        while (newPos < next.length && seen < digitsBefore) {
+          if (/[0-9]/.test(next.charAt(newPos))) seen += 1;
+          newPos += 1;
+        }
+        try { inputEl.setSelectionRange(newPos, newPos); } catch (_) {}
+      }
+    }
+
+    inputEl.addEventListener("compositionstart", function () { isComposing = true; });
+    inputEl.addEventListener("compositionend", function () {
+      isComposing = false;
+      applyFormat("input", false);
+    });
+    inputEl.addEventListener("input", function (ev) {
+      if (isComposing) return;
+      var isBs = ev && ev.inputType === "deleteContentBackward";
+      applyFormat("input", isBs);
+    });
+    inputEl.addEventListener("blur", function () {
+      if (isComposing) return;
+      applyFormat("blur", false);
+    });
+  }
+
   App.RoadFeatures = {
     BUILTIN_ROAD_TAGS: BUILTIN_ROAD_TAGS,
+    formatStakeInput: formatStakeInput,
+    bindStakeAutoFormat: bindStakeAutoFormat,
     parseStakeToMeters: parseStakeToMeters,
     parseStakeRangeToMeters: parseStakeRangeToMeters,
     normalizeRoadDirection: normalizeRoadDirection,

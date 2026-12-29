@@ -97,7 +97,10 @@
     const stakeInput = document.createElement("input");
     stakeInput.type = "text";
     stakeInput.className = "form-control";
-    stakeInput.placeholder = "选填，如：K2645";
+    stakeInput.placeholder = "选填，如 2645000 → K2645+000";
+    if (App.RoadFeatures && typeof App.RoadFeatures.bindStakeAutoFormat === "function") {
+      App.RoadFeatures.bindStakeAutoFormat(stakeInput, { mode: "single" });
+    }
 
     const dirSelect = document.createElement("select");
     dirSelect.className = "form-control";

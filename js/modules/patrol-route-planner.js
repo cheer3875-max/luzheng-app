@@ -269,8 +269,11 @@
       const eStakeIn = document.createElement("input");
       eStakeIn.type = "text";
       eStakeIn.className = "form-control";
-      eStakeIn.placeholder = "精确桩号（如：K2695+740）";
+      eStakeIn.placeholder = "精确桩号（如 2695740 → K2695+740）";
       eStakeIn.value = targetItem.stake || "";
+      if (App.RoadFeatures && typeof App.RoadFeatures.bindStakeAutoFormat === "function") {
+        App.RoadFeatures.bindStakeAutoFormat(eStakeIn, { mode: "single" });
+      }
 
       const eRow1 = document.createElement("div");
       eRow1.className = "form-row-2";
@@ -476,7 +479,10 @@
     const stakeInput = document.createElement("input");
     stakeInput.type = "text";
     stakeInput.className = "form-control";
-    stakeInput.placeholder = "精确桩号（如：K2663+500）";
+    stakeInput.placeholder = "精确桩号（如 2663500 → K2663+500）";
+    if (App.RoadFeatures && typeof App.RoadFeatures.bindStakeAutoFormat === "function") {
+      App.RoadFeatures.bindStakeAutoFormat(stakeInput, { mode: "single" });
+    }
 
     const row1 = document.createElement("div");
     row1.className = "form-row-2";

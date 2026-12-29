@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.40";
+  const APP_VERSION = "v2.6.41";
   const CHANGELOG = [
+    {
+      version: "v2.6.41",
+      date: "2026-12-30",
+      type: "minor",
+      major: false,
+      items: [
+        "统一桩号自动格式化（road-features.js 新增 formatStakeInput 与 bindStakeAutoFormat）：键入纯数字自动补 K 与 +、失焦补零、退格防死循环、IME 组合安全、光标保持、支持全角/前缀/区间不交换与中文原样保留",
+        "分级挂载至 road-features-ui.js、satellite-map-ui.js、patrol-service-areas.js（single + inputmode=numeric）及 patrol-checks.js（hybrid + inputmode=text）",
+        "加固 issues.js 快照保护：改用规范化 stakeM 数值比对，避免 k2674+50 规整为 K2674+050 时误刷新历史 autoTagIds 快照"
+      ]
+    },
     {
       version: "v2.6.40",
       date: "2026-12-30",

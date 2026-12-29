@@ -1432,6 +1432,9 @@
     let snapWeather = isEdit && existingIssue.weatherContext ? String(existingIssue.weatherContext) : "";
 
     const origStakeStr = isEdit ? String(existingIssue.stake || extractStakeText(existingIssue.description || "") || "") : "";
+    const origStakeM = isEdit && rfMod
+      ? (Number.isFinite(Number(existingIssue.stakeM)) ? Math.round(Number(existingIssue.stakeM)) : rfMod.parseStakeToMeters(origStakeStr))
+      : null;
     const origDirStr = isEdit && rfMod
       ? rfMod.normalizeRoadDirection(String(existingIssue.direction || (Array.isArray(existingIssue.autoTags) ? existingIssue.autoTags.join(" ") : "") || ""))
       : "both";
@@ -1574,8 +1577,10 @@
     descInput.addEventListener("input", function () {
       if (!rfMod || rfZones.length === 0) return;
       const newStake = extractStakeText(descInput.value) || "";
+      const newStakeM = rfMod.parseStakeToMeters(newStake);
+      const stakeChanged = (newStakeM !== origStakeM) || (newStakeM === null && origStakeM === null && newStake !== origStakeStr);
       const newDir = rfMod.normalizeRoadDirection(descInput.value + " " + getMergedTags().join(" "));
-      if (!isEdit || newStake !== origStakeStr || newDir !== origDirStr) {
+      if (!isEdit || stakeChanged || newDir !== origDirStr) {
         snapshotDirtyByUser = true;
         runZoneMatchNow(false);
         renderRfBox();

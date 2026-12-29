@@ -771,7 +771,9 @@
     stakeInput.className = "form-control";
     stakeInput.placeholder = "输 688 / K2668+800 或区间";
     stakeInput.value = isEdit ? existing.stake || "" : (pre && pre.stake) || "";
-    if (App.Utils && typeof App.Utils.bindQuickStakeInput === "function") {
+    if (App.RoadFeatures && typeof App.RoadFeatures.bindStakeAutoFormat === "function") {
+      App.RoadFeatures.bindStakeAutoFormat(stakeInput, { mode: "hybrid" });
+    } else if (App.Utils && typeof App.Utils.bindQuickStakeInput === "function") {
       App.Utils.bindQuickStakeInput(stakeInput);
     }
     form.appendChild(App.UI.createFormGroup("施工桩号 / 区间", stakeInput, { required: true }));

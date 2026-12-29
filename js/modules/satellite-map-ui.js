@@ -499,8 +499,9 @@
     var form = document.createElement("div");
     form.className = "section-stack";
     var stakeIn = document.createElement("input");
-    stakeIn.type = "text"; stakeIn.className = "form-control"; stakeIn.placeholder = "如：K2658+639";
+    stakeIn.type = "text"; stakeIn.className = "form-control"; stakeIn.placeholder = "如 2658639 → K2658+639";
     stakeIn.value = (prefill && prefill.stake) || "";
+    if (rf && typeof rf.bindStakeAutoFormat === "function") rf.bindStakeAutoFormat(stakeIn, { mode: "single" });
     var rowLL = document.createElement("div"); rowLL.className = "form-row-2";
     var latIn = document.createElement("input"); latIn.type = "number"; latIn.step = "0.000001"; latIn.className = "form-control";
     latIn.value = prefill && prefill.lat !== undefined ? String(Math.round(prefill.lat * 1e6) / 1e6) : "";
@@ -776,7 +777,8 @@
         targetSel.appendChild(op);
       });
       var stakeIn = document.createElement("input"); stakeIn.type = "text"; stakeIn.className = "form-control";
-      stakeIn.placeholder = "或直接输入模拟目标桩号（如 K2674+200）";
+      stakeIn.placeholder = "或直接输入目标桩号（如 2674200 → K2674+200）";
+      if (rf && typeof rf.bindStakeAutoFormat === "function") rf.bindStakeAutoFormat(stakeIn, { mode: "single" });
       simBody.appendChild(note);
       if (c.zones.length > 0) simBody.appendChild(App.UI.createFormGroup("选择已有观察区间", targetSel));
       simBody.appendChild(App.UI.createFormGroup("目标桩号（留空则用上方选中区间）", stakeIn));

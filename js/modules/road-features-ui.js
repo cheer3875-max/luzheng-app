@@ -396,11 +396,13 @@
     var rowStake = document.createElement("div");
     rowStake.className = "form-row-2";
     var startIn = document.createElement("input");
-    startIn.type = "text"; startIn.className = "form-control"; startIn.placeholder = "如：K2674+200";
+    startIn.type = "text"; startIn.className = "form-control"; startIn.placeholder = "如 2674200 → K2674+200";
     startIn.value = src ? (src.stakeStart || "") : "";
+    if (rf && typeof rf.bindStakeAutoFormat === "function") rf.bindStakeAutoFormat(startIn, { mode: "single" });
     var endIn = document.createElement("input");
-    endIn.type = "text"; endIn.className = "form-control"; endIn.placeholder = "如：K2675+400";
+    endIn.type = "text"; endIn.className = "form-control"; endIn.placeholder = "如 2675400 → K2675+400";
     endIn.value = src ? (src.stakeEnd || "") : "";
+    if (rf && typeof rf.bindStakeAutoFormat === "function") rf.bindStakeAutoFormat(endIn, { mode: "single" });
     rowStake.appendChild(App.UI.createFormGroup("起点桩号 *", startIn));
     endGroupWrap.appendChild(App.UI.createFormGroup("终点桩号 *", endIn));
     rowStake.appendChild(endGroupWrap);
