@@ -17,12 +17,15 @@
   ];
 
   var REPORT_TYPE_LABELS = {
-    obstacle: "清障",
+    obstacle: "障碍物清理",
     brokenVehicle: "故障车",
     accidentInit: "事故到场",
     accidentEnd: "事故解封",
     pedestrian: "劝离行人",
-    parking: "劝离违停"
+    parking: "劝离违停",
+    disease: "病害处置",
+    constructionCheck: "施工复查",
+    closeNote: "结案说明"
   };
 
   /**
@@ -70,13 +73,36 @@
       sendType: "parking",
       name: "默认话术 · 劝离违停",
       content: "{时间}巡查至{方向}{桩号}{车道}劝离违停车辆{数量}辆，现场交通正常。"
+    }),
+    Object.freeze({
+      id: "tpl_builtin_disease",
+      builtinKey: "disease_default",
+      sendType: "disease",
+      name: "病害处置 · 通知养护",
+      content: "{时间}巡查至{方向}{桩号}{车道}发现{物品}病害，已做好警示标记并通知{联动}前往处治。"
+    }),
+    Object.freeze({
+      id: "tpl_builtin_const_check",
+      builtinKey: "const_check_default",
+      sendType: "constructionCheck",
+      name: "施工复查 · 正常在施",
+      content: "{时间}复查{方向}{桩号}涉路施工现场，封闭{车道}，许可证件齐全，布设符合方案要求，现场秩序正常。"
+    }),
+    Object.freeze({
+      id: "tpl_builtin_close_note",
+      builtinKey: "close_note_default",
+      sendType: "closeNote",
+      name: "结案说明 · 已恢复正常",
+      content: "{时间}复核{方向}{桩号}事项已处置完毕，现场{处置}，已闭环。"
     })
   ]);
+
+  var BUILTIN_DESCRIPTION_TEMPLATES = BUILTIN_REPORT_TEMPLATES;
 
   var GROUPS = [
     { key: "issues", label: "事件与报修" },
     { key: "monitor", label: "发群与处警" },
-    { key: "templates", label: "发报话术" },
+    { key: "templates", label: "描述库" },
     { key: "patrol", label: "巡查与专项" },
     { key: "compensation", label: "赔补与勘验" },
     { key: "office", label: "资料与分类" },
@@ -1373,7 +1399,7 @@
       var eTitle = document.createElement("h3");
       eTitle.className = "card-title";
       eTitle.style.marginBottom = "8px";
-      eTitle.textContent = "发报话术模板（独立集合 · 不计入业务统计）";
+      eTitle.textContent = "描述库 · 事件处理与群发描述模板（独立集合 · 不计入业务统计）";
       editorCard.appendChild(eTitle);
 
       var typeSel = document.createElement("select");
@@ -1599,6 +1625,7 @@
     GROUPS: GROUPS,
     SCHEMA: SCHEMA,
     BUILTIN_REPORT_TEMPLATES: BUILTIN_REPORT_TEMPLATES,
+    BUILTIN_DESCRIPTION_TEMPLATES: BUILTIN_DESCRIPTION_TEMPLATES,
     REPORT_PLACEHOLDERS: REPORT_PLACEHOLDERS,
     getList: getList,
     setList: setList,

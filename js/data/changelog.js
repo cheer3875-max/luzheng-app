@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.21";
+  const APP_VERSION = "v2.6.22";
   const CHANGELOG = [
+    {
+      version: "v2.6.22",
+      date: "2026-12-30",
+      type: "minor",
+      major: false,
+      items: [
+        "「方向称谓统一映射」改为语义化 <details> 默认折叠，单行摘要实时显示升/降序方向与别名总数",
+        "将「勘验笔录模板」统一收口至「中队作业资源管理」（唯一数据源，零数据丢失、无重复独立入口）",
+        "升级自定义数据库「描述库（事件处理与群发描述模板）」：内置增补病害处置 / 施工复查 / 结案说明共 9 套固定 ID 模板，并在中队资源管理中新增直达按钮（完全隔离业务统计与实时看板 KPI）"
+      ]
+    },
     {
       version: "v2.6.21",
       date: "2026-12-30",

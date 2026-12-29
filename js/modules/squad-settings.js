@@ -538,7 +538,7 @@
     baseCard.appendChild(exitCountLabel);
     baseDetails.appendChild(baseCard);
 
-    // 1.2 方向称谓统一映射（默认收起）
+    // 1.2 方向称谓统一映射（语义化 <details> 默认折叠，单行摘要显示当前映射与别名总数）
     const defDm =
       (App.Storage && App.Storage.DEFAULT_DIRECTION_MAPPING) || {
         ascLabel: "广州方向",
@@ -550,21 +550,19 @@
 
     const dirCard = document.createElement("div");
     dirCard.className = "card";
-    const dirDetails = document.createElement("div");
-    dirDetails.className = "section-stack";
-    const dirSummary = document.createElement("h3");
-    dirSummary.className = "card-title";
-    dirSummary.style.margin = "0";
-    dirSummary.textContent =
-      "方向称谓统一映射（" +
-      (curDm.ascLabel || defDm.ascLabel) +
-      " ↔ " +
-      (curDm.descLabel || defDm.descLabel) +
-      "）";
+    const dirDetails = document.createElement("details");
+    dirDetails.className = "issue-collapse-filter";
+    dirDetails.open = false;
+    dirDetails.setAttribute("aria-expanded", "false");
+    const dirSummary = document.createElement("summary");
+    dirSummary.style.cssText = "font-size:13.5px;font-weight:700;cursor:pointer;list-style:none;";
+    dirDetails.addEventListener("toggle", function () {
+      dirDetails.setAttribute("aria-expanded", dirDetails.open ? "true" : "false");
+    });
     dirDetails.appendChild(dirSummary);
 
     const dirInner = document.createElement("div");
-    dirInner.style.marginTop = "8px";
+    dirInner.style.marginTop = "10px";
 
     const ascRow = document.createElement("div");
     ascRow.className = "form-row-2";
@@ -601,6 +599,18 @@
     descRow.appendChild(App.UI.createFormGroup("降序方向（桩号从大到小）", descLabelInput));
     descRow.appendChild(App.UI.createFormGroup("对应别名（逗号分隔）", descAliasesInput));
     dirInner.appendChild(descRow);
+
+    function updateDirSummary() {
+      const aLbl = ascLabelInput.value.trim() || defDm.ascLabel;
+      const dLbl = descLabelInput.value.trim() || defDm.descLabel;
+      const aCnt = ascAliasesInput.value.split(/[,，、\s]+/).filter(Boolean).length;
+      const dCnt = descAliasesInput.value.split(/[,，、\s]+/).filter(Boolean).length;
+      dirSummary.textContent = "方向称谓统一映射 · " + aLbl + " ↔ " + dLbl + "（共 " + (aCnt + dCnt) + " 个别名）";
+    }
+    [ascLabelInput, ascAliasesInput, descLabelInput, descAliasesInput].forEach(function (inp) {
+      inp.addEventListener("input", updateDirSummary);
+    });
+    updateDirSummary();
 
     const dirTip = document.createElement("p");
     dirTip.className = "text-muted";
@@ -887,19 +897,28 @@
     resGrid.appendChild(stakeBtn);
     resGrid.appendChild(weekdayBtn);
     if (App.CustomDB && typeof App.CustomDB.openManagerModal === "function") {
+      const descLibBtn = document.createElement("button");
+      descLibBtn.type = "button";
+      descLibBtn.className = "btn btn-sm btn-secondary btn-block";
+      descLibBtn.textContent = "描述库（事件/群发模板）";
+      descLibBtn.addEventListener("click", function () {
+        App.CustomDB.openManagerModal({ initialGroup: "templates" });
+      });
       const customDbQuickBtn = document.createElement("button");
       customDbQuickBtn.type = "button";
       customDbQuickBtn.className = "btn btn-sm btn-primary btn-block";
-      customDbQuickBtn.style.gridColumn = "1 / -1";
-      customDbQuickBtn.textContent = "自定义数据库与全局标签库（" + App.CustomDB.getSummaryStats().schemaCount + " 类）";
+      customDbQuickBtn.textContent = "自定义数据库（" + App.CustomDB.getSummaryStats().schemaCount + " 类标签）";
       customDbQuickBtn.addEventListener("click", function () {
         App.CustomDB.openManagerModal();
       });
+      resGrid.appendChild(descLibBtn);
       resGrid.appendChild(customDbQuickBtn);
     }
     resCard.appendChild(resGrid);
+    // 将原独立的「勘验笔录模板」统一收口至「中队作业资源管理」（唯一数据源，零数据丢失）
+    tplCard.style.marginTop = "10px";
+    resCard.appendChild(tplCard);
     resCard.appendChild(baseDetails);
-    // 重排布局：先「中队作业资源管理」（内含折叠的基础属性），再折叠的「方向称谓」和「勘验笔录模板」
     body.appendChild(resCard);
     body.appendChild(dirCard);
 
@@ -939,7 +958,6 @@
     holidayCard.appendChild(holidayToggleRow);
     holidayCard.appendChild(holidayRow);
     body.appendChild(holidayCard);
-    body.appendChild(tplCard);
 
     // 1.6 特殊事件描述模板（统一平铺在一页，支持新增、编辑、删除、复制与恢复默认）
     const DEFAULT_SPECIAL_EVENT_TEMPLATES = [
