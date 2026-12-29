@@ -602,6 +602,8 @@
     } else if (kind === "close") {
       svg.appendChild(svgEl("line", { x1: "18", y1: "6", x2: "6", y2: "18" }));
       svg.appendChild(svgEl("line", { x1: "6", y1: "6", x2: "18", y2: "18" }));
+    } else if (kind === "spark") {
+      svg.appendChild(svgEl("path", { d: "M12 2l2.2 6.2L20 10.5l-5.8 2.3L12 19l-2.2-6.2L4 10.5l5.8-2.3L12 2z" }));
     }
     return svg;
   }
@@ -1450,147 +1452,159 @@
       strip.appendChild(hotPill);
       content.appendChild(strip);
 
-      // 7. 明细下钻区（严格只读，点击上方 KPI/饼图/账龄可联动筛选）
+      // 7. 智能分析引擎卡片（基于当前只读同步缓存实时研判，已移除未闭环具体事件明细列表）
       detailAnchor = document.createElement("section");
-      detailAnchor.className = "rd-detail-section";
+      detailAnchor.className = "rd-card rd-ai-card";
 
-      var tabRow = document.createElement("div");
-      tabRow.className = "comp-mode-switch";
-      [
-        { key: "urge", label: "待催办明细 (" + agg.openIssues.length + ")" },
-        { key: "sites", label: "在施施工 (" + agg.activeSites.length + ")" }
-      ].forEach(function (t) {
-        var tb = document.createElement("button");
-        tb.type = "button";
-        tb.className = "comp-mode-btn" + (detailTab === t.key ? " is-active" : "");
-        tb.textContent = t.label;
-        tb.addEventListener("click", function () {
-          detailTab = t.key;
-          render();
-        });
-        tabRow.appendChild(tb);
-      });
-      detailAnchor.appendChild(tabRow);
+      var aiHead = document.createElement("div");
+      aiHead.className = "rd-card-head";
+      aiHead.style.marginBottom = "10px";
+      var aiTitleWrap = document.createElement("div");
+      aiTitleWrap.className = "rd-card-title-wrap";
+      aiTitleWrap.appendChild(createIconSvg("spark"));
+      var aiTitle = document.createElement("span");
+      aiTitle.className = "rd-card-title";
+      aiTitle.textContent = "智能分析引擎";
+      aiTitleWrap.appendChild(aiTitle);
 
-      if (detailTab === "urge") {
-        var filterChips = document.createElement("div");
-        filterChips.className = "chip-scroll-x";
-        [
-          { k: "open", l: "待闭环" },
-          { k: "overdue", l: "已逾期" },
-          { k: "closed", l: "已闭环" }
-        ].forEach(function (f) {
-          var cb = document.createElement("button");
-          cb.type = "button";
-          cb.className = "chip-btn" + (issueFilter === f.k ? " is-active" : "");
-          cb.textContent = f.l;
-          cb.addEventListener("click", function () {
-            issueFilter = f.k;
-            agingFilter = "all";
-            render();
-          });
-          filterChips.appendChild(cb);
-        });
-        if (deptFilter !== "all") {
-          var clrDept = document.createElement("button");
-          clrDept.type = "button";
-          clrDept.className = "chip-btn is-active";
-          var dDef = DEPT_DEFS.find(function (x) { return x.key === deptFilter; });
-          clrDept.textContent = (dDef ? dDef.label : deptFilter) + " ×";
-          clrDept.addEventListener("click", function () { deptFilter = "all"; render(); });
-          filterChips.appendChild(clrDept);
-        }
-        if (agingFilter !== "all") {
-          var clrAge = document.createElement("button");
-          clrAge.type = "button";
-          clrAge.className = "chip-btn is-active";
-          clrAge.textContent = (agingFilter === "d3" ? "3天内" : agingFilter === "d7" ? "3–7天" : "超7天") + " ×";
-          clrAge.addEventListener("click", function () { agingFilter = "all"; render(); });
-          filterChips.appendChild(clrAge);
-        }
-        detailAnchor.appendChild(filterChips);
+      var aiReport = computeCockpitAnalytics(agg);
+      var aiBadge = document.createElement("span");
+      aiBadge.className = "rd-ai-score-badge " + (aiReport.hasData ? ("is-" + aiReport.gradeKey) : "is-empty");
+      aiBadge.textContent = aiReport.hasData ? ("健康度 " + aiReport.healthScore + "分 · " + aiReport.healthGrade) : "待同步";
+      aiHead.appendChild(aiTitleWrap);
+      aiHead.appendChild(aiBadge);
+      detailAnchor.appendChild(aiHead);
 
-        var maskRow = document.createElement("label");
-        maskRow.className = "inline-check-row";
-        maskRow.style.fontSize = "12px";
-        var maskCb = document.createElement("input");
-        maskCb.type = "checkbox";
-        maskCb.className = "routine-checkbox";
-        maskCb.style.marginTop = "0";
-        maskCb.checked = maskOn;
-        maskCb.addEventListener("change", function () { maskOn = Boolean(maskCb.checked); render(); });
-        var maskTxt = document.createElement("span");
-        maskTxt.textContent = "手机号/车牌脱敏（默认开启）";
-        maskRow.appendChild(maskCb);
-        maskRow.appendChild(maskTxt);
-        detailAnchor.appendChild(maskRow);
-
-        var list = agg.allIssues.filter(function (it) {
-          if (issueFilter === "closed" && !it.closed) return false;
-          if (issueFilter === "open" && it.closed) return false;
-          if (issueFilter === "overdue" && !it.overdue) return false;
-          if (deptFilter !== "all" && it.deptKey !== deptFilter) return false;
-          if (agingFilter === "d3" && it.daysPending > 3) return false;
-          if (agingFilter === "d7" && (it.daysPending <= 3 || it.daysPending > 7)) return false;
-          if (agingFilter === "over7" && it.daysPending <= 7) return false;
-          return true;
-        });
-        list.sort(function (a, b) {
-          if (a.overdue !== b.overdue) return a.overdue ? -1 : 1;
-          return b.daysPending - a.daysPending;
-        });
-
-        if (list.length === 0) {
-          detailAnchor.appendChild(App.UI.createEmptyState("暂无匹配明细", focus.syncedAt ? "当前筛选下无记录。" : "尚未同步到远端数据。"));
-        } else {
-          list.forEach(function (it) {
-            var item = document.createElement("div");
-            item.className = "rd-card rd-detail-item";
-            var bRow = document.createElement("div");
-            bRow.className = "badge-row";
-            bRow.style.marginBottom = "4px";
-            if (it.closed) bRow.appendChild(App.UI.createBadge("已闭环", "success"));
-            else if (it.overdue) bRow.appendChild(App.UI.createBadge("逾期 " + it.daysPending + " 天", "danger"));
-            else bRow.appendChild(App.UI.createBadge("滞留 " + it.daysPending + " 天", "info"));
-            if (it.responsibleDept) bRow.appendChild(App.UI.createBadge(it.responsibleDept, "neutral"));
-            if (it.recheckCount > 0) bRow.appendChild(App.UI.createBadge("复查/进展 " + it.recheckCount + " 次", "warning"));
-            var tEl = document.createElement("div");
-            tEl.className = "rd-detail-title";
-            tEl.textContent = maskSensitiveText([it.direction, it.stake, it.title].filter(Boolean).join(" "), maskOn);
-            item.appendChild(bRow);
-            item.appendChild(tEl);
-            detailAnchor.appendChild(item);
-          });
-        }
+      if (!aiReport.hasData) {
+        var aiEmpty = document.createElement("div");
+        aiEmpty.className = "rd-empty-inline";
+        aiEmpty.textContent = "同步数据后自动生成综合健康度评分、交叉研判发现与调度建议。";
+        detailAnchor.appendChild(aiEmpty);
       } else {
-        if (agg.activeSites.length === 0) {
-          detailAnchor.appendChild(App.UI.createEmptyState("暂无在施施工", focus.syncedAt ? "当前无占道在施施工点。" : "尚未同步到远端数据。"));
-        } else {
-          agg.activeSites.forEach(function (s) {
-            var item = document.createElement("div");
-            item.className = "rd-card rd-detail-item";
-            var bRow = document.createElement("div");
-            bRow.className = "badge-row";
-            bRow.style.marginBottom = "4px";
-            if (s.stake) bRow.appendChild(App.UI.createBadge(s.stake, "info"));
-            if (s.direction) bRow.appendChild(App.UI.createBadge(s.direction, "neutral"));
-            (s.flags || []).forEach(function (f) { bRow.appendChild(App.UI.createBadge(f.label, f.tone)); });
-            var tEl = document.createElement("div");
-            tEl.className = "rd-detail-title";
-            tEl.textContent = s.title;
-            var meta = document.createElement("div");
-            meta.className = "text-muted";
-            meta.style.cssText = "font-size:12px;margin-top:4px;";
-            meta.textContent = [s.lanes ? ("占道：" + s.lanes) : "", s.schedule ? ("时段：" + s.schedule) : "", s.lastCheckShiftDate ? ("最近检查：" + s.lastCheckShiftDate) : "本班检查：暂无数据"].filter(Boolean).join(" ｜ ");
-            item.appendChild(bRow);
-            item.appendChild(tEl);
-            item.appendChild(meta);
-            detailAnchor.appendChild(item);
+        if (aiReport.correlations.length > 0) {
+          var cSub = document.createElement("div");
+          cSub.className = "rd-ai-sub";
+          cSub.textContent = "交叉研判发现";
+          detailAnchor.appendChild(cSub);
+          aiReport.correlations.forEach(function (c) {
+            var row = document.createElement("div");
+            row.className = "rd-ai-row";
+            var dotC = document.createElement("span");
+            dotC.className = "rd-dept-dot";
+            dotC.style.background = c.tone === "danger" ? "#EF4444" : (c.tone === "warning" ? "#F59E0B" : "#2563EB");
+            var txtC = document.createElement("span");
+            txtC.textContent = c.text;
+            row.appendChild(dotC);
+            row.appendChild(txtC);
+            detailAnchor.appendChild(row);
+          });
+        }
+        if (aiReport.directives.length > 0) {
+          var dSub = document.createElement("div");
+          dSub.className = "rd-ai-sub";
+          dSub.style.marginTop = "10px";
+          dSub.textContent = "智能调度建议";
+          detailAnchor.appendChild(dSub);
+          aiReport.directives.forEach(function (d, idx) {
+            var rowD = document.createElement("div");
+            rowD.className = "rd-ai-directive";
+            rowD.textContent = (idx + 1) + ". " + d;
+            detailAnchor.appendChild(rowD);
           });
         }
       }
       content.appendChild(detailAnchor);
       scroller.appendChild(content);
+    }
+
+    function computeCockpitAnalytics(agg) {
+      var hasData = agg.totalCount > 0 || agg.activeSites.length > 0 ||
+        ((agg.shiftMileage.morning || 0) + (agg.shiftMileage.mid || 0) + (agg.shiftMileage.night || 0)) > 0;
+      if (!hasData) {
+        return { hasData: false, healthScore: 0, healthGrade: "", gradeKey: "empty", correlations: [], directives: [] };
+      }
+
+      var closeRate = agg.totalCount > 0 ? Math.round((agg.closedCount / agg.totalCount) * 100) : 100;
+      var over7 = agg.openIssues.filter(function (it) { return it.daysPending > 7; }).length;
+      var mid37 = agg.openIssues.filter(function (it) { return it.daysPending > 3 && it.daysPending <= 7; }).length;
+      var highRiskSites = agg.activeSites.filter(function (s) { return s.riskKey === "tunnel" || s.riskKey === "fastlane"; });
+      var uncheckedSa = agg.serviceAreas.filter(function (a) { return !a.checked; });
+
+      var score = 100;
+      if (agg.totalCount > 0) score -= Math.round(Math.max(0, (85 - closeRate) * 0.35));
+      score -= Math.min(25, over7 * 5 + mid37 * 2);
+      score -= Math.min(12, highRiskSites.length * 3);
+      score -= Math.min(8, uncheckedSa.length * 2);
+      score = Math.max(35, Math.min(100, score));
+      var grade = score >= 88 ? "优秀" : (score >= 72 ? "稳健" : "需重点关注");
+      var gradeKey = score >= 88 ? "good" : (score >= 72 ? "mid" : "warn");
+
+      var correlations = [];
+      var directives = [];
+
+      if (agg.topHotspot) {
+        correlations.push({ tone: "danger", text: "高发热点集中在 " + agg.topHotspot + " 公里段，建议结合在施施工与历史障碍物交叉复盘。" });
+        directives.push("加密巡查高发路段 " + agg.topHotspot + "，途经重点桥隧降速观察。");
+      }
+
+      var deptOpenMap = {};
+      agg.openIssues.forEach(function (it) {
+        var dDef = DEPT_DEFS.find(function (x) { return x.key === it.deptKey; });
+        var label = dDef ? dDef.label : "未分派";
+        deptOpenMap[label] = (deptOpenMap[label] || 0) + 1;
+      });
+      var topDept = "";
+      var topDeptCnt = 0;
+      Object.keys(deptOpenMap).forEach(function (k) {
+        if (deptOpenMap[k] > topDeptCnt) { topDeptCnt = deptOpenMap[k]; topDept = k; }
+      });
+      if (topDept && topDeptCnt > 0) {
+        var deptShare = agg.openIssues.length > 0 ? Math.round((topDeptCnt / agg.openIssues.length) * 100) : 0;
+        correlations.push({
+          tone: over7 > 0 ? "warning" : "info",
+          text: "待闭环压力最集中在「" + topDept + "」（" + topDeptCnt + " 条，占未闭环 " + deptShare + "%）。"
+        });
+        if (over7 > 0) {
+          directives.push("优先一键复制催办单，重点督办「" + topDept + "」及超 7 天滞留项（" + over7 + " 条）。");
+        }
+      }
+
+      if (highRiskSites.length > 0) {
+        correlations.push({
+          tone: "warning",
+          text: "当前有 " + highRiskSites.length + " 处涉隧道/超车道高风险占道施工，占在施总量 " + safePct(highRiskSites.length, agg.activeSites.length) + "%。"
+        });
+        directives.push("重点核查涉隧道、超车道施工上游缓冲区布控及反光锥桶规范。");
+      }
+
+      var kmArr = [
+        { k: "早班", v: Math.round(agg.shiftMileage.morning || 0) },
+        { k: "中班", v: Math.round(agg.shiftMileage.mid || 0) },
+        { k: "晚班", v: Math.round(agg.shiftMileage.night || 0) }
+      ];
+      var zeroShifts = kmArr.filter(function (x) { return x.v === 0; });
+      if (zeroShifts.length > 0 && zeroShifts.length < 3) {
+        correlations.push({
+          tone: "info",
+          text: "三班巡查里程存在空档：" + zeroShifts.map(function (x) { return x.k; }).join("、") + "暂无归档/在途里程记录。"
+        });
+      }
+
+      if (uncheckedSa.length > 0) {
+        directives.push("提醒当班跟进未打卡服务区：" + uncheckedSa.map(function (a) { return a.name; }).join("、") + "。");
+      }
+      if (directives.length === 0) {
+        directives.push("各项指标整体稳健，保持常态化均衡巡查与服务区打卡即可。");
+      }
+
+      return {
+        hasData: true,
+        healthScore: score,
+        healthGrade: grade,
+        gradeKey: gradeKey,
+        correlations: correlations.slice(0, 4),
+        directives: directives.slice(0, 3)
+      };
     }
 
     urgeBtn.addEventListener("click", function () {

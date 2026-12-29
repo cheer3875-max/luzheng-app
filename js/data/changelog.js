@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.11";
+  const APP_VERSION = "v2.6.12";
   const CHANGELOG = [
+    {
+      version: "v2.6.12",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "精简「中队实时看板（只读试点版）」：移除下方未闭环具体事件明细列表，替换为纯基于同步缓存研判的「智能分析引擎」卡片（综合健康度评分 + 交叉研判发现 + 智能调度建议），底部「一键复制催办单」保持正常使用"
+      ]
+    },
     {
       version: "v2.6.11",
       date: "2026-12-29",
