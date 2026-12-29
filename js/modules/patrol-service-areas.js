@@ -289,6 +289,54 @@
     demandInput.value = isEdit ? existingLog.rectifyDemand || "" : "";
     form.appendChild(App.UI.createFormGroup("整改要求 / 现场处置（选填）", demandInput));
 
+  function toDateTimeLocalStr(val) {
+    if (!val && val !== 0) return "";
+    let d = null;
+    if (typeof val === "number" && Number.isFinite(val) && val > 0) {
+      d = new Date(val);
+    } else if (typeof val === "string") {
+      const s = val.trim();
+      const iso = s.match(/^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2})/);
+      if (iso) return iso[1] + "T" + iso[2];
+      const parsed = Date.parse(s.replace(/\//g, "-"));
+      if (Number.isFinite(parsed) && parsed > 0) d = new Date(parsed);
+    }
+    if (!d || Number.isNaN(d.getTime())) return "";
+    return d.getFullYear() + "-" +
+      String(d.getMonth() + 1).padStart(2, "0") + "-" +
+      String(d.getDate()).padStart(2, "0") + "T" +
+      String(d.getHours()).padStart(2, "0") + ":" +
+      String(d.getMinutes()).padStart(2, "0");
+  }
+
+  function resolveLogFoundAtLocal(log) {
+    if (!log) return "";
+    if (log.foundAt) {
+      const v = toDateTimeLocalStr(log.foundAt);
+      if (v) return v;
+    }
+    if (log.createdAt) {
+      const v = toDateTimeLocalStr(Number(log.createdAt) || log.createdAt);
+      if (v) return v;
+    }
+    if (log.shiftDate && log.checkedAt) {
+      const tm = String(log.checkedAt).match(/(\d{1,2}:\d{2})/);
+      if (tm) return log.shiftDate + "T" + tm[1].padStart(5, "0");
+    }
+    return log.shiftDate ? (log.shiftDate + "T00:00") : "";
+  }
+
+  function formatDisplayDateTime(localOrTs) {
+    const loc = toDateTimeLocalStr(localOrTs);
+    return loc ? loc.replace("T", " ") : "";
+  }
+
+  function localStrToMs(localStr) {
+    if (!localStr) return 0;
+    const ms = Date.parse(String(localStr).replace("T", " ").replace(/-/g, "/"));
+    return Number.isFinite(ms) ? ms : 0;
+  }
+
     const statusSelect = document.createElement("select");
     statusSelect.className = "form-control";
     [
@@ -303,6 +351,31 @@
     statusSelect.value = isEdit && existingLog.rectifyStatus === "已整改" ? "已整改" : "待整改";
     form.appendChild(App.UI.createFormGroup("当前整改状态", statusSelect));
 
+    // 发现时间 + 闭环时间（支持手动修改/补录；待整改时闭环时间置空禁用）
+    const timeRow = document.createElement("div");
+    timeRow.className = "form-row-2";
+    const foundInput = document.createElement("input");
+    foundInput.type = "datetime-local";
+    foundInput.className = "form-control";
+    foundInput.value = isEdit ? (resolveLogFoundAtLocal(existingLog) || toDateTimeLocalStr(Date.now())) : toDateTimeLocalStr(Date.now());
+
+    const closedInput = document.createElement("input");
+    closedInput.type = "datetime-local";
+    closedInput.className = "form-control";
+    closedInput.value = (isEdit && existingLog.rectifyStatus === "已整改" && existingLog.closedAt)
+      ? toDateTimeLocalStr(existingLog.closedAt)
+      : "";
+    closedInput.disabled = statusSelect.value !== "已整改";
+
+    const timeErrEl = document.createElement("div");
+    timeErrEl.style.cssText = "display:none;color:var(--danger,#EF4444);font-size:12px;margin:-4px 0 6px;";
+    timeErrEl.textContent = "闭环时间不能早于发现时间";
+
+    timeRow.appendChild(App.UI.createFormGroup("发现时间", foundInput));
+    timeRow.appendChild(App.UI.createFormGroup("闭环时间", closedInput));
+    form.appendChild(timeRow);
+    form.appendChild(timeErrEl);
+
     let toIssueCb = null;
     let noticeCb = null;
     if (!isEdit) {
@@ -313,9 +386,9 @@
       noticeCb.type = "checkbox";
       noticeCb.className = "routine-checkbox";
       noticeCb.style.marginTop = "0";
-      noticeCb.checked = true;
+      noticeCb.checked = false;
       const noticeTxt = document.createElement("span");
-      noticeTxt.textContent = "开具服务区整改通知书（保存后自动联动当班统计 +1 份）";
+      noticeTxt.textContent = "开具服务区整改通知书（保存后联动当班统计 +1 份）";
       noticeRow.appendChild(noticeCb);
       noticeRow.appendChild(noticeTxt);
       form.appendChild(noticeRow);
@@ -327,19 +400,28 @@
       toIssueCb.type = "checkbox";
       toIssueCb.className = "routine-checkbox";
       toIssueCb.style.marginTop = "0";
-      toIssueCb.checked = true;
+      toIssueCb.checked = false;
       const toIssueTxt = document.createElement("span");
-      toIssueTxt.textContent = "同步转入「事件跟踪」持续盯办（推荐待整改问题勾选）";
+      toIssueTxt.textContent = "同步转入「事件跟踪」持续盯办（选填）";
       toIssueRow.appendChild(toIssueCb);
       toIssueRow.appendChild(toIssueTxt);
       form.appendChild(toIssueRow);
-
-      statusSelect.addEventListener("change", function () {
-        if (statusSelect.value === "已整改") {
-          toIssueCb.checked = false;
-        }
-      });
     }
+
+    statusSelect.addEventListener("change", function () {
+      timeErrEl.style.display = "none";
+      if (statusSelect.value === "已整改") {
+        closedInput.disabled = false;
+        if (!closedInput.value) closedInput.value = toDateTimeLocalStr(Date.now());
+        if (toIssueCb) toIssueCb.checked = false;
+      } else {
+        closedInput.value = "";
+        closedInput.disabled = true;
+        App.UI.showToast("已切回待整改，闭环时间已清空", "info");
+      }
+    });
+    foundInput.addEventListener("input", function () { timeErrEl.style.display = "none"; });
+    closedInput.addEventListener("input", function () { timeErrEl.style.display = "none"; });
 
     const imagePicker = App.UI.createImagePicker({
       initialIds: isEdit ? existingLog.imageIds : [],
@@ -394,6 +476,13 @@
 
       const demand = demandInput.value.trim();
       const rectStatus = statusSelect.value === "已整改" ? "已整改" : "待整改";
+      const foundAtVal = foundInput.value || toDateTimeLocalStr(Date.now());
+      const closedAtVal = rectStatus === "已整改" ? (closedInput.value || toDateTimeLocalStr(Date.now())) : "";
+      if (closedAtVal && localStrToMs(closedAtVal) < localStrToMs(foundAtVal)) {
+        timeErrEl.style.display = "block";
+        App.UI.showToast("闭环时间不能早于发现时间", "warning");
+        return;
+      }
       const ctx = getShiftCtx();
       const now = Date.now();
       const timeStr = shortNow();
@@ -408,6 +497,8 @@
         existingLog.problem = problem;
         existingLog.rectifyDemand = demand;
         existingLog.hasIssue = true;
+        existingLog.foundAt = foundAtVal;
+        existingLog.closedAt = closedAtVal;
         existingLog.rectifyStatus = rectStatus;
         existingLog.imageIds = imagePicker.getImageIds();
         existingLog.updatedAt = now;
@@ -447,7 +538,7 @@
               imageIds: [],
               progressLogs: demand ? [{ id: App.Utils.generateId("prg"), time: timeStr, text: demand }] : [],
               closedAt: rectStatus === "已整改" ? now : "",
-              createdAt: now,
+              createdAt: localStrToMs(foundAtVal) || now,
               updatedAt: now
             });
           }
@@ -462,6 +553,8 @@
           shiftDate: ctx.date,
           shiftKey: ctx.shiftKey,
           checkedAt: timeStr,
+          foundAt: foundAtVal,
+          closedAt: closedAtVal,
           hasIssue: true,
           problem: problem,
           rectifyDemand: demand,
@@ -735,7 +828,14 @@
 
       const timeTxt = document.createElement("span");
       timeTxt.className = "text-muted";
-      timeTxt.textContent = log.checkedAt || log.shiftDate || "";
+      const foundDisp = formatDisplayDateTime(resolveLogFoundAtLocal(log));
+      const closedDisp = log.rectifyStatus === "已整改" && log.closedAt ? formatDisplayDateTime(log.closedAt) : "";
+      if (log.hasIssue) {
+        timeTxt.textContent = "发现：" + (foundDisp || log.checkedAt || log.shiftDate || "—") +
+          " · 闭环：" + (closedDisp || (isPending ? "未闭环" : "—"));
+      } else {
+        timeTxt.textContent = foundDisp || log.checkedAt || log.shiftDate || "";
+      }
       cHead.appendChild(timeTxt);
       card.appendChild(cHead);
 
@@ -759,11 +859,15 @@
         const doneBtn = document.createElement("button");
         doneBtn.type = "button";
         doneBtn.className = "btn btn-sm btn-primary";
+        doneBtn.style.minHeight = "36px";
         doneBtn.textContent = "已整改完成";
         doneBtn.addEventListener("click", function () {
           log.rectifyStatus = "已整改";
+          log.closedAt = toDateTimeLocalStr(Date.now());
           log.updatedAt = Date.now();
           App.commitData();
+          wrap.textContent = "";
+          renderServiceAreaView(wrap);
           App.UI.showToast("已标记该服务区问题整改完成", "success");
         });
         actions.appendChild(doneBtn);
@@ -773,6 +877,7 @@
         const editBtn = document.createElement("button");
         editBtn.type = "button";
         editBtn.className = "btn btn-sm btn-outline";
+        editBtn.style.minHeight = "36px";
         editBtn.textContent = "编辑";
         editBtn.addEventListener("click", function () {
           openServiceAreaRectifyModal(null, log);
@@ -783,19 +888,48 @@
       const delBtn = document.createElement("button");
       delBtn.type = "button";
       delBtn.className = "btn btn-sm btn-danger-outline";
+      delBtn.style.minHeight = "36px";
       delBtn.textContent = "删除";
       delBtn.addEventListener("click", function () {
-        if (App.ImageStore && Array.isArray(log.imageIds) && log.imageIds.length > 0) {
-          App.ImageStore.deleteImages(log.imageIds);
-        }
-        App.getData().serviceAreaLogs = getServiceAreaLogs().filter(function (x) {
-          return x.id !== log.id;
+        const confirmMsg = "确认删除「" + (log.areaName || "服务区") + "」的该条" +
+          (log.hasIssue ? "问题整改记录" : "巡查打卡记录") + "？" +
+          (log.issuedNotice ? "\n（将同步扣减当班服务区整改通知书 -1 份）" : "") +
+          (log.linkedIssueId ? "\n（如有关联事件跟踪条目将同步移除）" : "");
+        App.UI.confirmDialog("删除服务区记录", confirmMsg, {
+          confirmText: "确认删除",
+          danger: true
+        }).then(function (ok) {
+          if (!ok) return;
+          try {
+            const targetIdStr = String(log.id || "");
+            const d = App.getData();
+            d.serviceAreaLogs = getServiceAreaLogs().filter(function (x) {
+              return String((x && x.id) || "") !== targetIdStr;
+            });
+            if (targetIdStr && App.Sync && typeof App.Sync.recordTombstone === "function") {
+              App.Sync.recordTombstone(targetIdStr);
+            }
+            if (log.issuedNotice && log.shiftDate && log.shiftKey) {
+              const sm = App.Modules && App.Modules["shift-stats"];
+              if (sm && typeof sm.adjustServiceAreaNotices === "function") {
+                sm.adjustServiceAreaNotices(log.shiftDate, log.shiftKey, -1);
+              }
+            }
+            if (log.linkedIssueId && Array.isArray(d.issues)) {
+              const liStr = String(log.linkedIssueId);
+              d.issues = d.issues.filter(function (it) { return String((it && it.id) || "") !== liStr; });
+              if (App.Sync && typeof App.Sync.recordTombstone === "function") {
+                App.Sync.recordTombstone(liStr);
+              }
+            }
+            App.commitData();
+            wrap.textContent = "";
+            renderServiceAreaView(wrap);
+            App.UI.showToast("已删除该条服务区记录", "info");
+          } catch (err) {
+            App.UI.showToast("删除失败：" + ((err && err.message) || "未知错误"), "error");
+          }
         });
-        if (log.id && App.Sync && typeof App.Sync.recordTombstone === "function") {
-          App.Sync.recordTombstone(log.id);
-        }
-        App.commitData();
-        App.UI.showToast("已删除该条服务区记录", "info");
       });
       actions.appendChild(delBtn);
 

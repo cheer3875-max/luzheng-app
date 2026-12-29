@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.24";
+  const APP_VERSION = "v2.6.25";
   const CHANGELOG = [
+    {
+      version: "v2.6.25",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "「服务区问题整改登记」两个复选框（「开具服务区整改通知书」「同步转入事件跟踪」）默认改为不勾选，移除诱导文案",
+        "服务区整改台账升级为「发现时间 + 闭环时间」双字段（datetime-local 手动可调、待整改置空禁用、切已整改自动填充、闭环早于发现行内红字拦截，兼容旧记录回退）",
+        "彻底修复弹窗内「删除服务区巡查记录」看似无效的 bug（根因：删除后只刷新背景主页面未重绘弹窗列表）；补齐自定义二次确认、String ID 安全比对、删除墓碑防复活、实时重绘与关联通知书/事件扣减重算"
+      ]
+    },
     {
       version: "v2.6.24",
       date: "2026-12-30",
