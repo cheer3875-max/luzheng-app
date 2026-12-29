@@ -427,6 +427,10 @@
     var zones = Array.isArray(base.roadFeatureZones)
       ? (rf ? base.roadFeatureZones.map(rf.normalizeRoadZone).filter(Boolean) : base.roadFeatureZones)
       : [];
+    var geo = App.GeoUtils || null;
+    var anchors = Array.isArray(base.stakeAnchors)
+      ? (geo ? base.stakeAnchors.map(geo.normalizeStakeAnchor).filter(Boolean) : base.stakeAnchors)
+      : [];
     return {
       version: 1,
       updatedAt: Number(base.updatedAt) || 0,
@@ -434,12 +438,14 @@
       tables: normalizeUserTables(base.tables),
       reportTemplates: migratedTpls,
       roadTagDefs: tagDefs,
-      roadFeatureZones: zones
+      roadFeatureZones: zones,
+      stakeAnchors: anchors
     };
   }
 
   function saveRawStore(store, opts) {
     var rf = _rf();
+    var geo = App.GeoUtils || null;
     var normalized = {
       version: 1,
       updatedAt: Date.now(),
@@ -449,6 +455,9 @@
       roadTagDefs: rf ? rf.ensureBuiltinRoadTags(store && store.roadTagDefs) : (Array.isArray(store && store.roadTagDefs) ? store.roadTagDefs : []),
       roadFeatureZones: Array.isArray(store && store.roadFeatureZones)
         ? (rf ? store.roadFeatureZones.map(rf.normalizeRoadZone).filter(Boolean) : store.roadFeatureZones)
+        : [],
+      stakeAnchors: Array.isArray(store && store.stakeAnchors)
+        ? (geo ? store.stakeAnchors.map(geo.normalizeStakeAnchor).filter(Boolean) : store.stakeAnchors)
         : []
     };
     var srcLists = (store && store.lists) || {};
@@ -651,7 +660,8 @@
       tables: store.tables,
       reportTemplates: store.reportTemplates,
       roadTagDefs: store.roadTagDefs || [],
-      roadFeatureZones: store.roadFeatureZones || []
+      roadFeatureZones: store.roadFeatureZones || [],
+      stakeAnchors: store.stakeAnchors || []
     };
   }
 
@@ -663,7 +673,8 @@
         tables: incoming.tables || [],
         reportTemplates: incoming.reportTemplates || [],
         roadTagDefs: incoming.roadTagDefs || [],
-        roadFeatureZones: incoming.roadFeatureZones || []
+        roadFeatureZones: incoming.roadFeatureZones || [],
+        stakeAnchors: incoming.stakeAnchors || []
       }, { silent: true });
     }
     var local = loadRawStore();
@@ -753,6 +764,23 @@
           zMap[incZ.id] = incZ;
         } else if ((Number(incZ.updatedAt) || 0) > (Number(exZ.updatedAt) || 0)) {
           zMap[incZ.id] = Object.assign(exZ, incZ);
+        }
+      });
+    }
+    // 增量合并 stakeAnchors（WGS-84 锚点，id + updatedAt + deleted 墓碑合并）
+    var geoMerge = App.GeoUtils || null;
+    if (Array.isArray(incoming.stakeAnchors)) {
+      var aMap = {};
+      (local.stakeAnchors || []).forEach(function (a) { if (a && a.id) aMap[a.id] = a; });
+      incoming.stakeAnchors.forEach(function (rawA, idx) {
+        var incA = geoMerge ? geoMerge.normalizeStakeAnchor(rawA, idx) : rawA;
+        if (!incA || !incA.id) return;
+        var exA = aMap[incA.id];
+        if (!exA) {
+          local.stakeAnchors.push(incA);
+          aMap[incA.id] = incA;
+        } else if ((Number(incA.updatedAt) || 0) > (Number(exA.updatedAt) || 0)) {
+          aMap[incA.id] = Object.assign(exA, incA);
         }
       });
     }
@@ -1676,6 +1704,7 @@
 
   function getRoadTagDefs() { return loadRawStore().roadTagDefs || []; }
   function getRoadFeatureZones() { return loadRawStore().roadFeatureZones || []; }
+  function getStakeAnchors() { return loadRawStore().stakeAnchors || []; }
   function saveRoadTagDefs(list) {
     var s = loadRawStore();
     s.roadTagDefs = list;
@@ -1686,13 +1715,20 @@
     s.roadFeatureZones = list;
     return saveRawStore(s).roadFeatureZones;
   }
+  function saveStakeAnchors(list) {
+    var s = loadRawStore();
+    s.stakeAnchors = list;
+    return saveRawStore(s).stakeAnchors;
+  }
 
   App.CustomDB = {
     STORAGE_KEY: STORAGE_KEY,
     getRoadTagDefs: getRoadTagDefs,
     getRoadFeatureZones: getRoadFeatureZones,
+    getStakeAnchors: getStakeAnchors,
     saveRoadTagDefs: saveRoadTagDefs,
     saveRoadFeatureZones: saveRoadFeatureZones,
+    saveStakeAnchors: saveStakeAnchors,
     GROUPS: GROUPS,
     SCHEMA: SCHEMA,
     BUILTIN_REPORT_TEMPLATES: BUILTIN_REPORT_TEMPLATES,

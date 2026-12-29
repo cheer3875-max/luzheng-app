@@ -7846,3 +7846,24 @@ body.rd-lock-scroll {
   background: rgba(56, 189, 248, 0.10);
   color: #7DD3FC;
 }
+
+/* ==================== 卫星热力图 & 离线线性桩号热力条 (v2.6.37) ==================== */
+.sat-root { gap: 10px; }
+.sat-map-stage { position: relative; width: 100%; min-height: 52px; border-radius: 14px; overflow: hidden; border: 1px solid var(--border); background: var(--bg-subtle); }
+.sat-bmap-canvas { width: 100%; height: 380px; }
+.sat-heat-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 4; }
+.sat-fallback-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 11px 14px; font-size: 12.5px; color: var(--text-sub); line-height: 1.45; }
+.sat-fallback-banner.is-error { background: rgba(245, 158, 11, 0.10); color: #B45309; }
+[data-theme="dark"] .sat-fallback-banner.is-error { color: #FCD34D; }
+.sat-linear-card { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.sat-linear-head { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.sat-linear-scroll { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 4px; }
+.sat-linear-strip { display: flex; align-items: flex-end; gap: 4px; min-width: max-content; height: 112px; padding-top: 8px; }
+.sat-bucket-col { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 3px; width: 22px; height: 100%; border: none; background: transparent; padding: 0; cursor: pointer; }
+.sat-bucket-bar { width: 12px; border-radius: 4px 4px 2px 2px; transition: opacity 0.15s; }
+.sat-bucket-col:hover .sat-bucket-bar { opacity: 0.8; }
+.sat-bucket-zone-dot { width: 10px; height: 4px; border-radius: 2px; background: transparent; flex-shrink: 0; }
+.sat-bucket-lbl { font-size: 9.5px; color: var(--text-sub); line-height: 1; font-variant-numeric: tabular-nums; }
+.sat-linear-detail { padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-subtle); }
+.sat-anchor-drawer > summary { cursor: pointer; font-size: 13.5px; font-weight: 700; color: var(--text-main); }
+@media (max-width: 480px) { .sat-bmap-canvas { height: 300px; } }

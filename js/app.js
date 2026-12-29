@@ -924,6 +924,11 @@
       body.appendChild(rfCard);
     }
 
+    // 卫星地图配置（百度 AK 严格仅存本机，不写入导出备份或云同步）
+    if (App.SatelliteMapUI && typeof App.SatelliteMapUI.createSettingsCard === "function") {
+      body.appendChild(App.SatelliteMapUI.createSettingsCard());
+    }
+
     // 多端实时同步中心 + AI 多源智能研判快捷卡
     if (App.Sync && typeof App.Sync.openSyncModal === "function") {
       const syncCard = document.createElement("div");

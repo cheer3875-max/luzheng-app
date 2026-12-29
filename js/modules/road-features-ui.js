@@ -624,6 +624,18 @@
     segBar.appendChild(tabTagsBtn);
     body.appendChild(segBar);
 
+    if (App.SatelliteMapUI && typeof App.SatelliteMapUI.openMapModal === "function") {
+      var mapEntryBtn = document.createElement("button");
+      mapEntryBtn.type = "button";
+      mapEntryBtn.className = "btn btn-sm btn-secondary";
+      mapEntryBtn.style.alignSelf = "flex-start";
+      mapEntryBtn.textContent = "卫星热力图";
+      mapEntryBtn.addEventListener("click", function () {
+        App.SatelliteMapUI.openMapModal();
+      });
+      body.appendChild(mapEntryBtn);
+    }
+
     var contentHost = document.createElement("div");
     contentHost.className = "section-stack";
     body.appendChild(contentHost);

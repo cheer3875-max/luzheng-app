@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.36";
+  const APP_VERSION = "v2.6.37";
   const CHANGELOG = [
+    {
+      version: "v2.6.37",
+      date: "2026-12-30",
+      type: "minor",
+      major: false,
+      items: [
+        "新增纯前端地理工具与锚点插值引擎（js/modules/geo-utils.js）：WGS-84↔GCJ-02↔BD-09 往返转换、haversineMeters 测距、stakeAnchors 分段线性插值（超首尾返回 null 禁止外推）、sampleZoneCoords 弯道多锚点采样及 CSV/GeoJSON (RFC 7946 [lng,lat]) 导入导出",
+        "新增「卫星热力图 + 离线线性桩号热力条」（js/modules/satellite-map-ui.js）：百度 AK 仅存本机 luzheng_bmap_ak_local 绝不入备份/Gist，首页零百度请求，按需动态注入 JSAPI + 自研 <canvas> 高斯热斑叠加层，弱网/无 AK 自动降级线性热力条",
+        "custom-db.js 纳入 stakeAnchors（WGS-84、id+updatedAt+deleted 墓碑合并，不计入 getSummaryStats()）；支持地图点击拾取、单次 GPS 校准与 CSV/GeoJSON 导入导出"
+      ]
+    },
     {
       version: "v2.6.36",
       date: "2026-12-30",
