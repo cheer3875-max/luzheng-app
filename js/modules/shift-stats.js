@@ -351,10 +351,46 @@
     const manualWrap = document.createElement("div");
     manualWrap.className = "section-stack";
     manualWrap.style.display = "none";
+
+    const managedVehicles = App.getVehicles ? App.getVehicles() : [];
+    const vehSelect = document.createElement("select");
+    vehSelect.className = "form-control";
     const vehInput = document.createElement("input");
     vehInput.type = "text";
     vehInput.className = "form-control";
     vehInput.placeholder = "如：粤HDB7966";
+
+    if (managedVehicles.length > 0) {
+      const placeholderOpt = document.createElement("option");
+      placeholderOpt.value = "";
+      placeholderOpt.textContent = "请选择机动班车辆";
+      vehSelect.appendChild(placeholderOpt);
+      managedVehicles.forEach(function (mv) {
+        const opt = document.createElement("option");
+        opt.value = mv.name;
+        opt.textContent = isVehicleFaulty(mv) ? "[存在问题] " + mv.name : mv.name;
+        vehSelect.appendChild(opt);
+      });
+      const customOpt = document.createElement("option");
+      customOpt.value = "__custom__";
+      customOpt.textContent = "手动输入其他车牌…";
+      vehSelect.appendChild(customOpt);
+
+      const customWrap = App.UI.createFormGroup("其他车牌 / 车辆名称", vehInput);
+      customWrap.style.display = "none";
+      vehSelect.addEventListener("change", function () {
+        const isCustom = vehSelect.value === "__custom__";
+        customWrap.style.display = isCustom ? "" : "none";
+        if (isCustom) {
+          vehInput.focus();
+        }
+      });
+      manualWrap.appendChild(App.UI.createFormGroup("机动班车辆", vehSelect));
+      manualWrap.appendChild(customWrap);
+    } else {
+      manualWrap.appendChild(App.UI.createFormGroup("机动班车牌 / 车辆名称", vehInput));
+    }
+
     const kmInput = document.createElement("input");
     kmInput.type = "number";
     kmInput.inputMode = "decimal";
@@ -373,7 +409,6 @@
     row2.className = "form-row-2";
     row2.appendChild(App.UI.createFormGroup("行驶公里数（km）", kmInput));
     row2.appendChild(App.UI.createFormGroup("机动人次（人）", peopleInput));
-    manualWrap.appendChild(App.UI.createFormGroup("机动班车牌 / 车辆名称", vehInput));
     manualWrap.appendChild(row2);
 
     body.appendChild(pasteWrap);
@@ -433,7 +468,10 @@
         App.renderCurrentTab();
         App.UI.showToast("已添加机动班" + (parsed.plate ? " " + parsed.plate : "") + (parsed.mileage ? "（" + parsed.mileage + " km）" : ""), "success");
       } else {
-        const plate = vehInput.value.trim().toUpperCase();
+        const plate =
+          managedVehicles.length > 0 && vehSelect.value !== "__custom__"
+            ? String(vehSelect.value || "").trim().toUpperCase()
+            : vehInput.value.trim().toUpperCase();
         const kmStr = kmInput.value.trim();
         const pCnt = sanitizeCount(peopleInput.value, false);
         const entry = createVehicleEntry(plate, "mobile");

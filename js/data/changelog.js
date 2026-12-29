@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.16";
+  const APP_VERSION = "v2.5.17";
   const CHANGELOG = [
+    {
+      version: "v2.5.17",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "「添加机动班 → 直接输入车辆公里数」新增车辆下拉选择（自动读取已维护车辆并标注[存在问题]），同时保留「手动输入其他车牌…」入口"
+      ]
+    },
     {
       version: "v2.5.16",
       date: "2026-12-29",
