@@ -1018,6 +1018,39 @@
       syncCard.appendChild(syncHead);
       syncCard.appendChild(syncSub);
       syncCard.appendChild(syncRow);
+      if (App.RealtimeDashboard && typeof App.RealtimeDashboard.openDashboardModal === "function") {
+        const dashBtn = document.createElement("button");
+        dashBtn.type = "button";
+        dashBtn.className = "btn btn-primary btn-block";
+        dashBtn.style.marginTop = "8px";
+        dashBtn.textContent = "实时看板（只读试点）";
+        dashBtn.addEventListener("click", function () {
+          close();
+          App.RealtimeDashboard.openDashboardModal();
+        });
+        syncCard.appendChild(dashBtn);
+
+        const rdCfg = App.RealtimeDashboard.loadConfig();
+        const autoDashRow = document.createElement("label");
+        autoDashRow.className = "inline-check-row";
+        autoDashRow.style.marginTop = "8px";
+        const autoDashCb = document.createElement("input");
+        autoDashCb.type = "checkbox";
+        autoDashCb.className = "routine-checkbox";
+        autoDashCb.style.marginTop = "0";
+        autoDashCb.checked = Boolean(rdCfg.autoOpenOnStart);
+        autoDashCb.addEventListener("change", function () {
+          const cur = App.RealtimeDashboard.loadConfig();
+          App.RealtimeDashboard.saveConfig(Object.assign({}, cur, { autoOpenOnStart: Boolean(autoDashCb.checked) }));
+          App.UI.showToast(autoDashCb.checked ? "已开启：启动时默认打开实时看板" : "已关闭启动默认打开实时看板", "info");
+        });
+        const autoDashTxt = document.createElement("span");
+        autoDashTxt.style.fontSize = "12px";
+        autoDashTxt.textContent = "启动时默认打开实时看板（领导端一键直达）";
+        autoDashRow.appendChild(autoDashCb);
+        autoDashRow.appendChild(autoDashTxt);
+        syncCard.appendChild(autoDashRow);
+      }
       if (App.ActionBus && typeof App.ActionBus.openAnalytics === "function") {
         const aiAnalyticsBtn = document.createElement("button");
         aiAnalyticsBtn.type = "button";
@@ -1987,6 +2020,9 @@
     App.renderCurrentTab();
     if (App.Sync && typeof App.Sync.init === "function") {
       App.Sync.init();
+    }
+    if (App.RealtimeDashboard && typeof App.RealtimeDashboard.init === "function") {
+      App.RealtimeDashboard.init();
     }
     // 主视图首次渲染完成后立即平滑隐藏内联启动等待页
     if (typeof global.hideAppSplash === "function") {

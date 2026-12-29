@@ -6366,3 +6366,113 @@ html[data-ui-scaled="1"] .modal-panel {
   border-color: #334155;
   color: #F1F5F9;
 }
+
+/* ==================== 中队实时看板（只读试点版） ==================== */
+.rd-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.rd-kpi-card {
+  background: var(--surface-card, #FFFFFF);
+  border: 1px solid var(--border, #E2E8F0);
+  border-radius: 12px;
+  padding: 10px 12px;
+  min-width: 0;
+}
+.rd-kpi-label {
+  font-size: 12px;
+  color: var(--text-muted, #64748B);
+  margin-bottom: 4px;
+}
+.rd-kpi-val {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-primary, #0F172A);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  word-break: break-word;
+}
+.rd-kpi-val.is-sm {
+  font-size: 13px;
+  font-weight: 600;
+}
+.rd-kpi-val.is-danger {
+  color: var(--danger, #DC2626);
+}
+.rd-warn-banner {
+  background: #FEF3C7;
+  color: #92400E;
+  border: 1px solid #FDE68A;
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+[data-theme="dark"] .rd-warn-banner {
+  background: rgba(146, 64, 14, 0.28);
+  color: #FDE68A;
+  border-color: rgba(251, 191, 36, 0.45);
+}
+.rd-fresh-warn {
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #B45309;
+}
+[data-theme="dark"] .rd-fresh-warn {
+  color: #FCD34D;
+}
+.rd-item-card {
+  padding: 10px 12px;
+}
+.rd-bar-row {
+  display: grid;
+  grid-template-columns: 64px 1fr 56px;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.rd-bar-row:last-child {
+  margin-bottom: 0;
+}
+.rd-bar-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary, #0F172A);
+  white-space: nowrap;
+}
+.rd-bar-track {
+  display: flex;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--surface-muted, #E2E8F0);
+  overflow: hidden;
+}
+.rd-bar-seg {
+  display: block;
+  height: 100%;
+}
+.rd-bar-seg.is-site {
+  background: #2563EB;
+}
+.rd-bar-seg.is-issue {
+  background: #F59E0B;
+}
+.rd-bar-val {
+  font-size: 12px;
+  color: var(--text-muted, #64748B);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+[data-theme="dark"] .rd-kpi-card {
+  background: #1E293B;
+  border-color: #334155;
+}
+[data-theme="dark"] .rd-kpi-val,
+[data-theme="dark"] .rd-bar-label {
+  color: #F1F5F9;
+}
+[data-theme="dark"] .rd-bar-track {
+  background: #334155;
+}

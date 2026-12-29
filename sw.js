@@ -1,5 +1,5 @@
 // 每次更新静态文件或标准数据时递增版本号，触发客户端平滑清理旧缓存
-const CACHE_NAME = "luzheng-workbench-cache-v2.6.5";
+const CACHE_NAME = "luzheng-workbench-cache-v2.6.6";
 
 const CORE_ASSETS = [
   "./",
@@ -63,6 +63,7 @@ const CORE_ASSETS = [
   "./js/modules/handover-sync.js",
   "./js/modules/squad-settings.js",
   "./js/modules/realtime-sync.js",
+  "./js/modules/realtime-dashboard.js",
   "./js/app.js"
 ];
 

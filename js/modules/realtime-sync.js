@@ -786,6 +786,17 @@
     syncBtnRow.appendChild(syncNowBtn);
     syncBtnRow.appendChild(pullOnlyBtn);
     statusCard.appendChild(syncBtnRow);
+    if (App.RealtimeDashboard && typeof App.RealtimeDashboard.openDashboardModal === "function") {
+      var dashBtn = document.createElement("button");
+      dashBtn.type = "button";
+      dashBtn.className = "btn btn-sm btn-secondary btn-block";
+      dashBtn.style.marginTop = "8px";
+      dashBtn.textContent = "打开实时看板（只读试点）";
+      dashBtn.addEventListener("click", function () {
+        App.RealtimeDashboard.openDashboardModal();
+      });
+      statusCard.appendChild(dashBtn);
+    }
     body.appendChild(statusCard);
 
     // 2. 免配置极速微信增量共享（无需配任何服务器即可秒同步）

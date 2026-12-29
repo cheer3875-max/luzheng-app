@@ -9,8 +9,20 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.5";
+  const APP_VERSION = "v2.6.6";
   const CHANGELOG = [
+    {
+      version: "v2.6.6",
+      date: "2026-12-29",
+      type: "minor",
+      major: false,
+      items: [
+        "新增「中队实时看板（只读试点版）」模块：默认仅启用三中队试点，底层按 squadSources 多中队扩展架构实现，支持 GitHub Gist（自动兼容 truncated/raw_url）、Raw URL 与通用只读 REST 免 Token 拉取",
+        "严格隔离：拉取缓存独立存入 dashboardOverviewCache（不覆盖本机业务数据、不触发上传队列、不提供写 Token 输入框），支持 Promise.allSettled 并发、7 秒超时、弱网沿用上次缓存与切回前台低频刷新",
+        "自适应单队/多队界面：单队直显「三中队实时看板」（4 张 KPI、部门催办/在施施工双 Tab、一键复制脱敏催办单）；多队自动显示汇总条、中队筛选胶囊与纯 CSS 横向对比条形图",
+        "在同步中心与设置面板新增「实时看板」入口及「启动时默认打开实时看板」开关"
+      ]
+    },
     {
       version: "v2.6.5",
       date: "2026-12-29",
