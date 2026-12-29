@@ -2248,6 +2248,11 @@
     openPresetRoutesModal: openPresetRoutesModal,
     planRouteLegs: planRouteLegs,
     getActiveRouteSummary: getActiveRouteSummary,
+    getRoutePlannerTab: function () { return routePlannerTab; },
+    setRoutePlannerTab: function (tabKey) {
+      routePlannerTab = tabKey === "events" ? "events" : "construction";
+      return routePlannerTab;
+    },
     renderShiftRoutePlanner: renderShiftRoutePlanner
   };
 })(window);

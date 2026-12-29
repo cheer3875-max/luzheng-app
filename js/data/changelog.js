@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.22";
+  const APP_VERSION = "v2.6.23";
   const CHANGELOG = [
+    {
+      version: "v2.6.23",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "顶部「施工检查」独立 Tab 改为可恢复式隐藏（SHOW_CONSTRUCTION_CHECK_TAB = false），旧状态自动安全回退至主视图「当班巡查」，不删除任何施工数据与业务代码",
+        "原「当班台账」更名为「当班巡查」，仅剩单个主视图时自动收起孤立的双列 Tab 外壳，直达日期栏节省首屏高度",
+        "班组行下方「施工 X / 事件 X」升级为可点击快捷跳转胶囊，联动切换内嵌「施工 (X) | 事件跟踪 (X)」视图、同步高亮并平滑滚动定位"
+      ]
+    },
     {
       version: "v2.6.22",
       date: "2026-12-30",

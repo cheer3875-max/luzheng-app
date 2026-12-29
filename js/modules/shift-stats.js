@@ -50,6 +50,8 @@
   let draft = null;
   let draftLoadedFromStorage = false;
   let draftToastTimer = null;
+  // 集中可恢复开关：默认隐藏顶部「施工检查」独立 Tab（业务代码与施工数据完整保留，改 true 即可恢复）
+  const SHOW_CONSTRUCTION_CHECK_TAB = false;
   let activeSubTab = "shift";
   let showNewsIdeas = false;
   // 已移除「附带未闭环事件清单 / 在施待查施工点」两个勾选项，交班报告保持清爽简洁
@@ -3209,6 +3211,9 @@
     if (dutyGateActive && activeSubTab !== "shift") {
       activeSubTab = "shift";
     }
+    if (!SHOW_CONSTRUCTION_CHECK_TAB && activeSubTab === "patrolChecks") {
+      activeSubTab = "shift";
+    }
 
     if (activeSubTab === "compensation") {
       const backBar = document.createElement("div");
@@ -3220,7 +3225,7 @@
       const backBtn = document.createElement("button");
       backBtn.type = "button";
       backBtn.className = "btn btn-sm btn-outline";
-      backBtn.textContent = "← 返回当班台账";
+      backBtn.textContent = "← 返回当班巡查";
       backBtn.addEventListener("click", function () {
         activeSubTab = "shift";
         App.renderCurrentTab();
@@ -3254,41 +3259,44 @@
       return true;
     }).length;
 
-    const subTabs = document.createElement("div");
-    subTabs.className = "sub-tabs sub-tabs-2";
-    [
-      { key: "shift", label: "当班台账" },
-      { key: "patrolChecks", label: activeConstructionCount > 0 ? "施工检查 (" + activeConstructionCount + ")" : "施工检查" }
-    ].forEach(function (tab) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      const tabLocked = dutyGateActive && tab.key !== "shift";
-      btn.className = "sub-tab-btn" + (activeSubTab === tab.key ? " is-active" : "");
-      btn.textContent = tab.label;
-      if (tabLocked) {
-        btn.style.opacity = "0.45";
-        btn.title = "值班手机模式：请先完成接班并开始巡查";
-      }
-      btn.addEventListener("click", function () {
+    // 当「施工检查」已隐藏且仅剩单个主视图时，自动收起孤立的双列 Tab 外壳，直达日期栏
+    if (SHOW_CONSTRUCTION_CHECK_TAB) {
+      const subTabs = document.createElement("div");
+      subTabs.className = "sub-tabs sub-tabs-2";
+      [
+        { key: "shift", label: "当班巡查" },
+        { key: "patrolChecks", label: activeConstructionCount > 0 ? "施工检查 (" + activeConstructionCount + ")" : "施工检查" }
+      ].forEach(function (tab) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        const tabLocked = dutyGateActive && tab.key !== "shift";
+        btn.className = "sub-tab-btn" + (activeSubTab === tab.key ? " is-active" : "");
+        btn.textContent = tab.label;
         if (tabLocked) {
-          App.UI.showToast("值班手机模式：请先完成接班并点击「开始巡查」", "warning");
-          return;
+          btn.style.opacity = "0.45";
+          btn.title = "值班手机模式：请先完成接班并开始巡查";
         }
-        if (activeSubTab !== tab.key) {
-          activeSubTab = tab.key;
-          App.renderCurrentTab();
-        }
+        btn.addEventListener("click", function () {
+          if (tabLocked) {
+            App.UI.showToast("值班手机模式：请先完成接班并点击「开始巡查」", "warning");
+            return;
+          }
+          if (activeSubTab !== tab.key) {
+            activeSubTab = tab.key;
+            App.renderCurrentTab();
+          }
+        });
+        subTabs.appendChild(btn);
       });
-      subTabs.appendChild(btn);
-    });
-    outerWrap.appendChild(subTabs);
+      outerWrap.appendChild(subTabs);
 
-    if (activeSubTab === "patrolChecks") {
-      if (App.Modules && App.Modules["patrol-checks"]) {
-        App.Modules["patrol-checks"].render(outerWrap);
+      if (activeSubTab === "patrolChecks") {
+        if (App.Modules && App.Modules["patrol-checks"]) {
+          App.Modules["patrol-checks"].render(outerWrap);
+        }
+        container.appendChild(outerWrap);
+        return;
       }
-      container.appendChild(outerWrap);
-      return;
     }
 
     const dataForCount = App.getData();
@@ -3943,12 +3951,40 @@
       const chipPillCss =
         "display:inline-flex;align-items:center;justify-content:center;height:30px;padding:0 10px;border-radius:999px;font-size:12px;font-weight:600;line-height:1;white-space:nowrap;box-sizing:border-box;";
       if (activeRouteInfo) {
-        const sBadge = App.UI.createBadge("施工 " + activeRouteInfo.constructionCount, activeRouteInfo.constructionCount > 0 ? "primary" : "neutral");
-        sBadge.style.cssText = chipPillCss;
-        rightWrap.appendChild(sBadge);
-        const eBadge = App.UI.createBadge("事件 " + activeRouteInfo.eventCount, activeRouteInfo.eventCount > 0 ? "warning" : "neutral");
-        eBadge.style.cssText = chipPillCss;
-        rightWrap.appendChild(eBadge);
+        const prpMod = App.Modules && App.Modules["patrol-route-planner"];
+        const curRouteTab = (prpMod && typeof prpMod.getRoutePlannerTab === "function")
+          ? prpMod.getRoutePlannerTab()
+          : "construction";
+        function jumpToEmbeddedTab(targetKey) {
+          lockedRouteExpanded = true;
+          if (prpMod && typeof prpMod.setRoutePlannerTab === "function") {
+            prpMod.setRoutePlannerTab(targetKey);
+          }
+          App.renderCurrentTab();
+          global.requestAnimationFrame(function () {
+            const hostEl = global.document && global.document.getElementById("shift-route-embedded-host");
+            if (hostEl && typeof hostEl.scrollIntoView === "function") {
+              hostEl.scrollIntoView({ behavior: "smooth", block: "start" });
+            }
+          });
+        }
+        const sBtn = document.createElement("button");
+        sBtn.type = "button";
+        const sActive = lockedRouteExpanded && curRouteTab === "construction";
+        sBtn.className = "btn btn-sm " + (sActive ? "btn-primary" : (activeRouteInfo.constructionCount > 0 ? "btn-secondary" : "btn-ghost-subtle"));
+        sBtn.style.cssText = chipPillCss;
+        sBtn.textContent = "施工 " + activeRouteInfo.constructionCount;
+        sBtn.addEventListener("click", function () { jumpToEmbeddedTab("construction"); });
+        rightWrap.appendChild(sBtn);
+
+        const eBtn = document.createElement("button");
+        eBtn.type = "button";
+        const eActive = lockedRouteExpanded && curRouteTab === "events";
+        eBtn.className = "btn btn-sm " + (eActive ? "btn-primary" : (activeRouteInfo.eventCount > 0 ? "btn-outline" : "btn-ghost-subtle"));
+        eBtn.style.cssText = chipPillCss;
+        eBtn.textContent = "事件 " + activeRouteInfo.eventCount;
+        eBtn.addEventListener("click", function () { jumpToEmbeddedTab("events"); });
+        rightWrap.appendChild(eBtn);
       }
 
       const unlockBtn = document.createElement("button");
@@ -4254,6 +4290,7 @@
       lockedRouteExpanded
     ) {
       const routeHost = document.createElement("div");
+      routeHost.id = "shift-route-embedded-host";
       routeHost.className = "shift-route-expanded-body";
       App.Modules["patrol-checks"].renderShiftRoutePlanner(routeHost, {
         locked: true,
