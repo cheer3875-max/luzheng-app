@@ -2850,7 +2850,7 @@
     const ds = normalizeDailySummary(rec);
     const linkedComp = getLinkedCompensationTotals(dateStr, rec.shiftKey || shiftMeta.key, ds);
 
-    // 第一行单独占「当班数据」，第二行展示日期/班次/巡查车/公里数，后续各项带点号整齐排列
+    // 第一行：「早班数据：/中班数据：/晚班数据：」，第二行：「2026-12-29  粤H91980，公里数195；」，后续各项带点号整齐排列
     const mainEntry = mileage.entries && mileage.entries[0] ? mileage.entries[0] : null;
     const mainVehName = mainEntry && mainEntry.vehicle && mainEntry.vehicle.name ? String(mainEntry.vehicle.name).trim() : "";
     const mainKmPart =
@@ -2859,9 +2859,9 @@
         : mainEntry && mainEntry.vehicle && String(mainEntry.vehicle.startKm || "").trim()
           ? "，接班" + String(mainEntry.vehicle.startKm).trim()
           : "";
-    const infoParts = [dateStr, shiftMeta.name];
-    if (mainVehName) infoParts.push(mainVehName);
-    const lines = ["当班数据", infoParts.join(" ") + mainKmPart];
+    const headerTitle = shiftMeta.name + "数据：";
+    const infoLine = dateStr + (mainVehName ? "  " + mainVehName : "") + mainKmPart + "；";
+    const lines = [headerTitle, infoLine];
     // 若有多台巡查车则补充后续巡查车（不输出机动班）
     mileage.entries.slice(1).forEach(function (entry, idx) {
       const v = entry.vehicle || {};
@@ -2971,12 +2971,6 @@
     const noteText = stripAutoHandoverLines(rec.handoverNote).trim();
     if (noteText) {
       lines.push("交接班备注：" + noteText);
-    }
-
-    // 自动附加待维修车辆信息（当前无待维修车辆时不显示该行）
-    const repairLine = formatRepairVehiclesReportLine();
-    if (repairLine) {
-      lines.push(repairLine);
     }
 
     return lines.join("\n");

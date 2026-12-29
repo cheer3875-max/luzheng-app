@@ -1530,15 +1530,12 @@
       lines.push("施工问题整改：" + rectifyParts.join("；"));
     }
 
-    // 2. 本班服务区检查记录
+    // 2. 本班服务区检查记录（默认正常检查，仅在发现问题时输出到交接班报告）
     const saLogs = getServiceAreaLogs().filter(function (l) {
-      return l && l.shiftDate === dateStr && l.shiftKey === shiftKey;
+      return l && l.shiftDate === dateStr && l.shiftKey === shiftKey && Boolean(l.hasIssue);
     });
     if (saLogs.length > 0) {
       const saParts = saLogs.map(function (l) {
-        if (!l.hasIssue) {
-          return l.areaName + "（正常）";
-        }
         return (
           l.areaName +
           "（问题：" +
@@ -1548,7 +1545,7 @@
           "）"
         );
       });
-      lines.push("服务区巡查：" + saParts.join("；"));
+      lines.push("服务区巡查问题：" + saParts.join("；"));
     }
 
     return lines;

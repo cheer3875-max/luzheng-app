@@ -325,20 +325,29 @@
         return;
       }
 
+      const shiftTitleMatch = line.match(/^(早班|中班|晚班|当班)数据[:：]?$/);
       if (
-        line === "当班数据" ||
+        shiftTitleMatch ||
         line.indexOf("路政上班统计与交接班报告") !== -1 ||
         line.indexOf("路政当班情况与交接班报告") !== -1
       ) {
+        if (shiftTitleMatch && SHIFT_NAME_TO_KEY[shiftTitleMatch[1]]) {
+          shiftDraft.shiftKey = SHIFT_NAME_TO_KEY[shiftTitleMatch[1]];
+        }
         hasShiftMarker = true;
         return;
       }
 
-      // 兼容新版交接班首行：2026-12-29 中班 粤HCF410，公里数650 / 2026-12-29 晚班 粤H91980，接班5000
-      const modernHead = line.match(/^(\d{4}-\d{1,2}-\d{1,2})\s+(早班|中班|晚班)(?:\s+([^，,]+))?(?:[，,]\s*(公里数|接班)\s*([0-9.]+))?/);
-      if (modernHead) {
+      // 兼容新旧交接班首行：
+      // 1) 2026-12-29  粤H91980，公里数195；
+      // 2) 2026-12-29 中班 粤HCF410，公里数650 / 2026-12-29 晚班 粤H91980，接班5000
+      const cleanHeaderLine = line.replace(/[；;]+$/, "").trim();
+      const modernHead = cleanHeaderLine.match(/^(\d{4}-\d{1,2}-\d{1,2})(?:\s+(早班|中班|晚班))?(?:\s+([^，,]+))?(?:[，,]\s*(公里数|接班)\s*([0-9.]+))?/);
+      if (modernHead && (modernHead[2] || modernHead[3] || modernHead[5])) {
         shiftDraft.date = modernHead[1];
-        shiftDraft.shiftKey = SHIFT_NAME_TO_KEY[modernHead[2]] || "morning";
+        if (modernHead[2] && SHIFT_NAME_TO_KEY[modernHead[2]]) {
+          shiftDraft.shiftKey = SHIFT_NAME_TO_KEY[modernHead[2]];
+        }
         const vName = modernHead[3] ? modernHead[3].trim() : "";
         const kmKind = modernHead[4] || "";
         const kmNum = modernHead[5] || "";

@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.2";
+  const APP_VERSION = "v2.6.3";
   const CHANGELOG = [
+    {
+      version: "v2.6.3",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "精简交接班报告模板为「X班数据：\\nYYYY-MM-DD  车牌，公里数XX；\\n· 各项非零数据」，默认不再输出正常服务区巡查行与待维修车辆冗余行（有服务区问题仍保留输出）；同步升级粘贴导入识别规则兼容新旧格式"
+      ]
+    },
     {
       version: "v2.6.2",
       date: "2026-12-29",
