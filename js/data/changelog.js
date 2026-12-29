@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.10";
+  const APP_VERSION = "v2.6.11";
   const CHANGELOG = [
+    {
+      version: "v2.6.11",
+      date: "2026-12-29",
+      type: "minor",
+      major: false,
+      items: [
+        "重构升级「中队实时看板（只读试点版）」为渐变蓝政企数据化占比驾驶舱（纯内联 SVG + CSS，零第三方图表库，蓝白/深色双主题适配）",
+        "新增顶部弧线渐变 Hero（闭环率 SVG 进度环 + 刷新/设置/关闭按钮）、跨缝悬浮 3 列汇总卡、责任部门占比 SVG 圆环与进度条（支持全部/未闭环切换）、滞留账龄 100% 堆叠条、施工风险互斥占比、三班巡查里程竖柱图、服务区/高发桩号状态条与底部悬浮一键复制脱敏催办单",
+        "严格遵循真实缓存口径（绝无演示假数据），完善全空 / 单条 / 多条三种状态的百分比与 SVG 安全降级，避免 NaN% / Infinity%"
+      ]
+    },
     {
       version: "v2.6.10",
       date: "2026-12-29",
