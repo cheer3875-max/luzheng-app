@@ -817,7 +817,11 @@
     if (!target || !App.getData) {
       return "";
     }
-    const logs = getSortedLogs(App.getData().shiftLogs || []);
+    const dataObj = App.getData() || {};
+    const combined = []
+      .concat(Array.isArray(dataObj.shiftHistory) ? dataObj.shiftHistory : [])
+      .concat(Array.isArray(dataObj.shiftLogs) ? dataObj.shiftLogs : []);
+    const logs = getSortedLogs(combined);
     for (let i = 0; i < logs.length; i += 1) {
       const log = logs[i];
       if (!log || (excludeLogId && log.id === excludeLogId)) {

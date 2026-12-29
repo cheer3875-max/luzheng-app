@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.5.24";
+  const APP_VERSION = "v2.5.25";
   const CHANGELOG = [
+    {
+      version: "v2.5.25",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "【防漏填硬校验与公里数顺延】开班配置选中巡查车辆时自动从最近归档带出上次交班公里数并提示「上次交班：XXXX km」（支持手动修改）",
+        "「开始巡查」新增开班必填硬拦截（班组/班次/车辆/路线/正整数接班公里数），缺失时高亮字段并提示",
+        "「归档本班并复制交班报告」新增硬拦截（未填交班公里数或小于接班公里数禁止归档）与 4 项软拦截弹窗（未打卡服务区/未核查施工点/缺项新增事件/异常里程），选填跳过原因后自动在交接班报告末尾追加【待核查/异常备注】"
+      ]
+    },
     {
       version: "v2.5.24",
       date: "2026-12-29",

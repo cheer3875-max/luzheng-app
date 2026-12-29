@@ -3902,25 +3902,53 @@
         extra.textContent = vehNameRaw;
         vehSelectTop.appendChild(extra);
       }
+      // 接班公里数提示（自动从最近归档记录读取同一车辆上次交班公里数）
+      const lastEndKmHint = document.createElement("div");
+      lastEndKmHint.style.cssText = "font-size:12px;margin-top:4px;font-weight:600;color:#93C5FD;";
+      function updateLastEndKmHint(vehName, shouldAutoFill) {
+        const lastStr = vehName ? String(findLastEndKmForVehicle(vehName, current.editingId || "") || "").trim() : "";
+        if (lastStr) {
+          lastEndKmHint.textContent = "上次交班：" + lastStr + " km（可按仪表盘手动修改）";
+          lastEndKmHint.style.display = "";
+          if (shouldAutoFill) {
+            quickStartKmInput.value = lastStr;
+            if (!Array.isArray(current.vehicles) || current.vehicles.length === 0) {
+              current.vehicles = [createVehicleEntry(vehName, "patrol")];
+            }
+            current.vehicles[0].startKm = lastStr;
+            current.vehicles[0]._autoStartKm = true;
+          }
+        } else {
+          lastEndKmHint.textContent = vehName ? "暂无该车历史交班公里数，请手动填写" : "";
+          lastEndKmHint.style.display = vehName ? "" : "none";
+        }
+      }
+
       vehSelectTop.value = vehNameRaw || "";
       vehSelectTop.addEventListener("change", function () {
+        vehSelectTop.style.borderColor = "";
+        vehSelectTop.style.boxShadow = "";
         if (!Array.isArray(current.vehicles) || current.vehicles.length === 0) {
           current.vehicles = [createVehicleEntry("", "patrol")];
         }
         current.vehicles[0].name = vehSelectTop.value;
+        const canFill = !String(quickStartKmInput.value || "").trim() || Boolean(current.vehicles[0]._autoStartKm);
+        updateLastEndKmHint(vehSelectTop.value, canFill);
         persistDraft();
       });
 
       const quickStartKmInput = document.createElement("input");
       quickStartKmInput.type = "number";
-      quickStartKmInput.inputMode = "decimal";
-      quickStartKmInput.min = "0";
-      quickStartKmInput.step = "0.1";
+      quickStartKmInput.inputMode = "numeric";
+      quickStartKmInput.min = "1";
+      quickStartKmInput.step = "1";
       quickStartKmInput.className = "form-control";
       quickStartKmInput.style.cssText = "width:100%;height:42px;box-sizing:border-box;";
-      quickStartKmInput.placeholder = "接班公里数（如 5900）";
+      quickStartKmInput.placeholder = "接班公里数（正整数，如 5900）";
       quickStartKmInput.value = patrolVeh0 ? patrolVeh0.startKm || "" : "";
       quickStartKmInput.addEventListener("input", function () {
+        quickStartKmInput.style.borderColor = "";
+        quickStartKmInput.style.boxShadow = "";
         if (!Array.isArray(current.vehicles) || current.vehicles.length === 0) {
           current.vehicles = [createVehicleEntry("", "patrol")];
         }
@@ -3929,8 +3957,16 @@
         persistDraft();
       });
 
+      const initAutoFill = Boolean(vehNameRaw && !String(quickStartKmInput.value || "").trim());
+      updateLastEndKmHint(vehNameRaw, initAutoFill);
+      if (initAutoFill) {
+        persistDraft({ silent: true });
+      }
+
+      const startKmFg = App.UI.createFormGroup("接班公里数（km）", quickStartKmInput);
+      startKmFg.appendChild(lastEndKmHint);
       patrolSetupRow.appendChild(App.UI.createFormGroup("巡查班车辆", vehSelectTop));
-      patrolSetupRow.appendChild(App.UI.createFormGroup("接班公里数（km）", quickStartKmInput));
+      patrolSetupRow.appendChild(startKmFg);
       shiftCard.appendChild(patrolSetupRow);
 
       // 4. 本班路线（路线一 / 路线二紧凑单选按钮，并入开班锁定前）
@@ -4005,6 +4041,44 @@
       startPatrolBtn.className = "btn btn-primary btn-block";
       startPatrolBtn.textContent = "开始巡查";
       startPatrolBtn.addEventListener("click", function () {
+        // 「开始巡查」开班必填硬拦截：班组、班次、车辆、路线、接班公里数（有效正整数）
+        const errs = [];
+        const chosenCrew = String(current.crewName || loadLastCrewName() || "").trim();
+        if (!chosenCrew) errs.push("请先选择当班班组");
+        if (!current.shiftKey || !SHIFT_MAP[current.shiftKey]) errs.push("请选择当班班次");
+
+        const chosenVeh = String(vehSelectTop.value || (current.vehicles && current.vehicles[0] && current.vehicles[0].name) || "").trim();
+        if (!chosenVeh) {
+          vehSelectTop.style.borderColor = "#EF4444";
+          vehSelectTop.style.boxShadow = "0 0 0 2px rgba(239,68,68,0.22)";
+          errs.push("请选择巡查班车辆");
+        }
+
+        const activeRouteCheck = pcRouteMod && typeof pcRouteMod.getActiveRouteId === "function"
+          ? pcRouteMod.getActiveRouteId()
+          : "";
+        if (presetRoutes.length > 0 && !activeRouteCheck) {
+          errs.push("请选择本班巡查路线");
+        }
+
+        const startKmRaw = String(quickStartKmInput.value || "").trim();
+        const isPosInt = /^\d+$/.test(startKmRaw) && Number(startKmRaw) > 0;
+        if (!isPosInt) {
+          quickStartKmInput.style.borderColor = "#EF4444";
+          quickStartKmInput.style.boxShadow = "0 0 0 2px rgba(239,68,68,0.22)";
+          errs.push("请填写有效的正整数接班公里数");
+        }
+
+        if (errs.length > 0) {
+          App.UI.showToast(errs[0], "warning");
+          return;
+        }
+
+        if (!Array.isArray(current.vehicles) || current.vehicles.length === 0) {
+          current.vehicles = [createVehicleEntry(chosenVeh, "patrol")];
+        }
+        current.vehicles[0].name = chosenVeh;
+        current.vehicles[0].startKm = startKmRaw;
         dutySetupFromActive = false;
         current.shiftLocked = true;
         lockedRouteExpanded = true;
@@ -5329,20 +5403,128 @@
       actionRow.appendChild(bakBtn);
     }
 
-    function openPreArchiveChecklistModal(items) {
+    // 交班硬拦截错误提示条（未填交班公里数或小于接班公里数时红字醒目提示）
+    const hardErrBanner = document.createElement("div");
+    hardErrBanner.style.cssText =
+      "display:none;padding:9px 12px;border-radius:10px;border:1px solid rgba(239,68,68,0.55);" +
+      "background:rgba(239,68,68,0.12);color:#DC2626;font-size:13px;font-weight:700;";
+    actionRow.appendChild(hardErrBanner);
+
+    const SKIP_REASONS = [
+      "处警/应急未及检查",
+      "恶劣天气暂缓",
+      "交接下一班处理",
+      "其他（备注）"
+    ];
+
+    function collectPreArchiveSoftWarnings(curMileSum) {
+      const warnings = [];
+      // 1. 启用中的服务区本班未打卡
+      const allAreas = App.getServiceAreas ? (App.getServiceAreas() || []) : [];
+      const enabledAreas = allAreas.filter(function (a) { return a && a.name && a.enabled !== false; });
+      const saLogs = Array.isArray(data && data.serviceAreaLogs) ? data.serviceAreaLogs : [];
+      const checkedAreas = new Set();
+      saLogs.forEach(function (l) {
+        if (l && l.areaName && l.shiftDate === current.date && l.shiftKey === current.shiftKey) {
+          checkedAreas.add(l.areaName);
+        }
+      });
+      const uncheckedAreas = enabledAreas.filter(function (a) { return !checkedAreas.has(a.name); }).map(function (a) { return a.name; });
+      if (uncheckedAreas.length > 0) {
+        warnings.push({
+          title: "未打卡服务区（" + uncheckedAreas.length + " 处）",
+          detail: uncheckedAreas.join("、"),
+          reportLine: "未查服务区：" + uncheckedAreas.join("、")
+        });
+      }
+
+      // 2. 在施/待查占道施工点本班未更新状态
+      const pcM = App.Modules && App.Modules["patrol-checks"];
+      const allSites = pcM && typeof pcM.getConstructionSites === "function"
+        ? pcM.getConstructionSites()
+        : (Array.isArray(data && data.constructionSites) ? data.constructionSites : []);
+      const uncheckedSites = allSites.filter(function (s) {
+        if (!s || s.status === "已结束" || s.entryStatus === "不进场") return false;
+        if (s.isNonLane || s.category === "不占道备查") return false;
+        if (s.lastCheckShiftDate === current.date && s.lastCheckShiftKey === current.shiftKey) return false;
+        if (s.manualEnteredAt && String(s.manualEnteredAt).indexOf(current.date) === 0) return false;
+        return true;
+      });
+      if (uncheckedSites.length > 0) {
+        const sLabels = uncheckedSites.slice(0, 5).map(function (s) {
+          return (s.stake ? s.stake + " " : "") + (s.title || "施工点");
+        });
+        const moreTxt = uncheckedSites.length > 5 ? " 等" + uncheckedSites.length + "处" : "";
+        warnings.push({
+          title: "本班未核查施工点（" + uncheckedSites.length + " 处）",
+          detail: sLabels.join("、") + moreTxt,
+          reportLine: "未核查施工点：" + sLabels.join("、") + moreTxt
+        });
+      }
+
+      // 3. 本班新增事件缺少桩号、方向或责任部门
+      const curIssues = (Array.isArray(data && data.issues) ? data.issues : []).filter(function (it) {
+        if (!it || !it.createdAt) return false;
+        return App.Utils.formatDateOnly(new Date(Number(it.createdAt))) === current.date;
+      });
+      const incompleteIssues = [];
+      curIssues.forEach(function (it) {
+        const missing = [];
+        const stakeTxt = String(it.stake || "").trim();
+        if (!stakeTxt) missing.push("桩号");
+        const hasDir = /广州|广西|双向|北行|南行|上行|下行/.test(stakeTxt + " " + String(it.description || "")) ||
+          Boolean(it.quickReportDraft && it.quickReportDraft.direction);
+        if (!hasDir) missing.push("方向");
+        const hasDept = Boolean(String(it.responsibleDept || it.dept || it.owner || it.source || "").trim());
+        if (!hasDept) missing.push("责任部门");
+        if (missing.length > 0) {
+          incompleteIssues.push((String(it.description || "事件").slice(0, 14)) + "（缺" + missing.join("/") + "）");
+        }
+      });
+      if (incompleteIssues.length > 0) {
+        warnings.push({
+          title: "本班新增事件字段不完整（" + incompleteIssues.length + " 条）",
+          detail: incompleteIssues.slice(0, 3).join("、") + (incompleteIssues.length > 3 ? " 等" : ""),
+          reportLine: "事件信息待补全：" + incompleteIssues.length + " 条"
+        });
+      }
+
+      // 4. 本班巡查里程超出常规提醒区间（早班 <100km 或 >500km 等）
+      const patrolKm = Number(curMileSum.patrol || curMileSum.total || 0);
+      if (patrolKm > 0 && typeof checkPatrolMileageAnomaly === "function") {
+        const anom = checkPatrolMileageAnomaly(current.shiftKey, patrolKm, true);
+        if (anom && anom.isAbnormal) {
+          warnings.push({
+            title: "本班巡查里程异常提醒（" + formatKm(patrolKm) + " km）",
+            detail: anom.reason || "超出常规班次合理区间，请核对仪表盘读数",
+            reportLine: "异常里程：" + formatKm(patrolKm) + " km（" + (anom.reason || "超出常规区间") + "）"
+          });
+        }
+      }
+      return warnings;
+    }
+
+    function openPreArchiveChecklistModal(warnings) {
       return new Promise(function (resolve) {
         let settled = false;
+        let selectedReason = "";
         const body = document.createElement("div");
         body.className = "section-stack";
-        items.forEach(function (chk) {
+
+        const intro = document.createElement("div");
+        intro.className = "text-muted";
+        intro.style.fontSize = "13px";
+        intro.textContent = "检测到以下待补填/异常项，建议返回补填；如确需直接交班，请选择原因后继续归档（将自动标注在交接班报告末尾）：";
+        body.appendChild(intro);
+
+        warnings.forEach(function (chk) {
           const row = document.createElement("div");
           row.style.cssText =
             "display:flex;align-items:flex-start;gap:8px;padding:9px 11px;border-radius:10px;" +
-            "border:1px solid " + (chk.ok ? "rgba(34,197,94,0.35)" : "rgba(245,158,11,0.5)") + ";" +
-            "background:" + (chk.ok ? "rgba(34,197,94,0.08)" : "rgba(245,158,11,0.10)") + ";font-size:13px;";
+            "border:1px solid rgba(245,158,11,0.5);background:rgba(245,158,11,0.10);font-size:13px;";
           const icon = document.createElement("span");
-          icon.style.cssText = "font-weight:800;flex-shrink:0;color:" + (chk.ok ? "#16A34A" : "#D97706") + ";";
-          icon.textContent = chk.ok ? "✓" : "!";
+          icon.style.cssText = "font-weight:800;flex-shrink:0;color:#D97706;";
+          icon.textContent = "!";
           const txtWrap = document.createElement("div");
           const t = document.createElement("strong");
           t.textContent = chk.title;
@@ -5357,33 +5539,82 @@
           body.appendChild(row);
         });
 
+        // 单选原因区
+        const reasonWrap = document.createElement("div");
+        reasonWrap.className = "section-stack";
+        reasonWrap.style.marginTop = "4px";
+        const rTitle = document.createElement("div");
+        rTitle.style.cssText = "font-size:13px;font-weight:700;";
+        rTitle.textContent = "跳过原因（选填并继续归档时必选）";
+        reasonWrap.appendChild(rTitle);
+
+        const noteIn = document.createElement("input");
+        noteIn.type = "text";
+        noteIn.className = "form-control";
+        noteIn.placeholder = "请简述其他原因（选填）";
+        noteIn.style.display = "none";
+
+        SKIP_REASONS.forEach(function (reasonText) {
+          const lbl = document.createElement("label");
+          lbl.style.cssText = "display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;border:1px solid var(--border);font-size:13px;cursor:pointer;";
+          const radio = document.createElement("input");
+          radio.type = "radio";
+          radio.name = "pre-archive-skip-reason";
+          radio.value = reasonText;
+          radio.addEventListener("change", function () {
+            selectedReason = reasonText;
+            noteIn.style.display = reasonText === "其他（备注）" ? "" : "none";
+            if (reasonText === "其他（备注）") noteIn.focus();
+          });
+          const sp = document.createElement("span");
+          sp.textContent = reasonText;
+          lbl.appendChild(radio);
+          lbl.appendChild(sp);
+          reasonWrap.appendChild(lbl);
+        });
+        reasonWrap.appendChild(noteIn);
+        body.appendChild(reasonWrap);
+
         const footer = document.createElement("div");
         footer.className = "modal-footer-actions";
+        const skipBtn = document.createElement("button");
+        skipBtn.type = "button";
+        skipBtn.className = "btn btn-outline";
+        skipBtn.textContent = "选填原因并继续归档";
         const backBtn = document.createElement("button");
         backBtn.type = "button";
-        backBtn.className = "btn btn-outline";
-        backBtn.textContent = "返回补齐";
-        const okBtn = document.createElement("button");
-        okBtn.type = "button";
-        okBtn.className = "btn btn-primary";
-        okBtn.textContent = "确认核对并归档";
+        backBtn.className = "btn btn-primary";
+        backBtn.textContent = "返回补填";
+        footer.appendChild(skipBtn);
         footer.appendChild(backBtn);
-        footer.appendChild(okBtn);
 
         const close = App.UI.openModal({
-          title: "交班前 4 项自检清单",
+          title: "归档前自检确认",
           bodyEl: body,
           footerEl: footer,
           closeOnBackdrop: false,
           onClose: function () {
-            if (!settled) { settled = true; resolve(false); }
+            if (!settled) { settled = true; resolve({ proceed: false }); }
           }
         });
         backBtn.addEventListener("click", function () {
-          if (!settled) { settled = true; close(); resolve(false); }
+          if (!settled) { settled = true; close(); resolve({ proceed: false }); }
         });
-        okBtn.addEventListener("click", function () {
-          if (!settled) { settled = true; close(); resolve(true); }
+        skipBtn.addEventListener("click", function () {
+          if (!selectedReason) {
+            App.UI.showToast("请先单选一项原因后再继续归档", "warning");
+            return;
+          }
+          if (!settled) {
+            settled = true;
+            close();
+            resolve({
+              proceed: true,
+              reason: selectedReason,
+              note: selectedReason === "其他（备注）" ? noteIn.value.trim() : "",
+              warnings: warnings
+            });
+          }
         });
       });
     }
@@ -5393,75 +5624,43 @@
     archiveCopyBtn.className = "btn btn-primary btn-block";
     archiveCopyBtn.textContent = "归档本班并复制交班报告";
     archiveCopyBtn.addEventListener("click", function () {
+      hardErrBanner.style.display = "none";
+      hardErrBanner.textContent = "";
       if (!validateBeforeAction()) {
         return;
       }
+      // 交班硬拦截（不修复不给归档）：主巡查车交班公里数必填且 ≥ 接班公里数
       const mainPatrolVeh = current.vehicles && current.vehicles[0] ? current.vehicles[0] : null;
-      const missingEndKm = Boolean(mainPatrolVeh && !String(mainPatrolVeh.endKm || "").trim());
-      const curMileSum = calculateMileageSummary(current);
-      // 检查与上一班同车交班公里数是否衔接
-      let kmContinuityOk = true;
-      let kmContinuityDetail = "里程衔接正常（或暂无上一班同车记录）";
-      if (mainPatrolVeh && mainPatrolVeh.name && String(mainPatrolVeh.startKm || "").trim()) {
-        const prevEndStr = findLastEndKmForVehicle(mainPatrolVeh.name, current.editingId || "");
-        const prevEndNum = Number(prevEndStr);
-        const curStartNum = Number(mainPatrolVeh.startKm);
-        if (prevEndStr && Number.isFinite(prevEndNum) && prevEndNum > 0 && Number.isFinite(curStartNum) && curStartNum > 0) {
-          const gap = Math.round((curStartNum - prevEndNum) * 10) / 10;
-          if (Math.abs(gap) > 2) {
-            kmContinuityOk = false;
-            kmContinuityDetail = "上班交班 " + prevEndNum + " km → 本班接班 " + curStartNum + " km（相差 " + (gap > 0 ? "+" : "") + gap + " km）";
-          } else {
-            kmContinuityDetail = "已衔接上班交班 " + prevEndNum + " km";
-          }
-        }
+      const startStr = mainPatrolVeh ? String(mainPatrolVeh.startKm || "").trim() : "";
+      const endStr = mainPatrolVeh ? String(mainPatrolVeh.endKm || "").trim() : "";
+      const startNum = Number(startStr);
+      const endNum = Number(endStr);
+      if (!endStr || !Number.isFinite(endNum) || endNum <= 0) {
+        hardErrBanner.textContent = "✕ 无法归档：请先在上方填写主巡查车「交班公里数」（必须为有效正数）";
+        hardErrBanner.style.display = "";
+        App.UI.showToast("请先填写交班公里数再归档", "error");
+        return;
       }
-      const pendingFaults = typeof getAllVehicleFaults === "function" ? (getAllVehicleFaults() || []) : [];
-      const checkItems = [
-        {
-          ok: !missingEndKm,
-          title: missingEndKm ? "主巡查车尚未填写交班公里数" : "交班公里数已填写",
-          detail: missingEndKm
-            ? "归档后本班巡查里程将无法计算，也无法自动带入下一班。"
-            : ("本班合计行驶 " + formatKm(curMileSum.total) + " km")
-        },
-        {
-          ok: kmContinuityOk,
-          title: kmContinuityOk ? "里程衔接正常" : "与上一班交班里程存在断档",
-          detail: kmContinuityDetail
-        },
-        {
-          ok: closedTodayRepairs.length === 0,
-          title: closedTodayRepairs.length === 0 ? "无待补填在线表的闭环报修" : ("今日闭环 " + closedTodayRepairs.length + " 条报修待填在线表"),
-          detail: closedTodayRepairs.length === 0
-            ? "检查通过"
-            : "请确认已将报修闭环资料同步填写至在线表格。"
-        },
-        {
-          ok: pendingFaults.length === 0,
-          title: pendingFaults.length === 0 ? "无未修车辆故障遗留" : ("当前有 " + pendingFaults.length + " 项未修车辆故障"),
-          detail: pendingFaults.length === 0
-            ? "检查通过"
-            : ("将在交接卡中醒目提醒下一班：" + pendingFaults.slice(0, 2).map(function (f) { return f.vehicleName || "车辆"; }).join("、"))
-        }
-      ];
+      if (startStr && Number.isFinite(startNum) && endNum < startNum) {
+        hardErrBanner.textContent = "✕ 无法归档：交班公里数（" + endNum + " km）小于接班公里数（" + startNum + " km），请核对修正！";
+        hardErrBanner.style.display = "";
+        App.UI.showToast("交班公里数小于接班公里数，请核对修正", "error");
+        return;
+      }
 
-      const hasWarning = checkItems.some(function (x) { return !x.ok; });
-      const endKmCheck = hasWarning
-        ? openPreArchiveChecklistModal(checkItems)
-        : Promise.resolve(true);
+      const curMileSum = calculateMileageSummary(current);
+      const softWarnings = collectPreArchiveSoftWarnings(curMileSum);
+      const gatePromise = softWarnings.length > 0
+        ? openPreArchiveChecklistModal(softWarnings)
+        : Promise.resolve({ proceed: true, reason: "", note: "", warnings: [] });
 
-      endKmCheck
-        .then(function (okKm) {
-          if (!okKm) return false;
-          return confirmPatrolMileageIfAbnormal();
-        })
-        .then(function (okToProceed) {
-          if (!okToProceed) {
+      gatePromise
+        .then(function (gateRes) {
+          if (!gateRes || !gateRes.proceed) {
             return;
           }
           try {
-            // 1. 先组装交接班报告（严格遵守两个复选框）
+            // 1. 先组装交接班报告（严格遵守两个复选框；无漏项不追加冗余文字）
             let reportText = buildHandoverReport(current);
             if (
               includeActiveConstructionOnCopy &&
@@ -5484,6 +5683,16 @@
               if (openIssuesText) {
                 reportText += "\n\n" + openIssuesText;
               }
+            }
+            if (gateRes.warnings && gateRes.warnings.length > 0 && gateRes.reason) {
+              const crewLabelForNote = String(current.crewName || loadLastCrewName() || "未标注班组").trim();
+              const excLines = ["【待核查/异常备注】"];
+              gateRes.warnings.forEach(function (w) {
+                excLines.push("· " + (w.reportLine || w.title));
+              });
+              excLines.push("原因：" + gateRes.reason + (gateRes.note ? "（" + gateRes.note + "）" : ""));
+              excLines.push("班组：" + crewLabelForNote);
+              reportText += "\n\n" + excLines.join("\n");
             }
 
             // 2. 收集当班 23 项统计快照并写入 shiftHistory（同日同班次同班组去重防重复归档）
