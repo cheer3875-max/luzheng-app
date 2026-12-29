@@ -1752,48 +1752,146 @@
     return matches.length === 1 ? matches[0].label : raw;
   }
 
+  function formatLaneEnum(lanes) {
+    if (!Array.isArray(lanes) || lanes.length === 0) return "";
+    if (lanes.length === 1) return lanes[0];
+    const order = ["第一车道", "第二车道", "第三车道", "第四车道"];
+    const drive = lanes.filter(function (x) { return order.indexOf(x) !== -1; });
+    const hasEm = lanes.indexOf("紧急停车带") !== -1;
+    let driveStr = "";
+    if (drive.length === 1) {
+      driveStr = drive[0];
+    } else if (drive.length > 1) {
+      const nums = drive.map(function (d) { return d.replace(/^第/, "").replace(/车道$/, ""); });
+      driveStr = "第" + nums.join("、") + "车道";
+    }
+    if (driveStr && hasEm) return driveStr + "、紧急停车带";
+    if (hasEm) return "紧急停车带";
+    return driveStr;
+  }
+
   /**
-   * 根据施工报备的封闭车道文本智能推断封闭与可通行车道（兼容 3/4 车道 + 紧急停车带）。
-   * @param {object} site - 施工点对象（优先读 site.lanes，为空时兜底从 title/note 识别）
-   * @returns {{closedText: string, openText: string}}
+   * 统一车道封闭与可通行判定纯函数（单一数据源）：
+   * - Rule A：封闭包含最外侧行车道且未允许借用紧急停车带/未手动取消时，自动联动封闭「紧急停车带」
+   * - Rule B：「可通行车道」仅由行车道集合排除已封闭行车道得出，严禁将「紧急停车带」拼入常规可通行车道
+   * - Rule C：全部行车道封闭时返回「全幅封闭，暂无法通行」，避免空值拼接
+   * @param {object|string|string[]} input - 施工对象、文本或已选封闭车道数组
+   * @param {{laneCount?: number, allowBorrowEmergency?: boolean, manualEmergencyUnchecked?: boolean, selectedClosed?: string[]}} [opts]
    */
-  function inferClosedAndOpenLanes(siteOrLanes) {
-    const rawFromSite =
-      siteOrLanes && typeof siteOrLanes === "object"
-        ? String(siteOrLanes.lanes || "").trim() ||
-          [siteOrLanes.title, siteOrLanes.note].filter(Boolean).join(" ")
-        : String(siteOrLanes || "").trim();
-    const raw = rawFromSite.trim();
-    if (!raw || /不占道|无占道/.test(raw)) {
-      return { closedText: raw, openText: "各车道正常通行" };
+  function resolveLaneClosureState(input, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const rawFromObj = input && typeof input === "object" && !Array.isArray(input)
+      ? [input.lanes, input.title, input.note].filter(Boolean).join(" ")
+      : (Array.isArray(input) ? "" : String(input || ""));
+    const raw = String(rawFromObj || "").trim();
+
+    if (raw && !Array.isArray(o.selectedClosed) && /不占道|无占道/.test(raw)) {
+      return {
+        laneCount: Number(o.laneCount) || 3,
+        closedLanes: [],
+        openLanes: [],
+        allowBorrowEmergency: false,
+        allClosed: false,
+        borrowNote: "",
+        closedText: raw,
+        openText: "各车道正常通行",
+        sentenceClause: "各车道正常通行"
+      };
     }
-    const closed = [];
-    if (/第一车道|第?一车道|超车道|左侧车道|1车道|[（(]1[）)]/.test(raw)) closed.push("第一车道");
-    if (/第二车道|第?二车道|中间车道|2车道|[（(]2[）)]/.test(raw)) closed.push("第二车道");
-    if (/第三车道|第?三车道|慢车道|3车道|[（(]3[）)]/.test(raw)) closed.push("第三车道");
-    const hasFourth = /第四车道|第?四车道|4车道|[（(]4[）)]/.test(raw);
-    if (hasFourth) closed.push("第四车道");
-    if (/紧急停车带|应急车道|硬路肩|路肩/.test(raw)) closed.push("紧急停车带");
 
-    const allLanes = hasFourth
-      ? ["第一车道", "第二车道", "第三车道", "第四车道", "紧急停车带"]
-      : ["第一车道", "第二车道", "第三车道", "紧急停车带"];
+    const detectedBorrow = /借用应急车道|借道紧急停车带|借用紧急停车带|借用应急/.test(raw);
+    const noEmergencyRoad = /无紧急停车带|无应急车道/.test(raw);
+    const allowBorrow = o.allowBorrowEmergency !== undefined ? Boolean(o.allowBorrowEmergency) : detectedBorrow;
 
-    let closedText = raw;
-    let openText = "";
-    if (closed.length > 0) {
-      closedText =
-        closed.length === 1
-          ? closed[0]
-          : closed.length === 2
-            ? closed[0] + "与" + closed[1]
-            : closed.slice(0, -1).join("、") + "与" + closed[closed.length - 1];
-      const open = allLanes.filter(function (ln) {
-        return closed.indexOf(ln) === -1;
+    let laneCount = Number(o.laneCount);
+    if (laneCount !== 2 && laneCount !== 3 && laneCount !== 4) laneCount = 3;
+    if (/第四车道|第?四车道|4车道|[（(]4[）)]/.test(raw)) laneCount = 4;
+
+    const driveLanes = [];
+    const cnNums = ["一", "二", "三", "四"];
+    for (let i = 0; i < laneCount; i++) {
+      driveLanes.push("第" + cnNums[i] + "车道");
+    }
+    const outerLane = driveLanes[driveLanes.length - 1];
+
+    let closed = [];
+    if (Array.isArray(o.selectedClosed)) {
+      closed = o.selectedClosed.slice();
+    } else if (Array.isArray(input)) {
+      closed = input.slice();
+    } else {
+      // 兼容紧凑中文枚举写法（如「第二、三车道」「第一、二、三车道」「1、2车道」）
+      const normRaw = raw.replace(/第?([一二三四1234](?:[、,，和与及][一二三四1234])+)车道/g, function (_, grp) {
+        return grp.split(/[、,，和与及]/).map(function (t) { return "第" + t + "车道"; }).join("、");
       });
-      openText = open.length > 0 ? open.join("、") : "其余车道";
+      if (/第一车道|第?一车道|超车道|快车道|左侧车道|1车道|[（(]1[）)]/.test(normRaw)) closed.push("第一车道");
+      if (laneCount === 2) {
+        if (/第二车道|第?二车道|慢车道|最外侧车道|最右侧车道|2车道|[（(]2[）)]/.test(normRaw)) closed.push("第二车道");
+      } else {
+        if (/第二车道|第?二车道|中车道|中间车道|2车道|[（(]2[）)]/.test(normRaw)) closed.push("第二车道");
+        if (/第三车道|第?三车道|慢车道|最外侧车道|最右侧车道|3车道|[（(]3[）)]/.test(normRaw)) closed.push("第三车道");
+        if (laneCount >= 4 && /第四车道|第?四车道|4车道|[（(]4[）)]/.test(normRaw)) closed.push("第四车道");
+      }
+      if (/紧急停车带|应急车道|硬路肩|路肩/.test(normRaw)) closed.push("紧急停车带");
     }
-    return { closedText: closedText, openText: openText };
+
+    // 去重并保持标准顺序
+    const stdOrder = driveLanes.concat(["紧急停车带"]);
+    const seen = {};
+    closed = closed.filter(function (ln) {
+      if (stdOrder.indexOf(ln) === -1 || seen[ln]) return false;
+      seen[ln] = true;
+      return true;
+    }).sort(function (a, b) {
+      return stdOrder.indexOf(a) - stdOrder.indexOf(b);
+    });
+
+    // Rule A：包含最外侧行车道且未允许借道、未手动取消、非无应急车道隧道时，默认联动封闭紧急停车带
+    const hasOuterClosed = closed.indexOf(outerLane) !== -1;
+    const hasEmergencyClosed = closed.indexOf("紧急停车带") !== -1;
+    if (hasOuterClosed && !hasEmergencyClosed && !allowBorrow && !o.manualEmergencyUnchecked && !noEmergencyRoad) {
+      closed.push("紧急停车带");
+    }
+    if (allowBorrow && !Array.isArray(o.selectedClosed)) {
+      closed = closed.filter(function (ln) { return ln !== "紧急停车带"; });
+    }
+
+    // Rule B：可通行车道仅从行车道集合中扣除已封闭行车道，绝不混入紧急停车带
+    const openLanes = driveLanes.filter(function (ln) { return closed.indexOf(ln) === -1; });
+    const allClosed = driveLanes.length > 0 && openLanes.length === 0;
+    const borrowNote = (allowBorrow && closed.indexOf("紧急停车带") === -1)
+      ? "临时借用紧急停车带通行"
+      : "";
+
+    const closedText = closed.length > 0 ? formatLaneEnum(closed) : raw;
+    const openText = allClosed ? "交通中断 / 无" : formatLaneEnum(openLanes);
+
+    const clauses = [];
+    if (closedText) {
+      clauses.push(allClosed ? ("现场" + closedText + "（全幅封闭）") : ("现场封闭" + closedText));
+    }
+    if (allClosed) {
+      clauses.push("暂无法通行");
+    } else if (openText) {
+      clauses.push(openText + "可通行");
+    }
+    if (borrowNote) clauses.push(borrowNote);
+
+    return {
+      laneCount: laneCount,
+      closedLanes: closed,
+      openLanes: openLanes,
+      allowBorrowEmergency: allowBorrow,
+      allClosed: allClosed,
+      borrowNote: borrowNote,
+      closedText: closedText,
+      openText: openText,
+      sentenceClause: clauses.join("，")
+    };
+  }
+
+  function inferClosedAndOpenLanes(siteOrLanes) {
+    return resolveLaneClosureState(siteOrLanes);
   }
 
   /**
@@ -1835,25 +1933,94 @@
     row.appendChild(App.UI.createFormGroup("检查时长（分钟）", durationInput));
     form.appendChild(row);
 
-    const laneGuess = inferClosedAndOpenLanes(s);
-    const laneRow = document.createElement("div");
-    laneRow.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:10px;";
+    let laneState = resolveLaneClosureState(s);
+    let selectedClosed = laneState.closedLanes.slice();
+    let allowBorrow = laneState.allowBorrowEmergency;
+    let manualEmergencyUnchecked = false;
+    let previewManualEdited = false;
+
+    const pillRow = document.createElement("div");
+    pillRow.className = "chip-scroll-x";
+    pillRow.style.marginTop = "2px";
 
     const closedInput = document.createElement("input");
     closedInput.type = "text";
     closedInput.className = "form-control";
-    closedInput.placeholder = "如：第三车道与紧急停车带";
-    closedInput.value = laneGuess.closedText || "";
+    closedInput.placeholder = "如：第三车道、紧急停车带";
+    closedInput.value = laneState.closedText || "";
 
     const openInput = document.createElement("input");
     openInput.type = "text";
     openInput.className = "form-control";
-    openInput.placeholder = "如：第一车道、第二车道";
-    openInput.value = laneGuess.openText || "";
+    openInput.placeholder = "如：第一、二车道";
+    openInput.value = laneState.openText || "";
 
-    laneRow.appendChild(App.UI.createFormGroup("封闭车道", closedInput));
-    laneRow.appendChild(App.UI.createFormGroup("可通行车道", openInput));
-    form.appendChild(laneRow);
+    const driveCount = laneState.laneCount || 3;
+    const cnNums = ["一", "二", "三", "四"];
+    const laneOptions = [];
+    for (let i = 0; i < driveCount; i++) laneOptions.push("第" + cnNums[i] + "车道");
+    laneOptions.push("紧急停车带");
+
+    function renderLanePills() {
+      pillRow.textContent = "";
+      laneOptions.forEach(function (ln) {
+        const isActive = selectedClosed.indexOf(ln) !== -1;
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "chip-btn" + (isActive ? " is-active" : "");
+        b.textContent = ln;
+        b.addEventListener("click", function () {
+          const idx = selectedClosed.indexOf(ln);
+          if (idx !== -1) {
+            selectedClosed.splice(idx, 1);
+            if (ln === "紧急停车带") manualEmergencyUnchecked = true;
+          } else {
+            selectedClosed.push(ln);
+            if (ln === "紧急停车带") manualEmergencyUnchecked = false;
+          }
+          laneState = resolveLaneClosureState(s, {
+            laneCount: driveCount,
+            selectedClosed: selectedClosed,
+            allowBorrowEmergency: allowBorrow,
+            manualEmergencyUnchecked: manualEmergencyUnchecked
+          });
+          selectedClosed = laneState.closedLanes.slice();
+          closedInput.value = laneState.closedText;
+          openInput.value = laneState.openText;
+          renderLanePills();
+          if (!previewManualEdited) rebuildPreview();
+        });
+        pillRow.appendChild(b);
+      });
+      const borrowBtn = document.createElement("button");
+      borrowBtn.type = "button";
+      borrowBtn.className = "chip-btn" + (allowBorrow ? " is-active" : "");
+      borrowBtn.textContent = allowBorrow ? "✓ 借用应急车道" : "借用应急车道";
+      borrowBtn.addEventListener("click", function () {
+        allowBorrow = !allowBorrow;
+        if (allowBorrow) {
+          selectedClosed = selectedClosed.filter(function (x) { return x !== "紧急停车带"; });
+          manualEmergencyUnchecked = true;
+        }
+        laneState = resolveLaneClosureState(s, {
+          laneCount: driveCount,
+          selectedClosed: selectedClosed,
+          allowBorrowEmergency: allowBorrow,
+          manualEmergencyUnchecked: manualEmergencyUnchecked
+        });
+        selectedClosed = laneState.closedLanes.slice();
+        closedInput.value = laneState.closedText;
+        openInput.value = laneState.openText;
+        renderLanePills();
+        if (!previewManualEdited) rebuildPreview();
+      });
+      pillRow.appendChild(borrowBtn);
+    }
+    renderLanePills();
+
+    form.appendChild(pillRow);
+    form.appendChild(App.UI.createFormGroup("封闭车道", closedInput));
+    form.appendChild(App.UI.createFormGroup("可通行车道", openInput));
 
     const resultInput = document.createElement("input");
     resultInput.type = "text";
@@ -1864,7 +2031,30 @@
     const previewInput = document.createElement("textarea");
     previewInput.className = "form-control";
     previewInput.rows = 5;
-    form.appendChild(App.UI.createFormGroup("发群信息预览（可直接编辑）", previewInput));
+    previewInput.addEventListener("input", function () {
+      previewManualEdited = true;
+      regenBtn.style.display = "";
+    });
+    const previewHead = document.createElement("div");
+    previewHead.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;";
+    const previewLbl = document.createElement("span");
+    previewLbl.className = "form-label";
+    previewLbl.style.margin = "0";
+    previewLbl.textContent = "发群信息预览（可直接编辑）";
+    const regenBtn = document.createElement("button");
+    regenBtn.type = "button";
+    regenBtn.className = "btn btn-sm btn-ghost-subtle";
+    regenBtn.style.display = "none";
+    regenBtn.textContent = "按上方条件重新生成";
+    regenBtn.addEventListener("click", function () {
+      previewManualEdited = false;
+      regenBtn.style.display = "none";
+      rebuildPreview();
+    });
+    previewHead.appendChild(previewLbl);
+    previewHead.appendChild(regenBtn);
+    form.appendChild(previewHead);
+    form.appendChild(previewInput);
 
     // 提取纯施工单位名称（去除“安全员:xxx 电话”等尾部备注）
     const cleanContractor = extractCleanCompanyName(s.contractor);
@@ -1882,10 +2072,15 @@
       const headLoc = dirText + stakeText + cleanContractor + workTitle + "施工现场";
       const parts = [formatTimeToZhCN(st) + "巡查至" + headLoc];
       if (closed) {
-        parts.push("现场封闭" + closed);
+        parts.push(laneState.allClosed ? ("现场" + closed + "（全幅封闭）") : ("现场封闭" + closed));
       }
-      if (open) {
+      if (laneState.allClosed) {
+        parts.push("暂无法通行");
+      } else if (open) {
         parts.push(open + "可通行");
+      }
+      if (laneState.borrowNote) {
+        parts.push(laneState.borrowNote);
       }
       let text = parts.join("，") + (res ? "，" + res : "。");
       if (et) {
@@ -1895,8 +2090,8 @@
     }
 
     [startInput, durationInput, closedInput, openInput, resultInput].forEach(function (el) {
-      el.addEventListener("input", rebuildPreview);
-      el.addEventListener("change", rebuildPreview);
+      el.addEventListener("input", function () { if (!previewManualEdited) rebuildPreview(); });
+      el.addEventListener("change", function () { if (!previewManualEdited) rebuildPreview(); });
     });
     rebuildPreview();
 
@@ -3116,6 +3311,7 @@
     openPasteConstructionModal: openPasteConstructionModal,
     openConstructionRectifyModal: openConstructionRectifyModal,
     openConstructionCheckGroupMsgModal: openConstructionCheckGroupMsgModal,
+    resolveLaneClosureState: resolveLaneClosureState,
     openServiceAreaManagerModal: openServiceAreaManagerModal,
     openServiceAreaRectifyModal: openServiceAreaRectifyModal,
     parseConstructionPlanText: parseConstructionPlanText,

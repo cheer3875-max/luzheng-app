@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.20";
+  const APP_VERSION = "v2.6.21";
   const CHANGELOG = [
+    {
+      version: "v2.6.21",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "彻底修复「施工检查 · 发群信息」封闭第三车道却把「紧急停车带」误算为可通行车道的 bug：抽象统一纯函数 resolveLaneClosureState()（最外侧行车道封闭默认联动封闭紧急停车带、紧急停车带严禁混入普通可通行车道、全幅封闭提示暂无法通行）",
+        "发群信息弹窗新增多选车道胶囊（动态适配 2/3/4 车道 + 紧急停车带）与「借用应急车道」开关；手改预览文案后自动保护防覆盖并提供「按上方条件重新生成」按钮"
+      ]
+    },
     {
       version: "v2.6.20",
       date: "2026-12-30",
