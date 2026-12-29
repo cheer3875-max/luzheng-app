@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.13";
+  const APP_VERSION = "v2.6.14";
   const CHANGELOG = [
+    {
+      version: "v2.6.14",
+      date: "2026-12-30",
+      type: "minor",
+      major: false,
+      items: [
+        "升级「三中队数据看板」为高密度精密遥测 Bento 驾驶舱（>=1024px 12 栅格宽屏多列布局 + 手机端单列流畅滑动，深岩蓝玻璃质感暗底兼容浅色模式，零第三方图表库）",
+        "新增纯内联 SVG 精密图表：右上角 48 刻度三环同心仪表盘（闭环率/分派率/按期率）、事件趋势双折线发光面积图（7/14/30日 + 十字准星 Tooltip）、运行态势六维雷达图、三班累计/近7日柱线复合图（明确标出累计班次数口径）、辖区桩号热点密度矩阵条",
+        "动效与降噪优化：60ms 错峰入场、750ms rAF 数字滚升、SVG 线条绘出、2.8s 呼吸圆点、10s Hero 微光线扫过（全面遵守 prefers-reduced-motion）；报错横幅收敛为可点击展开的紧凑「离线缓存」微胶囊"
+      ]
+    },
     {
       version: "v2.6.13",
       date: "2026-12-30",
