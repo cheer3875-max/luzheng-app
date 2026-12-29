@@ -12,6 +12,70 @@
   function getShiftCtx() { return _pc().getShiftCtx ? _pc().getShiftCtx() : { date: "", shiftKey: "morning", shiftName: "早班" }; }
   function shortNow(d) { return _pc().shortNow ? _pc().shortNow(d) : ""; }
 
+  function toDateTimeLocalStr(val) {
+    if (!val && val !== 0) return "";
+    let d = null;
+    if (typeof val === "number" && Number.isFinite(val) && val > 0) {
+      d = new Date(val);
+    } else if (typeof val === "string") {
+      const s = val.trim();
+      const iso = s.match(/^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2})/);
+      if (iso) return iso[1] + "T" + iso[2];
+      const parsed = Date.parse(s.replace(/\//g, "-"));
+      if (Number.isFinite(parsed) && parsed > 0) d = new Date(parsed);
+    }
+    if (!d || Number.isNaN(d.getTime())) return "";
+    return d.getFullYear() + "-" +
+      String(d.getMonth() + 1).padStart(2, "0") + "-" +
+      String(d.getDate()).padStart(2, "0") + "T" +
+      String(d.getHours()).padStart(2, "0") + ":" +
+      String(d.getMinutes()).padStart(2, "0");
+  }
+
+  function resolveLogFoundAtLocal(log) {
+    if (!log) return "";
+    if (log.foundAt) {
+      const v = toDateTimeLocalStr(log.foundAt);
+      if (v) return v;
+    }
+    if (log.createdAt) {
+      const v = toDateTimeLocalStr(Number(log.createdAt) || log.createdAt);
+      if (v) return v;
+    }
+    if (log.shiftDate && log.checkedAt) {
+      const tm = String(log.checkedAt).match(/(\d{1,2}:\d{2})/);
+      if (tm) return log.shiftDate + "T" + tm[1].padStart(5, "0");
+    }
+    return log.shiftDate ? (log.shiftDate + "T00:00") : "";
+  }
+
+  function formatDisplayDateTime(localOrTs) {
+    const loc = toDateTimeLocalStr(localOrTs);
+    return loc ? loc.replace("T", " ") : "";
+  }
+
+  function localStrToMs(localStr) {
+    if (!localStr) return 0;
+    const ms = Date.parse(String(localStr).replace("T", " ").replace(/-/g, "/"));
+    return Number.isFinite(ms) ? ms : 0;
+  }
+
+  function formatCompactServiceAreaName(rawName) {
+    const cleaned = String(rawName || "")
+      .replace(/服务区|停车区/g, "")
+      .replace(/[（(]\s*([^）)]+?)\s*[）)]/g, " · $1")
+      .replace(/(南区|北区|东区|西区|上行|下行)$/g, function (m, g1, offset, full) {
+        if (offset === 0) return m;
+        const prev = full.slice(0, offset);
+        if (/[·\s]$/.test(prev)) return m;
+        return " · " + g1;
+      })
+      .replace(/\s*·\s*/g, " · ")
+      .replace(/^\s*·\s*|\s*·\s*$/g, "")
+      .trim();
+    return cleaned || String(rawName || "").trim();
+  }
+
   /**
    * 打开「常用服务区/停车区设置」弹窗（独立存入 luzheng_service_areas，适配各中队）。
    * @returns {void}
@@ -288,54 +352,6 @@
     demandInput.placeholder = "选填，如：已通知服务区经理限期整改 / 现场已劝离";
     demandInput.value = isEdit ? existingLog.rectifyDemand || "" : "";
     form.appendChild(App.UI.createFormGroup("整改要求 / 现场处置（选填）", demandInput));
-
-  function toDateTimeLocalStr(val) {
-    if (!val && val !== 0) return "";
-    let d = null;
-    if (typeof val === "number" && Number.isFinite(val) && val > 0) {
-      d = new Date(val);
-    } else if (typeof val === "string") {
-      const s = val.trim();
-      const iso = s.match(/^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2})/);
-      if (iso) return iso[1] + "T" + iso[2];
-      const parsed = Date.parse(s.replace(/\//g, "-"));
-      if (Number.isFinite(parsed) && parsed > 0) d = new Date(parsed);
-    }
-    if (!d || Number.isNaN(d.getTime())) return "";
-    return d.getFullYear() + "-" +
-      String(d.getMonth() + 1).padStart(2, "0") + "-" +
-      String(d.getDate()).padStart(2, "0") + "T" +
-      String(d.getHours()).padStart(2, "0") + ":" +
-      String(d.getMinutes()).padStart(2, "0");
-  }
-
-  function resolveLogFoundAtLocal(log) {
-    if (!log) return "";
-    if (log.foundAt) {
-      const v = toDateTimeLocalStr(log.foundAt);
-      if (v) return v;
-    }
-    if (log.createdAt) {
-      const v = toDateTimeLocalStr(Number(log.createdAt) || log.createdAt);
-      if (v) return v;
-    }
-    if (log.shiftDate && log.checkedAt) {
-      const tm = String(log.checkedAt).match(/(\d{1,2}:\d{2})/);
-      if (tm) return log.shiftDate + "T" + tm[1].padStart(5, "0");
-    }
-    return log.shiftDate ? (log.shiftDate + "T00:00") : "";
-  }
-
-  function formatDisplayDateTime(localOrTs) {
-    const loc = toDateTimeLocalStr(localOrTs);
-    return loc ? loc.replace("T", " ") : "";
-  }
-
-  function localStrToMs(localStr) {
-    if (!localStr) return 0;
-    const ms = Date.parse(String(localStr).replace("T", " ").replace(/-/g, "/"));
-    return Number.isFinite(ms) ? ms : 0;
-  }
 
     const statusSelect = document.createElement("select");
     statusSelect.className = "form-control";
@@ -783,7 +799,8 @@
       btn.textContent = f.label;
       btn.addEventListener("click", function () {
         saFilter = f.key;
-        App.renderCurrentTab();
+        wrap.textContent = "";
+        renderServiceAreaView(wrap);
       });
       filterBar.appendChild(btn);
     });
@@ -1275,25 +1292,34 @@
   function createCompactServiceAreaRow() {
     const row = document.createElement("div");
     row.className = "sa-compact-row";
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", "服务区巡查打卡");
     const areas = (App.getServiceAreas ? App.getServiceAreas() : []).filter(function (a) { return a && a.name && a.enabled !== false; });
     const logs = getServiceAreaLogs();
     const ctx = getShiftCtx();
     const pendingTotal = logs.filter(function (l) { return l && l.hasIssue && l.rectifyStatus === "待整改"; }).length;
 
-    const lbl = document.createElement("span");
-    lbl.className = "sa-compact-label";
-    lbl.textContent = "服务区";
-    row.appendChild(lbl);
-
     if (areas.length === 0) {
       const cfgBtn = document.createElement("button");
       cfgBtn.type = "button";
       cfgBtn.className = "chip-btn";
-      cfgBtn.style.cssText = "flex-shrink:0;white-space:nowrap;";
+      cfgBtn.style.cssText = "flex:1;min-height:38px;justify-content:center;white-space:nowrap;";
       cfgBtn.textContent = "点击配置服务区";
       cfgBtn.addEventListener("click", openServiceAreaManagerModal);
       row.appendChild(cfgBtn);
       return row;
+    }
+
+    const grid = document.createElement("div");
+    grid.className = "sa-compact-grid";
+    if (areas.length === 1) {
+      grid.style.gridTemplateColumns = "minmax(0, 1fr)";
+    } else if (areas.length === 2) {
+      grid.style.gridTemplateColumns = "repeat(2, minmax(0, 1fr))";
+    } else if (areas.length === 3) {
+      grid.style.gridTemplateColumns = "repeat(3, minmax(0, 1fr))";
+    } else {
+      grid.style.gridTemplateColumns = "repeat(2, minmax(0, 1fr))";
     }
 
     areas.forEach(function (area) {
@@ -1303,25 +1329,41 @@
       const hasPending = logs.some(function (l) {
         return l && l.areaName === area.name && l.hasIssue && l.rectifyStatus === "待整改";
       });
-      const shortName = String(area.name || "").replace(/服务区|停车区/g, "");
+      const shortName = formatCompactServiceAreaName(area.name);
       const chip = document.createElement("button");
       chip.type = "button";
       chip.className =
-        "btn btn-sm sa-compact-chip " +
-        (hasPending ? "btn-danger-outline" : checked ? "btn-outline is-checked" : "btn-primary");
-      chip.textContent = (hasPending ? "⚠ " : checked ? "✓ " : "") + (shortName || area.name);
-      chip.title = area.name + (checked ? "（本班已查）" : "（点击打卡/发群/整改）");
+        "sa-compact-chip " +
+        (hasPending ? "is-pending" : checked ? "is-checked" : "is-unchecked");
+      chip.setAttribute("aria-pressed", checked ? "true" : "false");
+
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "sa-compact-chip-name";
+      nameSpan.textContent = (hasPending ? "⚠ " : checked ? "✓ " : "") + shortName;
+
+      const stateSpan = document.createElement("span");
+      stateSpan.className = "sa-compact-chip-state";
+      stateSpan.textContent = hasPending ? "待整改" : checked ? "已查" : "待查";
+
+      chip.appendChild(nameSpan);
+      chip.appendChild(stateSpan);
+      chip.title = area.name + (hasPending ? "（有待整改问题）" : checked ? "（本班已查）" : "（点击打卡/发群/整改）");
       chip.addEventListener("click", function () {
         openServiceAreaQuickActionModal(area, checked);
       });
-      row.appendChild(chip);
+      grid.appendChild(chip);
     });
+    row.appendChild(grid);
 
     const moreBtn = document.createElement("button");
     moreBtn.type = "button";
-    moreBtn.className = "btn btn-sm btn-ghost-subtle sa-compact-more";
+    moreBtn.className = "btn btn-sm btn-ghost-subtle sa-compact-more" + (pendingTotal > 0 ? " is-pending" : "");
     moreBtn.textContent = pendingTotal > 0 ? "整改(" + pendingTotal + ")" : "台账 ›";
-    moreBtn.addEventListener("click", openServiceAreaLogsModal);
+    moreBtn.title = "打开服务区巡查与整改台账";
+    moreBtn.addEventListener("click", function (ev) {
+      if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
+      openServiceAreaLogsModal();
+    });
     row.appendChild(moreBtn);
     return row;
   }

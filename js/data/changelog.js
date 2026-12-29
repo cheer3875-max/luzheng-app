@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.26";
+  const APP_VERSION = "v2.6.27";
   const CHANGELOG = [
+    {
+      version: "v2.6.27",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "修复服务区「台账 ›」按钮点击无响应 bug（根因：toDateTimeLocalStr / resolveLogFoundAtLocal / formatDisplayDateTime 误放在弹窗函数内部，导致 renderServiceAreaView() 抛出 ReferenceError），并修复弹窗内切换筛选胶囊时刷新背景页面的问题",
+        "日期栏加回紧凑型「施工」胶囊按钮（位于星期与导入/通讯稿之间），与班组卡「施工 X」共用同一「总体施工详情」全量视图及未撤场计数源，适配 360px 窄屏自动收紧不截断",
+        "重构服务区打卡行：移除左侧「服务区」文字标签，两个打卡按钮改为等宽自适应网格（去全角括号显示「龙甫 · 南区 / 北区」），修正色彩层级为「已查翡翠绿确认 > 待查克制低强调」，浅色/深色双主题清晰可辨"
+      ]
+    },
     {
       version: "v2.6.26",
       date: "2026-12-30",
