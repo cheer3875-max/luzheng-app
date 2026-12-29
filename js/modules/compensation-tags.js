@@ -16,6 +16,9 @@
   ];
 
   function loadCompQuickTags() {
+    if (App.CustomDB && typeof App.CustomDB.getList === "function") {
+      return App.CustomDB.getList("compQuickTags");
+    }
     if (App.Storage && typeof App.Storage.loadCompQuickTags === "function") {
       return App.Storage.loadCompQuickTags();
     }
@@ -23,6 +26,10 @@
   }
 
   function saveCompQuickTags(tags) {
+    if (App.CustomDB && typeof App.CustomDB.setList === "function") {
+      App.CustomDB.setList("compQuickTags", tags);
+      return true;
+    }
     if (App.Storage && typeof App.Storage.saveCompQuickTags === "function") {
       return App.Storage.saveCompQuickTags(tags);
     }
@@ -155,6 +162,17 @@
     footer.style.width = "100%";
     footer.style.gap = "8px";
     footer.appendChild(resetBtn);
+    if (App.CustomDB && typeof App.CustomDB.openManagerModal === "function") {
+      const dbBtn = document.createElement("button");
+      dbBtn.type = "button";
+      dbBtn.className = "btn btn-sm btn-secondary";
+      dbBtn.textContent = "全站标签库 ›";
+      dbBtn.addEventListener("click", function () {
+        close();
+        App.CustomDB.openManagerModal({ focusKey: "compQuickTags", onChanged: onChanged });
+      });
+      footer.appendChild(dbBtn);
+    }
     footer.appendChild(closeBtn);
 
     renderTags();

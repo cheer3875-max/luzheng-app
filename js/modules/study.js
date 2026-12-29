@@ -5,6 +5,11 @@
 
   // 路政文件学习 6 大实战分类
   const CATEGORIES = ["法律法规", "涉路施工", "赔补偿依据", "建控区与治超", "内部通知", "安全学习"];
+  function getStudyCategories() {
+    return App.CustomDB && typeof App.CustomDB.getList === "function"
+      ? App.CustomDB.getList("studyCategories")
+      : CATEGORIES;
+  }
   const BUILTIN_NOTICE_FLAG = "luzheng_study_builtin_20261225";
 
   // 首次自动收录一次的中队内部通知（用户可自由编辑或删除，删除后不会重复加入）
@@ -323,7 +328,7 @@
         return {
           title: d.title || "",
           docNo: d.docNo || "",
-          category: CATEGORIES.indexOf(d.category) !== -1 ? d.category : CATEGORIES[0],
+          category: d.category || getStudyCategories()[0],
           summary: d.summary || "",
           note: d.note || "",
           fileName: d.fileName || "",
@@ -381,7 +386,7 @@
       }
       const docNo = String(raw.docNo || "").trim();
       const k = (title + "||" + docNo).toLowerCase();
-      const cat = CATEGORIES.indexOf(raw.category) !== -1 ? raw.category : CATEGORIES[0];
+      const cat = String(raw.category || "").trim() || getStudyCategories()[0];
       const summary = String(raw.summary || "").trim();
       const note = String(raw.note || "").trim();
       const fileName = String(raw.fileName || "").trim();
@@ -847,20 +852,27 @@
     const row2 = document.createElement("div");
     row2.className = "form-row-2";
 
+    const studyCats = getStudyCategories();
     const catSelect = document.createElement("select");
     catSelect.className = "form-control";
-    CATEGORIES.forEach(function (c) {
+    studyCats.forEach(function (c) {
       const opt = document.createElement("option");
       opt.value = c;
       opt.textContent = c;
       catSelect.appendChild(opt);
     });
+    if (isEdit && existingDoc.category && studyCats.indexOf(existingDoc.category) === -1) {
+      const exOpt = document.createElement("option");
+      exOpt.value = existingDoc.category;
+      exOpt.textContent = existingDoc.category;
+      catSelect.appendChild(exOpt);
+    }
     catSelect.value =
-      isEdit && CATEGORIES.indexOf(existingDoc.category) !== -1
+      isEdit && existingDoc.category
         ? existingDoc.category
         : filterCategory !== "全部"
           ? filterCategory
-          : CATEGORIES[0];
+          : studyCats[0];
 
     const docNoInput = document.createElement("input");
     docNoInput.type = "text";
@@ -1030,15 +1042,16 @@
     const body = document.createElement("div");
     body.className = "section-stack";
 
+    const batchCats = getStudyCategories();
     const catSelect = document.createElement("select");
     catSelect.className = "form-control";
-    CATEGORIES.forEach(function (c) {
+    batchCats.forEach(function (c) {
       const opt = document.createElement("option");
       opt.value = c;
       opt.textContent = c;
       catSelect.appendChild(opt);
     });
-    catSelect.value = filterCategory !== "全部" ? filterCategory : CATEGORIES[0];
+    catSelect.value = filterCategory !== "全部" ? filterCategory : batchCats[0];
     body.appendChild(App.UI.createFormGroup("统一归入分类（导入后可逐条修改）", catSelect));
 
     const listWrap = document.createElement("div");
@@ -1361,7 +1374,7 @@
 
     const catRow = document.createElement("div");
     catRow.className = "chip-scroll issue-filter-row";
-    ["全部"].concat(CATEGORIES).forEach(function (cat) {
+    ["全部"].concat(getStudyCategories()).forEach(function (cat) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "chip-btn" + (filterCategory === cat ? " is-active" : "");

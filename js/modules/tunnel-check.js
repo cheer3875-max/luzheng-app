@@ -16,6 +16,11 @@
     "消防器材",
     "洞口交通锥"
   ];
+  function getTunnelCheckItems() {
+    return App.CustomDB && typeof App.CustomDB.getList === "function"
+      ? App.CustomDB.getList("tunnelCheckItems")
+      : CHECK_ITEMS;
+  }
 
   function getTunnelRecords() {
     const data = App.getData ? App.getData() : null;
@@ -63,7 +68,7 @@
     chipBox.className = "badge-row";
     function renderChips() {
       chipBox.textContent = "";
-      CHECK_ITEMS.forEach(function (name) {
+      getTunnelCheckItems().forEach(function (name) {
         const b = document.createElement("button");
         b.type = "button";
         b.className = "chip-btn" + (selected.has(name) ? " is-active" : "");
@@ -77,7 +82,19 @@
       });
     }
     renderChips();
-    body.appendChild(App.UI.createFormGroup("勾选存在异常的设施项", chipBox, { required: true }));
+    const manageCheckBtn = App.CustomDB && typeof App.CustomDB.openManagerModal === "function"
+      ? (function () {
+          const mb = document.createElement("button");
+          mb.type = "button";
+          mb.className = "btn btn-sm btn-ghost-subtle";
+          mb.textContent = "管理检查项";
+          mb.addEventListener("click", function () {
+            App.CustomDB.openManagerModal({ focusKey: "tunnelCheckItems", onChanged: renderChips });
+          });
+          return mb;
+        })()
+      : null;
+    body.appendChild(App.UI.createFormGroup("勾选存在异常的设施项", chipBox, { required: true, rightEl: manageCheckBtn }));
 
     const noteIn = document.createElement("textarea");
     noteIn.className = "form-control";
@@ -143,26 +160,41 @@
       else list.unshift(rec);
 
       if (syncCb.checked) {
-        const data = App.getData();
-        data.issues.unshift({
-          id: App.Utils.generateId("issue"),
-          description:
-            "[隧道专项] " + tunnel.name + "（" + tunnel.stake + "）：" +
-            items.join("、") + (note ? " - " + note : ""),
-          stake: tunnel.stake,
-          source: "现场巡查",
-          status: "待处理",
-          note: "来自隧道专项快查卡",
-          autoTags: ["隧道"],
-          eventTypes: ["隧道"],
-          remindAt: "",
-          imageIds: [],
-          afterImageIds: [],
-          progressLogs: [],
-          closedAt: "",
-          createdAt: now,
-          updatedAt: now
-        });
+        if (App.ActionBus && typeof App.ActionBus.createLinkedIssue === "function") {
+          App.ActionBus.createLinkedIssue({
+            description:
+              "[隧道专项] " + tunnel.name + "（" + tunnel.stake + "）：" +
+              items.join("、") + (note ? " - " + note : ""),
+            stake: tunnel.stake,
+            source: "现场巡查",
+            status: "待处理",
+            note: "来自隧道专项快查卡",
+            eventTypes: ["路产设施"],
+            responsibleDept: "机电维护",
+            countAsDefectReport: true
+          });
+        } else {
+          const data = App.getData();
+          data.issues.unshift({
+            id: App.Utils.generateId("issue"),
+            description:
+              "[隧道专项] " + tunnel.name + "（" + tunnel.stake + "）：" +
+              items.join("、") + (note ? " - " + note : ""),
+            stake: tunnel.stake,
+            source: "现场巡查",
+            status: "待处理",
+            note: "来自隧道专项快查卡",
+            autoTags: ["隧道"],
+            eventTypes: ["隧道"],
+            remindAt: "",
+            imageIds: [],
+            afterImageIds: [],
+            progressLogs: [],
+            closedAt: "",
+            createdAt: now,
+            updatedAt: now
+          });
+        }
       }
       App.commitData();
       close();

@@ -227,7 +227,7 @@
       seenIds.add(id);
       records.push({
         id: id,
-        category: validCategories[item.category] ? item.category : "建构筑物/施工",
+        category: typeof item.category === "string" && item.category.trim() ? item.category.trim() : "建构筑物/施工",
         stake: typeof item.stake === "string" ? item.stake.trim() : "",
         direction: typeof item.direction === "string" && item.direction.trim() ? item.direction.trim() : "双向",
         title: typeof item.title === "string" ? item.title.trim() : "",
@@ -350,7 +350,7 @@
           id: typeof item.id === "string" && item.id.trim() ? item.id.trim() : "doc_" + (idx + 1),
           title: title,
           docNo: typeof item.docNo === "string" ? item.docNo.trim() : "",
-          category: validCategories[item.category] ? item.category : "法律法规",
+          category: typeof item.category === "string" && item.category.trim() ? item.category.trim() : "法律法规",
           summary: typeof item.summary === "string" ? item.summary.trim() : "",
           note: typeof item.note === "string" ? item.note.trim() : "",
           fileId: typeof item.fileId === "string" ? item.fileId.trim() : "",

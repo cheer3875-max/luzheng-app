@@ -10,6 +10,16 @@
     { key: "管线/公用设施", hint: "电塔、燃气管道、通信光缆等" },
     { key: "重点区域/界桩", hint: "隔离栅易破损点、界桩缺失、村委对接重点段等" }
   ];
+  function getCzCategoryList() {
+    const hintMap = {};
+    CZ_CATEGORIES.forEach(function (c) { hintMap[c.key] = c.hint; });
+    const keys = App.CustomDB && typeof App.CustomDB.getList === "function"
+      ? App.CustomDB.getList("controlZoneCategories")
+      : CZ_CATEGORIES.map(function (c) { return c.key; });
+    return keys.map(function (k) {
+      return { key: k, hint: hintMap[k] || "自定义建控区巡查类别" };
+    });
+  }
 
   // 动态获取中队自定义方向称谓（默认：广州方向 / 广西方向 / 双向），向后兼容旧数据中的上行/下行/两侧
   function getDirectionOptions() {
@@ -188,23 +198,30 @@
    */
   function openRecordModal(existing) {
     const isEdit = Boolean(existing);
+    const czCats = getCzCategoryList();
     const defaultCategory = isEdit
-      ? existing.category || CZ_CATEGORIES[0].key
+      ? existing.category || czCats[0].key
       : activeCategory !== "全部"
         ? activeCategory
-        : CZ_CATEGORIES[0].key;
+        : czCats[0].key;
 
     const form = document.createElement("div");
 
-    // 1. 所属分类（4选1）
+    // 1. 所属分类
     const categorySelect = document.createElement("select");
     categorySelect.className = "form-control";
-    CZ_CATEGORIES.forEach(function (cat) {
+    czCats.forEach(function (cat) {
       const opt = document.createElement("option");
       opt.value = cat.key;
-      opt.textContent = cat.key + "（" + cat.hint + "）";
+      opt.textContent = cat.key + (cat.hint ? "（" + cat.hint + "）" : "");
       categorySelect.appendChild(opt);
     });
+    if (defaultCategory && !czCats.some(function (c) { return c.key === defaultCategory; })) {
+      const exOpt = document.createElement("option");
+      exOpt.value = defaultCategory;
+      exOpt.textContent = defaultCategory;
+      categorySelect.appendChild(exOpt);
+    }
     categorySelect.value = defaultCategory;
 
     // 2. 桩号/区间（必填）
@@ -437,7 +454,7 @@
     const catGrid = document.createElement("div");
     catGrid.className = "cz-cat-grid";
 
-    const allCats = [{ key: "全部", hint: "全部建控区动态台账" }].concat(CZ_CATEGORIES);
+    const allCats = [{ key: "全部", hint: "全部建控区动态台账" }].concat(getCzCategoryList());
     allCats.forEach(function (cat) {
       const count =
         cat.key === "全部"
@@ -465,7 +482,7 @@
 
     // 若选中具体子分类，显示该分类包含范围小提示
     if (activeCategory !== "全部") {
-      const matchedCat = CZ_CATEGORIES.find(function (c) {
+      const matchedCat = getCzCategoryList().find(function (c) {
         return c.key === activeCategory;
       });
       if (matchedCat) {
@@ -723,15 +740,30 @@
           } else if (item.category === "重点区域/界桩") {
             preTypes.push("路产设施");
           }
-          App.Modules.issues.openIssueModal(null, {
+            App.Modules.issues.openIssueModal(null, {
             description: descParts.join(" "),
             stake: item.stake || "",
             source: "现场巡查",
             note: noteParts.join("；"),
-            eventTypes: preTypes
+            eventTypes: preTypes,
+            responsibleDept: "综合执法"
           });
         });
         actions.appendChild(toIssueBtn);
+
+        if (App.ActionBus && typeof App.ActionBus.openGroupSend === "function") {
+          const sendBtn = document.createElement("button");
+          sendBtn.type = "button";
+          sendBtn.className = "btn btn-sm btn-outline";
+          sendBtn.textContent = "发群";
+          sendBtn.addEventListener("click", function () {
+            App.ActionBus.openGroupSend({
+              stake: item.stake || "",
+              direction: item.direction ? normalizeDirection(item.direction) : ""
+            });
+          });
+          actions.appendChild(sendBtn);
+        }
 
         if (item.contactPhone) {
           actions.appendChild(createCallLink(item.contactPhone, "拨打"));

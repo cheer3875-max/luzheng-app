@@ -14,7 +14,7 @@
    * 支持解析预览勾选/微调后一键入库，缺失字段标橙色提示不阻断导入。
    * @returns {void}
    */
-  function openPasteConstructionModal() {
+  function openPasteConstructionModal(prefillText) {
     const body = document.createElement("div");
     body.className = "section-stack";
 
@@ -244,6 +244,10 @@
       bodyEl: body,
       footerEl: footer
     });
+    if (typeof prefillText === "string" && prefillText.trim()) {
+      textarea.value = prefillText;
+      renderPreview();
+    }
 
     cancelBtn.addEventListener("click", close);
     parseBtn.addEventListener("click", function () {

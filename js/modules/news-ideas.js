@@ -76,8 +76,14 @@
    * @param {Array<object>} ideas - 全部灵感数组
    * @returns {string[]} 去重后的分类列表
    */
+  function getNewsCategoryList() {
+    return App.CustomDB && typeof App.CustomDB.getList === "function"
+      ? App.CustomDB.getList("newsCategories")
+      : CATEGORIES;
+  }
+
   function getAvailableCategories(ideas) {
-    const set = new Set(CATEGORIES);
+    const set = new Set(getNewsCategoryList());
     (ideas || []).forEach(function (item) {
       if (item && item.category && String(item.category).trim()) {
         set.add(String(item.category).trim());
@@ -144,19 +150,35 @@
     categoryInput.maxLength = 30;
     categoryInput.value = seed.category || "";
 
-    const catGroup = App.UI.createFormGroup("题材分类", categoryInput);
     const catTagBox = document.createElement("div");
     catTagBox.className = "quick-tags-box";
-    CATEGORIES.forEach(function (cat) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "quick-tag-btn";
-      btn.textContent = cat;
-      btn.addEventListener("click", function () {
-        categoryInput.value = cat;
+    function renderNewsCatTags() {
+      catTagBox.textContent = "";
+      getNewsCategoryList().forEach(function (cat) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "quick-tag-btn";
+        btn.textContent = cat;
+        btn.addEventListener("click", function () {
+          categoryInput.value = cat;
+        });
+        catTagBox.appendChild(btn);
       });
-      catTagBox.appendChild(btn);
-    });
+    }
+    renderNewsCatTags();
+    const manageNewsCatBtn = App.CustomDB && typeof App.CustomDB.openManagerModal === "function"
+      ? (function () {
+          const mb = document.createElement("button");
+          mb.type = "button";
+          mb.className = "btn btn-sm btn-ghost-subtle";
+          mb.textContent = "管理题材";
+          mb.addEventListener("click", function () {
+            App.CustomDB.openManagerModal({ focusKey: "newsCategories", onChanged: renderNewsCatTags });
+          });
+          return mb;
+        })()
+      : null;
+    const catGroup = App.UI.createFormGroup("题材分类", categoryInput, { rightEl: manageNewsCatBtn });
     catGroup.appendChild(catTagBox);
     form.appendChild(catGroup);
 

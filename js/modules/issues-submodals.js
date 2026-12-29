@@ -71,7 +71,11 @@
           const next = App.getQuickTags().filter(function (t) {
             return t !== tag;
           });
-          App.setQuickTags(next);
+          if (App.CustomDB && typeof App.CustomDB.setList === "function") {
+            App.CustomDB.setList("issueQuickTags", next);
+          } else {
+            App.setQuickTags(next);
+          }
           renderTagList();
           if (onChanged) {
             onChanged();
@@ -97,7 +101,11 @@
         App.UI.showToast("该标签已存在", "warning");
         return;
       }
-      App.setQuickTags(tags.concat([text]));
+      if (App.CustomDB && typeof App.CustomDB.setList === "function") {
+        App.CustomDB.setList("issueQuickTags", tags.concat([text]));
+      } else {
+        App.setQuickTags(tags.concat([text]));
+      }
       input.value = "";
       input.focus();
       renderTagList();
@@ -117,15 +125,30 @@
 
     renderTagList();
 
+    const footerWrap = document.createElement("div");
+    footerWrap.style.cssText = "display:flex;justify-content:space-between;width:100%;gap:8px;";
+    if (App.CustomDB && typeof App.CustomDB.openManagerModal === "function") {
+      const allDbBtn = document.createElement("button");
+      allDbBtn.type = "button";
+      allDbBtn.className = "btn btn-sm btn-secondary";
+      allDbBtn.textContent = "全站自定义数据库 ›";
+      allDbBtn.addEventListener("click", function () {
+        close();
+        App.CustomDB.openManagerModal({ focusKey: "issueQuickTags", onChanged: onChanged });
+      });
+      footerWrap.appendChild(allDbBtn);
+    }
     const footer = document.createElement("button");
     footer.type = "button";
     footer.className = "btn btn-primary";
+    footer.style.marginLeft = "auto";
     footer.textContent = "完成";
+    footerWrap.appendChild(footer);
 
     const close = App.UI.openModal({
       title: "管理自定义快捷标签",
       bodyEl: body,
-      footerEl: footer
+      footerEl: footerWrap
     });
     footer.addEventListener("click", close);
   }

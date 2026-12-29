@@ -294,7 +294,10 @@
 
     const catGroup = App.UI.createFormGroup("单位 / 分类", categoryInput, { required: true });
 
-    const quickCats = Array.from(new Set((data.contactCategories || []).concat(SUGGESTED_CATEGORIES)));
+    const suggestedCats = App.CustomDB && typeof App.CustomDB.getList === "function"
+      ? App.CustomDB.getList("contactCategories")
+      : SUGGESTED_CATEGORIES;
+    const quickCats = Array.from(new Set((data.contactCategories || []).concat(suggestedCats)));
     const quickBox = document.createElement("div");
     quickBox.className = "quick-tags-box";
     quickCats.forEach(function (cat) {

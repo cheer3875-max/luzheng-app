@@ -307,6 +307,17 @@
     closeBtn.className = "btn btn-outline";
     closeBtn.textContent = "关闭";
     footer.appendChild(copyBtn);
+    if (App.ActionBus && typeof App.ActionBus.openAnalytics === "function") {
+      const smartBtn = document.createElement("button");
+      smartBtn.type = "button";
+      smartBtn.className = "btn btn-secondary";
+      smartBtn.textContent = "多源智能研判 ›";
+      smartBtn.addEventListener("click", function () {
+        close();
+        App.ActionBus.openAnalytics();
+      });
+      footer.appendChild(smartBtn);
+    }
     footer.appendChild(closeBtn);
 
     const close = App.UI.openModal({

@@ -184,7 +184,7 @@
    * @param {Function} [onChanged] - 数据变更回调
    * @returns {void}
    */
-  // 重点管控桩号段预设风险分类标签
+  // 重点管控桩号段预设风险分类标签（动态读取 App.CustomDB，支持用户自由扩展）
   const KEY_STAKE_RISK_TAGS = [
     "隧道",
     "桥梁",
@@ -195,6 +195,11 @@
     "建筑控制区易违建段",
     "其他重点段"
   ];
+  function getKeyStakeRiskTagList() {
+    return App.CustomDB && typeof App.CustomDB.getList === "function"
+      ? App.CustomDB.getList("keyStakeRiskTags")
+      : KEY_STAKE_RISK_TAGS;
+  }
 
   /**
    * 获取重点桩号的风险分类标签（完全向后兼容旧记录：未填 riskTags 时按名称自动识别隧道/桥梁）。
@@ -273,10 +278,11 @@
       eRow1.appendChild(App.UI.createFormGroup("精确桩号", eStakeIn, { required: true }));
       editBody.appendChild(eRow1);
 
+      const curRiskTagList = getKeyStakeRiskTagList();
       const eRisks = new Set(
         Array.isArray(targetItem.riskTags) && targetItem.riskTags.length > 0
-          ? targetItem.riskTags.filter(function (t) { return KEY_STAKE_RISK_TAGS.indexOf(t) !== -1; })
-          : getKeyStakeRiskTags(targetItem).filter(function (t) { return KEY_STAKE_RISK_TAGS.indexOf(t) !== -1; })
+          ? targetItem.riskTags
+          : getKeyStakeRiskTags(targetItem).filter(function (t) { return curRiskTagList.indexOf(t) !== -1; })
       );
 
       const eRiskBox = document.createElement("div");
@@ -291,7 +297,7 @@
 
       function renderEditRiskChips() {
         eRiskBox.textContent = "";
-        KEY_STAKE_RISK_TAGS.forEach(function (tag) {
+        getKeyStakeRiskTagList().forEach(function (tag) {
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "chip-btn" + (eRisks.has(tag) ? " is-active" : "");
@@ -492,7 +498,7 @@
 
     function renderRiskChips() {
       riskBox.textContent = "";
-      KEY_STAKE_RISK_TAGS.forEach(function (tag) {
+      getKeyStakeRiskTagList().forEach(function (tag) {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "chip-btn" + (selectedRisks.has(tag) ? " is-active" : "");
@@ -583,7 +589,7 @@
 
     function renderFilterBar() {
       riskFilterRow.textContent = "";
-      ["全部"].concat(KEY_STAKE_RISK_TAGS).forEach(function (tg) {
+      ["全部"].concat(getKeyStakeRiskTagList()).forEach(function (tg) {
         const b = document.createElement("button");
         b.type = "button";
         b.className = "chip-btn" + (filterRisk === tg ? " is-active" : "");

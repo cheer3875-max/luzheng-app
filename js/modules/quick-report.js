@@ -1618,15 +1618,15 @@
       { label: "匝道", value: "匝道" },
       { label: "不标车道", value: "" }
     ];
-    const DEBRIS_ITEMS = ["铁块", "轮胎皮", "木方", "纸箱", "塑料袋", "水马", "锥桶", "散落物"];
-    const VEHICLE_TYPES = ["小型轿车", "小型普通客车", "大型客车", "轻型货车", "重型半挂车"];
+    const DEBRIS_ITEMS = App.CustomDB ? App.CustomDB.getList("debrisItems") : ["铁块", "轮胎皮", "木方", "纸箱", "塑料袋", "水马", "锥桶", "散落物"];
+    const VEHICLE_TYPES = App.CustomDB ? App.CustomDB.getList("vehicleTypes") : ["小型轿车", "小型普通客车", "大型客车", "轻型货车", "重型半挂车"];
     const BRIDGE_ITEMS = ["大桥", "中桥", "小桥", "高架桥", "涵洞", "通道"];
-    const FAULT_REASONS = ["机械故障", "爆胎", "没油/没电", "水温过高", "其他故障"];
+    const FAULT_REASONS = App.CustomDB ? App.CustomDB.getList("faultReasons") : ["机械故障", "爆胎", "没油/没电", "水温过高", "其他故障"];
     const PEOPLE_OPTIONS = ["司乘人员已在护栏外", "车内无人员", "现场暂无人员滞留"];
-    const UNIT_OPTIONS = ["粤运拯救", "高速交警", "养护单位", "120", "消防"];
+    const UNIT_OPTIONS = App.CustomDB ? App.CustomDB.getList("coopUnits") : ["粤运拯救", "高速交警", "养护单位", "120", "消防"];
     const DISPOSAL_BY_TYPE = {
-      obstacle: ["路政已清理完毕", "通知养护清理", "协同拯救协助清理", "已临时移至护栏外"],
-      brokenVehicle: ["现场围蔽警戒", "司机自修暂不拖车", "已自行驶离", "已由拯救拖离现场"]
+      obstacle: App.CustomDB ? App.CustomDB.getList("disposalObstacle") : ["路政已清理完毕", "通知养护清理", "协同拯救协助清理", "已临时移至护栏外"],
+      brokenVehicle: App.CustomDB ? App.CustomDB.getList("disposalBroken") : ["现场围蔽警戒", "司机自修暂不拖车", "已自行驶离", "已由拯救拖离现场"]
     };
     const ACCIDENT_IMPACTS = [
       "无人员伤亡，有路产损坏（稍后电话上报）",
@@ -1834,13 +1834,27 @@
     const tplTitle = document.createElement("span");
     tplTitle.style.cssText = "font-size:12px;font-weight:700;color:var(--text-sub);";
     tplTitle.textContent = "话术模板（点选切换）";
+    const tplOpsWrap = document.createElement("div");
+    tplOpsWrap.style.cssText = "display:flex;align-items:center;gap:6px;flex-shrink:0;";
+    if (App.CustomDB && typeof App.CustomDB.openManagerModal === "function") {
+      const manageDbTagsBtn = document.createElement("button");
+      manageDbTagsBtn.type = "button";
+      manageDbTagsBtn.className = "btn btn-sm btn-ghost-subtle";
+      manageDbTagsBtn.style.cssText = "min-height:34px;padding:0 9px;font-size:12.5px;white-space:nowrap;";
+      manageDbTagsBtn.textContent = "管理标签";
+      manageDbTagsBtn.addEventListener("click", function () {
+        App.CustomDB.openManagerModal({ initialGroup: "monitor" });
+      });
+      tplOpsWrap.appendChild(manageDbTagsBtn);
+    }
     const manageTplBtn = document.createElement("button");
     manageTplBtn.type = "button";
     manageTplBtn.className = "btn btn-sm btn-ghost-subtle";
     manageTplBtn.style.cssText = "min-height:34px;padding:0 10px;font-size:12.5px;color:var(--primary,#1D4ED8);white-space:nowrap;";
     manageTplBtn.textContent = "+ 自定义模板";
+    tplOpsWrap.appendChild(manageTplBtn);
     tplHeader.appendChild(tplTitle);
-    tplHeader.appendChild(manageTplBtn);
+    tplHeader.appendChild(tplOpsWrap);
 
     const tplChipRow = document.createElement("div");
     tplChipRow.className = "chip-scroll-x";

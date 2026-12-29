@@ -314,7 +314,7 @@
    */
   function analyzeWorkHighlights(opts) {
     const cfg = opts || {};
-    const mode = cfg.mode === "month" ? "month" : "round6";
+    const mode = cfg.mode === "month" ? "month" : (cfg.mode === "days30" ? "days30" : "round6");
     const crewFilter = cfg.crewFilter || "ALL";
     const monthKey = cfg.monthKey || toDateStr(Date.now()).slice(0, 7);
     const clusterKm = cfg.clusterKm === 2 ? 2 : 1;
@@ -346,6 +346,16 @@
         " 个归档班次" +
         (dateMin ? "（" + dateMin + (dateMax && dateMax !== dateMin ? " ~ " + dateMax : "") + "）" : "");
       prevLabel = "上一轮班（" + prevShifts.length + " 班）";
+    } else if (mode === "days30") {
+      const nowTs = Date.now();
+      dateMax = toDateStr(nowTs);
+      dateMin = toDateStr(nowTs - 29 * 86400000);
+      const prevMax = toDateStr(nowTs - 30 * 86400000);
+      const prevMin = toDateStr(nowTs - 59 * 86400000);
+      curShifts = crewScopedShifts.filter(function (h) { return h.date >= dateMin && h.date <= dateMax; });
+      prevShifts = crewScopedShifts.filter(function (h) { return h.date >= prevMin && h.date <= prevMax; });
+      periodLabel = (crewFilter === "ALL" ? "全中队" : crewFilter) + " · 近 30 天全量研判（" + dateMin + " ~ " + dateMax + "）";
+      prevLabel = "前 30 天";
     } else {
       const prevMonth = getPrevMonth(monthKey);
       curShifts = crewScopedShifts.filter(function (h) { return String(h.date || "").indexOf(monthKey) === 0; });
@@ -436,30 +446,52 @@
       return n && inDateRange(toDateStr(n.createdAt || n.time));
     });
 
-    // ==================== 诊断模块 1：高发桩号热点 Top 3（1km / 2km 空间聚类） ====================
+    // ==================== 诊断模块 1：多源全量空间热点聚类（融合事件/清障明细/桥涵/隧道/赔补/施工整改） ====================
     const clusterMap = {};
     const typeMap = {};
-    function pushClusterPoint(rawStake, rawDir, typeName) {
+    const spatialEvents = []; // 用于施工周边次生风险与反复病害关联挖掘
+    function resolveNearestLandmark(centerKm) {
+      const lib = App.Data && App.Data.StakeLibrary;
+      if (!lib || typeof lib.getSquadStakes !== "function") return "";
+      const pts = lib.getSquadStakes("all", { coreOnly: true }) || [];
+      let best = null;
+      let minD = 1.6;
+      pts.forEach(function (pt) {
+        const pk = parseKmValue(pt.stake);
+        if (pk === null) return;
+        const d = Math.abs(pk - centerKm);
+        if (d <= minD) {
+          minD = d;
+          best = pt.name;
+        }
+      });
+      return best ? "近" + best : "";
+    }
+
+    function pushClusterPoint(rawStake, rawDir, typeName, weight) {
       const km = parseKmValue(rawStake);
       if (km === null) return;
+      const w = Math.max(1, Number(weight) || 1);
       const dir = extractDirectionLabel(rawDir || rawStake) || "全幅/未标方向";
       const bucketStart = Math.floor(km / clusterKm) * clusterKm;
       const bucketEnd = bucketStart + clusterKm;
       const key = dir + "|K" + bucketStart + "~K" + bucketEnd;
       if (!clusterMap[key]) {
+        const lm = resolveNearestLandmark(bucketStart + clusterKm * 0.5);
         clusterMap[key] = {
           key: key,
           direction: dir,
-          rangeLabel: dir + " K" + bucketStart + "~K" + bucketEnd,
+          rangeLabel: dir + " K" + bucketStart + "~K" + bucketEnd + (lm ? "（" + lm + "）" : ""),
           startKm: bucketStart,
           endKm: bucketEnd,
           count: 0,
           types: {}
         };
       }
-      clusterMap[key].count += 1;
+      clusterMap[key].count += w;
       const tp = typeName || "一般事件";
-      clusterMap[key].types[tp] = (clusterMap[key].types[tp] || 0) + 1;
+      clusterMap[key].types[tp] = (clusterMap[key].types[tp] || 0) + w;
+      spatialEvents.push({ km: km, dir: dir, type: tp, weight: w });
     }
 
     periodIssues.forEach(function (it) {
@@ -471,16 +503,61 @@
       types.forEach(function (tp) {
         if (tp) typeMap[tp] = (typeMap[tp] || 0) + 1;
       });
-      pushClusterPoint(it.stake || it.description, it.stake || it.description, types[0]);
+      pushClusterPoint(it.stake || it.description, it.stake || it.description, types[0], 1);
     });
     curAgg.obstacleHitLogs.forEach(function (o) {
-      pushClusterPoint(o.stake || o.note, o.direction || o.stake, "路面障碍物");
+      pushClusterPoint(o.stake || o.note, o.direction || o.stake, "撞障碍物", 1);
+    });
+    // 融合 v2.5.18+ 清障明细日志（luzheng_obstacle_logs_v1）与桥涵巡查异常日志（luzheng_bridge_logs_v1）
+    let periodObstacleLogs = [];
+    let periodBridgeLogs = [];
+    try {
+      const rawObsLogs = global.localStorage ? global.localStorage.getItem("luzheng_obstacle_logs_v1") : null;
+      const parsedObs = rawObsLogs ? JSON.parse(rawObsLogs) : [];
+      if (Array.isArray(parsedObs)) {
+        periodObstacleLogs = parsedObs.filter(function (o) {
+          if (!o) return false;
+          const d = o.shiftDate || toDateStr(o.createdAt);
+          return !dateMin || !dateMax || inDateRange(d);
+        });
+      }
+      const rawBrLogs = global.localStorage ? global.localStorage.getItem("luzheng_bridge_logs_v1") : null;
+      const parsedBr = rawBrLogs ? JSON.parse(rawBrLogs) : [];
+      if (Array.isArray(parsedBr)) {
+        periodBridgeLogs = parsedBr.filter(function (b) {
+          if (!b) return false;
+          const d = b.shiftDate || toDateStr(b.createdAt);
+          return !dateMin || !dateMax || inDateRange(d);
+        });
+      }
+    } catch (_) {}
+
+    periodObstacleLogs.forEach(function (o) {
+      const itemLabel = o.obstacleType ? ("清障·" + o.obstacleType) : "路面清障";
+      const cnt = Math.max(1, Number(o.count) || 1);
+      typeMap["路面清障"] = (typeMap["路面清障"] || 0) + cnt;
+      pushClusterPoint(o.stake, o.direction || o.stake, itemLabel, cnt);
+    });
+    periodBridgeLogs.forEach(function (b) {
+      if (b && b.hasIssue) {
+        pushClusterPoint(b.stake, b.direction || b.stake, "桥涵异常", 1);
+      }
     });
     periodComps.forEach(function (c) {
-      pushClusterPoint(c.stake, c.direction || c.stake, "路产赔补/事故");
+      pushClusterPoint(c.stake, c.direction || c.stake, "路产赔补/事故", 1);
     });
     rectifyCases.forEach(function (r) {
-      pushClusterPoint(r.stake, r.direction || r.stake, r.type || "施工整改");
+      pushClusterPoint(r.stake, r.direction || r.stake, r.type || "施工整改", 1);
+    });
+    (Array.isArray(data.tunnelChecks) ? data.tunnelChecks : []).forEach(function (tc) {
+      if (tc && Array.isArray(tc.abnormalItems) && tc.abnormalItems.length > 0 && inDateRange(tc.checkedAt)) {
+        pushClusterPoint(tc.stake, "双向", "隧道设施异常", 1);
+      }
+    });
+    (Array.isArray(data.underBridgeSites) ? data.underBridgeSites : []).forEach(function (ub) {
+      if (ub && ub.status === "存在隐患" && inDateRange(toDateStr(ub.lastCheckedAt || ub.updatedAt))) {
+        pushClusterPoint(ub.stake, "双向", "桥下空间隐患", 1);
+      }
     });
 
     const hotspotsClustered = Object.keys(clusterMap)
@@ -758,6 +835,127 @@
       brDetailCount: brDetailCount
     };
 
+    // ==================== 诊断模块 7：多源交叉关联研判与靶向巡查建议（AI 规则推理引擎） ====================
+    const correlations = [];
+    const dispatchDirectives = [];
+
+    // 7.1 施工区周边 ±1.5km 次生风险关联检测
+    const activeLaneSites = allSites.filter(function (s) {
+      return s && s.status !== "已结束" && !s.isNonLane && parseKmValue(s.stake) !== null;
+    });
+    activeLaneSites.forEach(function (s) {
+      const sKm = parseKmValue(s.stake);
+      const sDir = extractDirectionLabel(s.direction || s.stake);
+      const nearby = spatialEvents.filter(function (ev) {
+        if (ev.type === "施工整改" || ev.type === "停工整改") return false;
+        const dirMatch = !sDir || sDir === "双向" || ev.dir === "全幅/未标方向" || ev.dir === sDir;
+        return dirMatch && Math.abs(ev.km - sKm) <= 1.5;
+      });
+      const nearSum = nearby.reduce(function (acc, x) { return acc + x.weight; }, 0);
+      if (nearSum >= 2) {
+        correlations.push({
+          tag: "施工次生风险",
+          tone: "danger",
+          text: "在施点「" + (s.stake || "") + " " + (s.title || "施工") + "」周边 1.5km 内伴发 " + nearSum + " 起事件/清障，建议核查上游过渡区锥桶与警示标志。"
+        });
+        dispatchDirectives.push("重点核查 " + (s.stake || "") + "（" + (s.title || "占道施工") + "）上游缓冲区布控与夜间反光锥桶。");
+      }
+    });
+
+    // 7.2 重复清障 / 反复病害区间识别（同 1km 同类型 ≥ 2 次）
+    Object.keys(clusterMap).forEach(function (ck) {
+      const entry = clusterMap[ck];
+      Object.keys(entry.types).forEach(function (tp) {
+        if (entry.types[tp] >= 2) {
+          correlations.push({
+            tag: "高频重复点",
+            tone: "warning",
+            text: entry.rangeLabel + " 同类「" + tp + "」重复出现 " + entry.types[tp] + " 次，建议排查脱落源头或联合养护复核修复质量。"
+          });
+        }
+      });
+    });
+
+    // 7.3 方向不对称与班次负荷峰值挖掘
+    const dirStats = {};
+    spatialEvents.forEach(function (ev) {
+      if (ev.dir && ev.dir !== "全幅/未标方向" && ev.dir !== "双向") {
+        dirStats[ev.dir] = (dirStats[ev.dir] || 0) + ev.weight;
+      }
+    });
+    const dirKeys = Object.keys(dirStats).sort(function (a, b) { return dirStats[b] - dirStats[a]; });
+    const dirTotal = dirKeys.reduce(function (s, k) { return s + dirStats[k]; }, 0);
+    if (dirKeys.length >= 2 && dirTotal >= 4) {
+      const topDir = dirKeys[0];
+      const topDirPct = Math.round((dirStats[topDir] / dirTotal) * 100);
+      if (topDirPct >= 65) {
+        correlations.push({
+          tag: "方向偏态分布",
+          tone: "info",
+          text: topDir + "风险事件占比达 " + topDirPct + "%（" + dirStats[topDir] + "/" + dirTotal + " 起），显著高于对向车道。"
+        });
+        dispatchDirectives.push("巡查力量向「" + topDir + "」倾斜（近期占比 " + topDirPct + "%），途经重点桥梁隧道降速观察。");
+      }
+    }
+
+    const shiftLoadsSorted = [curAgg.byShiftLoad.morning, curAgg.byShiftLoad.middle, curAgg.byShiftLoad.night]
+      .filter(function (s) { return s && s.shifts > 0 && s.total > 0; })
+      .map(function (s) { return { label: s.label, perShift: Math.round((s.total / s.shifts) * 10) / 10, total: s.total }; })
+      .sort(function (a, b) { return b.perShift - a.perShift; });
+    if (shiftLoadsSorted.length > 0 && shiftLoadsSorted[0].perShift >= 1.5) {
+      correlations.push({
+        tag: "高峰班次识别",
+        tone: "primary",
+        text: shiftLoadsSorted[0].label + "班均现场处置达 " + shiftLoadsSorted[0].perShift + " 宗（累计 " + shiftLoadsSorted[0].total + " 宗），为外业处警最高峰班次。"
+      });
+    }
+
+    // 7.4 责任部门未闭环催办矩阵
+    const deptMap = {};
+    unclosedIssues.forEach(function (it) {
+      const dept = String(it.responsibleDept || it.dept || (it.countAsDefectReport || it.repairNo ? "日常养护" : "待分派部门")).trim();
+      const ts = Number(it.createdAt) || nowMs;
+      const days = Math.max(0, Math.floor((nowMs - ts) / 86400000));
+      if (!deptMap[dept]) deptMap[dept] = { dept: dept, total: 0, overdue3: 0, maxDays: 0 };
+      deptMap[dept].total += 1;
+      if (days >= 3) deptMap[dept].overdue3 += 1;
+      if (days > deptMap[dept].maxDays) deptMap[dept].maxDays = days;
+    });
+    const deptBacklog = Object.keys(deptMap)
+      .map(function (k) { return deptMap[k]; })
+      .sort(function (a, b) { return (b.overdue3 - a.overdue3) || (b.total - a.total); });
+
+    if (hotspotsClustered[0]) {
+      dispatchDirectives.unshift("加密巡查高发热点：" + hotspotsClustered[0].rangeLabel + "（近期累计 " + hotspotsClustered[0].count + " 起，主发 " + hotspotsClustered[0].topType + "）。");
+    }
+    if (deptBacklog[0] && deptBacklog[0].overdue3 > 0) {
+      dispatchDirectives.push("优先发函/发群催办「" + deptBacklog[0].dept + "」超期未闭环事项 " + deptBacklog[0].overdue3 + " 项（最长滞留 " + deptBacklog[0].maxDays + " 天）。");
+    }
+    if (dispatchDirectives.length === 0) {
+      dispatchDirectives.push("保持常态化均衡巡查，重点做好服务区双侧打卡与在施占道作业锥桶规范核查。");
+    }
+
+    // 综合运行健康度指数（0~100 分）
+    let healthScore = 100;
+    if (periodIssues.length > 0) {
+      healthScore -= Math.round(Math.max(0, (85 - closeRate) * 0.35));
+    }
+    healthScore -= Math.min(22, backlogBuckets.d8_15 * 3 + backlogBuckets.d15p * 5);
+    healthScore -= Math.min(15, zeroKmShifts.length * 4 + kmGaps.length * 3);
+    if (expectedShiftSlots > 0 && archiveRate < 90) {
+      healthScore -= Math.min(15, Math.round((90 - archiveRate) * 0.3));
+    }
+    healthScore = Math.max(35, Math.min(100, healthScore));
+    const healthGrade = healthScore >= 88 ? "优秀" : (healthScore >= 72 ? "稳健" : "需重点关注");
+
+    const smartInsights = {
+      healthScore: healthScore,
+      healthGrade: healthGrade,
+      correlations: correlations.slice(0, 5),
+      deptBacklog: deptBacklog.slice(0, 5),
+      dispatchDirectives: dispatchDirectives.slice(0, 4)
+    };
+
     // ==================== 结论规则引擎（成效亮点 + 待改善风险） ====================
     const strengths = [];
     const risks = [];
@@ -872,6 +1070,7 @@
       loadDiag: loadDiag,
       integrityChecks: integrityChecks,
       trialQuality: trialQuality,
+      smartInsights: smartInsights,
       cases: cases
     };
   }
@@ -1240,8 +1439,9 @@
     function renderBody() {
       modeSwitch.textContent = "";
       [
-        { key: "round6", label: "本轮班（最近 6 班）" },
-        { key: "month", label: "月度复盘（按月）" }
+        { key: "round6", label: "最近 6 班" },
+        { key: "days30", label: "近 30 天研判" },
+        { key: "month", label: "月度复盘" }
       ].forEach(function (m) {
         const b = document.createElement("button");
         b.type = "button";
@@ -1346,6 +1546,82 @@
         kpiGrid.appendChild(box);
       });
       reportWrap.appendChild(kpiGrid);
+
+      // ==================== 0. 智能健康度与多源交叉研判指令卡 ====================
+      if (currentReport.smartInsights) {
+        const si = currentReport.smartInsights;
+        const siCard = document.createElement("div");
+        siCard.className = "card";
+        const siHead = document.createElement("div");
+        siHead.className = "card-header";
+        siHead.style.marginBottom = "8px";
+        const siTitle = document.createElement("h3");
+        siTitle.className = "card-title";
+        siTitle.textContent = "AI 多源关联研判 · 运行健康度 " + si.healthScore + " 分";
+        const gradeTone = si.healthScore >= 88 ? "success" : (si.healthScore >= 72 ? "primary" : "warning");
+        siHead.appendChild(siTitle);
+        siHead.appendChild(App.UI.createBadge(si.healthGrade, gradeTone));
+        siCard.appendChild(siHead);
+
+        if (si.correlations.length > 0) {
+          si.correlations.forEach(function (cr) {
+            const row = document.createElement("div");
+            row.className = "wh-conclusion-item";
+            row.style.marginBottom = "6px";
+            row.appendChild(App.UI.createBadge(cr.tag, cr.tone || "info"));
+            const sp = document.createElement("span");
+            sp.textContent = cr.text;
+            row.appendChild(sp);
+            siCard.appendChild(row);
+          });
+        }
+
+        if (si.deptBacklog.length > 0) {
+          const deptLine = document.createElement("div");
+          deptLine.className = "text-muted";
+          deptLine.style.cssText = "font-size:12px;margin:6px 0;";
+          deptLine.textContent =
+            "部门待办分布：" +
+            si.deptBacklog.map(function (d) {
+              return d.dept + " " + d.total + "项" + (d.overdue3 > 0 ? "(超期" + d.overdue3 + ")" : "");
+            }).join(" · ");
+          siCard.appendChild(deptLine);
+        }
+
+        const dirBox = document.createElement("div");
+        dirBox.style.cssText = "margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--bg-subtle);border:1px dashed var(--primary-border);";
+        const dirTop = document.createElement("div");
+        dirTop.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;";
+        const dirLbl = document.createElement("strong");
+        dirLbl.style.fontSize = "12.5px";
+        dirLbl.textContent = "下阶段靶向巡查建议（自动推理）";
+        const copyDirBtn = document.createElement("button");
+        copyDirBtn.type = "button";
+        copyDirBtn.className = "btn btn-sm btn-outline";
+        copyDirBtn.style.cssText = "min-height:30px;padding:0 9px;font-size:12px;";
+        copyDirBtn.textContent = "复制巡查指令";
+        copyDirBtn.addEventListener("click", function () {
+          const dirTxt =
+            "【靶向巡查与隐患催办指令｜" + currentReport.periodLabel + "】\n" +
+            si.dispatchDirectives.map(function (d, idx) { return (idx + 1) + ". " + d; }).join("\n");
+          const cleanOut = sanitizeExportText(dirTxt, sanitizeEnabled);
+          App.Utils.copyText(cleanOut).then(function (ok) {
+            App.UI.showToast(ok ? "已复制靶向巡查指令卡" : "复制失败", ok ? "success" : "warning");
+          });
+        });
+        dirTop.appendChild(dirLbl);
+        dirTop.appendChild(copyDirBtn);
+        dirBox.appendChild(dirTop);
+
+        si.dispatchDirectives.forEach(function (dTxt, idx) {
+          const dl = document.createElement("div");
+          dl.style.cssText = "font-size:12.5px;line-height:1.5;color:var(--text-main);";
+          dl.textContent = (idx + 1) + ". " + dTxt;
+          dirBox.appendChild(dl);
+        });
+        siCard.appendChild(dirBox);
+        reportWrap.appendChild(siCard);
+      }
 
       // ==================== 结论规则引擎卡片 ====================
       if (currentReport.conclusions.strengths.length > 0 || currentReport.conclusions.risks.length > 0) {
@@ -1726,7 +2002,7 @@
       const md = buildExportText(currentReport, "formal", { sanitize: sanitizeEnabled });
       const aiMd = buildExportText(currentReport, "ai", { sanitize: sanitizeEnabled });
       const fullMd = md + "\n\n---\n\n" + aiMd;
-      const fileTag = currentReport.mode === "month" ? currentReport.monthKey : "近6班";
+      const fileTag = currentReport.mode === "month" ? currentReport.monthKey : (currentReport.mode === "days30" ? "近30天" : "近6班");
       const fileName = "路政智能分析汇报-" + fileTag + (sanitizeEnabled ? "-脱敏版" : "") + ".md";
       if (App.Utils && typeof App.Utils.triggerBlobDownload === "function") {
         App.Utils.triggerBlobDownload(fullMd, fileName, "text/markdown;charset=utf-8");

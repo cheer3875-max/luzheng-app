@@ -63,7 +63,8 @@
       presetRoutes: pc && typeof pc.loadPresetRoutes === "function" ? pc.loadPresetRoutes() : [],
       keyStakes: pc && typeof pc.loadKeyStakes === "function" ? pc.loadKeyStakes() : [],
       weekdayReminders: App.getWeekdayReminders ? App.getWeekdayReminders() : {},
-      underBridgeSites: ubBase
+      underBridgeSites: ubBase,
+      customDb: App.CustomDB && typeof App.CustomDB.exportPayload === "function" ? App.CustomDB.exportPayload() : null
     };
   }
 
@@ -153,6 +154,9 @@
       if (ubAdded > 0 && App.commitData) {
         App.commitData();
       }
+    }
+    if (parsed.customDb && App.CustomDB && typeof App.CustomDB.mergePayload === "function") {
+      App.CustomDB.mergePayload(parsed.customDb, "merge");
     }
     return {
       settingsUpdated: settingsUpdated,
@@ -882,6 +886,17 @@
     resGrid.appendChild(areaBtn);
     resGrid.appendChild(stakeBtn);
     resGrid.appendChild(weekdayBtn);
+    if (App.CustomDB && typeof App.CustomDB.openManagerModal === "function") {
+      const customDbQuickBtn = document.createElement("button");
+      customDbQuickBtn.type = "button";
+      customDbQuickBtn.className = "btn btn-sm btn-primary btn-block";
+      customDbQuickBtn.style.gridColumn = "1 / -1";
+      customDbQuickBtn.textContent = "自定义数据库与全局标签库（" + App.CustomDB.getSummaryStats().schemaCount + " 类）";
+      customDbQuickBtn.addEventListener("click", function () {
+        App.CustomDB.openManagerModal();
+      });
+      resGrid.appendChild(customDbQuickBtn);
+    }
     resCard.appendChild(resGrid);
     resCard.appendChild(baseDetails);
     // 重排布局：先「中队作业资源管理」（内含折叠的基础属性），再折叠的「方向称谓」和「勘验笔录模板」

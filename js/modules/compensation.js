@@ -2036,7 +2036,10 @@
     emptyCauseOpt.value = "";
     emptyCauseOpt.textContent = "快速选择标准事故原因（选填）";
     causeSelect.appendChild(emptyCauseOpt);
-    ACCIDENT_CAUSES.forEach(function (c) {
+    const causeList = App.CustomDB && typeof App.CustomDB.getList === "function"
+      ? App.CustomDB.getList("accidentCauses")
+      : ACCIDENT_CAUSES;
+    causeList.forEach(function (c) {
       const o = document.createElement("option");
       o.value = c;
       o.textContent = c;
@@ -3041,8 +3044,16 @@
     App.UI.showToast("已新增项目行", "info");
   }
 
+  function applyExternalPrefill(prefill) {
+    if (!prefill || typeof prefill !== "object") return;
+    if (prefill.stake) draft.stake = String(prefill.stake).trim();
+    if (prefill.direction) draft.direction = String(prefill.direction).trim();
+    if (prefill.plate) draft.plate = String(prefill.plate).trim().toUpperCase();
+  }
+
   App.Modules = App.Modules || {};
   App.Modules.compensation = {
+    applyExternalPrefill: applyExternalPrefill,
     openSummaryExportModal: openSummaryExportModal,
     loadRecordIntoDraft: loadRecordIntoDraft,
     buildDamageListText: buildDamageListText,

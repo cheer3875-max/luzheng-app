@@ -1873,12 +1873,26 @@
         App.UI.showToast("发群内容不能为空", "warning");
         return;
       }
-      App.Utils.copyText(finalText).then(function (ok) {
-        App.UI.showToast(ok ? "已复制施工检查发群信息" : "复制失败，请手动长按复制", ok ? "success" : "warning");
-        if (ok) {
-          close();
-        }
-      });
+      if (App.ActionBus && typeof App.ActionBus.copyGroupMessage === "function") {
+        App.ActionBus.copyGroupMessage({
+          text: finalText,
+          sendType: "constructionCheck",
+          label: "施工检查",
+          stake: s.stake || "",
+          direction: s.direction || "",
+          successMsg: "已复制施工检查发群信息（已记入发群历史）",
+          failMsg: "复制失败，请手动长按复制"
+        }).then(function (ok) {
+          if (ok) close();
+        });
+      } else {
+        App.Utils.copyText(finalText).then(function (ok) {
+          App.UI.showToast(ok ? "已复制施工检查发群信息" : "复制失败，请手动长按复制", ok ? "success" : "warning");
+          if (ok) {
+            close();
+          }
+        });
+      }
     });
   }
 
@@ -3007,6 +3021,7 @@
     formatFilteredConstructionSummary: formatFilteredConstructionSummary,
     openPasteConstructionModal: openPasteConstructionModal,
     openConstructionRectifyModal: openConstructionRectifyModal,
+    openConstructionCheckGroupMsgModal: openConstructionCheckGroupMsgModal,
     openServiceAreaManagerModal: openServiceAreaManagerModal,
     openServiceAreaRectifyModal: openServiceAreaRectifyModal,
     parseConstructionPlanText: parseConstructionPlanText,

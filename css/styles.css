@@ -6275,3 +6275,94 @@ html[data-ui-scaled="1"] .modal-panel {
 [data-theme="dark"] .qr-lm-hint {
   color: #7DD3FC;
 }
+
+/* ==================== 自定义数据库标签胶囊与实时同步状态栏 ==================== */
+.cdb-tag-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 36px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--primary-border);
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+}
+.cdb-tag-text {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+.cdb-tag-op {
+  border: none;
+  background: rgba(37, 99, 235, 0.12);
+  color: inherit;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.cdb-tag-op.is-del {
+  background: rgba(220, 38, 38, 0.12);
+  color: var(--danger, #DC2626);
+}
+[data-theme="dark"] .cdb-tag-pill {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.34);
+  color: #BAE6FD;
+}
+[data-theme="dark"] .cdb-tag-op {
+  background: rgba(148, 163, 184, 0.18);
+  color: #E2E8F0;
+}
+[data-theme="dark"] .cdb-tag-op.is-del {
+  background: rgba(248, 113, 113, 0.2);
+  color: #FCA5A5;
+}
+
+.sync-top-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.16);
+  color: #FFFFFF;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.sync-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4ADE80;
+  flex-shrink: 0;
+}
+.sync-dot.is-pending {
+  background: #FBBF24;
+}
+.sync-dot.is-syncing {
+  background: #38BDF8;
+}
+.sync-dot.is-error {
+  background: #F87171;
+}
+[data-theme="dark"] .sync-top-pill {
+  background: rgba(30, 41, 59, 0.85);
+  border-color: #334155;
+  color: #F1F5F9;
+}

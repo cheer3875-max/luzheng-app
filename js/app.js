@@ -383,6 +383,35 @@
     updateUrgentBadge();
     updateBackupReminderDot();
     App.renderCurrentTab();
+    if (App.Sync && typeof App.Sync.notifyLocalMutation === "function") {
+      App.Sync.notifyLocalMutation("commit");
+    }
+  };
+
+  App.reloadStateFromStorage = function (opts) {
+    const options = opts || {};
+    state.themeMode = loadThemeMode();
+    applyTheme();
+    applyUiScale(loadUiScale());
+    state.data = App.Storage.loadData();
+    state.quickTags = App.Storage.loadQuickTags();
+    state.shiftReminders = App.Storage.loadShiftReminders();
+    state.vehicles = App.Storage.loadVehicles();
+    state.serviceAreas = App.Storage.loadServiceAreas ? App.Storage.loadServiceAreas() : [];
+    state.weekdayReminders = App.Storage.loadWeekdayReminders();
+    const sm = App.Modules && App.Modules["shift-stats"];
+    if (sm && typeof sm.invalidateDraftCache === "function") {
+      sm.invalidateDraftCache();
+    }
+    updateUrgentBadge();
+    updateBackupReminderDot();
+    if (options.skipIfEditingModal) {
+      const modalRoot = document.getElementById("modal-root");
+      if (modalRoot && modalRoot.children.length > 0) {
+        return;
+      }
+    }
+    App.renderCurrentTab();
   };
 
   /**
@@ -396,6 +425,7 @@
     }
     return (
       (Array.isArray(d.issues) && d.issues.length > 0) ||
+      (Array.isArray(d.shiftHistory) && d.shiftHistory.length > 0) ||
       (Array.isArray(d.shiftLogs) && d.shiftLogs.length > 0) ||
       (Array.isArray(d.compensations) && d.compensations.length > 0) ||
       (Array.isArray(d.contacts) && d.contacts.length > 0) ||
@@ -727,7 +757,7 @@
         monthlyCount +
         "）",
       "协作联系人：" + d.contacts.length + " 位",
-      "当班情况：" + (d.shiftLogs || []).length + " 条（班次提醒 " + totalReminders + " 条 · 常用车辆 " + App.getVehicles().length + " 台）",
+      "当班归档：" + ((d.shiftHistory || []).length + (d.shiftLogs || []).length) + " 条（班次提醒 " + totalReminders + " 条 · 常用车辆 " + App.getVehicles().length + " 台）",
       "施工与服务区：施工点 " +
         (d.constructionSites || []).length +
         " 处 / 服务区记录 " +
@@ -913,6 +943,96 @@
     squadCard.appendChild(squadDashboardBtn);
     body.appendChild(squadCard);
 
+    // 自定义数据库与全局动态标签中心（19 类动态标签 + 自建速查资料表）
+    if (App.CustomDB && typeof App.CustomDB.openManagerModal === "function") {
+      const dbCard = document.createElement("div");
+      dbCard.className = "card";
+      const dbStats = App.CustomDB.getSummaryStats();
+      const dbTitle = document.createElement("h3");
+      dbTitle.className = "card-title";
+      dbTitle.style.marginBottom = "4px";
+      dbTitle.textContent = "自定义数据库与全局标签中心";
+      const dbSub = document.createElement("p");
+      dbSub.className = "text-muted";
+      dbSub.style.margin = "0 0 10px";
+      dbSub.textContent =
+        dbStats.schemaCount + " 类系统业务动态标签（共 " + dbStats.totalTags + " 个词条） · " +
+        "自建速查资料表 " + dbStats.tableCount + " 张（" + dbStats.tableRowCount + " 条数据）";
+      const openDbBtn = document.createElement("button");
+      openDbBtn.type = "button";
+      openDbBtn.className = "btn btn-primary btn-block";
+      openDbBtn.textContent = "打开自定义数据库与标签中心";
+      openDbBtn.addEventListener("click", function () {
+        App.CustomDB.openManagerModal();
+      });
+      dbCard.appendChild(dbTitle);
+      dbCard.appendChild(dbSub);
+      dbCard.appendChild(openDbBtn);
+      body.appendChild(dbCard);
+    }
+
+    // 多端实时同步中心 + AI 多源智能研判快捷卡
+    if (App.Sync && typeof App.Sync.openSyncModal === "function") {
+      const syncCard = document.createElement("div");
+      syncCard.className = "card";
+      const sConf = App.Sync.loadConfig();
+      const sState = App.Sync.loadSyncState();
+      const syncHead = document.createElement("div");
+      syncHead.className = "card-header";
+      syncHead.style.marginBottom = "4px";
+      const syncTitle = document.createElement("h3");
+      syncTitle.className = "card-title";
+      syncTitle.textContent = "多端实时数据同步与智能研判";
+      syncHead.appendChild(syncTitle);
+      syncHead.appendChild(
+        App.UI.createBadge(
+          sConf.enabled ? (sState.lastError ? "待重试" : "云同步开启") : "本机实时 / 微信增量",
+          sConf.enabled ? (sState.lastError ? "warning" : "success") : "neutral"
+        )
+      );
+      const syncSub = document.createElement("p");
+      syncSub.className = "text-muted";
+      syncSub.style.margin = "0 0 10px";
+      syncSub.textContent = sConf.enabled
+        ? ("库：" + sConf.roomName + (sState.lastSyncAt ? " · 上次同步 " + App.Utils.formatDateTime(new Date(sState.lastSyncAt)) : " · 尚未首次同步"))
+        : "支持免建服云端自动双向增量同步（防覆盖/带离线队列），或免配置一键微信分享 24h 增量包。";
+      const syncRow = document.createElement("div");
+      syncRow.className = "form-row-2";
+      const openSyncBtn = document.createElement("button");
+      openSyncBtn.type = "button";
+      openSyncBtn.className = "btn btn-secondary btn-block";
+      openSyncBtn.textContent = "实时同步中心";
+      openSyncBtn.addEventListener("click", function () {
+        App.Sync.openSyncModal();
+      });
+      const shareDeltaBtn = document.createElement("button");
+      shareDeltaBtn.type = "button";
+      shareDeltaBtn.className = "btn btn-outline btn-block";
+      shareDeltaBtn.textContent = "分享 24h 增量包";
+      shareDeltaBtn.addEventListener("click", function () {
+        App.Sync.shareDeltaPackage(24);
+      });
+      syncRow.appendChild(openSyncBtn);
+      syncRow.appendChild(shareDeltaBtn);
+
+      syncCard.appendChild(syncHead);
+      syncCard.appendChild(syncSub);
+      syncCard.appendChild(syncRow);
+      if (App.ActionBus && typeof App.ActionBus.openAnalytics === "function") {
+        const aiAnalyticsBtn = document.createElement("button");
+        aiAnalyticsBtn.type = "button";
+        aiAnalyticsBtn.className = "btn btn-outline btn-block";
+        aiAnalyticsBtn.style.marginTop = "8px";
+        aiAnalyticsBtn.textContent = "AI 多源智能数据分析与研判看板";
+        aiAnalyticsBtn.addEventListener("click", function () {
+          close();
+          App.ActionBus.openAnalytics();
+        });
+        syncCard.appendChild(aiAnalyticsBtn);
+      }
+      body.appendChild(syncCard);
+    }
+
     // 定期备份状态提示条（超过 14 天或从未备份时高亮提示）
     const backupStatus = getBackupReminderStatus();
     const backupNotice = document.createElement("div");
@@ -1021,6 +1141,9 @@
             monitorTemplates: (mTpls && typeof mTpls === "object") ? mTpls : {}
           };
         }
+        if (App.CustomDB && typeof App.CustomDB.exportPayload === "function") {
+          payload.customDb = App.CustomDB.exportPayload();
+        }
       } else {
         const emptyData = App.Storage.createEmptyData();
         if (exportScope === "issues") {
@@ -1053,7 +1176,12 @@
             shiftReminders: App.getShiftReminders(),
             vehicles: App.getVehicles(),
             serviceAreas: App.getServiceAreas(),
-            compQuickTags: App.Storage.loadCompQuickTags ? App.Storage.loadCompQuickTags() : []
+            compQuickTags: App.Storage.loadCompQuickTags ? App.Storage.loadCompQuickTags() : [],
+            dutyExtras: {
+              obstacleLogs: readLocalJsonSafe("luzheng_obstacle_logs_v1") || [],
+              bridgeLogs: readLocalJsonSafe("luzheng_bridge_logs_v1") || [],
+              monitorTemplates: readLocalJsonSafe("luzheng_monitor_templates_v1") || {}
+            }
           };
         } else {
           // contacts
@@ -1376,6 +1504,9 @@
                   }
                 } catch (_) {}
               }
+              if (rawObj && rawObj.customDb && App.CustomDB && typeof App.CustomDB.mergePayload === "function") {
+                App.CustomDB.mergePayload(rawObj.customDb, importMode === "merge" ? "merge" : "overwrite");
+              }
             };
             if (importMode === "merge" && typeof App.Storage.mergeBackupPayload === "function") {
               const merged = App.Storage.mergeBackupPayload(
@@ -1567,19 +1698,15 @@
         event.key === App.Storage.SHIFT_REMINDERS_KEY ||
         event.key === App.Storage.VEHICLES_KEY ||
         event.key === App.Storage.SERVICE_AREAS_KEY ||
-        event.key === App.Storage.WEEKDAY_REMINDERS_KEY
+        event.key === App.Storage.WEEKDAY_REMINDERS_KEY ||
+        event.key === App.Storage.SQUAD_SETTINGS_KEY ||
+        event.key === App.Storage.SHIFT_DRAFT_KEY ||
+        event.key === "dutyStatus" ||
+        event.key === "luzheng_obstacle_logs_v1" ||
+        event.key === "luzheng_bridge_logs_v1" ||
+        (App.CustomDB && event.key === App.CustomDB.STORAGE_KEY)
       ) {
-        state.themeMode = loadThemeMode();
-        applyTheme();
-        state.data = App.Storage.loadData();
-        state.quickTags = App.Storage.loadQuickTags();
-        state.shiftReminders = App.Storage.loadShiftReminders();
-        state.vehicles = App.Storage.loadVehicles();
-        state.serviceAreas = App.Storage.loadServiceAreas ? App.Storage.loadServiceAreas() : [];
-        state.weekdayReminders = App.Storage.loadWeekdayReminders();
-        updateUrgentBadge();
-        updateBackupReminderDot();
-        App.renderCurrentTab();
+        App.reloadStateFromStorage({ skipIfEditingModal: true });
       }
     });
 
@@ -1858,6 +1985,9 @@
     updateUrgentBadge();
     updateBackupReminderDot();
     App.renderCurrentTab();
+    if (App.Sync && typeof App.Sync.init === "function") {
+      App.Sync.init();
+    }
     // 主视图首次渲染完成后立即平滑隐藏内联启动等待页
     if (typeof global.hideAppSplash === "function") {
       global.hideAppSplash();

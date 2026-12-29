@@ -218,6 +218,9 @@
       previewCard.textContent = lines.join("\n");
     }
     pasteInput.addEventListener("input", refreshPreview);
+    if (typeof prefillText === "string" && prefillText.trim()) {
+      pasteInput.value = prefillText;
+    }
     refreshPreview();
 
     const footer = document.createElement("div");
@@ -734,7 +737,8 @@
     return label;
   }
 
-  function openObstacleClearModal(targetDraft, initialTab) {
+  function openObstacleClearModal(targetDraft, initialTab, prefillText) {
+    targetDraft = targetDraft || ensureDraft();
     let tab = initialTab || "input"; // "input" | "obstacle" | "bridge"
     let statsScope = "all"; // "all" | "30d" | "shift"
     const body = document.createElement("div");
@@ -789,11 +793,31 @@
     inputWrap.appendChild(previewBox);
 
     let parsedItems = [];
+    let closeModalRef = null;
     function refreshPreview() {
       previewBox.textContent = "";
       parsedItems = parseObstacleClearText(pasteArea.value, { shiftDate: targetDraft.date, shiftKey: targetDraft.shiftKey });
       if (parsedItems.length === 0) {
-        previewBox.textContent = pasteArea.value.trim()
+        const rawTrim = pasteArea.value.trim();
+        if (rawTrim && App.ActionBus && typeof App.ActionBus.detectPasteIntent === "function") {
+          const intent = App.ActionBus.detectPasteIntent(rawTrim);
+          if (intent.kind === "handover" || intent.kind === "wps_construction" || intent.kind === "mobile_patrol") {
+            const tipEl = document.createElement("div");
+            tipEl.style.cssText = "font-weight:700;color:var(--primary-dark);margin-bottom:6px;";
+            tipEl.textContent = "已识别为「" + intent.label + "」";
+            const jumpB = document.createElement("button");
+            jumpB.type = "button";
+            jumpB.className = "btn btn-sm btn-primary";
+            jumpB.textContent = "一键转入「" + intent.label + "」导入 ›";
+            jumpB.addEventListener("click", function () {
+              App.ActionBus.routePasteToTarget(intent.kind, rawTrim, closeModalRef);
+            });
+            previewBox.appendChild(tipEl);
+            previewBox.appendChild(jumpB);
+            return;
+          }
+        }
+        previewBox.textContent = rawTrim
           ? "已自动过滤聊天头/派单询问/空跑回复，未检测到需计入台账的业务数据。"
           : "自动识别：障碍物、检查桥涵、施工检查、劝离行人、违停劝离、故障车、恢复栏杆、分流、桥下杂物。";
         return;
@@ -1070,6 +1094,11 @@
       bodyEl: body,
       footerEl: footer
     });
+    closeModalRef = close;
+    if (typeof prefillText === "string" && prefillText.trim()) {
+      pasteArea.value = prefillText;
+      refreshPreview();
+    }
     cancelBtn.addEventListener("click", close);
     goMonLink.addEventListener("click", function () {
       close();
@@ -1182,7 +1211,12 @@
    * @param {object} targetDraft - 当前班次草稿
    * @returns {void}
    */
-  function openAddMobileEntryModal(targetDraft) {
+  function openAddMobileEntryModal(targetDraft, prefillText) {
+    if (typeof targetDraft === "string") {
+      prefillText = targetDraft;
+      targetDraft = null;
+    }
+    targetDraft = targetDraft || ensureDraft();
     let mode = "paste"; // "paste" | "manual"
     const body = document.createElement("div");
     body.className = "section-stack";
@@ -1238,6 +1272,9 @@
       previewCard.textContent = lines.join("\n");
     }
     pasteInput.addEventListener("input", refreshPreview);
+    if (typeof prefillText === "string" && prefillText.trim()) {
+      pasteInput.value = prefillText;
+    }
     refreshPreview();
 
     // 模式 B：直接输入车辆公里数
@@ -2137,7 +2174,11 @@
     if (!draft || !App.Storage || typeof App.Storage.saveShiftDraft !== "function") {
       return;
     }
+    draft._updatedAt = Date.now();
     const ok = App.Storage.saveShiftDraft(draft);
+    if (ok && App.Sync && typeof App.Sync.notifyLocalMutation === "function") {
+      App.Sync.notifyLocalMutation("shift-draft");
+    }
     if (!ok || (options && options.silent)) {
       return;
     }
@@ -6264,6 +6305,10 @@
     saveLastCrewName: saveLastCrewName,
     isDutyPhoneLocked: isDutyPhoneLocked,
     persistDraft: persistDraft,
+    invalidateDraftCache: function () {
+      draftLoadedFromStorage = false;
+      draft = null;
+    },
     render: render,
     buildHandoverReport: buildHandoverReport,
     aggregateShiftLogs: aggregateShiftLogs,
@@ -6316,12 +6361,19 @@
     getEffectiveLegalDocs: getEffectiveLegalDocs,
     loadDutyStatus: loadDutyStatus,
     saveDutyStatus: saveDutyStatus,
+    openObstacleClearModal: openObstacleClearModal,
+    openAddMobileEntryModal: openAddMobileEntryModal,
     openNewsIdeasView: openNewsIdeasView,
     closeNewsIdeasView: closeNewsIdeasView,
-    openCompensationTab: function () {
+    openCompensationTab: function (prefill) {
       activeSubTab = "compensation";
-      if (typeof App.switchTab === "function") {
-        App.switchTab("shift-stats");
+      showNewsIdeas = false;
+      if (prefill && App.Modules && App.Modules.compensation && typeof App.Modules.compensation.applyExternalPrefill === "function") {
+        App.Modules.compensation.applyExternalPrefill(prefill);
+      }
+      if (typeof App.navigateTo === "function") {
+        App.navigateTo("shift-stats");
+        App.renderCurrentTab();
       } else if (typeof App.renderCurrentTab === "function") {
         App.renderCurrentTab();
       }

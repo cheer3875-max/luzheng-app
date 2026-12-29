@@ -277,7 +277,44 @@
     descIn.rows = 3;
     descIn.placeholder = "填写发现的桥下隐患（如：堆放废旧模板易燃物、违建铁皮棚、社会车辆占道停放、桥墩防护受损）...";
     descIn.value = site.hazardDesc || "";
-    form.appendChild(App.UI.createFormGroup("隐患描述", descIn, { required: true }));
+
+    const hazardTagBox = document.createElement("div");
+    hazardTagBox.className = "quick-tags-box";
+    function renderHazardTags() {
+      hazardTagBox.textContent = "";
+      const hTags = App.CustomDB && typeof App.CustomDB.getList === "function"
+        ? App.CustomDB.getList("underBridgeHazards")
+        : ["堆积易燃杂物", "隔离围网破损", "违建铁皮棚/种菜", "社会车辆违规停放", "排水边沟堵塞"];
+      hTags.forEach(function (tg) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "quick-tag-btn";
+        b.textContent = "+ " + tg;
+        b.addEventListener("click", function () {
+          const cur = descIn.value.trim();
+          descIn.value = cur ? (cur + "；" + tg) : tg;
+          descIn.focus();
+        });
+        hazardTagBox.appendChild(b);
+      });
+    }
+    renderHazardTags();
+
+    const manageHazTagBtn = App.CustomDB && typeof App.CustomDB.openManagerModal === "function"
+      ? (function () {
+          const mb = document.createElement("button");
+          mb.type = "button";
+          mb.className = "btn btn-sm btn-ghost-subtle";
+          mb.textContent = "管理标签";
+          mb.addEventListener("click", function () {
+            App.CustomDB.openManagerModal({ focusKey: "underBridgeHazards", onChanged: renderHazardTags });
+          });
+          return mb;
+        })()
+      : null;
+    const descGroup = App.UI.createFormGroup("隐患描述", descIn, { required: true, rightEl: manageHazTagBtn });
+    descGroup.appendChild(hazardTagBox);
+    form.appendChild(descGroup);
 
     const toIssueRow = document.createElement("label");
     toIssueRow.className = "inline-check-row";
@@ -346,28 +383,40 @@
       const syncRes = syncBridgeStatsToShift(site, 1, 0);
 
       if (toIssueCb.checked) {
-        const data = App.getData();
         const noteParts = ["来源：桥下空间巡查台账"];
         if (site.accessNote) noteParts.push("进入路线：" + site.accessNote);
         if (site.contactName) {
           noteParts.push("村委/联系人：" + site.contactName + (site.contactPhone ? " " + site.contactPhone : ""));
         }
-        data.issues.unshift({
-          id: App.Utils.generateId("issue"),
-          description: "[桥下空间] " + site.stake + " " + site.name + "：" + desc,
-          stake: site.stake || "",
-          source: "现场巡查",
-          status: "跟进中",
-          note: noteParts.join("；"),
-          autoTags: ["桥下空间"],
-          eventTypes: ["桥下空间"],
-          remindAt: "",
-          imageIds: [],
-          progressLogs: [],
-          closedAt: "",
-          createdAt: now,
-          updatedAt: now
-        });
+        if (App.ActionBus && typeof App.ActionBus.createLinkedIssue === "function") {
+          App.ActionBus.createLinkedIssue({
+            description: "[桥下空间] " + site.stake + " " + site.name + "：" + desc,
+            stake: site.stake || "",
+            source: "现场巡查",
+            status: "跟进中",
+            note: noteParts.join("；"),
+            eventTypes: ["桥下空间"],
+            responsibleDept: "日常养护"
+          });
+        } else {
+          const data = App.getData();
+          data.issues.unshift({
+            id: App.Utils.generateId("issue"),
+            description: "[桥下空间] " + site.stake + " " + site.name + "：" + desc,
+            stake: site.stake || "",
+            source: "现场巡查",
+            status: "跟进中",
+            note: noteParts.join("；"),
+            autoTags: ["桥下空间"],
+            eventTypes: ["桥下空间"],
+            remindAt: "",
+            imageIds: [],
+            progressLogs: [],
+            closedAt: "",
+            createdAt: now,
+            updatedAt: now
+          });
+        }
       }
 
       saved = true;
@@ -776,6 +825,20 @@
           openHazardModal(site);
         });
         actions.appendChild(hazBtn);
+
+        if (App.ActionBus && typeof App.ActionBus.openGroupSend === "function") {
+          const sendBtn = document.createElement("button");
+          sendBtn.type = "button";
+          sendBtn.className = "btn btn-sm btn-outline";
+          sendBtn.textContent = "发群";
+          sendBtn.addEventListener("click", function () {
+            App.ActionBus.openGroupSend({
+              sendType: "bridge",
+              stake: site.stake || ""
+            });
+          });
+          actions.appendChild(sendBtn);
+        }
 
         if (site.contactPhone) {
           const dialLink = document.createElement("a");

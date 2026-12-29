@@ -414,24 +414,43 @@
       } else {
         let linkedIssueId = "";
         if (toIssueCb && toIssueCb.checked) {
-          const data = App.getData();
-          linkedIssueId = App.Utils.generateId("issue");
-          data.issues.unshift({
-            id: linkedIssueId,
-            description: "[" + areaName + "] " + problem,
-            stake: stake,
-            source: "现场巡查",
-            status: rectStatus === "已整改" ? "已闭环" : "跟进中",
-            note: demand ? "整改要求：" + demand : "",
-            autoTags: ["服务区"],
-            eventTypes: [],
-            remindAt: "",
-            imageIds: [],
-            progressLogs: demand ? [{ id: App.Utils.generateId("prg"), time: timeStr, text: demand }] : [],
-            closedAt: rectStatus === "已整改" ? now : "",
-            createdAt: now,
-            updatedAt: now
-          });
+          if (App.ActionBus && typeof App.ActionBus.createLinkedIssue === "function") {
+            const created = App.ActionBus.createLinkedIssue({
+              description: "[" + areaName + "] " + problem,
+              stake: stake,
+              source: "现场巡查",
+              status: rectStatus === "已整改" ? "已闭环" : "跟进中",
+              note: demand ? "整改要求：" + demand : "",
+              eventTypes: ["服务区"],
+              responsibleDept: "服务区物业"
+            });
+            if (created) {
+              linkedIssueId = created.id;
+              if (demand) {
+                created.progressLogs = [{ id: App.Utils.generateId("prg"), time: timeStr, text: demand }];
+              }
+              if (rectStatus === "已整改") created.closedAt = now;
+            }
+          } else {
+            const data = App.getData();
+            linkedIssueId = App.Utils.generateId("issue");
+            data.issues.unshift({
+              id: linkedIssueId,
+              description: "[" + areaName + "] " + problem,
+              stake: stake,
+              source: "现场巡查",
+              status: rectStatus === "已整改" ? "已闭环" : "跟进中",
+              note: demand ? "整改要求：" + demand : "",
+              autoTags: ["服务区"],
+              eventTypes: [],
+              remindAt: "",
+              imageIds: [],
+              progressLogs: demand ? [{ id: App.Utils.generateId("prg"), time: timeStr, text: demand }] : [],
+              closedAt: rectStatus === "已整改" ? now : "",
+              createdAt: now,
+              updatedAt: now
+            });
+          }
         }
 
         const issuedNotice = Boolean(noticeCb && noticeCb.checked);
@@ -618,13 +637,21 @@
         okCopyBtn.textContent = "打卡发群";
         okCopyBtn.addEventListener("click", function () {
           markServiceAreaNormal(area);
-          const now = new Date();
-          const hh = String(now.getHours()).padStart(2, "0");
-          const mm = String(now.getMinutes()).padStart(2, "0");
-          const msg = hh + "时" + mm + "分巡查" + area.name + "，场区交通秩序、消防安全及危化品车停放情况正常。";
-          App.Utils.copyText(msg).then(function (ok) {
-            App.UI.showToast(ok ? "已打卡并复制发群：" + area.name : "已打卡，复制失败", ok ? "success" : "warning");
-          });
+          const msg = buildServiceAreaGroupMsg(area.name);
+          if (App.ActionBus && typeof App.ActionBus.copyGroupMessage === "function") {
+            App.ActionBus.copyGroupMessage({
+              text: msg,
+              sendType: "serviceArea",
+              label: "服务区巡查",
+              stake: area.stake || "",
+              direction: area.direction || "",
+              successMsg: "已打卡并复制发群：" + area.name
+            });
+          } else {
+            App.Utils.copyText(msg).then(function (ok) {
+              App.UI.showToast(ok ? "已打卡并复制发群：" + area.name : "已打卡，复制失败", ok ? "success" : "warning");
+            });
+          }
         });
 
         const issueBtn = document.createElement("button");
@@ -814,9 +841,21 @@
     okCopyBtn.addEventListener("click", function () {
       if (closeFn) closeFn();
       markServiceAreaNormal(area);
-      App.Utils.copyText(buildServiceAreaGroupMsg(area.name)).then(function (ok) {
-        App.UI.showToast(ok ? "已打卡并复制发群：" + area.name : "已打卡，复制失败", ok ? "success" : "warning");
-      });
+      const msg = buildServiceAreaGroupMsg(area.name);
+      if (App.ActionBus && typeof App.ActionBus.copyGroupMessage === "function") {
+        App.ActionBus.copyGroupMessage({
+          text: msg,
+          sendType: "serviceArea",
+          label: "服务区巡查",
+          stake: area.stake || "",
+          direction: area.direction || "",
+          successMsg: "已打卡并复制发群：" + area.name
+        });
+      } else {
+        App.Utils.copyText(msg).then(function (ok) {
+          App.UI.showToast(ok ? "已打卡并复制发群：" + area.name : "已打卡，复制失败", ok ? "success" : "warning");
+        });
+      }
     });
 
     const okOnlyBtn = document.createElement("button");

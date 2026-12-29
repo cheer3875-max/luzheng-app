@@ -5,8 +5,23 @@
   const SOURCES = ["现场巡查", "会议要求", "监控转办"];
   const STATUSES = ["待处理", "跟进中", "已闭环"];
 
-  // 新增/编辑事件弹窗中的快捷事件类型标签（选中路面病害或路产设施默认设3天修复时限）
+  // 新增/编辑事件弹窗中的快捷事件类型标签（动态读取 App.CustomDB，选中路面病害或路产设施默认设3天修复时限）
   const QUICK_EVENT_TYPES = ["路面病害", "路产设施", "撞障碍物", "涉路施工", "事故/清障", "逃逸"];
+  function getEventTypesList() {
+    return App.CustomDB && typeof App.CustomDB.getList === "function"
+      ? App.CustomDB.getList("issueEventTypes")
+      : QUICK_EVENT_TYPES;
+  }
+  function getSourcesList() {
+    return App.CustomDB && typeof App.CustomDB.getList === "function"
+      ? App.CustomDB.getList("issueSources")
+      : SOURCES;
+  }
+  function getRespDeptsList() {
+    return App.CustomDB && typeof App.CustomDB.getList === "function"
+      ? App.CustomDB.getList("respDepartments")
+      : ["日常养护", "专项施工", "机电维护", "绿化保洁", "服务区物业", "粤运拯救", "高速交警", "综合执法"];
+  }
   const THREE_DAY_TYPES = { 路面病害: true, 路产设施: true };
   const DEFECT_REPORT_TAGS = { 路面病害: true, 路产设施: true, 设施报修: true };
   const DEFECT_REPORT_KEYWORD_RE = /报修|坑槽|护栏|编织网|刺铁丝网|隔离栅|排水沟|边沟|隧道壁|瓷砖|脱落|伸缩缝|泄水孔|泄水空|标牌|路灯|照明|缺陷|受损|损坏|自然损坏|歪斜|破损|缺失|变形|松动|堵塞|请安排养护|请及时修复|请安排人员/;
@@ -708,15 +723,16 @@
       const initialTypes = Array.isArray(existingIssue.eventTypes)
         ? existingIssue.eventTypes
         : getIssueAutoTags(existingIssue);
+      const curEventTypes = getEventTypesList();
       initialTypes.forEach(function (t) {
         const mapped = t === "路产受损" ? "路产设施" : t;
-        if (QUICK_EVENT_TYPES.indexOf(mapped) !== -1) {
+        if (curEventTypes.indexOf(mapped) !== -1 || Boolean(mapped)) {
           selectedTypes.add(mapped);
         }
       });
     } else if (pre && Array.isArray(pre.eventTypes)) {
       pre.eventTypes.forEach(function (t) {
-        if (QUICK_EVENT_TYPES.indexOf(t) !== -1) {
+        if (t) {
           selectedTypes.add(t);
         }
       });
@@ -839,7 +855,11 @@
 
     function renderTypeChips() {
       typeChipBox.textContent = "";
-      QUICK_EVENT_TYPES.forEach(function (typeName) {
+      const activeList = getEventTypesList().slice();
+      selectedTypes.forEach(function (st) {
+        if (activeList.indexOf(st) === -1) activeList.push(st);
+      });
+      activeList.forEach(function (typeName) {
         const btn = document.createElement("button");
         btn.type = "button";
         const active = selectedTypes.has(typeName);
@@ -853,8 +873,13 @@
             selectedTypes.delete(typeName);
           } else {
             selectedTypes.add(typeName);
-            if (THREE_DAY_TYPES[typeName] && !remindManuallyEdited) {
-              maybeApplyThreeDayDeadline(true);
+            if (THREE_DAY_TYPES[typeName]) {
+              if (!remindManuallyEdited) maybeApplyThreeDayDeadline(true);
+              if (typeof respDeptSelect !== "undefined" && respDeptSelect && !respDeptSelect.value) {
+                respDeptSelect.value = "日常养护";
+              }
+            } else if (typeName === "涉路施工" && typeof respDeptSelect !== "undefined" && respDeptSelect && !respDeptSelect.value) {
+              respDeptSelect.value = "专项施工";
             }
           }
           renderTypeChips();
@@ -864,7 +889,19 @@
       });
     }
 
-    form.appendChild(App.UI.createFormGroup("事件类型 / 标签（点选“路面病害 / 路产设施”默认设 3 天时限）", typeChipBox));
+    const customTypeBtn = App.CustomDB && typeof App.CustomDB.openManagerModal === "function"
+      ? (function () {
+          const cb = document.createElement("button");
+          cb.type = "button";
+          cb.className = "btn btn-sm btn-ghost-subtle";
+          cb.textContent = "自定义类型";
+          cb.addEventListener("click", function () {
+            App.CustomDB.openManagerModal({ focusKey: "issueEventTypes", onChanged: renderTypeChips });
+          });
+          return cb;
+        })()
+      : null;
+    form.appendChild(App.UI.createFormGroup("事件类型 / 标签（点选“路面病害 / 路产设施”默认设 3 天时限）", typeChipBox, { rightEl: customTypeBtn }));
 
     function renderAutoTagPreview() {
       autoTagPreview.textContent = "";
@@ -917,7 +954,9 @@
 
     function renderQuickTags() {
       quickTagBox.textContent = "";
-      const tags = App.getQuickTags();
+      const tags = App.CustomDB && typeof App.CustomDB.getList === "function"
+        ? App.CustomDB.getList("issueQuickTags")
+        : App.getQuickTags();
       if (tags.length === 0) {
         const hint = document.createElement("span");
         hint.className = "text-muted";
@@ -957,18 +996,23 @@
     emptySrcOpt.value = "";
     emptySrcOpt.textContent = "不填（选填）";
     sourceSelect.appendChild(emptySrcOpt);
-    SOURCES.forEach(function (src) {
+    const srcList = getSourcesList();
+    srcList.forEach(function (src) {
       const opt = document.createElement("option");
       opt.value = src;
       opt.textContent = src;
       sourceSelect.appendChild(opt);
     });
-    sourceSelect.value =
-      isEdit && existingIssue.source
-        ? existingIssue.source
-        : pre && pre.source && SOURCES.indexOf(pre.source) !== -1
-          ? pre.source
-          : "";
+    const initSourceVal = isEdit && existingIssue.source
+      ? existingIssue.source
+      : (pre && pre.source ? String(pre.source).trim() : "");
+    if (initSourceVal && srcList.indexOf(initSourceVal) === -1) {
+      const exSrc = document.createElement("option");
+      exSrc.value = initSourceVal;
+      exSrc.textContent = initSourceVal;
+      sourceSelect.appendChild(exSrc);
+    }
+    sourceSelect.value = initSourceVal;
 
     const statusSelect = document.createElement("select");
     statusSelect.id = "issue-status-select";
@@ -1027,7 +1071,38 @@
       teamSelect.appendChild(extraOpt);
     }
     teamSelect.value = initTeam;
-    form.appendChild(App.UI.createFormGroup("归属班组", teamSelect));
+
+    // 3.3 责任/跟进部门（联动交班自检与超期催办统计，支持自定义数据库扩展）
+    var respDeptSelect = document.createElement("select");
+    respDeptSelect.id = "issue-resp-dept-select";
+    respDeptSelect.className = "form-control";
+    const emptyDeptOpt = document.createElement("option");
+    emptyDeptOpt.value = "";
+    emptyDeptOpt.textContent = "未指定（选填）";
+    respDeptSelect.appendChild(emptyDeptOpt);
+    const deptList = getRespDeptsList();
+    deptList.forEach(function (dName) {
+      const opt = document.createElement("option");
+      opt.value = dName;
+      opt.textContent = dName;
+      respDeptSelect.appendChild(opt);
+    });
+    const initDept = isEdit
+      ? String(existingIssue.responsibleDept || existingIssue.dept || "").trim()
+      : (pre && pre.responsibleDept ? String(pre.responsibleDept).trim() : (selectedTypes.has("路面病害") || selectedTypes.has("路产设施") ? "日常养护" : ""));
+    if (initDept && deptList.indexOf(initDept) === -1) {
+      const exDeptOpt = document.createElement("option");
+      exDeptOpt.value = initDept;
+      exDeptOpt.textContent = initDept;
+      respDeptSelect.appendChild(exDeptOpt);
+    }
+    respDeptSelect.value = initDept;
+
+    const rowTeamDept = document.createElement("div");
+    rowTeamDept.className = "form-row-2";
+    rowTeamDept.appendChild(App.UI.createFormGroup("归属班组", teamSelect));
+    rowTeamDept.appendChild(App.UI.createFormGroup("责任 / 跟进部门", respDeptSelect));
+    form.appendChild(rowTeamDept);
 
     // 3.5 是否计入当班「发现报送道路、交安设施缺陷」（报修 +1 处）联动开关
     const defectCheckRow = document.createElement("label");
@@ -1394,6 +1469,7 @@
               imageIds: nextImageIds,
               afterImageIds: afterImagePicker.getImageIds(),
               shiftTeam: teamSelect.value,
+              responsibleDept: respDeptSelect.value,
               progressLogs: normalizeProgressLogs(item.progressLogs),
               countAsDefectReport: wantDefectReport,
               repairDate: repairDateVal,
@@ -1436,6 +1512,7 @@
           imageIds: nextImageIds,
           afterImageIds: afterImagePicker.getImageIds(),
           shiftTeam: teamSelect.value,
+          responsibleDept: respDeptSelect.value || (wantDefectReport ? "日常养护" : ""),
           progressLogs: [],
           countAsDefectReport: wantDefectReport,
           repairDate: repairDateVal,
@@ -2465,9 +2542,19 @@
         className: "btn btn-sm btn-primary",
         onclick: function () {
           const msg = buildRepairGroupText(item);
-          App.Utils.copyText(msg).then(function (ok) {
-            App.UI.showToast(ok ? "已复制报修发群文本（含单号）" : "复制失败", ok ? "success" : "error");
-          });
+          if (App.ActionBus && typeof App.ActionBus.copyGroupMessage === "function") {
+            App.ActionBus.copyGroupMessage({
+              text: msg,
+              sendType: "repairReport",
+              label: "报修发群",
+              stake: item.stake || "",
+              successMsg: "已复制报修发群文本（含单号）"
+            });
+          } else {
+            App.Utils.copyText(msg).then(function (ok) {
+              App.UI.showToast(ok ? "已复制报修发群文本（含单号）" : "复制失败", ok ? "success" : "error");
+            });
+          }
         }
       }, "发群");
       actions.appendChild(copyGroupBtn);
@@ -2483,6 +2570,19 @@
         }
       }, "复制表行");
       actions.appendChild(copyRowBtn);
+    } else if (App.ActionBus && typeof App.ActionBus.openGroupSend === "function") {
+      const quickSendBtn = App.UI.el("button", {
+        type: "button",
+        className: "btn btn-sm btn-outline",
+        onclick: function () {
+          const dirM = String(item.description || "").match(/(广州方向|广西方向|双向)/);
+          App.ActionBus.openGroupSend({
+            stake: item.stake || extractStakeText(item.description),
+            direction: dirM ? dirM[1] : ""
+          });
+        }
+      }, "发群");
+      actions.appendChild(quickSendBtn);
     }
 
     const checklistMod = App.Modules && App.Modules["issues-checklist-modal"];
@@ -2525,7 +2625,11 @@
         onclick: function () {
           const rawStake = (item.quickReportDraft && item.quickReportDraft.stake) || item.stake || "";
           const rawDir = (item.quickReportDraft && item.quickReportDraft.direction) || "";
-          App.Modules["shift-stats"].openCompensationTab({ stake: rawStake, direction: rawDir });
+          if (App.ActionBus && typeof App.ActionBus.openCompensation === "function") {
+            App.ActionBus.openCompensation({ stake: rawStake, direction: rawDir });
+          } else {
+            App.Modules["shift-stats"].openCompensationTab({ stake: rawStake, direction: rawDir });
+          }
         }
       }, "去算赔补偿 ›");
       actions.appendChild(goCompBtn);
@@ -2556,6 +2660,9 @@
         data.issues = data.issues.filter(function (x) {
           return x.id !== item.id;
         });
+        if (App.Sync && typeof App.Sync.recordTombstone === "function") {
+          App.Sync.recordTombstone(item.id);
+        }
         // 若该事件曾计入当班设施缺陷报修，删除时同步扣减对应班次 1 处
         if (
           item.countAsDefectReport &&
