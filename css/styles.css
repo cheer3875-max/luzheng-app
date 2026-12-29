@@ -7883,3 +7883,78 @@ body.rd-lock-scroll {
 .sat-approach-ev { font-size: 12px; font-weight: 700; color: #DC2626; }
 [data-theme="dark"] .sat-approach-ev { color: #FCA5A5; }
 .sat-approach-ops { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 4px; }
+
+/* ==================== 卫星热力图宽屏 & CSS 全视口铺满 (v2.6.39) ==================== */
+.modal-panel.is-fullscreen.is-sat-wide .modal-header,
+.modal-panel.is-fullscreen.is-sat-wide .modal-body,
+.modal-panel.is-fullscreen.is-sat-wide .modal-footer {
+  padding-left: max(12px, calc((100% - 1440px) / 2));
+  padding-right: max(12px, calc((100% - 1440px) / 2));
+}
+body.sat-body-lock {
+  overflow: hidden !important;
+}
+.sat-viewport-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+.sat-fs-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  z-index: 6;
+}
+.sat-fs-btn {
+  min-height: 38px;
+  padding: 0 13px;
+  font-size: 12.5px;
+  font-weight: 700;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.sat-viewport-shell.is-css-fullscreen {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  z-index: 1;
+  padding: max(10px, env(safe-area-inset-top, 0px)) max(10px, env(safe-area-inset-right, 0px)) max(10px, env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px));
+  background: var(--bg-page, var(--bg-card-strong));
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+.sat-viewport-shell.is-css-fullscreen .sat-fs-bar {
+  position: sticky;
+  top: 0;
+  padding: 4px 2px;
+}
+.sat-viewport-shell.is-css-fullscreen .sat-map-stage {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 220px;
+}
+.sat-viewport-shell.is-css-fullscreen .sat-bmap-canvas {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 58dvh;
+}
+.sat-viewport-shell.is-css-fullscreen .sat-linear-strip {
+  height: 260px;
+  gap: 6px;
+}
+.sat-viewport-shell.is-css-fullscreen .sat-bucket-col {
+  width: 30px;
+}
+.sat-viewport-shell.is-css-fullscreen .sat-bucket-bar {
+  width: 18px;
+}
+@media (max-width: 480px) {
+  .sat-fs-bar { justify-content: space-between; }
+  .sat-viewport-shell.is-css-fullscreen .sat-linear-strip { height: 220px; }
+}

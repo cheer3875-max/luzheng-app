@@ -564,6 +564,9 @@
     var bmapApi = null;
     var isGL = true;
     var heatCanvas = null;
+    var isFullscreen = false;
+    var resizeObserver = null;
+    var lastHeatRedrawRaf = 0;
 
     // 实时 GPS 巡查监测状态（仅在内存运行，关闭视图立即释放 watchPosition 与 WakeLock）
     var watchId = null;
@@ -899,7 +902,38 @@
     var mapStage = document.createElement("div");
     mapStage.className = "sat-map-stage";
     var fallbackHost = document.createElement("div");
-    fallbackHost.className = "section-stack";
+    fallbackHost.className = "section-stack sat-linear-host";
+
+    // 全屏可铺满视口外壳（包裹卫星画布 + 离线线性热力条 + 悬浮控制条）
+    var viewportShell = document.createElement("div");
+    viewportShell.className = "sat-viewport-shell";
+    var fsBar = document.createElement("div");
+    fsBar.className = "sat-fs-bar";
+    var fsToggleBtn = document.createElement("button");
+    fsToggleBtn.type = "button";
+    fsToggleBtn.className = "btn btn-sm btn-secondary sat-fs-btn";
+    fsToggleBtn.textContent = "全屏展开";
+    var layerToggleBtn = document.createElement("button");
+    layerToggleBtn.type = "button";
+    layerToggleBtn.className = "btn btn-sm btn-outline sat-fs-btn";
+    layerToggleBtn.textContent = "纯卫星";
+    layerToggleBtn.addEventListener("click", function () {
+      baseLayer = baseLayer === "hybrid" ? "satellite" : "hybrid";
+      layerToggleBtn.textContent = baseLayer === "hybrid" ? "纯卫星" : "混合路网";
+      if (mapInst) {
+        if (isGL && global.BMAP_EARTH_MAP && global.BMAP_SATELLITE_MAP) {
+          mapInst.setMapType(baseLayer === "satellite" ? global.BMAP_EARTH_MAP : global.BMAP_SATELLITE_MAP);
+        } else if (global.BMAP_HYBRID_MAP && global.BMAP_SATELLITE_MAP) {
+          mapInst.setMapType(baseLayer === "satellite" ? global.BMAP_SATELLITE_MAP : global.BMAP_HYBRID_MAP);
+        }
+      }
+    });
+    fsBar.appendChild(layerToggleBtn);
+    fsBar.appendChild(fsToggleBtn);
+    viewportShell.appendChild(fsBar);
+    viewportShell.appendChild(mapStage);
+    viewportShell.appendChild(fallbackHost);
+
     var anchorDrawer = document.createElement("details");
     anchorDrawer.className = "card sat-anchor-drawer";
     var anchorSummary = document.createElement("summary");
@@ -923,10 +957,14 @@
       if (!mapInst || !bmapApi || !heatCanvas) return;
       var w = mapStage.clientWidth || 600;
       var h = mapStage.clientHeight || 360;
-      heatCanvas.width = w;
-      heatCanvas.height = h;
+      var dpr = Math.max(1, Math.min(3, Number(global.devicePixelRatio) || 1));
+      heatCanvas.width = Math.round(w * dpr);
+      heatCanvas.height = Math.round(h * dpr);
+      heatCanvas.style.width = w + "px";
+      heatCanvas.style.height = h + "px";
       var ctx2d = heatCanvas.getContext("2d");
       if (!ctx2d) return;
+      if (typeof ctx2d.setTransform === "function") ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx2d.clearRect(0, 0, w, h);
       points.forEach(function (pt) {
         var bd = geo ? geo.wgs84ToBd09(pt.lat, pt.lng) : pt;
@@ -944,6 +982,57 @@
         ctx2d.arc(px.x, px.y, r, 0, Math.PI * 2);
         ctx2d.fill();
       });
+    }
+
+    function scheduleViewportRedraw() {
+      if (lastHeatRedrawRaf && global.cancelAnimationFrame) {
+        global.cancelAnimationFrame(lastHeatRedrawRaf);
+      }
+      var run = function () {
+        lastHeatRedrawRaf = 0;
+        if (mapInst && typeof mapInst.checkResize === "function") {
+          try { mapInst.checkResize(); } catch (_) {}
+        }
+        if (mapInst && bmapApi) {
+          var cNow = getContext();
+          drawCanvasHeat(buildHeatPoints(heatMode, filterTagId, squadId, cNow.anchors, cNow.tagMap).points);
+        }
+      };
+      if (global.requestAnimationFrame) lastHeatRedrawRaf = global.requestAnimationFrame(run);
+      else run();
+    }
+
+    function setFullscreen(next) {
+      isFullscreen = Boolean(next);
+      viewportShell.classList.toggle("is-css-fullscreen", isFullscreen);
+      fsToggleBtn.textContent = isFullscreen ? "退出全屏" : "全屏展开";
+      if (global.document && global.document.body) {
+        global.document.body.classList.toggle("sat-body-lock", isFullscreen);
+      }
+      scheduleViewportRedraw();
+    }
+    fsToggleBtn.addEventListener("click", function () { setFullscreen(!isFullscreen); });
+
+    var onEscKey = function (ev) {
+      if (isFullscreen && ev && ev.key === "Escape") {
+        ev.stopPropagation();
+        ev.preventDefault();
+        setFullscreen(false);
+      }
+    };
+    if (global.document) global.document.addEventListener("keydown", onEscKey, true);
+
+    var onWinResize = function () { scheduleViewportRedraw(); };
+    if (typeof global.ResizeObserver === "function") {
+      try {
+        resizeObserver = new global.ResizeObserver(function () { scheduleViewportRedraw(); });
+        resizeObserver.observe(mapStage);
+      } catch (_) {
+        resizeObserver = null;
+      }
+    }
+    if (!resizeObserver && global.addEventListener) {
+      global.addEventListener("resize", onWinResize);
     }
 
     function renderOverlaysAndHeat() {
@@ -1161,8 +1250,7 @@
     ctrl.appendChild(modeRow);
     ctrl.appendChild(statusTip);
     body.appendChild(ctrl);
-    body.appendChild(mapStage);
-    body.appendChild(fallbackHost);
+    body.appendChild(viewportShell);
     body.appendChild(anchorDrawer);
 
     renderFilterBar();
@@ -1178,10 +1266,21 @@
       footerEl: closeBtn,
       fullscreen: true
     });
+    // 解除宽屏 760px 窄栏限制，仅作用于本卫星热力图弹窗
+    var mRoot = global.document && global.document.getElementById("modal-root");
+    if (mRoot) {
+      var panels = mRoot.querySelectorAll(".modal-panel.is-fullscreen");
+      if (panels.length > 0) panels[panels.length - 1].classList.add("is-sat-wide");
+    }
     closeBtn.addEventListener("click", function () {
+      setFullscreen(false);
       stopMonitoring(true);
+      if (resizeObserver) { try { resizeObserver.disconnect(); } catch (_) {} resizeObserver = null; }
+      if (global.removeEventListener) global.removeEventListener("resize", onWinResize);
+      if (global.document) global.document.removeEventListener("keydown", onEscKey, true);
       if (global.document) global.document.removeEventListener("visibilitychange", onVisChange);
       if (global.removeEventListener) global.removeEventListener("beforeunload", onBeforeUnload);
+      if (global.document && global.document.body) global.document.body.classList.remove("sat-body-lock");
       close();
     });
   }

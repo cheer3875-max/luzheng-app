@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.38";
+  const APP_VERSION = "v2.6.39";
   const CHANGELOG = [
+    {
+      version: "v2.6.39",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "「卫星热力图」解除宽屏 760px 窄栏限制（放宽至 max-width: min(1440px, 100%)），并新增 CSS 全视口「全屏展开 / 退出全屏」切换（适配 safe-area 与 ESC 仅退全屏，保留弹窗高层级不遮挡锚点拾取/确认框/事件登记）",
+        "接入 DPR 高清自适应 ResizeObserver（降级 window.resize）：切换全屏、缩放窗口或横竖屏后自动按 devicePixelRatio 重置 <canvas> 并调用 map.checkResize() 实时重绘热力光斑",
+        "离线线性桩号热力条同步支持放大全屏（增大公里柱高度与点击热区，横屏可一览更长里程）"
+      ]
+    },
     {
       version: "v2.6.38",
       date: "2026-12-30",
