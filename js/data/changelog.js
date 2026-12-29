@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.23";
+  const APP_VERSION = "v2.6.24";
   const CHANGELOG = [
+    {
+      version: "v2.6.24",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "修复班组卡与服务区条之间的重复平行分割线：移除 .shift-route-expanded-body 冗余 border-top 并追加 :empty { display: none; }",
+        "「施工 X」胶囊改为直开「总体施工详情」全量弹窗（直接复用 patrol-checks 完整视图，彻底解耦 SHOW_CONSTRUCTION_CHECK_TAB = false），胶囊角标对齐全量未撤场施工数，顶部明示「当班沿路命中 / 其他时段路线 / 已撤场」分布；「事件 X」胶囊与下方沿路列表保持不变"
+      ]
+    },
     {
       version: "v2.6.23",
       date: "2026-12-30",

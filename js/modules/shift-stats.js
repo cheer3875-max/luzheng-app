@@ -3955,6 +3955,48 @@
         const curRouteTab = (prpMod && typeof prpMod.getRoutePlannerTab === "function")
           ? prpMod.getRoutePlannerTab()
           : "construction";
+        function openAllConstructionDetailsModal() {
+          const pcM = App.Modules && App.Modules["patrol-checks"];
+          if (!pcM || typeof pcM.render !== "function") {
+            App.UI.showToast("施工管理模块暂不可用", "warning");
+            return;
+          }
+          const body = document.createElement("div");
+          body.className = "section-stack";
+          const allRaw = pcM.getConstructionSites ? pcM.getConstructionSites() : [];
+          const validLane = allRaw.filter(function (s) {
+            if (!s) return false;
+            if (typeof pcM.isNonLaneWork === "function" && pcM.isNonLaneWork(s)) return false;
+            if (s.category === "不占道备查" || s.isNonLane === true || s.jobCategory === "nonLane") return false;
+            return true;
+          });
+          const endedCnt = validLane.filter(function (s) { return s.status === "已结束" || s.exitStatus === "已撤场"; }).length;
+          const activeAllCnt = activeConstructionCount;
+          const routeHitCnt = activeRouteInfo ? Number(activeRouteInfo.constructionCount || 0) : 0;
+          const otherCnt = Math.max(0, activeAllCnt - routeHitCnt);
+
+          const sumBar = document.createElement("div");
+          sumBar.className = "card-note";
+          sumBar.style.cssText = "margin:0;padding:8px 12px;border-radius:10px;border:1px solid var(--border);";
+          sumBar.textContent = "当班沿路命中 " + routeHitCnt + " 处 · 其他时段/路线 " + otherCnt + " 处 · 已撤场 " + endedCnt + " 处";
+          body.appendChild(sumBar);
+
+          const host = document.createElement("div");
+          host.className = "section-stack";
+          pcM.render(host);
+          body.appendChild(host);
+
+          const closeBtn = document.createElement("button");
+          closeBtn.type = "button";
+          closeBtn.className = "btn btn-outline btn-block";
+          closeBtn.textContent = "返回当班巡查";
+          const closeModal = App.UI.openModal({
+            title: "总体施工详情（全量 " + activeAllCnt + " 处未撤场）",
+            bodyEl: body,
+            footerEl: closeBtn
+          });
+          closeBtn.addEventListener("click", closeModal);
+        }
         function jumpToEmbeddedTab(targetKey) {
           lockedRouteExpanded = true;
           if (prpMod && typeof prpMod.setRoutePlannerTab === "function") {
@@ -3968,13 +4010,14 @@
             }
           });
         }
+        // 「施工 X」角标对齐全量有效施工数（含其他时段/路线未撤场点位），点击直接打开「总体施工详情」全屏视图（解耦顶栏 Tab 隐藏开关）
         const sBtn = document.createElement("button");
         sBtn.type = "button";
-        const sActive = lockedRouteExpanded && curRouteTab === "construction";
-        sBtn.className = "btn btn-sm " + (sActive ? "btn-primary" : (activeRouteInfo.constructionCount > 0 ? "btn-secondary" : "btn-ghost-subtle"));
+        sBtn.className = "btn btn-sm " + (activeConstructionCount > 0 ? "btn-secondary" : "btn-ghost-subtle");
         sBtn.style.cssText = chipPillCss;
-        sBtn.textContent = "施工 " + activeRouteInfo.constructionCount;
-        sBtn.addEventListener("click", function () { jumpToEmbeddedTab("construction"); });
+        sBtn.textContent = "施工 " + activeConstructionCount;
+        sBtn.title = "点击查看全部有效施工（含其他班次未到时段点位）";
+        sBtn.addEventListener("click", openAllConstructionDetailsModal);
         rightWrap.appendChild(sBtn);
 
         const eBtn = document.createElement("button");
