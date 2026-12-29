@@ -5585,7 +5585,13 @@
         : (Array.isArray(data && data.constructionSites) ? data.constructionSites : []);
       const uncheckedSites = allSites.filter(function (s) {
         if (!s || s.status === "已结束" || s.entryStatus === "不进场") return false;
-        if (s.isNonLane || s.category === "不占道备查") return false;
+        // 与「施工检查 · 在施/待查」严格保持同一口径：排除不占道/移动作业
+        if (pcM && typeof pcM.isNonLaneWork === "function" ? pcM.isNonLaneWork(s) : (s.isNonLane || s.category === "不占道备查")) return false;
+        // 仅统计本中队辖区桩号范围内的占道施工
+        if (pcM && typeof pcM.isStakeInJurisdiction === "function" && s.stake && !pcM.isStakeInJurisdiction(s.stake)) return false;
+        // 仅核查「已进场」的施工点（未进场/计划中尚无核查按钮，不误报为未核查）
+        const entrySt = pcM && typeof pcM.getEntryStatus === "function" ? pcM.getEntryStatus(s) : (s.entryStatus || "未进场");
+        if (entrySt !== "已进场") return false;
         if (s.lastCheckShiftDate === current.date && s.lastCheckShiftKey === current.shiftKey) return false;
         if (s.manualEnteredAt && String(s.manualEnteredAt).indexOf(current.date) === 0) return false;
         return true;

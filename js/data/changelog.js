@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.9";
+  const APP_VERSION = "v2.6.10";
   const CHANGELOG = [
+    {
+      version: "v2.6.10",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "修复归档前自检误报「本班未核查施工点」的问题：与「施工检查 · 在施/待查」严格对齐口径，排除不占道/移动作业、非本中队辖区桩号与未进场/计划中的施工点"
+      ]
+    },
     {
       version: "v2.6.9",
       date: "2026-12-29",
