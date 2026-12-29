@@ -2346,7 +2346,7 @@
     const tip = document.createElement("p");
     tip.className = "text-muted";
     tip.style.margin = "0";
-    tip.textContent = "确认后将新建一份空白当班情况草稿（覆盖当前未保存草稿），并定位到填写区顶部。";
+    tip.textContent = "确认后将新建一份空白当班巡查草稿（覆盖当前未保存草稿），并定位到填写区顶部。";
     form.appendChild(tip);
 
     const footer = document.createDocumentFragment();
@@ -2364,7 +2364,7 @@
     footer.appendChild(confirmBtn);
 
     const close = App.UI.openModal({
-      title: "新建当班情况",
+      title: "新建当班巡查",
       bodyEl: form,
       footerEl: footer
     });
@@ -2379,7 +2379,7 @@
       close();
       App.renderCurrentTab();
       global.scrollTo(0, 0);
-      App.UI.showToast("已新建空白当班情况", "success");
+      App.UI.showToast("已新建空白当班巡查", "success");
     });
   }
 
@@ -2414,7 +2414,7 @@
       };
     }
     return {
-      label: "新建当班情况",
+      label: "新建当班巡查",
       action: openNewShiftModal
     };
   }
@@ -3946,7 +3946,7 @@
         headConstructionBtn.className =
           "btn btn-sm shift-head-construction-btn " +
           (activeConstructionCount > 0 ? "btn-secondary" : "btn-ghost-subtle");
-        headConstructionBtn.textContent = activeConstructionCount > 0 ? "施工 " + activeConstructionCount : "施工";
+        headConstructionBtn.textContent = "全部施工" + activeConstructionCount;
         headConstructionBtn.title = "打开总体施工详情（全量未撤场 " + activeConstructionCount + " 处）";
         headConstructionBtn.setAttribute("aria-label", "打开总体施工详情，当前未撤场 " + activeConstructionCount + " 处");
         headConstructionBtn.addEventListener("click", openAllConstructionDetailsModal);
@@ -4066,7 +4066,7 @@
         sBtn.type = "button";
         sBtn.className = "btn btn-sm " + (activeConstructionCount > 0 ? "btn-secondary" : "btn-ghost-subtle");
         sBtn.style.cssText = chipPillCss;
-        sBtn.textContent = "施工 " + activeConstructionCount;
+        sBtn.textContent = "全部施工" + activeConstructionCount;
         sBtn.title = "点击查看全部有效施工（含其他班次未到时段点位）";
         sBtn.addEventListener("click", openAllConstructionDetailsModal);
         rightWrap.appendChild(sBtn);

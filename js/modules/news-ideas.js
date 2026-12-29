@@ -343,7 +343,7 @@
       const backBtn = document.createElement("button");
       backBtn.type = "button";
       backBtn.className = "btn btn-sm btn-outline";
-      backBtn.textContent = "‹ 返回当班情况";
+      backBtn.textContent = "‹ 返回当班巡查";
       backBtn.addEventListener("click", opts.onBack);
       leftGroup.appendChild(backBtn);
     }

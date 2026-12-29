@@ -85,7 +85,7 @@
   const TAB_SUBTITLES = {
     issues: "事件跟踪 · 进展闭环与交接导入",
     routine: "固定工作 · 外业清单、建控区与桥下空间",
-    "shift-stats": "当班情况 · 班次交接、施工与服务区",
+    "shift-stats": "当班巡查 · 班次交接、施工与服务区",
     study: "文件通知 · 政策文件与 PDF 全文检索",
     contacts: "联系人 · 协作单位、公司通讯录与村委负责人"
   };
@@ -1042,7 +1042,7 @@
     const EXPORT_SCOPES = [
       { key: "all", label: "全部数据", btnText: "导出全部数据为 JSON", fileTag: "备份" },
       { key: "issues", label: "事件跟踪" + (issuesCount > 0 ? " (" + issuesCount + ")" : ""), btnText: "仅导出「事件跟踪」为 JSON", fileTag: "事件跟踪" },
-      { key: "shift", label: "当班情况" + (shiftCount > 0 ? " (" + shiftCount + ")" : ""), btnText: "仅导出「当班情况」为 JSON", fileTag: "当班情况" },
+      { key: "shift", label: "当班巡查" + (shiftCount > 0 ? " (" + shiftCount + ")" : ""), btnText: "仅导出「当班巡查」为 JSON", fileTag: "当班巡查" },
       { key: "contacts", label: "通讯录" + (contactsCount > 0 ? " (" + contactsCount + ")" : ""), btnText: "仅导出「通讯录」为 JSON", fileTag: "通讯录" }
     ];
 

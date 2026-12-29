@@ -195,7 +195,7 @@
    */
   function buildRangeSummaryText(agg) {
     const lines = [
-      "【路政当班情况阶段汇总】",
+      "【路政当班巡查阶段汇总】",
       "统计区间：" + agg.periodLabel + (agg.startDate && agg.endDate ? "（" + agg.startDate + " ~ " + agg.endDate + "）" : ""),
       "统计班次：共 " +
         agg.shiftCount +
@@ -553,7 +553,7 @@
 
       if (currentAgg.shiftCount === 0) {
         resultWrap.appendChild(
-          App.UI.createEmptyState("所选区间暂无已保存的当班记录", "请切换其他月份/日期区间，或先在当班情况页保存本班记录。")
+          App.UI.createEmptyState("所选区间暂无已保存的当班记录", "请切换其他月份/日期区间，或先在当班巡查页保存本班记录。")
         );
         return;
       }
@@ -700,7 +700,7 @@
     footer.appendChild(exportCsvBtn);
 
     App.UI.openModal({
-      title: "当班情况月度 / 区间汇总",
+      title: "当班巡查月度 / 区间汇总",
       bodyEl: body,
       footerEl: footer
     });

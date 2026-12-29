@@ -1604,19 +1604,19 @@ textarea.form-control {
 
 .modal-panel.is-fullscreen .modal-header {
   flex-shrink: 0;
-  padding: max(12px, env(safe-area-inset-top, 0px)) 16px 12px;
+  padding: max(12px, env(safe-area-inset-top, 0px)) max(12px, calc((100% - 760px) / 2)) 12px;
   background: var(--bg-card-strong);
 }
 
 .modal-panel.is-fullscreen .modal-body {
   flex: 1 1 auto;
   min-height: 0;
-  padding: 12px 14px;
+  padding: 14px max(12px, calc((100% - 760px) / 2)) 18px;
 }
 
 .modal-panel.is-fullscreen .modal-footer {
   flex-shrink: 0;
-  padding: 10px 16px max(12px, env(safe-area-inset-bottom, 0px));
+  padding: 10px max(12px, calc((100% - 760px) / 2)) max(12px, env(safe-area-inset-bottom, 0px));
   background: var(--bg-card-strong);
 }
 

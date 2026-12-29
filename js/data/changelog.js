@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.28";
+  const APP_VERSION = "v2.6.29";
   const CHANGELOG = [
+    {
+      version: "v2.6.29",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "「总体施工详情」全屏视图对齐主页面布局（内容区居中 max-width: 760px，左右留白均匀美观，保留顶栏与底栏固定及安全区适配）",
+        "日期栏与班组卡施工胶囊文案统一更名为「全部施工N」（实时显示全量未撤场施工数）",
+        "主导航及各模块界面文案「当班情况」统一更名为「当班巡查」（保留历史交班报告导入兼容正则）"
+      ]
+    },
     {
       version: "v2.6.28",
       date: "2026-12-30",

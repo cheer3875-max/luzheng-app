@@ -840,7 +840,7 @@
           vehBtn.textContent = "常用车辆管理（" + (App.getVehicles ? App.getVehicles().length : 0) + "）";
         });
       } else {
-        App.UI.showToast("请先切换至「当班情况」管理车辆", "info");
+        App.UI.showToast("请先切换至「当班巡查」管理车辆", "info");
       }
     });
 

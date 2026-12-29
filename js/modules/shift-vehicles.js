@@ -884,7 +884,7 @@
         listBox.appendChild(
           App.UI.createEmptyState(
             "暂无常用车辆",
-            "添加车牌号或车辆简称后，在「当班情况」即可直接下拉选择。"
+            "添加车牌号或车辆简称后，在「当班巡查」即可直接下拉选择。"
           )
         );
         return;
