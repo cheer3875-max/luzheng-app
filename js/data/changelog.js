@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.19";
+  const APP_VERSION = "v2.6.20";
   const CHANGELOG = [
+    {
+      version: "v2.6.20",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "性能优化：「施工布设图」改用独立持久缓存（luzheng-layout-images-v1 + Cache-First），发版升级不重复下载，全部布设图 <img> 开启 loading=lazy 与 decoding=async",
+        "渲染与滚动减负：为事件/施工/历史归档/布设图长列表启用 content-visibility: auto 与 contain-intrinsic-size；移除驾驶舱卡片层冗余 backdrop-filter: blur(12px)，降低低配安卓值班机 GPU 合成开销"
+      ]
+    },
     {
       version: "v2.6.19",
       date: "2026-12-30",

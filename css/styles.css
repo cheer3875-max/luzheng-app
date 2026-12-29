@@ -6637,7 +6637,6 @@ body.rd-lock-scroll {
   border: 1px solid var(--rd-border);
   border-radius: 16px;
   box-shadow: var(--rd-shadow);
-  backdrop-filter: blur(12px);
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: center;
@@ -6671,7 +6670,6 @@ body.rd-lock-scroll {
   border: 1px solid var(--rd-border);
   border-radius: 16px;
   box-shadow: var(--rd-shadow);
-  backdrop-filter: blur(12px);
   padding: 14px;
   transition: border-color 0.25s;
 }
@@ -6955,4 +6953,13 @@ body.rd-lock-scroll {
   justify-content: center;
   white-space: nowrap;
   border-radius: 999px;
+}
+
+/* ==================== 长列表绘制减负与首屏性能（v2.6.20） ==================== */
+.issue-card,
+.patrol-card,
+.shift-history-item,
+.audit-gallery-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
 }

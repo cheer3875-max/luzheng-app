@@ -925,6 +925,7 @@
       const img = document.createElement("img");
       img.src = src;
       img.loading = "lazy";
+      img.decoding = "async";
       img.alt = entry.title;
 
       const label = document.createElement("span");
@@ -1022,6 +1023,8 @@
     previewBody.style.textAlign = "center";
     const bigImg = document.createElement("img");
     bigImg.src = src;
+    bigImg.loading = "lazy";
+    bigImg.decoding = "async";
     bigImg.alt = entry.title;
     bigImg.style.maxWidth = "100%";
     bigImg.style.borderRadius = "8px";

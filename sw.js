@@ -1,5 +1,6 @@
 // 每次更新静态文件或标准数据时递增版本号，触发客户端平滑清理旧缓存
-const CACHE_NAME = "luzheng-workbench-cache-v2.6.19";
+const CACHE_NAME = "luzheng-workbench-cache-v2.6.20";
+const LAYOUT_IMG_CACHE = "luzheng-layout-images-v1";
 
 const CORE_ASSETS = [
   "./",
@@ -100,7 +101,7 @@ self.addEventListener("activate", function (event) {
         return Promise.all(
           keys
             .filter(function (key) {
-              return key !== CACHE_NAME;
+              return key !== CACHE_NAME && key !== LAYOUT_IMG_CACHE;
             })
             .map(function (key) {
               return caches.delete(key);
@@ -122,6 +123,24 @@ self.addEventListener("fetch", function (event) {
 
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin || url.search.indexOf("_t=") !== -1) {
+    return;
+  }
+
+  // 静态「施工布设图」：独立持久缓存 + Cache-First（首次打开永久缓存，升级发版不重下，不阻塞首屏）
+  if (url.pathname.indexOf("/%E6%96%BD%E5%B7%A5%E5%B8%83%E8%AE%BE%E5%9B%BE/") !== -1 || url.pathname.indexOf("/施工布设图/") !== -1) {
+    event.respondWith(
+      caches.open(LAYOUT_IMG_CACHE).then(function (imgCache) {
+        return imgCache.match(event.request).then(function (cachedImg) {
+          if (cachedImg) return cachedImg;
+          return fetch(event.request).then(function (resp) {
+            if (resp && resp.status === 200) {
+              imgCache.put(event.request, resp.clone());
+            }
+            return resp;
+          });
+        });
+      })
+    );
     return;
   }
 
