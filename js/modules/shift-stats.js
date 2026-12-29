@@ -5568,26 +5568,9 @@
 
     function collectPreArchiveSoftWarnings(curMileSum) {
       const warnings = [];
-      // 1. 启用中的服务区本班未打卡
-      const allAreas = App.getServiceAreas ? (App.getServiceAreas() || []) : [];
-      const enabledAreas = allAreas.filter(function (a) { return a && a.name && a.enabled !== false; });
-      const saLogs = Array.isArray(data && data.serviceAreaLogs) ? data.serviceAreaLogs : [];
-      const checkedAreas = new Set();
-      saLogs.forEach(function (l) {
-        if (l && l.areaName && l.shiftDate === current.date && l.shiftKey === current.shiftKey) {
-          checkedAreas.add(l.areaName);
-        }
-      });
-      const uncheckedAreas = enabledAreas.filter(function (a) { return !checkedAreas.has(a.name); }).map(function (a) { return a.name; });
-      if (uncheckedAreas.length > 0) {
-        warnings.push({
-          title: "未打卡服务区（" + uncheckedAreas.length + " 处）",
-          detail: uncheckedAreas.join("、"),
-          reportLine: "未查服务区：" + uncheckedAreas.join("、")
-        });
-      }
+      // 服务区默认按正常检查处理，不再作为交班归档软拦截项（发现问题时直接点击服务区胶囊录入即可）
 
-      // 2. 在施/待查占道施工点本班未更新状态
+      // 1. 在施/待查占道施工点本班未更新状态
       const pcM = App.Modules && App.Modules["patrol-checks"];
       const allSites = pcM && typeof pcM.getConstructionSites === "function"
         ? pcM.getConstructionSites()

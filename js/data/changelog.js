@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.0";
+  const APP_VERSION = "v2.6.1";
   const CHANGELOG = [
+    {
+      version: "v2.6.1",
+      date: "2026-12-29",
+      type: "patch",
+      major: false,
+      items: [
+        "取消交班归档时「服务区未打卡」软拦截提醒：服务区默认按正常检查处理，如有问题直接点击服务区胶囊进去新增整改即可"
+      ]
+    },
     {
       version: "v2.6.0",
       date: "2026-12-29",
