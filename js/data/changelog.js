@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.53";
+  const APP_VERSION = "v2.6.54";
   const CHANGELOG = [
+    {
+      version: "v2.6.54",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "巡查路线打卡直接内嵌至「当班巡查 → 班组详情」区域内，方便边巡查边打卡复制",
+        "每过一个节点（点击「到达并隐藏」）自动收起隐藏进顶部「已过节点 (N)」折叠条并自动复制记录文案，聚焦下一待过节点",
+        "期间在施施工直接展开显示在相邻节点之间，支持一键复制施工检查文案"
+      ]
+    },
     {
       version: "v2.6.53",
       date: "2026-12-30",

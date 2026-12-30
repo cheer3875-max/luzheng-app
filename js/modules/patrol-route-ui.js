@@ -1099,6 +1099,274 @@
     });
   }
 
+  /**
+   * 内嵌渲染于「当班巡查 → 班组详情」区域的精简巡查路线时间线：
+   * - 已过节点（已记到达时间）自动收起隐藏进顶部「已过节点 (N)」折叠条，突出下一待过节点与复制文案
+   * - 期间在施施工直接显示在相邻节点之间（无需手动点开）
+   */
+  function renderInlineTimeline(container) {
+    if (!container) return;
+    var root = document.createElement("div");
+    root.className = "pr-inline-box";
+
+    function rerender() {
+      root.textContent = "";
+      var runs = loadRuns();
+      var tpls = loadTemplates();
+      var currentRun = runs.find(function (r) { return r.status === "active"; }) || runs[0] || null;
+      var dAll = App.getData ? App.getData() : {};
+      var allIssues = Array.isArray(dAll.issues) ? dAll.issues : [];
+      var allSites = (Array.isArray(dAll.constructionSites) ? dAll.constructionSites : []).filter(function (s) {
+        return s && !s.deleted && s.status !== "已结束" && s.exitStatus !== "已撤场" && s.entryStatus !== "不进场";
+      });
+
+      var head = document.createElement("div");
+      head.className = "pr-inline-head";
+      var title = document.createElement("strong");
+      title.className = "pr-inline-title";
+      title.textContent = currentRun ? ("巡查路线 · " + (currentRun.templateName || "当班")) : "巡查路线打卡";
+      head.appendChild(title);
+
+      var hOps = document.createElement("div");
+      hOps.className = "pr-inline-ops";
+      if (currentRun) {
+        var cpRun = document.createElement("button");
+        cpRun.type = "button";
+        cpRun.className = "btn btn-sm btn-outline pr-mini-btn";
+        cpRun.textContent = "复制整趟";
+        cpRun.addEventListener("click", function () {
+          App.Utils.copyText(exportPatrolRunText(currentRun)).then(function (ok) {
+            App.UI.showToast(ok ? "已复制整趟《巡查记录表》" : "复制失败", ok ? "success" : "warning");
+          });
+        });
+        hOps.appendChild(cpRun);
+      } else {
+        var startBtn = document.createElement("button");
+        startBtn.type = "button";
+        startBtn.className = "btn btn-sm btn-primary pr-mini-btn";
+        startBtn.textContent = "开始一趟";
+        startBtn.addEventListener("click", function () {
+          if (tpls.length === 0) {
+            openPatrolRouteModal();
+            return;
+          }
+          var run = createRunFromTemplate(tpls[0]);
+          App.CustomDB.savePatrolRouteRun(run);
+          rerender();
+        });
+        hOps.appendChild(startBtn);
+      }
+      var mgrBtn = document.createElement("button");
+      mgrBtn.type = "button";
+      mgrBtn.className = "btn btn-sm btn-ghost-subtle pr-mini-btn";
+      mgrBtn.textContent = "管理 ›";
+      mgrBtn.addEventListener("click", openPatrolRouteModal);
+      hOps.appendChild(mgrBtn);
+      head.appendChild(hOps);
+      root.appendChild(head);
+
+      if (!currentRun) {
+        var emptyTip = document.createElement("div");
+        emptyTip.className = "text-muted";
+        emptyTip.style.cssText = "font-size:12px;padding:2px 0;";
+        emptyTip.textContent = tpls.length === 0
+          ? "尚未导入路线模板，点右上「管理 ›」一键导入先往广州/先往广西示例。"
+          : "点击「开始一趟」开启打卡，每过一个节点自动隐藏，期间施工直显于节点之间。";
+        root.appendChild(emptyTip);
+        return;
+      }
+
+      var entries = Array.isArray(currentRun.entries) ? currentRun.entries : [];
+      var effDirs = computeEffectiveDirections(entries);
+      var passedItems = [];
+      var upcomingItems = [];
+      var seq = 0;
+
+      entries.forEach(function (e, idx) {
+        if (!e) return;
+        if (!e.skipped) seq += 1;
+        var item = { entry: e, idx: idx, seq: seq, dir: dirToLabel(effDirs[idx] || e.direction || "广州方向") };
+        if (e.arrivedAt || e.skipped) {
+          passedItems.push(item);
+        } else {
+          upcomingItems.push(item);
+        }
+      });
+
+      // 已过节点默认折叠隐藏（仅保留一键复制记录与展开回看）
+      if (passedItems.length > 0) {
+        var pDet = document.createElement("details");
+        pDet.className = "pr-passed-details";
+        var pSum = document.createElement("summary");
+        pSum.textContent = "已过节点（" + passedItems.length + "）· 点此展开查看/复制";
+        pDet.appendChild(pSum);
+        var pList = document.createElement("div");
+        pList.className = "pr-passed-list";
+        passedItems.forEach(function (it) {
+          var row = document.createElement("div");
+          row.className = "pr-passed-row";
+          var txt = document.createElement("span");
+          txt.className = "pr-passed-txt";
+          txt.textContent = it.entry.skipped
+            ? ("已跳过 · " + (it.entry.name || ""))
+            : ("✓（" + it.seq + "）" + (it.entry.name || "") + " · " + formatCNTime(it.entry.arrivedAt));
+          var ops = document.createElement("div");
+          ops.className = "pr-passed-ops";
+          if (!it.entry.skipped) {
+            var cp = document.createElement("button");
+            cp.type = "button";
+            cp.className = "btn btn-sm btn-outline pr-mini-btn";
+            cp.textContent = "复制";
+            cp.addEventListener("click", function () {
+              App.Utils.copyText(String(it.entry.note || "").trim()).then(function (ok) {
+                App.UI.showToast(ok ? "已复制：" + it.entry.name : "复制失败", ok ? "success" : "warning");
+              });
+            });
+            ops.appendChild(cp);
+          }
+          var undo = document.createElement("button");
+          undo.type = "button";
+          undo.className = "btn btn-sm btn-ghost-subtle pr-mini-btn";
+          undo.textContent = it.entry.skipped ? "恢复" : "重开";
+          undo.addEventListener("click", function () {
+            it.entry.skipped = false;
+            if (!it.entry.skipped) it.entry.arrivedAt = "";
+            currentRun.updatedAt = Date.now();
+            App.CustomDB.savePatrolRouteRun(currentRun);
+            rerender();
+          });
+          ops.appendChild(undo);
+          row.appendChild(txt);
+          row.appendChild(ops);
+          pList.appendChild(row);
+        });
+        pDet.appendChild(pList);
+        root.appendChild(pDet);
+      }
+
+      if (upcomingItems.length === 0) {
+        var doneTip = document.createElement("div");
+        doneTip.className = "pr-all-done";
+        doneTip.textContent = "本趟全部节点已打卡完成，可直接点上方「复制整趟」用于巡查记录表。";
+        root.appendChild(doneTip);
+        return;
+      }
+
+      // 展示下一待过节点（及后续节点），期间同方向施工直接显示在节点之间
+      var usedCons = new Set();
+      upcomingItems.forEach(function (it, uIdx) {
+        var e = it.entry;
+        var card = document.createElement("div");
+        card.className = "pr-inline-node" + (uIdx === 0 ? " is-next" : "");
+
+        var nRow = document.createElement("div");
+        nRow.className = "pr-inline-node-head";
+        var lbl = document.createElement("span");
+        lbl.className = "pr-inline-node-name";
+        lbl.textContent = "（" + it.seq + "）" + (e.name || "未命名节点") + (e.didUturn ? " · 掉头" : "") + " · " + it.dir;
+        nRow.appendChild(lbl);
+
+        var actRow = document.createElement("div");
+        actRow.className = "pr-inline-ops";
+        var passBtn = document.createElement("button");
+        passBtn.type = "button";
+        passBtn.className = "btn btn-sm " + (uIdx === 0 ? "btn-primary" : "btn-outline") + " pr-mini-btn";
+        passBtn.textContent = uIdx === 0 ? "到达并隐藏" : "记到达";
+        passBtn.addEventListener("click", function () {
+          e.arrivedAt = formatIsoWithOffset(Date.now());
+          e.note = renderNodeNoteTemplate(e.note || "{开始时间}到达{节点}，沿途路况正常。", Object.assign({}, e, { direction: it.dir }));
+          currentRun.updatedAt = Date.now();
+          App.CustomDB.savePatrolRouteRun(currentRun);
+          App.Utils.copyText(e.note).then(function (ok) {
+            App.UI.showToast(ok ? ("已过「" + e.name + "」并复制记录") : ("已过「" + e.name + "」"), "success");
+          });
+          rerender();
+        });
+        var skipB = document.createElement("button");
+        skipB.type = "button";
+        skipB.className = "btn btn-sm btn-ghost-subtle pr-mini-btn";
+        skipB.textContent = "跳过";
+        skipB.addEventListener("click", function () {
+          e.skipped = true;
+          currentRun.updatedAt = Date.now();
+          App.CustomDB.savePatrolRouteRun(currentRun);
+          rerender();
+        });
+        actRow.appendChild(passBtn);
+        actRow.appendChild(skipB);
+        nRow.appendChild(actRow);
+        card.appendChild(nRow);
+
+        // 仅在下一待过节点展开预览可复制/可编辑的描述文案
+        if (uIdx === 0) {
+          var ta = document.createElement("textarea");
+          ta.className = "form-control pr-inline-ta";
+          ta.rows = 2;
+          ta.value = renderNodeNoteTemplate(e.note || "{开始时间}到达{节点}，沿途路况正常。", Object.assign({}, e, { direction: it.dir, arrivedAt: formatIsoWithOffset(Date.now()) }));
+          ta.addEventListener("change", function () {
+            e.note = ta.value;
+            currentRun.updatedAt = Date.now();
+            App.CustomDB.savePatrolRouteRun(currentRun);
+          });
+          card.appendChild(ta);
+        }
+        root.appendChild(card);
+
+        // 在当前节点与下一节点之间，直接显示同方向的在施施工点（不折叠隐藏！）
+        if (uIdx < upcomingItems.length - 1) {
+          var dirCons = allSites.filter(function (cs) {
+            if (usedCons.has(String(cs.id))) return false;
+            return matchDirCompat(cs.direction || "", it.dir);
+          });
+          if (dirCons.length > 0 && uIdx === 0) {
+            var legBox = document.createElement("div");
+            legBox.className = "pr-inline-leg-cons";
+            dirCons.forEach(function (cs) {
+              usedCons.add(String(cs.id));
+              var cRow = document.createElement("div");
+              cRow.className = "pr-inline-cons-row";
+              var cTxt = document.createElement("span");
+              cTxt.className = "pr-inline-cons-txt";
+              var kindTag = cs.workType === "special" ? "专项" : (cs.workType === "daily" ? "日养" : "施工");
+              cTxt.textContent = "[" + kindTag + "] " + (cs.stake ? (cs.stake + " ") : "") + String(cs.name || cs.content || cs.project || "");
+              var cCopy = document.createElement("button");
+              cCopy.type = "button";
+              cCopy.className = "btn btn-sm btn-outline pr-mini-btn";
+              cCopy.textContent = "复制";
+              cCopy.addEventListener("click", function () {
+                var txt = renderNodeNoteTemplate(EXTRA_TEMPLATES.construction_check, {
+                  arrivedAt: formatIsoWithOffset(Date.now()),
+                  direction: cs.direction || it.dir,
+                  name: cs.name || cs.content || ""
+                }).replace("{桩号}", cs.stake || "").replace("{施工单位}", cs.unit || "").replace("{施工项目}", cs.name || cs.content || "");
+                App.Utils.copyText(txt).then(function (ok) {
+                  App.UI.showToast(ok ? "已复制施工检查文案" : "复制失败", ok ? "success" : "warning");
+                });
+              });
+              cRow.appendChild(cTxt);
+              cRow.appendChild(cCopy);
+              legBox.appendChild(cRow);
+            });
+            root.appendChild(legBox);
+          }
+        }
+      });
+
+      // 如有挂接事件/未闭环事件快速提示
+      var dirIssues = allIssues.filter(function (ev) { return ev && !ev.deleted && ev.status !== "已闭环" && ev.status !== "已销号"; }).length;
+      if (dirIssues > 0 && upcomingItems.length > 0) {
+        var footHint = document.createElement("div");
+        footHint.className = "text-muted";
+        footHint.style.cssText = "font-size:11px;text-align:right;";
+        footHint.textContent = "在途未闭环事件 " + dirIssues + " 起 · 点「管理 ›」可挂接/插机动班组";
+        root.appendChild(footHint);
+      }
+    }
+
+    rerender();
+    container.appendChild(root);
+  }
+
   App.PatrolRouteUI = {
     BASE_TEMPLATES: BASE_TEMPLATES,
     TOLL_GATE_MODES: TOLL_GATE_MODES,
@@ -1116,6 +1384,7 @@
     exportShiftReportText: exportShiftReportText,
     getActiveRunBadge: getActiveRunBadge,
     createRunFromTemplate: createRunFromTemplate,
+    renderInlineTimeline: renderInlineTimeline,
     openPatrolRouteModal: openPatrolRouteModal
   };
 })(window);

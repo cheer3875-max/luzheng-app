@@ -4425,6 +4425,10 @@
       const routeHost = document.createElement("div");
       routeHost.id = "shift-route-embedded-host";
       routeHost.className = "shift-route-expanded-body";
+      // 巡查路线打卡（过站自动隐藏、期间施工直显于节点之间）直接内嵌于班组详情内
+      if (App.PatrolRouteUI && typeof App.PatrolRouteUI.renderInlineTimeline === "function") {
+        App.PatrolRouteUI.renderInlineTimeline(routeHost);
+      }
       App.Modules["patrol-checks"].renderShiftRoutePlanner(routeHost, {
         locked: true,
         embedded: true,
