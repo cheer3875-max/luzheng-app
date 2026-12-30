@@ -542,7 +542,7 @@
       return;
     }
     // 在「事件跟踪」与「当班巡查」页面显示右下角悬浮「+」按钮（分别承接新增事件/索赔与监控发群快报器）
-    if (state.activeTab === "issues" || state.activeTab === "shift") {
+    if (state.activeTab === "issues" || state.activeTab === "shift-stats") {
       const cfg = getActiveFabConfig();
       fab.hidden = false;
       fab.style.display = "flex";

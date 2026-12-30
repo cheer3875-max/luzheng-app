@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.66";
+  const APP_VERSION = "v2.6.67";
   const CHANGELOG = [
+    {
+      version: "v2.6.67",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "修复「当班巡查」右下角悬浮「+」快报器未显示的问题（activeTab 键名修正为 shift-stats）"
+      ]
+    },
     {
       version: "v2.6.66",
       date: "2026-12-30",
