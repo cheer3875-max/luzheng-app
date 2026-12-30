@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.94";
+  const APP_VERSION = "v2.6.95";
   const CHANGELOG = [
+    {
+      version: "v2.6.95",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "修复「掉头」后剩余站点与「下一站」操作卡消失：recomputeDynamicNextEntry() 自动保底补挂回程「四会中心站」（baseRole: 'end'），visitedTollGates/visitedServiceAreas 绝不删空基地站；存量空队列活跃趟次自动提供「回四会中心站 / + 临时下收费站 / 结束本趟」操作卡",
+        "取消预设总站数分母（如 7/7、9/9）与百分比（100%），删除标题右侧重复进度胶囊；统一改为开放式动态文案「已打卡 X 站 · 途经 Y 项（施工 A · 事件 B）· 最近：...」"
+      ]
+    },
     {
       version: "v2.6.94",
       date: "2026-12-30",

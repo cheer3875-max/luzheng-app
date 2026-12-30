@@ -624,7 +624,7 @@
     var o = options || {};
     var entries = (run && Array.isArray(run.entries)) ? run.entries : [];
     var doneStations = 0;
-    var totalActiveStations = 0;
+    var pendingStations = 0;
     var skippedStations = 0;
     var lastDoneStation = null;
     var lastDoneIdx = -1;
@@ -637,17 +637,18 @@
         skippedStations += 1;
         continue;
       }
-      totalActiveStations += 1;
       if (e.arrivedAt) {
         doneStations += 1;
         lastDoneStation = e;
         lastDoneIdx = i;
-      } else if (!nextPendingStation) {
-        nextPendingStation = e;
-        nextPendingIdx = i;
+      } else {
+        pendingStations += 1;
+        if (!nextPendingStation) {
+          nextPendingStation = e;
+          nextPendingIdx = i;
+        }
       }
     }
-    var pct = totalActiveStations > 0 ? Math.min(100, Math.round((doneStations / totalActiveStations) * 100)) : 0;
     var consIds = new Set();
     var evIds = new Set();
     (Array.isArray(timelineItems) ? timelineItems : []).forEach(function (it) {
@@ -671,9 +672,8 @@
     var eventCount = evIds.size;
     return {
       doneStations: doneStations,
-      totalActiveStations: totalActiveStations,
+      pendingStations: pendingStations,
       skippedStations: skippedStations,
-      pct: pct,
       lastDoneStation: lastDoneStation,
       lastDoneIdx: lastDoneIdx,
       nextPendingStation: nextPendingStation,
@@ -1408,6 +1408,20 @@
     onProceed();
   }
 
+  function createReturnBaseEntry(direction) {
+    var d = dirToLabel(direction || "广西方向");
+    return {
+      entryId: "e_ret_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1000),
+      nodeId: "", entryType: "base", baseRole: "end", name: "四会中心站",
+      stake: "", stakeM: null,
+      arrivedAt: "", leftAt: "", subLeftAt: "",
+      direction: d, didUturn: false, actionMode: "return_standby",
+      serviceAreaFlags: { hygieneScope: "", parkPrefix: "", lngConstructionEnclosed: false },
+      skipped: false, note: BASE_TEMPLATES.return_standby,
+      geo: null, autoMatchedIssueIds: [], linkedIssueIds: [], linkedConstructionIds: [], excludedIds: []
+    };
+  }
+
   function recomputeDynamicNextEntry(currentRun, idx, entry) {
     if (loadShowAllNodes()) return;
     var kept = currentRun.entries.slice(0, idx + 1);
@@ -1425,6 +1439,14 @@
         skipped: false, note: predicted.noteTemplate || "",
         geo: null, autoMatchedIssueIds: [], linkedIssueIds: [], linkedConstructionIds: [], excludedIds: []
       });
+    }
+    // 保底回程基地站：visitedTollGates / visitedServiceAreas 绝不删空回程四会中心站
+    var hasPendingBaseAfter = kept.slice(idx + 1).some(function (x) {
+      return x && x.entryType === "base" && !x.skipped && !x.arrivedAt;
+    });
+    var isCurrentReturnBase = entry && entry.entryType === "base" && entry.baseRole === "end";
+    if (!hasPendingBaseAfter && !isCurrentReturnBase) {
+      kept.push(createReturnBaseEntry((entry && entry.direction) || "广西方向"));
     }
     currentRun.entries = kept;
   }
@@ -2982,22 +3004,16 @@
         sumRow.className = "patrol-dot-summary-row";
         var sumLine = document.createElement("div");
         sumLine.className = "patrol-dot-summary";
-        var viaText = "";
-        if (patrolProg.viaTotal > 0) {
-          if (patrolProg.constructionCount > 0 && patrolProg.eventCount > 0) {
-            viaText = " · 途经 " + patrolProg.viaTotal + " 项（施工 " + patrolProg.constructionCount + " · 事件 " + patrolProg.eventCount + "）";
-          } else {
-            viaText = " · 途经 " + patrolProg.viaTotal + " 项";
-          }
+        var viaText = " · 途经 " + patrolProg.viaTotal + " 项";
+        if (patrolProg.constructionCount > 0 || patrolProg.eventCount > 0) {
+          viaText += "（施工 " + patrolProg.constructionCount + " · 事件 " + patrolProg.eventCount + "）";
         }
-        sumLine.textContent = "已完成 " + patrolProg.doneStations + "/" + patrolProg.totalActiveStations + " 站（" + patrolProg.pct + "%）" +
+        var pendingTail = patrolProg.pendingStations > 0 ? (" · 待办 " + patrolProg.pendingStations + " 站") : "";
+        sumLine.textContent = "已打卡 " + patrolProg.doneStations + " 站" +
           viaText +
-          (lastDone ? (" · 最近：" + formatCNTime(lastDone.arrivedAt) + " 过 " + (lastDone.name || "") + "（" + shortDirLabel(lastDone.direction || "广州方向") + "）") : "");
-        var progPill = document.createElement("span");
-        progPill.className = "patrol-prog-pill";
-        progPill.textContent = patrolProg.doneStations + "/" + patrolProg.totalActiveStations + " 站 · " + patrolProg.pct + "%";
+          (lastDone ? (" · 最近：" + formatCNTime(lastDone.arrivedAt) + " 过 " + (lastDone.name || "") + "（" + shortDirLabel(lastDone.direction || "广州方向") + "）") : "") +
+          pendingTail;
         sumRow.appendChild(sumLine);
-        sumRow.appendChild(progPill);
         chainBox.appendChild(sumRow);
 
         var track = document.createElement("div");
@@ -3967,6 +3983,56 @@
         root.appendChild(card);
       });
 
+      // 存量/空队列活跃趟次兜底：只要本趟仍为 active 且无待打卡站点，始终显示可操作的「回四会中心站 / +临时下收费站 / 结束本趟」操作卡
+      if (!isRunFinished && patrolProg.nextPendingIdx < 0) {
+        var emptyNextCard = document.createElement("div");
+        emptyNextCard.className = "pr-inline-node-card is-empty-fallback";
+        var enh = document.createElement("div");
+        enh.className = "pr-inline-head";
+        var ent = document.createElement("strong");
+        ent.className = "pr-inline-title";
+        ent.textContent = "后续暂无待打卡站点 · 可继续巡查或回站";
+        enh.appendChild(ent);
+        emptyNextCard.appendChild(enh);
+        var eOpsFb = document.createElement("div");
+        eOpsFb.className = "pr-inline-ops";
+        var retBtn = document.createElement("button");
+        retBtn.type = "button"; retBtn.className = "btn btn-sm btn-primary pr-mini-btn"; retBtn.textContent = "回四会中心站";
+        retBtn.addEventListener("click", function () {
+          var lastD = patrolProg.lastDoneStation;
+          var retEntry = createReturnBaseEntry((lastD && lastD.direction) || "广西方向");
+          currentRun.entries.push(retEntry);
+          sharedExpandedEntryId = retEntry.entryId;
+          currentRun.updatedAt = Date.now();
+          App.CustomDB.savePatrolRouteRun(currentRun);
+          rerender();
+        });
+        var tempStopBtn = document.createElement("button");
+        tempStopBtn.type = "button"; tempStopBtn.className = "btn btn-sm btn-outline pr-mini-btn"; tempStopBtn.textContent = "+ 临时下收费站";
+        tempStopBtn.addEventListener("click", function () {
+          openInsertEntryModal(Math.max(0, (currentRun.entries || []).length - 1), currentRun, rerender);
+        });
+        var endTripBtn = document.createElement("button");
+        endTripBtn.type = "button"; endTripBtn.className = "btn btn-sm btn-ghost-subtle pr-mini-btn"; endTripBtn.textContent = "结束本趟";
+        endTripBtn.addEventListener("click", function () {
+          App.UI.confirmDialog("结束本趟巡查", "确认结束本趟巡查吗？结束后可随时查看历史记录或开启新一趟。", { confirmText: "确认结束" }).then(function (ok) {
+            if (!ok) return;
+            currentRun.status = "finished";
+            currentRun.finishedAt = formatIsoWithOffset(Date.now());
+            currentRun.updatedAt = Date.now();
+            sharedExpandedEntryId = "";
+            App.CustomDB.savePatrolRouteRun(currentRun);
+            var lastEntry = patrolProg.lastDoneStation || { name: "四会中心站", direction: "" };
+            updateSquadLiveStatusFromEntry(currentRun, lastEntry, "standby", lastEntry.direction);
+            if (onChanged) onChanged();
+            rerender();
+          });
+        });
+        eOpsFb.appendChild(retBtn); eOpsFb.appendChild(tempStopBtn); eOpsFb.appendChild(endTripBtn);
+        emptyNextCard.appendChild(eOpsFb);
+        root.appendChild(emptyNextCard);
+      }
+
       if (trackIssuesOn && issueAssign.unassigned.length > 0) {
         var unIssDet = document.createElement("details");
         unIssDet.className = "pr-rel-bar";
@@ -4385,6 +4451,8 @@
     sanitizeNoteForDisplay: sanitizeNoteForDisplay,
     buildShiftTimeIso: buildShiftTimeIso,
     parseMonitorAlertText: parseMonitorAlertText,
+    createReturnBaseEntry: createReturnBaseEntry,
+    recomputeDynamicNextEntry: recomputeDynamicNextEntry,
     isRealStationEntry: isRealStationEntry,
     computePatrolProgress: computePatrolProgress,
     getActiveRunId: getActiveRunId,
