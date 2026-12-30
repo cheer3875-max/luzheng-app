@@ -2456,11 +2456,11 @@
         return s && !s.deleted && s.status !== "已结束" && s.exitStatus !== "已撤场" && s.entryStatus !== "不进场";
       });
       var nowScopeMs = Date.now();
+      var curShiftDate = (currentRun && currentRun.shiftDate) || formatIsoWithOffset(nowScopeMs).slice(0, 10);
       var rawIssuesAll = (Array.isArray(dAll.issues) ? dAll.issues : []).filter(function (ev) { return ev && !ev.deleted; });
       var scopedIssues = currentRun
         ? rawIssuesAll.filter(function (ev) { return isIssueInRunScope(ev, currentRun, nowScopeMs); })
         : rawIssuesAll.filter(function (ev) {
-            var curShiftDate = formatIsoWithOffset(nowScopeMs).slice(0, 10);
             var evDate = String(ev.date || ev.foundAt || "").slice(0, 10);
             if (!evDate && ev.createdAt) {
               var tMs = Number(ev.createdAt);

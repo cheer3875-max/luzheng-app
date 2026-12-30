@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.92";
+  const APP_VERSION = "v2.6.93";
   const CHANGELOG = [
+    {
+      version: "v2.6.93",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "紧急修复 v2.6.92 巡查路线渲染报错「curShiftDate is not defined」：将 curShiftDate 提升回 renderAccordionTimeline() 顶层作用域，恢复当班巡查与施工 3 段分组渲染"
+      ]
+    },
     {
       version: "v2.6.92",
       date: "2026-12-30",
