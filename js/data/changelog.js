@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.54";
+  const APP_VERSION = "v2.6.55";
   const CHANGELOG = [
+    {
+      version: "v2.6.55",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "隧道弱网/离线秒开优化（Local-First）：sw.js 改为 Cache-First + ignoreSearch:true 导航秒开（未缓存时 2s 超时兜底），安装改用 Promise.allSettled 容错防单文件失败回滚",
+        "取消 SW controllerchange 自动强刷页面（改为底部轻量提示条「发现新版本，空闲时点此刷新」），避免打断正在填写的表单",
+        "realtime-sync.js 全量 fetch 增加 5.5s AbortController 超时保护、指数退避冷却（10s–120s）与本地脏标记 luzheng_sync_dirty_local，断网/超时静默降级不丢数据，联网恢复自动补传"
+      ]
+    },
     {
       version: "v2.6.54",
       date: "2026-12-30",

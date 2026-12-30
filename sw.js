@@ -1,6 +1,25 @@
 // 每次更新静态文件或标准数据时递增版本号，触发客户端平滑清理旧缓存
-const CACHE_NAME = "luzheng-workbench-cache-v2.6.54";
+const CACHE_NAME = "luzheng-workbench-cache-v2.6.55";
 const LAYOUT_IMG_CACHE = "luzheng-layout-images-v1";
+const NAV_TIMEOUT_MS = 2000;
+const INSTALL_FETCH_TIMEOUT_MS = 6000;
+
+function fetchWithTimeout(req, timeoutMs) {
+  if (typeof AbortController !== "function") {
+    return fetch(req);
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(function () {
+    try { ctrl.abort(); } catch (_) {}
+  }, timeoutMs);
+  return fetch(req, { signal: ctrl.signal }).then(function (resp) {
+    clearTimeout(timer);
+    return resp;
+  }, function (err) {
+    clearTimeout(timer);
+    throw err;
+  });
+}
 
 const CORE_ASSETS = [
   "./",
@@ -75,20 +94,24 @@ const CORE_ASSETS = [
   "./js/app.js"
 ];
 
-// 安装阶段强制绕过浏览器 HTTP 缓存拉取最新核心资源，避免部署新版本后预缓存到旧文件
+// 安装阶段容错预缓存（Promise.allSettled）：单文件弱网超时不导致整个 SW 安装回滚
 self.addEventListener("install", function (event) {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
       .then(function (cache) {
-        return Promise.all(
+        return Promise.allSettled(
           CORE_ASSETS.map(function (assetUrl) {
-            return fetch(new Request(assetUrl, { cache: "no-cache" })).then(function (response) {
-              if (response && response.ok) {
-                return cache.put(assetUrl, response);
-              }
-              return null;
-            });
+            return fetchWithTimeout(new Request(assetUrl, { cache: "no-cache" }), INSTALL_FETCH_TIMEOUT_MS)
+              .then(function (response) {
+                if (response && response.ok) {
+                  return cache.put(assetUrl, response);
+                }
+                return null;
+              })
+              .catch(function () {
+                return null;
+              });
           })
         );
       })
@@ -120,8 +143,10 @@ self.addEventListener("activate", function (event) {
   );
 });
 
-// 缓存秒开 + 后台静默更新（Stale-While-Revalidate）：
-// 本地已有缓存时立即返回实现秒开，同时在后台异步拉取最新版本写入缓存，下次打开自动生效。
+// Local-First 弱网秒开策略（防隧道 Lie-fi 白屏）：
+// - 外域请求（百度地图/GitHub Gist API 等）直接放行，绝不阻断或缓存
+// - 导航请求（mode === 'navigate'）：Cache-First + ignoreSearch:true，仅本地无缓存时走 <=2s 短超时网络
+// - 同源静态资源：Cache-First（版本升级靠递增 CACHE_NAME 并在 activate 清理旧缓存）
 self.addEventListener("fetch", function (event) {
   if (event.request.method !== "GET") {
     return;
@@ -150,30 +175,66 @@ self.addEventListener("fetch", function (event) {
     return;
   }
 
+  if (event.request.mode === "navigate") {
+    event.respondWith(
+      caches.match("./index.html", { ignoreSearch: true }).then(function (cachedIndex) {
+        if (cachedIndex) {
+          return cachedIndex;
+        }
+        return caches.match(event.request, { ignoreSearch: true }).then(function (cachedReq) {
+          if (cachedReq) {
+            return cachedReq;
+          }
+          return fetchWithTimeout(new Request(event.request.url, { cache: "no-cache" }), NAV_TIMEOUT_MS)
+            .then(function (networkResponse) {
+              if (networkResponse && networkResponse.status === 200) {
+                const clone = networkResponse.clone();
+                caches.open(CACHE_NAME).then(function (cache) {
+                  cache.put("./index.html", clone);
+                });
+              }
+              return networkResponse;
+            })
+            .catch(function () {
+              return caches.match("./index.html", { ignoreSearch: true }).then(function (fallback) {
+                return fallback || new Response("当前处于离线状态且未找到本地缓存资源。", {
+                  status: 503,
+                  headers: { "Content-Type": "text/plain; charset=utf-8" }
+                });
+              });
+            });
+        });
+      })
+    );
+    return;
+  }
+
   event.respondWith(
     caches.match(event.request).then(function (cached) {
-      const networkPromise = fetch(event.request, { cache: "no-cache" })
-        .then(function (networkResponse) {
-          if (networkResponse && networkResponse.status === 200) {
-            const clone = networkResponse.clone();
-            caches.open(CACHE_NAME).then(function (cache) {
-              cache.put(event.request, clone);
+      if (cached) {
+        return cached;
+      }
+      return caches.match(event.request, { ignoreSearch: true }).then(function (cachedIgnoreSearch) {
+        if (cachedIgnoreSearch) {
+          return cachedIgnoreSearch;
+        }
+        return fetchWithTimeout(new Request(event.request.url, { cache: "no-cache" }), INSTALL_FETCH_TIMEOUT_MS)
+          .then(function (networkResponse) {
+            if (networkResponse && networkResponse.status === 200) {
+              const clone = networkResponse.clone();
+              caches.open(CACHE_NAME).then(function (cache) {
+                cache.put(event.request, clone);
+              });
+            }
+            return networkResponse;
+          })
+          .catch(function () {
+            return new Response("当前处于离线状态且未找到本地缓存资源。", {
+              status: 503,
+              headers: { "Content-Type": "text/plain; charset=utf-8" }
             });
-          }
-          return networkResponse;
-        })
-        .catch(function () {
-          if (cached) return cached;
-          if (event.request.mode === "navigate") {
-            return caches.match("./index.html");
-          }
-          return new Response("当前处于离线状态且未找到本地缓存资源。", {
-            status: 503,
-            headers: { "Content-Type": "text/plain; charset=utf-8" }
           });
-        });
-
-      return cached || networkPromise;
+      });
     })
   );
 });

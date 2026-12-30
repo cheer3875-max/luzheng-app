@@ -1821,16 +1821,42 @@
       return;
     }
 
-    let hasReloadedForUpdate = false;
-    navigator.serviceWorker.addEventListener("controllerchange", function () {
-      if (hasReloadedForUpdate) {
-        return;
-      }
-      hasReloadedForUpdate = true;
-      App.UI.showToast("检测到新版本，正在自动更新...", "info");
-      global.setTimeout(function () {
+    // 发现新版本 SW 时严禁自动强刷（避免打断正在填写的表单或隧道内刷成白屏）
+    let updateBannerShown = false;
+    function showSwUpdateBanner() {
+      if (updateBannerShown || !global.document || !global.document.body) return;
+      updateBannerShown = true;
+      const bar = global.document.createElement("div");
+      bar.id = "sw-update-banner";
+      bar.setAttribute("role", "status");
+      bar.style.cssText = "position:fixed;left:12px;right:12px;bottom:calc(74px + env(safe-area-inset-bottom, 0px));z-index:8500;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:10px;background:#1E3A8A;color:#FFFFFF;font-size:12.5px;box-shadow:0 6px 18px rgba(15,23,42,0.28);";
+      const txt = global.document.createElement("span");
+      txt.textContent = "发现新版本，空闲时点此刷新";
+      const ops = global.document.createElement("div");
+      ops.style.cssText = "display:flex;gap:6px;flex-shrink:0;";
+      const relBtn = global.document.createElement("button");
+      relBtn.type = "button";
+      relBtn.style.cssText = "border:0;border-radius:6px;padding:4px 10px;background:#38BDF8;color:#0F172A;font-size:12px;font-weight:700;cursor:pointer;";
+      relBtn.textContent = "刷新";
+      relBtn.addEventListener("click", function () {
         global.location.reload();
-      }, 400);
+      });
+      const dismissBtn = global.document.createElement("button");
+      dismissBtn.type = "button";
+      dismissBtn.style.cssText = "border:1px solid rgba(255,255,255,0.4);border-radius:6px;padding:4px 8px;background:transparent;color:#FFFFFF;font-size:12px;cursor:pointer;";
+      dismissBtn.textContent = "稍后";
+      dismissBtn.addEventListener("click", function () {
+        bar.remove();
+      });
+      ops.appendChild(relBtn);
+      ops.appendChild(dismissBtn);
+      bar.appendChild(txt);
+      bar.appendChild(ops);
+      global.document.body.appendChild(bar);
+    }
+
+    navigator.serviceWorker.addEventListener("controllerchange", function () {
+      showSwUpdateBanner();
     });
 
     navigator.serviceWorker

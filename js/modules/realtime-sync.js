@@ -11,10 +11,14 @@
   var App = (global.LuzhengApp = global.LuzhengApp || {});
   var SYNC_CFG_KEY = "luzheng_realtime_sync_cfg_v1";
   var SYNC_STATE_KEY = "luzheng_realtime_sync_state_v1";
+  var SYNC_DIRTY_KEY = "luzheng_sync_dirty_local";
   var TOMBSTONE_KEY = "luzheng_sync_tombstones_v1";
   var DRAFT_CLEARED_AT_KEY = "luzheng_shift_draft_cleared_at_v1";
   var CHANNEL_NAME = "luzheng_realtime_bus_v1";
   var GIST_FILENAME = "luzheng-workbench-sync-v1.json";
+  var SYNC_FETCH_TIMEOUT_MS = 5500;
+  var BACKOFF_BASE_MS = 10000;
+  var BACKOFF_MAX_MS = 120000;
 
   var TAB_ID = "tab_" + Date.now() + "_" + Math.floor(Math.random() * 100000);
   var bc = null;
@@ -22,6 +26,50 @@
   var pollTimer = null;
   var isSyncingNow = false;
   var suppressMutationHook = false;
+  var consecutiveFailures = 0;
+  var nextRetryAllowedAt = 0;
+
+  function fetchWithTimeout(url, options, timeoutMs) {
+    if (!global.fetch) return Promise.reject(new Error("当前环境不支持网络请求"));
+    var ms = Number(timeoutMs) > 0 ? Number(timeoutMs) : SYNC_FETCH_TIMEOUT_MS;
+    if (typeof global.AbortController !== "function") {
+      return global.fetch(url, options);
+    }
+    var ctrl = new global.AbortController();
+    var opts = Object.assign({}, options || {}, { signal: ctrl.signal });
+    var timer = global.setTimeout(function () {
+      try { ctrl.abort(); } catch (_) {}
+    }, ms);
+    return global.fetch(url, opts).then(function (resp) {
+      global.clearTimeout(timer);
+      return resp;
+    }, function (err) {
+      global.clearTimeout(timer);
+      if (err && (err.name === "AbortError" || /abort/i.test(String(err.message || "")))) {
+        var te = new Error("网络超时，已存本机（稍后自动同步）");
+        te.name = "TimeoutError";
+        throw te;
+      }
+      throw err;
+    });
+  }
+
+  function setDirtyFlag(val) {
+    try {
+      if (global.localStorage) {
+        if (val) global.localStorage.setItem(SYNC_DIRTY_KEY, String(Date.now()));
+        else global.localStorage.removeItem(SYNC_DIRTY_KEY);
+      }
+    } catch (_) {}
+  }
+
+  function hasDirtyFlag() {
+    try {
+      return Boolean(global.localStorage && global.localStorage.getItem(SYNC_DIRTY_KEY));
+    } catch (_) {
+      return false;
+    }
+  }
 
   function readJsonSafe(key, fallback) {
     try {
@@ -438,7 +486,7 @@
     var initSnap = buildLocalSyncSnapshot();
     var filesObj = {};
     filesObj[GIST_FILENAME] = { content: JSON.stringify(initSnap) };
-    return global.fetch("https://api.github.com/gists", {
+    return fetchWithTimeout("https://api.github.com/gists", {
       method: "POST",
       headers: {
         "Accept": "application/vnd.github+json",
@@ -450,7 +498,7 @@
         public: false,
         files: filesObj
       })
-    }).then(function (resp) {
+    }, SYNC_FETCH_TIMEOUT_MS).then(function (resp) {
       if (!resp.ok) {
         throw new Error("创建 Gist 失败（HTTP " + resp.status + "），请检查 Token 是否勾选 gist 权限");
       }
@@ -469,11 +517,11 @@
       if (cfg.gistToken) {
         gHeaders["Authorization"] = "Bearer " + cfg.gistToken;
       }
-      return global.fetch(url, {
+      return fetchWithTimeout(url, {
         method: "GET",
         cache: "no-store",
         headers: gHeaders
-      }).then(function (resp) {
+      }, SYNC_FETCH_TIMEOUT_MS).then(function (resp) {
         if (!resp.ok) {
           if (resp.status === 403) {
             throw new Error("拉取受限（HTTP 403，可能触发 GitHub 未认证频率限制，请稍后重试或切回前台手动拉取）");
@@ -488,7 +536,7 @@
         var file = gist && gist.files && (gist.files[GIST_FILENAME] || gist.files[Object.keys(gist.files)[0]]);
         if (!file) return null;
         if (file.truncated && file.raw_url) {
-          return global.fetch(file.raw_url, { method: "GET", cache: "no-store" })
+          return fetchWithTimeout(file.raw_url, { method: "GET", cache: "no-store" }, SYNC_FETCH_TIMEOUT_MS)
             .then(function (rawResp) {
               if (!rawResp.ok) throw new Error("拉取完整 raw_url 失败（HTTP " + rawResp.status + "）");
               return rawResp.text();
@@ -505,11 +553,11 @@
     var headers = { "Accept": "application/json" };
     if (cfg.restToken) headers["Authorization"] = "Bearer " + cfg.restToken;
     var sep = cfg.restUrl.indexOf("?") === -1 ? "?" : "&";
-    return global.fetch(cfg.restUrl + sep + "_t=" + Date.now(), {
+    return fetchWithTimeout(cfg.restUrl + sep + "_t=" + Date.now(), {
       method: "GET",
       cache: "no-store",
       headers: headers
-    }).then(function (resp) {
+    }, SYNC_FETCH_TIMEOUT_MS).then(function (resp) {
       if (resp.status === 404) return null;
       if (!resp.ok) throw new Error("接口拉取失败（HTTP " + resp.status + "）");
       return resp.text();
@@ -528,7 +576,7 @@
     if (cfg.provider === "gist") {
       var filesObj = {};
       filesObj[GIST_FILENAME] = { content: bodyStr };
-      return global.fetch("https://api.github.com/gists/" + encodeURIComponent(cfg.gistId), {
+      return fetchWithTimeout("https://api.github.com/gists/" + encodeURIComponent(cfg.gistId), {
         method: "PATCH",
         headers: {
           "Accept": "application/vnd.github+json",
@@ -536,7 +584,7 @@
           "Content-Type": "application/json"
         },
         body: JSON.stringify({ files: filesObj })
-      }).then(function (resp) {
+      }, SYNC_FETCH_TIMEOUT_MS).then(function (resp) {
         if (!resp.ok) throw new Error("云端推送失败（HTTP " + resp.status + "）");
         return true;
       });
@@ -544,11 +592,11 @@
 
     var headers = { "Content-Type": "application/json", "Accept": "application/json" };
     if (cfg.restToken) headers["Authorization"] = "Bearer " + cfg.restToken;
-    return global.fetch(cfg.restUrl, {
+    return fetchWithTimeout(cfg.restUrl, {
       method: "PUT",
       headers: headers,
       body: bodyStr
-    }).then(function (resp) {
+    }, SYNC_FETCH_TIMEOUT_MS).then(function (resp) {
       if (!resp.ok) throw new Error("接口推送失败（HTTP " + resp.status + "）");
       return true;
     });
@@ -574,7 +622,12 @@
     if (isSyncingNow) {
       return Promise.resolve({ ok: false, busy: true });
     }
+    // 后台静默同步遵守指数退避冷却，防止隧道边缘弱网反复重发耗电卡顿；手动触发不受冷却限制
+    if (options.silent && nextRetryAllowedAt > Date.now()) {
+      return Promise.resolve({ ok: false, backoff: true });
+    }
     if (global.navigator && global.navigator.onLine === false) {
+      if (!readOnly && options.direction !== "pull") setDirtyFlag(true);
       saveSyncState({
         pendingPush: !readOnly && options.direction !== "pull",
         lastError: "当前处于离线状态，恢复网络后将自动同步"
@@ -603,6 +656,9 @@
       })
       .then(function (pushed) {
         isSyncingNow = false;
+        consecutiveFailures = 0;
+        nextRetryAllowedAt = 0;
+        if (pushed) setDirtyFlag(false);
         var now = Date.now();
         saveSyncState({
           lastSyncAt: now,
@@ -623,15 +679,19 @@
       })
       .catch(function (err) {
         isSyncingNow = false;
+        consecutiveFailures = Math.min(6, consecutiveFailures + 1);
+        var delayMs = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * Math.pow(2, consecutiveFailures - 1));
+        nextRetryAllowedAt = Date.now() + delayMs;
         var msg = (err && err.message) ? String(err.message) : "网络同步异常";
+        if (!readOnly && options.direction !== "pull") setDirtyFlag(true);
         saveSyncState({
           pendingPush: (!readOnly && options.direction !== "pull") ? true : false,
           lastError: msg
         });
         if (!options.silent && App.UI) {
-          App.UI.showToast(msg, "error");
+          App.UI.showToast(msg, "warning");
         }
-        return { ok: false, error: msg };
+        return { ok: false, error: msg, backoffMs: delayMs };
       });
   }
 
@@ -653,6 +713,7 @@
     var cfg = loadConfig();
     if (!canWrite(cfg)) return;
 
+    setDirtyFlag(true);
     saveSyncState({ pendingPush: true });
     if (pushTimer) global.clearTimeout(pushTimer);
     pushTimer = global.setTimeout(function () {
@@ -1212,9 +1273,12 @@
 
     if (global.addEventListener) {
       global.addEventListener("online", function () {
+        // 恢复联网时重置退避冷却，若有待同步脏改动则立即静默补传
+        consecutiveFailures = 0;
+        nextRetryAllowedAt = 0;
         var cfg = loadConfig();
         var st = loadSyncState();
-        if (canWrite(cfg) && st.pendingPush) {
+        if (canWrite(cfg) && (st.pendingPush || hasDirtyFlag())) {
           syncNow({ direction: "both", silent: true });
         }
       });
@@ -1245,10 +1309,13 @@
 
   App.Sync = {
     SYNC_CFG_KEY: SYNC_CFG_KEY,
+    SYNC_DIRTY_KEY: SYNC_DIRTY_KEY,
+    SYNC_FETCH_TIMEOUT_MS: SYNC_FETCH_TIMEOUT_MS,
     TOMBSTONE_KEY: TOMBSTONE_KEY,
     loadConfig: loadConfig,
     saveConfig: saveConfig,
     loadSyncState: loadSyncState,
+    hasDirtyFlag: hasDirtyFlag,
     canPull: canPull,
     canWrite: canWrite,
     isReadOnly: isReadOnly,
