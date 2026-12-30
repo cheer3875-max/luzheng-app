@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.117";
+  const APP_VERSION = "v2.6.118";
   const CHANGELOG = [
+    {
+      version: "v2.6.118",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "施工审核配置改为按项目/中队隔离读取与保存（辖区桩号、风险规则、人工复核均绑定 projectId::squadId），缺失时不静默套用他队硬编码桩号，并在审核助手与规则设置中给出安全提示"
+      ]
+    },
     {
       version: "v2.6.117",
       date: "2026-12-30",

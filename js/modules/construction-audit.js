@@ -229,35 +229,95 @@
     };
   }
 
-  /**
-   * 读取或保存中队辖区起止桩号配置（优先读「中队与路段设置」）。
-   * @returns {{min: string, max: string}} 起止桩号
-   */
-  function loadJurisdiction() {
-    const cfg = getSquadCfg();
-    if (cfg && cfg.jurisdictionMin && cfg.jurisdictionMax) {
-      return { min: String(cfg.jurisdictionMin), max: String(cfg.jurisdictionMax) };
+  function getActiveAuditScope(scopeOverride) {
+    if (scopeOverride && scopeOverride.projectId && scopeOverride.squadId) {
+      return {
+        orgId: String(scopeOverride.orgId || "org_default"),
+        projectId: String(scopeOverride.projectId),
+        projectName: String(scopeOverride.projectName || ""),
+        squadId: String(scopeOverride.squadId),
+        squadName: String(scopeOverride.squadName || scopeOverride.squadId),
+        activeSquad: scopeOverride.activeSquad || null,
+        scopeKey: String(scopeOverride.projectId) + "::" + String(scopeOverride.squadId)
+      };
     }
-    try {
-      const raw = global.localStorage.getItem(RANGE_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && parsed.min && parsed.max) {
-          return { min: String(parsed.min), max: String(parsed.max) };
-        }
-      }
-    } catch (_) {
-      // 忽略异常
+    if (App.ProjectConfig && typeof App.ProjectConfig.getActiveProjectContext === "function") {
+      const ctx = App.ProjectConfig.getActiveProjectContext();
+      return {
+        orgId: String(ctx.orgId || "org_default"),
+        projectId: String(ctx.projectId || "proj_default"),
+        projectName: String(ctx.projectName || ""),
+        squadId: String(ctx.activeSquadId || "squad_default"),
+        squadName: String(ctx.activeSquadName || ctx.activeSquadId || "默认中队"),
+        activeSquad: ctx.activeSquad || null,
+        scopeKey: String(ctx.projectId || "proj_default") + "::" + String(ctx.activeSquadId || "squad_default")
+      };
     }
-    return { min: DEFAULT_JURISDICTION.min, max: DEFAULT_JURISDICTION.max };
+    return {
+      orgId: "org_default",
+      projectId: "proj_default",
+      projectName: "",
+      squadId: "squad_default",
+      squadName: "默认中队",
+      activeSquad: null,
+      scopeKey: "proj_default::squad_default"
+    };
   }
 
-  function saveJurisdiction(minStr, maxStr) {
+  function getScopedStorageKey(baseKey, scopeOverride) {
+    return baseKey + "::" + getActiveAuditScope(scopeOverride).scopeKey;
+  }
+
+  /**
+   * 读取或保存中队辖区起止桩号配置（按项目/中队隔离读取，缺失时不静默套用他队硬编码桩号）。
+   * @param {object} [scopeOverride] - 可选作用域
+   * @returns {{min: string, max: string, missing: boolean, source: string, scope: object}} 起止桩号与缺失状态
+   */
+  function loadJurisdiction(scopeOverride) {
+    const scope = getActiveAuditScope(scopeOverride);
     try {
-      global.localStorage.setItem(RANGE_STORAGE_KEY, JSON.stringify({ min: minStr, max: maxStr }));
-    } catch (_) {
-      // 忽略异常
+      const scopedKey = getScopedStorageKey(RANGE_STORAGE_KEY, scope);
+      const rawScoped = global.localStorage && global.localStorage.getItem(scopedKey);
+      if (rawScoped) {
+        const ps = JSON.parse(rawScoped);
+        if (ps && ps.min && ps.max) {
+          return { min: String(ps.min), max: String(ps.max), missing: false, source: "scoped", scope: scope };
+        }
+      }
+    } catch (_) {}
+    const segs = scope.activeSquad && Array.isArray(scope.activeSquad.segments) ? scope.activeSquad.segments : [];
+    if (segs.length > 0) {
+      let minM = null;
+      let maxM = null;
+      segs.forEach(function (sg) {
+        if (!sg) return;
+        const a = Number(sg.minM);
+        const b = Number(sg.maxM);
+        if (Number.isFinite(a) && (minM === null || a < minM)) minM = a;
+        if (Number.isFinite(b) && (maxM === null || b > maxM)) maxM = b;
+      });
+      if (minM !== null && maxM !== null) {
+        const fmt = function (m) {
+          const km = Math.floor(m / 1000);
+          const rm = Math.round(m % 1000);
+          return "K" + km + "+" + String(rm).padStart(3, "0");
+        };
+        return { min: fmt(minM), max: fmt(maxM), missing: false, source: "project_segments", scope: scope };
+      }
     }
+    const cfg = getSquadCfg();
+    if (cfg && cfg.jurisdictionMin && cfg.jurisdictionMax) {
+      return { min: String(cfg.jurisdictionMin), max: String(cfg.jurisdictionMax), missing: false, source: "squad_settings", scope: scope };
+    }
+    return { min: "", max: "", missing: true, source: "missing", scope: scope };
+  }
+
+  function saveJurisdiction(minStr, maxStr, scopeOverride) {
+    if (!minStr || !maxStr) return;
+    try {
+      const scopedKey = getScopedStorageKey(RANGE_STORAGE_KEY, scopeOverride);
+      global.localStorage && global.localStorage.setItem(scopedKey, JSON.stringify({ min: minStr, max: maxStr }));
+    } catch (_) {}
   }
 
   /**
@@ -469,8 +529,10 @@
    * @returns {Array<object>} 附带 riskTags / errors / warnings / inJurisdiction 的审核结果数组
    */
   function auditConstructionItems(items, opts) {
-    const jMin = parseStakeKm((opts && opts.minStake) || DEFAULT_JURISDICTION.min);
-    const jMax = parseStakeKm((opts && opts.maxStake) || DEFAULT_JURISDICTION.max);
+    const jMinRaw = (opts && opts.minStake) ? String(opts.minStake).trim() : "";
+    const jMaxRaw = (opts && opts.maxStake) ? String(opts.maxStake).trim() : "";
+    const jMin = jMinRaw ? parseStakeKm(jMinRaw) : null;
+    const jMax = jMaxRaw ? parseStakeKm(jMaxRaw) : null;
     const minBound = jMin !== null && jMax !== null ? Math.min(jMin, jMax) : null;
     const maxBound = jMin !== null && jMax !== null ? Math.max(jMin, jMax) : null;
 
@@ -1078,22 +1140,44 @@
     { id: "missingDocs", name: "资料待核实", desc: "方案/安全员/审批信息缺失独立标记待核实，不直接认定为现场违规" }
   ];
 
-  function loadRiskConfig() {
+  function loadRiskConfig(scopeOverride) {
+    const scope = getActiveAuditScope(scopeOverride);
+    const scopedKey = getScopedStorageKey(RISK_CONFIG_STORAGE_KEY, scope);
     try {
-      const raw = global.localStorage && global.localStorage.getItem(RISK_CONFIG_STORAGE_KEY);
-      if (!raw) return Object.assign({}, DEFAULT_RISK_RULES_CONFIG, { enabledRules: Object.assign({}, DEFAULT_RISK_RULES_CONFIG.enabledRules), changeLog: [] });
+      const rawScoped = global.localStorage && global.localStorage.getItem(scopedKey);
+      const raw = rawScoped || (global.localStorage && global.localStorage.getItem(RISK_CONFIG_STORAGE_KEY));
+      if (!raw) {
+        return Object.assign({}, DEFAULT_RISK_RULES_CONFIG, {
+          enabledRules: Object.assign({}, DEFAULT_RISK_RULES_CONFIG.enabledRules),
+          changeLog: [],
+          missingConfig: true,
+          scopeKey: scope.scopeKey,
+          scopeLabel: (scope.projectName ? scope.projectName + " / " : "") + scope.squadName
+        });
+      }
       const parsed = JSON.parse(raw);
       return Object.assign({}, DEFAULT_RISK_RULES_CONFIG, parsed, {
         enabledRules: Object.assign({}, DEFAULT_RISK_RULES_CONFIG.enabledRules, (parsed && parsed.enabledRules) || {}),
-        changeLog: Array.isArray(parsed && parsed.changeLog) ? parsed.changeLog.slice(0, 30) : []
+        changeLog: Array.isArray(parsed && parsed.changeLog) ? parsed.changeLog.slice(0, 30) : [],
+        missingConfig: !rawScoped,
+        scopeKey: scope.scopeKey,
+        scopeLabel: (scope.projectName ? scope.projectName + " / " : "") + scope.squadName
       });
     } catch (_) {
-      return Object.assign({}, DEFAULT_RISK_RULES_CONFIG, { enabledRules: Object.assign({}, DEFAULT_RISK_RULES_CONFIG.enabledRules), changeLog: [] });
+      return Object.assign({}, DEFAULT_RISK_RULES_CONFIG, {
+        enabledRules: Object.assign({}, DEFAULT_RISK_RULES_CONFIG.enabledRules),
+        changeLog: [],
+        missingConfig: true,
+        scopeKey: scope.scopeKey,
+        scopeLabel: (scope.projectName ? scope.projectName + " / " : "") + scope.squadName
+      });
     }
   }
 
-  function saveRiskConfig(cfg, reason) {
-    const prev = loadRiskConfig();
+  function saveRiskConfig(cfg, reason, scopeOverride) {
+    const scope = getActiveAuditScope(scopeOverride);
+    const scopedKey = getScopedStorageKey(RISK_CONFIG_STORAGE_KEY, scope);
+    const prev = loadRiskConfig(scope);
     const nextVersion = (Number(prev.version) || 1) + 1;
     const nowStr = new Date().toLocaleString("zh-CN", { hour12: false });
     const entry = {
@@ -1104,26 +1188,29 @@
     const next = Object.assign({}, prev, cfg, {
       version: nextVersion,
       updatedAt: nowStr,
+      scopeKey: scope.scopeKey,
+      missingConfig: false,
       enabledRules: Object.assign({}, DEFAULT_RISK_RULES_CONFIG.enabledRules, (cfg && cfg.enabledRules) || prev.enabledRules),
       changeLog: [entry].concat(Array.isArray(prev.changeLog) ? prev.changeLog : []).slice(0, 30)
     });
     try {
-      global.localStorage && global.localStorage.setItem(RISK_CONFIG_STORAGE_KEY, JSON.stringify(next));
+      global.localStorage && global.localStorage.setItem(scopedKey, JSON.stringify(next));
     } catch (_) {}
     return next;
   }
 
-  function loadManualOverrides() {
+  function loadManualOverrides(scopeOverride) {
     try {
-      const raw = global.localStorage && global.localStorage.getItem(MANUAL_OVERRIDE_STORAGE_KEY);
+      const scopedKey = getScopedStorageKey(MANUAL_OVERRIDE_STORAGE_KEY, scopeOverride);
+      const raw = (global.localStorage && global.localStorage.getItem(scopedKey)) || (global.localStorage && global.localStorage.getItem(MANUAL_OVERRIDE_STORAGE_KEY));
       return raw ? (JSON.parse(raw) || {}) : {};
     } catch (_) {
       return {};
     }
   }
 
-  function saveManualOverride(itemKey, patch, auditMeta) {
-    const store = loadManualOverrides();
+  function saveManualOverride(itemKey, patch, auditMeta, scopeOverride) {
+    const store = loadManualOverrides(scopeOverride);
     const prev = store[itemKey] || {
       addedTags: [],
       removedTags: [],
@@ -1144,7 +1231,8 @@
     next.history = [rec].concat(Array.isArray(prev.history) ? prev.history : []).slice(0, 20);
     store[itemKey] = next;
     try {
-      global.localStorage && global.localStorage.setItem(MANUAL_OVERRIDE_STORAGE_KEY, JSON.stringify(store));
+      const scopedKey = getScopedStorageKey(MANUAL_OVERRIDE_STORAGE_KEY, scopeOverride);
+      global.localStorage && global.localStorage.setItem(scopedKey, JSON.stringify(store));
     } catch (_) {}
     return next;
   }
@@ -1570,6 +1658,14 @@
     const body = document.createElement("div");
     body.className = "section-stack";
 
+    const scopeNote = document.createElement("div");
+    scopeNote.className = cfg.missingConfig ? "alert-banner" : "text-muted";
+    scopeNote.style.fontSize = "12px";
+    scopeNote.textContent = cfg.missingConfig
+      ? ("当前作用域「" + cfg.scopeLabel + "」尚未保存独立风险规则，暂用通用默认值；保存后将按该项目/中队独立存储。")
+      : ("当前作用域：" + cfg.scopeLabel + "（独立规则配置）");
+    body.appendChild(scopeNote);
+
     const nightRow = document.createElement("div");
     nightRow.className = "form-row-2";
     const nsIn = document.createElement("input");
@@ -1664,12 +1760,27 @@
    */
   function openAuditModal() {
     const j = loadJurisdiction();
+    const activeScope = getActiveAuditScope();
+    const rCfgInit = loadRiskConfig(activeScope);
     let latestResults = [];
     let latestIntel = null;
     let activeFilter = "all";
 
     const body = document.createElement("div");
     body.className = "section-stack";
+
+    if (j.missing || rCfgInit.missingConfig) {
+      const cfgWarn = document.createElement("div");
+      cfgWarn.className = "alert-banner";
+      cfgWarn.style.fontSize = "12.5px";
+      const missParts = [];
+      if (j.missing) missParts.push("辖区起止桩号（已暂停自动辖区过滤）");
+      if (rCfgInit.missingConfig) missParts.push("独立风险规则（暂用通用默认）");
+      cfgWarn.textContent =
+        "⚠ 当前项目/中队「" + (activeScope.projectName ? activeScope.projectName + " / " : "") + activeScope.squadName +
+        "」缺少：" + missParts.join("、") + "。请在下方补填或点「规则设置」保存。";
+      body.appendChild(cfgWarn);
+    }
 
     const tip = document.createElement("p");
     tip.className = "text-muted";
@@ -1975,7 +2086,7 @@
 
     function renderResults() {
       resultWrap.textContent = "";
-      saveJurisdiction(jMinInput.value.trim() || DEFAULT_JURISDICTION.min, jMaxInput.value.trim() || DEFAULT_JURISDICTION.max);
+      saveJurisdiction(jMinInput.value.trim(), jMaxInput.value.trim(), activeScope);
       const parsed = parseExcelRows(textarea.value);
       if (parsed.length === 0) {
         latestResults = [];
