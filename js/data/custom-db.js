@@ -21,11 +21,14 @@
     brokenVehicle: "故障车",
     accidentInit: "事故到场",
     accidentEnd: "事故解封",
+    closeNote: "事故处理 · 结束发群",
     pedestrian: "劝离行人",
     parking: "劝离违停",
-    disease: "病害处置",
-    constructionCheck: "施工复查",
-    closeNote: "结案说明"
+    diseaseRepair: "病害处置 · 报修",
+    diseaseNotify: "病害处置 · 通知养护处置",
+    disease: "病害处置 · 通知养护处置",
+    constructionCheck: "施工检查",
+    serviceAreaCheck: "服务区检查"
   };
 
   /**
@@ -75,25 +78,48 @@
       content: "{时间}巡查至{方向}{桩号}{车道}劝离违停车辆{数量}辆，现场交通正常。"
     }),
     Object.freeze({
+      id: "tpl_builtin_disease_repair",
+      builtinKey: "disease_repair_default",
+      sendType: "diseaseRepair",
+      name: "病害处置 · 报修",
+      content: "{时间}巡查至{方向}{桩号}{车道}发现{物品}病害，已登记报修并做好安全警示，请相关单位跟进处治。"
+    }),
+    Object.freeze({
       id: "tpl_builtin_disease",
       builtinKey: "disease_default",
-      sendType: "disease",
-      name: "病害处置 · 通知养护",
+      sendType: "diseaseNotify",
+      name: "病害处置 · 通知养护处置",
       content: "{时间}巡查至{方向}{桩号}{车道}发现{物品}病害，已做好警示标记并通知{联动}前往处治。"
     }),
     Object.freeze({
       id: "tpl_builtin_const_check",
       builtinKey: "const_check_default",
       sendType: "constructionCheck",
-      name: "施工复查 · 正常在施",
-      content: "{时间}复查{方向}{桩号}涉路施工现场，封闭{车道}，许可证件齐全，布设符合方案要求，现场秩序正常。"
+      name: "施工检查 · 正常在施",
+      content: "{时间}检查{方向}{桩号}涉路施工现场，封闭{车道}，许可证件齐全，布设符合方案要求，现场秩序正常。"
     }),
     Object.freeze({
       id: "tpl_builtin_close_note",
       builtinKey: "close_note_default",
       sendType: "closeNote",
-      name: "结案说明 · 已恢复正常",
-      content: "{时间}复核{方向}{桩号}事项已处置完毕，现场{处置}，已闭环。"
+      name: "事故处理 · 结束发群",
+      content: "{时间}{方向}{桩号}事故已处置完毕，现场{处置}，交通恢复正常。"
+    }),
+    Object.freeze({
+      id: "tpl_builtin_sa_hc_north",
+      builtinKey: "sa_hc_north_default",
+      sendType: "serviceAreaCheck",
+      name: "怀城服务区北区（现场整改）",
+      areaHint: "怀城服务区北区",
+      content: "结束检查怀城服务区北区，车辆停放有序，保洁和保安在岗，部省站三级调度系统在线。检查发现：第三卫生间有异味，已现场整改完毕，现往广西方向继续巡查。"
+    }),
+    Object.freeze({
+      id: "tpl_builtin_sa_lf_north",
+      builtinKey: "sa_lf_north_default",
+      sendType: "serviceAreaCheck",
+      name: "龙甫服务区北区（正常）",
+      areaHint: "龙甫服务区北区",
+      content: "结束对龙甫服务区北区检查，区内卫生良好，车辆停放有序，保洁和保安在岗。掉头往广州方向继续巡查。"
     })
   ]);
 

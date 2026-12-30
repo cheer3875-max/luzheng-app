@@ -975,6 +975,46 @@
   ];
 
   function loadServiceAreaTemplates() {
+    // 优先从统一「自定义数据库 → 描述库」读取（单源真相，自动随云同步合并）
+    if (App.CustomDB && typeof App.CustomDB.getReportTemplates === "function") {
+      try {
+        const migratedKey = "luzheng_sa_tpl_migrated_to_cdb_v1";
+        if (global.localStorage && global.localStorage.getItem(migratedKey) !== "1") {
+          const legacyRaw = global.localStorage.getItem(SA_TPL_STORAGE_KEY);
+          if (legacyRaw) {
+            const legacyParsed = JSON.parse(legacyRaw);
+            if (Array.isArray(legacyParsed) && legacyParsed.length > 0 && typeof App.CustomDB.saveReportTemplate === "function") {
+              const existingSa = App.CustomDB.getReportTemplates({ sendType: "serviceAreaCheck" }) || [];
+              const existingContents = new Set(existingSa.map(function (t) { return String(t.content || "").trim(); }));
+              legacyParsed.forEach(function (lt) {
+                if (!lt || !String(lt.text || "").trim()) return;
+                const txt = String(lt.text).trim();
+                if (!existingContents.has(txt)) {
+                  existingContents.add(txt);
+                  App.CustomDB.saveReportTemplate({
+                    sendType: "serviceAreaCheck",
+                    name: String(lt.name || lt.areaHint || "服务区检查模板").trim(),
+                    content: txt
+                  });
+                }
+              });
+            }
+          }
+          global.localStorage.setItem(migratedKey, "1");
+        }
+        const cdbList = App.CustomDB.getReportTemplates({ sendType: "serviceAreaCheck", enabledOnly: true }) || [];
+        if (cdbList.length > 0) {
+          return cdbList.map(function (t) {
+            return {
+              id: t.id,
+              name: t.name || "服务区检查模板",
+              areaHint: t.areaHint || "",
+              text: t.content || ""
+            };
+          }).filter(function (t) { return t.text.trim(); });
+        }
+      } catch (_) {}
+    }
     try {
       const raw = global.localStorage ? global.localStorage.getItem(SA_TPL_STORAGE_KEY) : null;
       if (!raw) return DEFAULT_SA_TEMPLATES.map(function (t) { return Object.assign({}, t); });
@@ -1015,6 +1055,11 @@
   }
 
   function openServiceAreaTemplatesModal(onChanged) {
+    // 统一收口至「自定义数据库 → 描述库」管理（保留旧函数签名兼容所有调用方）
+    if (App.CustomDB && typeof App.CustomDB.openManagerModal === "function") {
+      App.CustomDB.openManagerModal({ initialGroup: "templates", onChanged: onChanged });
+      return;
+    }
     const body = document.createElement("div");
     body.className = "section-stack";
 

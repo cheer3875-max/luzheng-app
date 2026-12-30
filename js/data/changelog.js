@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.47";
+  const APP_VERSION = "v2.6.48";
   const CHANGELOG = [
+    {
+      version: "v2.6.48",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "服务区检查发群模板统一迁入「自定义数据库 → 描述库」（一次性无损迁移旧 localStorage 模板，服务区「管理/新增模板」直接跳入描述库单源管理）",
+        "描述库分类规范化：「结案说明」归属并更名为「事故处理 · 结束发群」；「施工复查」更名为「施工检查」；「病害处置」拆分为「病害处置 · 报修」与「病害处置 · 通知养护处置」（兼容历史 disease 枚举）"
+      ]
+    },
     {
       version: "v2.6.47",
       date: "2026-12-30",
