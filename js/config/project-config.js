@@ -91,6 +91,8 @@
         segments: [],
         splitStakeM: null,
         splitMode: "by_direction",
+        turnaroundEndpoints: [],
+        routePolicy: { mode: "ordered_stops", requireFullTraversalBeforeReturn: true, showFullRemainingQueue: true },
         caseNumberFormat: { defaultPrefixPattern: "[{year}]-{squadCode}-" }
       },
       {
@@ -100,6 +102,8 @@
         segments: [],
         splitStakeM: null,
         splitMode: "by_direction",
+        turnaroundEndpoints: [],
+        routePolicy: { mode: "ordered_stops", requireFullTraversalBeforeReturn: true, showFullRemainingQueue: true },
         caseNumberFormat: { defaultPrefixPattern: "[{year}]-{squadCode}-" }
       },
       {
@@ -117,6 +121,11 @@
         splitStakeM: 2677790,
         splitLabel: "龙甫服务区",
         splitMode: "by_split_point",
+        turnaroundEndpoints: [
+          { stopKey: "G55|云东海|", name: "云东海站", short: "云", stakeM: 2706000, turnToDirCode: "down" },
+          { stopKey: "G55|黄田|", name: "黄田站", short: "黄", stakeM: 2659073, turnToDirCode: "up" }
+        ],
+        routePolicy: { mode: "turnaround_to_turnaround", requireFullTraversalBeforeReturn: true, showFullRemainingQueue: true },
         caseNumberFormat: { defaultPrefixPattern: "[{year}]-{squadCode}-" }
       }
     ]

@@ -1463,6 +1463,236 @@
   /**
    * 通用「路线遍历完成才解锁回站终点」纯门控函数（零硬编码地名）。
    */
+  /**
+   * 通用「掉头位到掉头位」完整一趟三段式智能规划纯函数（零硬编码地名/方向）。
+   * 输出：{ spanStatus, visitedTurnaroundKeys, missingTurnaroundKeys, missingIntermediateKeys,
+   *         skippedUnwaivedKeys, returnUnlocked, gateReason, plannedRemainingNodes, legConnectors }
+   */
+  function planRemainingPatrolNodes(run, squadConfig, projectConfig, templateNodes) {
+    var sq = squadConfig || {};
+    var cfg = projectConfig || (App.ProjectConfig && App.ProjectConfig.DEFAULT_PROJECT_CONFIG) || {};
+    var sf = cfg.stakeFormat || {};
+    var ascDir = sf.ascendingDir || { code: "up", label: "上行", aliases: ["上行", "up"] };
+    var descDir = sf.descendingDir || { code: "down", label: "下行", aliases: ["下行", "down"] };
+    var policy = sq.routePolicy || {};
+    var rawTurnarounds = Array.isArray(sq.turnaroundEndpoints) ? sq.turnaroundEndpoints : [];
+    var isTurnaroundMode = policy.mode !== "ordered_stops" && rawTurnarounds.length >= 2;
+    var requireFull = policy.requireFullTraversalBeforeReturn !== false;
+
+    function normKey(obj) {
+      if (!obj) return "";
+      if (obj.stopKey) return String(obj.stopKey).trim();
+      return normalizeStopKey(obj, obj.lineCode || "");
+    }
+    function dirCodeOf(raw) {
+      var s = String(raw || "").trim().toLowerCase();
+      if (!s) return ascDir.code;
+      if (s === String(ascDir.code).toLowerCase() || (ascDir.aliases || []).some(function (a) { return s.indexOf(String(a).toLowerCase()) !== -1; })) return ascDir.code;
+      if (s === String(descDir.code).toLowerCase() || (descDir.aliases || []).some(function (a) { return s.indexOf(String(a).toLowerCase()) !== -1; })) return descDir.code;
+      return ascDir.code;
+    }
+    function dirLabelOf(code) { return code === descDir.code ? descDir.label : ascDir.label; }
+    function oppCode(code) { return code === descDir.code ? ascDir.code : descDir.code; }
+
+    var turnKeySet = new Set();
+    var turnByKey = {};
+    var turnList = rawTurnarounds.map(function (t) {
+      var k = normKey(t);
+      turnKeySet.add(k);
+      turnByKey[k] = t;
+      return {
+        stopKey: k,
+        name: String(t.name || k),
+        short: String(t.short || (t.name || "").slice(0, 1)),
+        stakeM: typeof t.stakeM === "number" && isFinite(t.stakeM) ? t.stakeM : null,
+        turnToDirCode: String(t.turnToDirCode || ""),
+        isRequiredTurnaround: true
+      };
+    });
+
+    var entries = (run && Array.isArray(run.entries)) ? run.entries : [];
+    var waivedSet = new Set((run && Array.isArray(run.waivedSkipKeys)) ? run.waivedSkipKeys.map(String) : []);
+    var doneKeys = new Set();
+    var skippedKeys = new Set();
+    var visitedTurnaroundKeys = [];
+    var lastDoneEntry = null;
+    var curStakeM = null;
+    var curDirCode = ascDir.code;
+
+    entries.forEach(function (e) {
+      if (!e || e.entryType === "base") {
+        if (e && e.arrivedAt && !e.skipped) {
+          lastDoneEntry = e;
+          if (e.outgoingDirection || e.direction) curDirCode = dirCodeOf(e.outgoingDirection || e.direction);
+          var bm = resolveEntryStakeM(e);
+          if (bm !== null) curStakeM = bm;
+        }
+        return;
+      }
+      var k = normKey(e);
+      if (e.arrivedAt && !e.skipped) {
+        doneKeys.add(k);
+        lastDoneEntry = e;
+        if (e.outgoingDirection || e.direction) curDirCode = dirCodeOf(e.outgoingDirection || e.direction);
+        var sm = resolveEntryStakeM(e);
+        if (sm !== null) curStakeM = sm;
+        if (turnKeySet.has(k) && visitedTurnaroundKeys.indexOf(k) === -1) visitedTurnaroundKeys.push(k);
+      } else if (e.skipped) {
+        skippedKeys.add(k);
+      }
+    });
+    // 如果匹配掉头位键时带 lineCode 差异，做宽松名称兜底匹配
+    turnList.forEach(function (t) {
+      if (visitedTurnaroundKeys.indexOf(t.stopKey) !== -1) return;
+      var tNameKey = normalizeStationKey(t.name);
+      var hitEntry = entries.find(function (e) { return e && e.arrivedAt && !e.skipped && normalizeStationKey(e.name) === tNameKey; });
+      if (hitEntry) {
+        visitedTurnaroundKeys.push(t.stopKey);
+        doneKeys.add(t.stopKey);
+      }
+    });
+
+    var missingTurnaroundKeys = isTurnaroundMode
+      ? turnList.filter(function (t) { return visitedTurnaroundKeys.indexOf(t.stopKey) === -1; }).map(function (t) { return t.stopKey; })
+      : [];
+
+    var spanStatus = "ordered_only";
+    if (isTurnaroundMode) {
+      if (missingTurnaroundKeys.length === turnList.length) spanStatus = "not_started_span";
+      else if (missingTurnaroundKeys.length > 0) spanStatus = "in_span";
+      else spanStatus = "span_completed";
+    }
+
+    var poolSource = Array.isArray(templateNodes) && templateNodes.length > 0 ? templateNodes : entries;
+    var hasServiceArea = !(cfg.featureFlags && cfg.featureFlags.hasServiceArea === false);
+    var intermediateMap = {};
+    var intermediateOrder = [];
+    poolSource.forEach(function (nd, idx) {
+      if (!nd) return;
+      var nt = String(nd.nodeType || nd.entryType || "toll_gate");
+      if (nt === "base" || nd.isManualExtra) return;
+      if (nt === "service_area" && !hasServiceArea) return;
+      var k = normKey(nd);
+      if (turnKeySet.has(k)) return;
+      // 名称级去重兼容带/不带 lineCode
+      if (turnList.some(function (t) { return normalizeStationKey(t.name) === normalizeStationKey(nd.name); })) return;
+      if (!intermediateMap[k]) {
+        intermediateMap[k] = {
+          stopKey: k,
+          name: String(nd.name || k),
+          short: getShortStationLabel(nd.name || k),
+          nodeType: nt,
+          stakeM: resolveEntryStakeM(nd),
+          dirCode: dirCodeOf(nd.outDirection || nd.direction || ""),
+          origOrder: typeof nd.origOrder === "number" ? nd.origOrder : idx,
+          isRequiredTurnaround: false
+        };
+        intermediateOrder.push(k);
+      }
+    });
+
+    var missingIntermediateKeys = [];
+    var skippedUnwaivedKeys = [];
+    var unvisitedNodes = [];
+    intermediateOrder.forEach(function (k) {
+      var item = intermediateMap[k];
+      var nameKey = normalizeStationKey(item.name);
+      var isDone = doneKeys.has(k) || entries.some(function (e) { return e && e.arrivedAt && !e.skipped && normalizeStationKey(e.name) === nameKey; });
+      if (isDone) return;
+      var isSkip = skippedKeys.has(k) || entries.some(function (e) { return e && e.skipped && normalizeStationKey(e.name) === nameKey; });
+      if (isSkip && !waivedSet.has(k)) skippedUnwaivedKeys.push(k);
+      else if (!isSkip) missingIntermediateKeys.push(k);
+      if (!waivedSet.has(k)) unvisitedNodes.push(item);
+    });
+
+    // 补充缺失的必到掉头位节点
+    missingTurnaroundKeys.forEach(function (tk) {
+      var tObj = turnByKey[tk];
+      if (!tObj) return;
+      var tNameKey = normalizeStationKey(tObj.name);
+      var isSkip = entries.some(function (e) { return e && e.skipped && normalizeStationKey(e.name) === tNameKey; });
+      if (isSkip && !waivedSet.has(tk)) skippedUnwaivedKeys.push(tk);
+      unvisitedNodes.push({
+        stopKey: tk,
+        name: tObj.name,
+        short: tObj.short || getShortStationLabel(tObj.name),
+        nodeType: "toll_gate",
+        stakeM: typeof tObj.stakeM === "number" ? tObj.stakeM : null,
+        dirCode: oppCode(tObj.turnToDirCode || ascDir.code),
+        turnToDirCode: tObj.turnToDirCode || "",
+        origOrder: 999,
+        isRequiredTurnaround: true
+      });
+    });
+
+    // 三段式智能重排（Forward Leg -> Opposite Leg -> Closing Leg），严格去重不重复已 done 节点
+    var planned = [];
+    var legConnectors = [];
+    var placedKeys = new Set();
+    function sortByDir(list, dCode) {
+      return list.slice().sort(function (a, b) {
+        if (a.stakeM !== null && b.stakeM !== null && a.stakeM !== b.stakeM) {
+          return dCode === ascDir.code ? (a.stakeM - b.stakeM) : (b.stakeM - a.stakeM);
+        }
+        return (a.origOrder || 0) - (b.origOrder || 0);
+      });
+    }
+    function isAhead(nd, refStake, dCode) {
+      if (refStake === null || nd.stakeM === null) return true;
+      return dCode === ascDir.code ? (nd.stakeM > refStake) : (nd.stakeM < refStake);
+    }
+
+    var leg1 = unvisitedNodes.filter(function (n) {
+      return (n.nodeType === "toll_gate" || n.isRequiredTurnaround || n.dirCode === curDirCode) && isAhead(n, curStakeM, curDirCode);
+    });
+    sortByDir(leg1, curDirCode).forEach(function (n) {
+      if (placedKeys.has(n.stopKey)) return;
+      placedKeys.add(n.stopKey);
+      planned.push(Object.assign({}, n, { leg: "forward", direction: dirLabelOf(curDirCode) }));
+    });
+
+    var oppDirCode = oppCode(curDirCode);
+    var leg2 = unvisitedNodes.filter(function (n) { return !placedKeys.has(n.stopKey); });
+    if (leg2.length > 0 && planned.length > 0 && !planned[planned.length - 1].isRequiredTurnaround) {
+      legConnectors.push({ afterIndex: planned.length - 1, type: "need_reverse", toDir: dirLabelOf(oppDirCode), reasonText: "需折返补巡未到掉头位" });
+    }
+    sortByDir(leg2, oppDirCode).forEach(function (n) {
+      if (placedKeys.has(n.stopKey)) return;
+      placedKeys.add(n.stopKey);
+      planned.push(Object.assign({}, n, { leg: "opposite", direction: dirLabelOf(oppDirCode) }));
+    });
+
+    // 若全部已 done 或提前返站授权/关闭门控则解锁回站
+    var gateReason = "all_traversed";
+    var returnUnlocked = true;
+    if (!requireFull) {
+      gateReason = "rule_disabled";
+    } else if (run && run.earlyReturnAuthorized === true) {
+      gateReason = "early_return";
+    } else if (isTurnaroundMode && spanStatus !== "span_completed") {
+      returnUnlocked = false;
+      gateReason = "missing_turnaround";
+    } else if (missingIntermediateKeys.length > 0) {
+      returnUnlocked = false;
+      gateReason = "has_pending";
+    } else if (skippedUnwaivedKeys.length > 0) {
+      returnUnlocked = false;
+      gateReason = "has_unwaived_skipped";
+    }
+
+    return {
+      spanStatus: spanStatus,
+      visitedTurnaroundKeys: visitedTurnaroundKeys,
+      missingTurnaroundKeys: missingTurnaroundKeys,
+      missingIntermediateKeys: missingIntermediateKeys,
+      skippedUnwaivedKeys: skippedUnwaivedKeys,
+      returnUnlocked: returnUnlocked,
+      gateReason: gateReason,
+      plannedRemainingNodes: planned,
+      legConnectors: legConnectors
+    };
+  }
+
   function evaluateReturnToBaseGate(run, requiredStopKeys, rules) {
     var r = rules || {};
     var requireFull = r.requireFullTraversalBeforeReturn !== false;
@@ -4646,6 +4876,7 @@
     parseMonitorAlertText: parseMonitorAlertText,
     normalizeStopKey: normalizeStopKey,
     buildRequiredStopKeys: buildRequiredStopKeys,
+    planRemainingPatrolNodes: planRemainingPatrolNodes,
     evaluateReturnToBaseGate: evaluateReturnToBaseGate,
     createReturnBaseEntry: createReturnBaseEntry,
     recomputeDynamicNextEntry: recomputeDynamicNextEntry,

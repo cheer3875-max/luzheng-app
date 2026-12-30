@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.100";
+  const APP_VERSION = "v2.6.101";
   const CHANGELOG = [
+    {
+      version: "v2.6.101",
+      date: "2026-12-30",
+      type: "minor",
+      major: false,
+      items: [
+        "扩展 project-config.js 支持 squads[].turnaroundEndpoints[] 与 routePolicy（三中队预设云东海站/黄田站为掉头位端点，一/二中队留空自动降级 ordered_stops）",
+        "新增零硬编码纯规划函数 planRemainingPatrolNodes()：实现「掉头位到掉头位」spanStatus 判定与三段式智能排序（顺路段 → 折返段 → 折返衔接标记 need_reverse），严格去重且不提前解锁回站终点"
+      ]
+    },
     {
       version: "v2.6.100",
       date: "2026-12-30",
