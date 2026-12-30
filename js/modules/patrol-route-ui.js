@@ -89,6 +89,27 @@
     "云东海站": 2706000, "云东海收费站": 2706000
   };
 
+  function extractConstructionContacts(cs) {
+    var out = [];
+    if (!cs) return out;
+    var addPhone = function (label, raw) {
+      var digits = String(raw || "").replace(/[^\d]/g, "");
+      if (digits.length >= 7) {
+        out.push({ label: label, phone: digits });
+      }
+    };
+    addPhone("安全员 " + (cs.safetyOfficer || ""), cs.safetyPhone || cs.safetyOfficerPhone);
+    if (out.length === 0) {
+      var combined = [cs.safetyOfficer, cs.contact, cs.manager, cs.phone, cs.contactPhone].filter(Boolean).join(" ");
+      var m = combined.match(/1\d{10}|\d{3,4}-?\d{7,8}/);
+      if (m) addPhone("现场安全员", m[0]);
+    }
+    if (cs.leaderPhone && cs.leaderPhone !== (out[0] && out[0].phone)) {
+      addPhone("负责人 " + (cs.leader || ""), cs.leaderPhone);
+    }
+    return out;
+  }
+
   function resolveEntryStakeM(entry) {
     if (!entry) return null;
     if (entry.stakeM !== null && entry.stakeM !== undefined && entry.stakeM !== "" && isFinite(Number(entry.stakeM)) && Number(entry.stakeM) > 0) {
@@ -1284,60 +1305,168 @@
           legAssign.legMap[idx].forEach(function (cs) {
             var cardEl = document.createElement("div");
             cardEl.className = "pr-leg-cons-card";
+
+            // 头部：桩号 + 施工内容 + 当前状态徽标
             var headR = document.createElement("div");
             headR.className = "pr-leg-cons-head";
             var leftR = document.createElement("div");
             leftR.className = "badge-row";
-            if (cs.stake) {
-              leftR.appendChild(App.UI.createBadge(cs.stake, "primary"));
-            }
+            if (cs.stake) leftR.appendChild(App.UI.createBadge(cs.stake, "primary"));
             var tSpan = document.createElement("strong");
             tSpan.className = "pr-leg-cons-title";
             tSpan.textContent = String(cs.content || cs.title || cs.project || cs.workContent || cs.name || "涉路施工");
             leftR.appendChild(tSpan);
             headR.appendChild(leftR);
+
             var oor = detectOutOfRangeStakeTag(cs.stake, bounds.minM, bounds.maxM);
-            headR.appendChild(App.UI.createBadge(oor ? oor : (cs.status || "在施"), oor ? "warning" : "info"));
+            var stLabel = cs.exitStatus === "已撤场" ? "已撤场"
+              : cs.entryStatus === "不进场" ? "不进场"
+                : cs.stage || (cs.entryStatus === "已进场" ? (cs.status || "在施") : "待确认进场");
+            headR.appendChild(App.UI.createBadge(oor ? oor : stLabel, oor ? "warning" : (cs.entryStatus === "已进场" ? "info" : "neutral")));
             cardEl.appendChild(headR);
 
+            // 施工单位 + 时段
+            var unitTxt = String(cs.unit || cs.company || cs.contractor || "").trim();
+            if (unitTxt) {
+              var uEl = document.createElement("div");
+              uEl.className = "pr-leg-cons-meta";
+              uEl.textContent = "施工单位：" + unitTxt;
+              cardEl.appendChild(uEl);
+            }
             var csTimeTxt = cs.timeRange || cs.workTime || cs.period || (cs.startTime && cs.endTime ? (cs.startTime + "-" + cs.endTime) : "");
             if (csTimeTxt) {
               var timeR = document.createElement("div");
-              timeR.className = "text-muted";
-              timeR.style.fontSize = "13px";
+              timeR.className = "pr-leg-cons-meta";
               timeR.textContent = "时段：" + String(csTimeTxt);
               cardEl.appendChild(timeR);
             }
 
-            var actR = document.createElement("div");
-            actR.className = "pr-inline-ops";
-            var okBtn = document.createElement("button");
-            okBtn.type = "button"; okBtn.className = "btn btn-sm btn-primary pr-leg-act-btn";
-            okBtn.textContent = "正常已查";
-            okBtn.addEventListener("click", function () {
-              if (pcMod && typeof pcMod.markConstructionChecked === "function") {
-                pcMod.markConstructionChecked(cs);
-              }
-              insertConstructionCheckEntry(currentRun, cs, Math.max(0, idx - 1), rerender);
-            });
+            // 操作区：左侧两层状态机（未确认 -> 进场/不进场；已进场 -> 布设中/检查/撤场中/已撤场），右侧固定 整改 + 更多
+            var barR = document.createElement("div");
+            barR.className = "pr-leg-action-bar";
+            var leftActs = document.createElement("div");
+            leftActs.className = "pr-leg-left-acts";
+
+            function persistSite() {
+              cs.updatedAt = Date.now();
+              if (typeof App.commitData === "function") App.commitData();
+              rerender();
+            }
+
+            if (cs.entryStatus !== "已进场") {
+              var enterBtn = document.createElement("button");
+              enterBtn.type = "button"; enterBtn.className = "btn btn-sm btn-primary pr-leg-act-btn";
+              enterBtn.textContent = "进场";
+              enterBtn.addEventListener("click", function () {
+                cs.entryStatus = "已进场";
+                cs.stage = cs.stage || "布设中";
+                cs.status = "在施";
+                persistSite();
+              });
+              var noEnterBtn = document.createElement("button");
+              noEnterBtn.type = "button"; noEnterBtn.className = "btn btn-sm btn-outline pr-leg-act-btn";
+              noEnterBtn.textContent = "不进场";
+              noEnterBtn.addEventListener("click", function () {
+                cs.entryStatus = "不进场";
+                cs.status = "已结束";
+                App.UI.showToast("已标记「不进场」并归档", "info");
+                persistSite();
+              });
+              leftActs.appendChild(enterBtn);
+              leftActs.appendChild(noEnterBtn);
+            } else {
+              [
+                { k: "布设中", cls: "btn-outline" },
+                { k: "检查", cls: "btn-primary" },
+                { k: "撤场中", cls: "btn-outline" },
+                { k: "已撤场", cls: "btn-outline" }
+              ].forEach(function (stCfg) {
+                var b = document.createElement("button");
+                b.type = "button";
+                var isCur = cs.stage === stCfg.k;
+                b.className = "btn btn-sm " + (isCur || stCfg.k === "检查" ? "btn-primary" : stCfg.cls) + " pr-leg-stage-btn";
+                b.textContent = stCfg.k;
+                b.addEventListener("click", function () {
+                  cs.stage = stCfg.k;
+                  if (stCfg.k === "检查") {
+                    cs.status = "在施";
+                    if (pcMod && typeof pcMod.markConstructionChecked === "function") pcMod.markConstructionChecked(cs);
+                    insertConstructionCheckEntry(currentRun, cs, Math.max(0, idx - 1), rerender);
+                    return;
+                  }
+                  if (stCfg.k === "已撤场") {
+                    cs.exitStatus = "已撤场";
+                    cs.status = "已结束";
+                    App.UI.showToast("已标记「已撤场」并归档", "success");
+                  } else {
+                    cs.status = stCfg.k;
+                    App.UI.showToast("已更新为「" + stCfg.k + "」", "info");
+                  }
+                  persistSite();
+                });
+                leftActs.appendChild(b);
+              });
+            }
+
+            var rightActs = document.createElement("div");
+            rightActs.className = "pr-leg-right-acts";
             var rectBtn = document.createElement("button");
             rectBtn.type = "button"; rectBtn.className = "btn btn-sm btn-danger-outline pr-leg-act-btn";
-            rectBtn.textContent = "问题整改";
+            rectBtn.textContent = "整改";
             rectBtn.addEventListener("click", function () {
-              if (pcMod && typeof pcMod.openConstructionRectifyModal === "function") {
-                pcMod.openConstructionRectifyModal(cs);
-              } else {
-                App.UI.showToast("请到施工详情中登记整改", "info");
-              }
+              if (pcMod && typeof pcMod.openConstructionRectifyModal === "function") pcMod.openConstructionRectifyModal(cs);
+              else App.UI.showToast("请到施工详情中登记整改", "info");
             });
-            var insB = document.createElement("button");
-            insB.type = "button"; insB.className = "btn btn-sm btn-outline pr-leg-act-btn";
-            insB.textContent = "插入检查";
-            insB.addEventListener("click", function () { insertConstructionCheckEntry(currentRun, cs, Math.max(0, idx - 1), rerender); });
-            actR.appendChild(okBtn);
-            actR.appendChild(rectBtn);
-            actR.appendChild(insB);
-            cardEl.appendChild(actR);
+
+            var mDet = document.createElement("details");
+            mDet.className = "pr-more-menu";
+            var mSum = document.createElement("summary");
+            mSum.className = "btn btn-sm btn-outline pr-leg-act-btn";
+            mSum.textContent = "更多 ▾";
+            mDet.appendChild(mSum);
+            var mPanel = document.createElement("div");
+            mPanel.className = "pr-more-panel";
+
+            var contacts = extractConstructionContacts(cs);
+            contacts.forEach(function (ct) {
+              var a = document.createElement("a");
+              a.className = "pr-more-item";
+              a.href = "tel:" + ct.phone;
+              a.style.textDecoration = "none";
+              a.textContent = "拨打 " + ct.label + " (" + ct.phone + ")";
+              mPanel.appendChild(a);
+            });
+            if (contacts.length === 0) {
+              var noTel = document.createElement("div");
+              noTel.className = "pr-more-item text-muted";
+              noTel.style.fontSize = "12px";
+              noTel.textContent = "暂无安全员电话";
+              mPanel.appendChild(noTel);
+            }
+
+            var insItem = document.createElement("button");
+            insItem.type = "button"; insItem.className = "pr-more-item"; insItem.textContent = "插入巡查检查记录";
+            insItem.addEventListener("click", function () { mDet.open = false; insertConstructionCheckEntry(currentRun, cs, Math.max(0, idx - 1), rerender); });
+            mPanel.appendChild(insItem);
+
+            if (cs.entryStatus === "已进场") {
+              var resetItem = document.createElement("button");
+              resetItem.type = "button"; resetItem.className = "pr-more-item"; resetItem.textContent = "重选进场/不进场";
+              resetItem.addEventListener("click", function () {
+                mDet.open = false;
+                cs.entryStatus = ""; cs.stage = ""; cs.exitStatus = ""; cs.status = "待查";
+                persistSite();
+              });
+              mPanel.appendChild(resetItem);
+            }
+
+            mDet.appendChild(mPanel);
+            rightActs.appendChild(rectBtn);
+            rightActs.appendChild(mDet);
+
+            barR.appendChild(leftActs);
+            barR.appendChild(rightActs);
+            cardEl.appendChild(barR);
             legCardBox.appendChild(cardEl);
           });
           root.appendChild(legCardBox);

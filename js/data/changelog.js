@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.62";
+  const APP_VERSION = "v2.6.63";
   const CHANGELOG = [
+    {
+      version: "v2.6.63",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "升级站间施工检查卡片为两层操作逻辑：第一层显示「进场 / 不进场」（不进场直接归档）；进场后显示「布设中 / 检查 / 撤场中 / 已撤场」",
+        "右侧固定「整改」与「更多 ▾」（支持一键 tel: 拨打现场安全员电话、插入巡查记录与重选进场状态），卡片完整显示桩号、施工单位、施工内容与时段"
+      ]
+    },
     {
       version: "v2.6.62",
       date: "2026-12-30",

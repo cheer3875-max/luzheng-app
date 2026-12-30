@@ -8790,3 +8790,32 @@ body.sat-body-lock {
   border-radius: 9px !important;
   white-space: nowrap;
 }
+
+/* ===== 施工两层状态机卡片 v2.6.63 ===== */
+.pr-leg-cons-meta {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+.pr-leg-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+.pr-leg-left-acts, .pr-leg-right-acts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pr-leg-stage-btn {
+  min-height: 34px !important;
+  padding: 0 10px !important;
+  font-size: 12.5px !important;
+  font-weight: 700 !important;
+  border-radius: 8px !important;
+  white-space: nowrap;
+}
