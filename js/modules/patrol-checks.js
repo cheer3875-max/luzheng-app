@@ -3426,6 +3426,7 @@
     formatFilteredConstructionSummary: formatFilteredConstructionSummary,
     openPasteConstructionModal: openPasteConstructionModal,
     openConstructionRectifyModal: openConstructionRectifyModal,
+    markConstructionNormal: markConstructionNormal,
     openConstructionCheckGroupMsgModal: openConstructionCheckGroupMsgModal,
     resolveLaneClosureState: resolveLaneClosureState,
     openServiceAreaManagerModal: openServiceAreaManagerModal,

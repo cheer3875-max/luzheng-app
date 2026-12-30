@@ -91,21 +91,35 @@
 
   function extractConstructionContacts(cs) {
     var out = [];
+    var seen = {};
     if (!cs) return out;
-    var addPhone = function (label, raw) {
+    var pushPhone = function (label, raw) {
       var digits = String(raw || "").replace(/[^\d]/g, "");
-      if (digits.length >= 7) {
-        out.push({ label: label, phone: digits });
+      if (digits.length >= 7 && !seen[digits]) {
+        seen[digits] = true;
+        out.push({ label: String(label || "现场安全员").trim(), phone: digits });
       }
     };
-    addPhone("安全员 " + (cs.safetyOfficer || ""), cs.safetyPhone || cs.safetyOfficerPhone);
-    if (out.length === 0) {
-      var combined = [cs.safetyOfficer, cs.contact, cs.manager, cs.phone, cs.contactPhone].filter(Boolean).join(" ");
-      var m = combined.match(/1\d{10}|\d{3,4}-?\d{7,8}/);
-      if (m) addPhone("现场安全员", m[0]);
+    pushPhone("安全员 " + (cs.safetyOfficer || ""), cs.safetyPhone || cs.safetyOfficerPhone);
+    if (cs.leaderPhone) pushPhone("负责人 " + (cs.leader || ""), cs.leaderPhone);
+    if (cs.phone) pushPhone("联系人", cs.phone);
+    if (cs.contactPhone) pushPhone("联系人", cs.contactPhone);
+
+    // 扫描 unit/company/contractor/safetyOfficer/contact/manager/note 等字段中嵌写的「安全员:钟文俊:18319702773」
+    var textPool = [
+      cs.safetyOfficer, cs.unit, cs.company, cs.contractor,
+      cs.contact, cs.manager, cs.leader, cs.note, cs.remark, cs.content
+    ].filter(Boolean).join(" ");
+    var labeledRe = /(安全员|负责人|联系人)[：:\s]*([\u4e00-\u9fa5]{1,5})?[：:\s]*(1\d{10}|\d{3,4}-\d{7,8})/g;
+    var m;
+    while ((m = labeledRe.exec(textPool)) !== null) {
+      var role = m[1] || "安全员";
+      var nm = m[2] ? (" " + m[2]) : "";
+      pushPhone(role + nm, m[3]);
     }
-    if (cs.leaderPhone && cs.leaderPhone !== (out[0] && out[0].phone)) {
-      addPhone("负责人 " + (cs.leader || ""), cs.leaderPhone);
+    var rawRe = /1\d{10}/g;
+    while ((m = rawRe.exec(textPool)) !== null) {
+      pushPhone("现场安全员", m[0]);
     }
     return out;
   }
@@ -1390,7 +1404,10 @@
                   cs.stage = stCfg.k;
                   if (stCfg.k === "检查") {
                     cs.status = "在施";
-                    if (pcMod && typeof pcMod.markConstructionChecked === "function") pcMod.markConstructionChecked(cs);
+                    if (pcMod && typeof pcMod.markConstructionNormal === "function") {
+                      pcMod.markConstructionNormal(cs);
+                      return;
+                    }
                     insertConstructionCheckEntry(currentRun, cs, Math.max(0, idx - 1), rerender);
                     return;
                   }
@@ -1443,6 +1460,18 @@
               noTel.textContent = "暂无安全员电话";
               mPanel.appendChild(noTel);
             }
+
+            var grpItem = document.createElement("button");
+            grpItem.type = "button"; grpItem.className = "pr-more-item"; grpItem.textContent = "施工检查 · 发群信息";
+            grpItem.addEventListener("click", function () {
+              mDet.open = false;
+              if (pcMod && typeof pcMod.openConstructionCheckGroupMsgModal === "function") {
+                pcMod.openConstructionCheckGroupMsgModal(cs);
+              } else {
+                App.UI.showToast("发群功能暂不可用", "warning");
+              }
+            });
+            mPanel.appendChild(grpItem);
 
             var insItem = document.createElement("button");
             insItem.type = "button"; insItem.className = "pr-more-item"; insItem.textContent = "插入巡查检查记录";

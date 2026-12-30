@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.63";
+  const APP_VERSION = "v2.6.64";
   const CHANGELOG = [
+    {
+      version: "v2.6.64",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "修复站间施工卡片「更多 ▾」显示「暂无安全员电话」的 Bug：补充扫描 unit/company/contractor 等字段中嵌写的「安全员:姓名:手机号」并支持一键 tel: 拨号",
+        "点击施工卡片「检查」恢复调起原版「记录施工正常检查」弹窗（可设置开始时间与时长并无缝衔接「施工检查 · 发群信息」），「更多 ▾」同步补挂「施工检查 · 发群信息」快捷入口"
+      ]
+    },
     {
       version: "v2.6.63",
       date: "2026-12-30",
