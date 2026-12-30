@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.104";
+  const APP_VERSION = "v2.6.105";
   const CHANGELOG = [
+    {
+      version: "v2.6.105",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "修复 Excel 导入施工时段出现 5 位序列号（如「46384 7：00-24：00」）的问题：先分别转换 dateStart/dateEnd/time 再拼接，同时兼容内嵌 Excel 日期序列号转换与全角冒号规整为半角（如「2026-12-28 7:00-24:00」）"
+      ]
+    },
     {
       version: "v2.6.104",
       date: "2026-12-30",

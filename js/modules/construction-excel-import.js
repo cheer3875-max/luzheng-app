@@ -637,13 +637,22 @@
   }
 
   function normalizeTimeString(raw, date1904, timezoneOffset) {
-    var s = sanitizeCellText(raw);
+    var s = sanitizeCellText(raw).replace(/：/g, ":").replace(/－/g, "-");
     if (!s) return "";
     var tz = String(timezoneOffset || "+08:00");
     if (/^\d{5}(\.\d+)?$/.test(s)) {
       var p = excelSerialToDateParts(Number(s), date1904);
       if (p) return p.y + "-" + p.m + "-" + p.d + (p.hh !== "00" || p.mm !== "00" ? (" " + p.hh + ":" + p.mm + " (" + tz + ")") : "");
     }
+    // 兼容拼接字符串内嵌的 Excel 5 位日期序列号（如 "46384 7:00-24:00" -> "2026-12-28 7:00-24:00"）
+    s = s.replace(/\b(\d{5})\b/g, function (match, numStr) {
+      var n = Number(numStr);
+      if (n >= 35000 && n <= 65000) {
+        var dp = excelSerialToDateParts(n, date1904);
+        if (dp) return dp.y + "-" + dp.m + "-" + dp.d;
+      }
+      return match;
+    });
     return s.replace(/(\d{4})[.\/](\d{1,2})[.\/](\d{1,2})/g, function (_, y, m, d) {
       return y + "-" + String(m).padStart(2, "0") + "-" + String(d).padStart(2, "0");
     });
@@ -840,8 +849,10 @@
     var dirInfo = resolveDirection(get("direction"), stakeRange, cfg);
     var lineCode = resolveLineCode(get("lineCode"), stakeRange.display, cfg);
     var ownerInfo = splitOwnerAndPhone(get("owner"));
-    var scheduleRaw = [get("dateStart"), get("dateEnd"), get("time")].filter(Boolean).join(" ");
-    var schedule = normalizeTimeString(scheduleRaw, Boolean(o.date1904), cfg.timezoneOffset);
+    var scheduleParts = [get("dateStart"), get("dateEnd"), get("time")].filter(Boolean).map(function (part) {
+      return normalizeTimeString(part, Boolean(o.date1904), cfg.timezoneOffset);
+    });
+    var schedule = scheduleParts.join(" ");
     var ownership = classifyOwnership(lineCode, stakeRange, cfg, activeSquadId);
     var status = normalizeStatus(get("status"), cfg);
 
