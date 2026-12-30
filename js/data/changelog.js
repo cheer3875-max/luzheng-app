@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.82";
+  const APP_VERSION = "v2.6.83";
   const CHANGELOG = [
+    {
+      version: "v2.6.83",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "在「更多 ▾」菜单恢复「结束本趟」（仅进行中趟次显示，点击后全部收起并置为待命）",
+        "巡查路线下方直接呈现「本班待检施工」列表（长期施工三班全显、含待整改与早班待查施工），按当前巡查方向与上一站桩号智能排序（往广州递增、往广西递减），下一处即将轮到的施工自动升到最前并标「即将到达」"
+      ]
+    },
     {
       version: "v2.6.82",
       date: "2026-12-30",

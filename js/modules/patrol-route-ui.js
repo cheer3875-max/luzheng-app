@@ -2086,6 +2086,19 @@
             App.UI.showToast(ok ? "已复制整班合并记录" : "复制失败", ok ? "success" : "warning");
           });
         });
+        if (currentRun.status === "active") {
+          addMoreAction("结束本趟", function () {
+            currentRun.status = "finished";
+            currentRun.finishedAt = formatIsoWithOffset(Date.now());
+            currentRun.updatedAt = Date.now();
+            sharedExpandedEntryId = "";
+            App.CustomDB.savePatrolRouteRun(currentRun);
+            var lastEntry = (currentRun.entries || []).slice().reverse().find(function (x) { return x && !x.skipped && x.arrivedAt; }) || { name: "四会中心站", direction: "" };
+            updateSquadLiveStatusFromEntry(currentRun, lastEntry, "standby", lastEntry.direction);
+            if (onChanged) onChanged();
+            rerender();
+          });
+        }
       }
       addMoreAction(loadShowAllNodes() ? "切换：仅显示下一站（推荐）" : "显示全部预设站点", function () {
         saveShowAllNodes(!loadShowAllNodes());
@@ -3107,28 +3120,84 @@
         unIssDet.appendChild(unIssBody);
         root.appendChild(unIssDet);
       }
-      if (legAssign.unassigned.length > 0) {
-        var unDet = document.createElement("details");
-        unDet.className = "pr-rel-bar";
-        var unSum = document.createElement("summary");
-        unSum.textContent = "待定位施工（" + legAssign.unassigned.length + "）· 补填站点桩号可自动归位到站间";
-        unDet.appendChild(unSum);
-        var unBody = document.createElement("div");
-        unBody.className = "pr-rel-body";
-        sortConstructionsByDirection(legAssign.unassigned, curLegDir).forEach(function (cs) {
-          var row = document.createElement("div"); row.className = "pr-inline-cons-row";
-          var txt = document.createElement("span"); txt.className = "pr-inline-cons-txt";
-          var oor = detectOutOfRangeStakeTag(cs.stake, bounds.minM, bounds.maxM);
-          txt.textContent = (cs.stake ? (cs.stake + " · ") : "") + String(cs.name || cs.content || cs.project || "施工") + (oor ? (" [" + oor + "]") : "");
-          var ops = document.createElement("div"); ops.className = "pr-inline-ops";
-          var insB = document.createElement("button"); insB.type = "button"; insB.className = "btn btn-sm btn-outline pr-mini-btn"; insB.textContent = "插入检查";
-          insB.addEventListener("click", function () { insertConstructionCheckEntry(currentRun, cs, activeEntryIdx, rerender); });
-          ops.appendChild(insB);
-          row.appendChild(txt); row.appendChild(ops);
-          unBody.appendChild(row);
+      // 本班待检施工（长期三班均显示；按当前行驶方向与上一站桩号智能排序，即将轮到的施工自动升到最前）
+      var shiftPendingSites = allSites.filter(function (cs) {
+        if (!cs) return false;
+        if (cs.isLongTerm || /长期/.test(String(cs.termType || ""))) return true;
+        if (cs.status === "待整改") return true;
+        if (cs.schedule && String(cs.schedule).indexOf(curShiftDate) !== -1) return true;
+        // 含早班待准备检查及未标日期的在施/布设中施工
+        return !cs.schedule || cs.entryStatus === "已进场" || cs.stage === "布设中";
+      });
+      if (shiftPendingSites.length > 0) {
+        var pCtxSort = deriveCurrentPatrolContext(currentRun, bounds);
+        var activeDirSort = pCtxSort ? pCtxSort.currentDirection : curLegDir;
+        var isAscSort = /广州|up|北/.test(String(activeDirSort || ""));
+        var refStakeM = (pCtxSort && pCtxSort.prevStakeM !== null) ? pCtxSort.prevStakeM : 2677794;
+        var sortedPending = shiftPendingSites.slice().sort(function (a, b) {
+          var pa = parseStakeFirstAndAll(a.stake || "").first;
+          var pb = parseStakeFirstAndAll(b.stake || "").first;
+          var aAhead = pa !== null && (isAscSort ? pa >= refStakeM : pa <= refStakeM);
+          var bAhead = pb !== null && (isAscSort ? pb >= refStakeM : pb <= refStakeM);
+          if (aAhead !== bAhead) return aAhead ? -1 : 1;
+          if (pa !== null && pb !== null) return isAscSort ? (pa - pb) : (pb - pa);
+          if (pa !== null) return -1;
+          if (pb !== null) return 1;
+          return 0;
         });
-        unDet.appendChild(unBody);
-        root.appendChild(unDet);
+
+        var pendingBox = document.createElement("div");
+        pendingBox.className = "section-stack";
+        pendingBox.style.cssText = "margin-top:6px;gap:6px;";
+        var pHead = document.createElement("div");
+        pHead.style.cssText = "display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--text-muted);padding:0 2px;";
+        var pTitle = document.createElement("span");
+        pTitle.textContent = "本班待检施工（" + sortedPending.length + " 处 · 按" + shortDirLabel(activeDirSort) + (isAscSort ? "递增" : "递减") + "排序）";
+        pHead.appendChild(pTitle);
+        pendingBox.appendChild(pHead);
+
+        var pcModPend = App.Modules && App.Modules["patrol-checks"];
+        sortedPending.forEach(function (cs, sIdx) {
+          var ps = parseStakeFirstAndAll(cs.stake || "").first;
+          var isNextUp = sIdx === 0 && ps !== null && (isAscSort ? ps >= refStakeM : ps <= refStakeM);
+          var cardEl = document.createElement("div");
+          cardEl.className = "pr-leg-cons-card";
+          if (isNextUp) {
+            cardEl.style.borderColor = "var(--primary, #3b82f6)";
+          }
+          var hR = document.createElement("div"); hR.className = "pr-leg-cons-head";
+          var lR = document.createElement("div"); lR.className = "badge-row";
+          if (isNextUp) lR.appendChild(App.UI.createBadge("即将到达", "primary"));
+          if (cs.isLongTerm || /长期/.test(String(cs.termType || ""))) lR.appendChild(App.UI.createBadge("长期", "warning"));
+          if (cs.stake) lR.appendChild(App.UI.createBadge(cs.stake, "primary"));
+          var tS = document.createElement("strong"); tS.className = "pr-leg-cons-title";
+          tS.textContent = String(cs.content || cs.title || cs.project || cs.name || "涉路施工");
+          lR.appendChild(tS);
+          hR.appendChild(lR);
+          var stL = cs.stage || cs.status || "在施";
+          hR.appendChild(App.UI.createBadge(stL, cs.status === "待整改" ? "danger" : "info"));
+          cardEl.appendChild(hR);
+
+          var opsR = document.createElement("div"); opsR.className = "pr-inline-ops";
+          var chkB = document.createElement("button"); chkB.type = "button";
+          chkB.className = "btn btn-sm btn-primary pr-mini-btn"; chkB.textContent = "检查";
+          chkB.addEventListener("click", function () {
+            if (pcModPend && typeof pcModPend.markConstructionNormal === "function") {
+              pcModPend.markConstructionNormal(cs);
+            } else {
+              insertConstructionCheckEntry(currentRun, cs, activeEntryIdx, rerender);
+            }
+          });
+          var insB2 = document.createElement("button"); insB2.type = "button";
+          insB2.className = "btn btn-sm btn-outline pr-mini-btn"; insB2.textContent = "插入记录";
+          insB2.addEventListener("click", function () {
+            insertConstructionCheckEntry(currentRun, cs, activeEntryIdx, rerender);
+          });
+          opsR.appendChild(chkB); opsR.appendChild(insB2);
+          cardEl.appendChild(opsR);
+          pendingBox.appendChild(cardEl);
+        });
+        root.appendChild(pendingBox);
       }
     }
 
