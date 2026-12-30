@@ -197,8 +197,10 @@
    * 自动跳过同趟已打卡收费站（visitedTollGates）、同侧已查服务区（visitedServiceAreas）与已跳过站（skippedNames），
    * 彻底消除「掉头后重复出现已去过的大旺站」及「点跳过连出 8 个灰色虚环」死循环。
    */
-  function predictNextNode(lastEntry, visitedArg) {
+  function predictNextNode(lastEntry, visitedArg, opts) {
     if (!lastEntry) return null;
+    var o = opts || {};
+    var allowRevisitOnRemaining = Boolean(o.allowRevisitOnRemaining);
     var curName = String(lastEntry.name || "").trim();
     var outDir = dirToLabel(lastEntry.direction || "广州方向");
     var visited = visitedArg || { visitedTollGates: new Set(), visitedServiceAreas: new Set(), skippedNames: new Set() };
@@ -228,25 +230,44 @@
     var step = outDir === "广州方向" ? 1 : -1;
     var nextIdx = idx + step;
 
-    // 沿走廊推进，跳过已打卡/已跳过站点
+    function buildCandFromCorridor(target, isRevisit) {
+      var nm = target.nodeType === "service_area" ? (outDir === "广州方向" ? target.southName : target.northName) : target.name;
+      var autoUturn = Boolean(target.isBoundary);
+      var nextDir = autoUturn ? oppositeDir(outDir) : outDir;
+      return {
+        name: nm,
+        nodeType: target.nodeType,
+        stake: target.stake,
+        stakeM: target.stakeM,
+        direction: nextDir,
+        didUturn: autoUturn,
+        actionMode: autoUturn ? "uturn" : (isRevisit && target.nodeType === "toll_gate" ? "pass" : target.defaultAction),
+        noteTemplate: autoUturn ? TOLL_GATE_MODES[3].tpl : (isRevisit && target.nodeType === "toll_gate" ? TOLL_GATE_MODES[0].tpl : target.tpl),
+        isRevisitPass: Boolean(isRevisit)
+      };
+    }
+
+    // 第 1 遍：沿走廊优先推进到尚未打卡/未跳过的站点
     while (nextIdx >= 0 && nextIdx < SQUAD3_CORRIDOR.length) {
       var target = SQUAD3_CORRIDOR[nextIdx];
       var nm = target.nodeType === "service_area" ? (outDir === "广州方向" ? target.southName : target.northName) : target.name;
       if (!isAlreadyVisitedOrSkipped(nm, target.nodeType)) {
-        var autoUturn = Boolean(target.isBoundary);
-        var nextDir = autoUturn ? oppositeDir(outDir) : outDir;
-        return {
-          name: nm,
-          nodeType: target.nodeType,
-          stake: target.stake,
-          stakeM: target.stakeM,
-          direction: nextDir,
-          didUturn: autoUturn,
-          actionMode: autoUturn ? "uturn" : target.defaultAction,
-          noteTemplate: autoUturn ? TOLL_GATE_MODES[3].tpl : target.tpl
-        };
+        return buildCandFromCorridor(target, false);
       }
       nextIdx += step;
+    }
+
+    // 第 2 遍（中途掉头且仍有未遍历必巡站时）：允许按行驶方向重复过站（直行或至前方收费站再掉头折返补完剩余站点）
+    if (allowRevisitOnRemaining) {
+      var immIdx = idx + step;
+      while (immIdx >= 0 && immIdx < SQUAD3_CORRIDOR.length) {
+        var immTarget = SQUAD3_CORRIDOR[immIdx];
+        // 重复过站优先给出前方收费站（可直行或掉头折返），跳过已查过的同侧服务区
+        if (immTarget.nodeType === "toll_gate") {
+          return buildCandFromCorridor(immTarget, true);
+        }
+        immIdx += step;
+      }
     }
     return null;
   }
@@ -1496,11 +1517,39 @@
     };
   }
 
+  function resolveRunRequiredStopKeys(run, tpls) {
+    if (run && Array.isArray(run.requiredStopKeys) && run.requiredStopKeys.length > 0) {
+      return run.requiredStopKeys.slice();
+    }
+    var list = Array.isArray(tpls) ? tpls : loadTemplates();
+    var matchedTpl = run && run.templateId ? list.find(function (t) { return t && t.id === run.templateId; }) : null;
+    if (!matchedTpl && run) {
+      var rk = detectRouteKindFromName(run.templateName);
+      matchedTpl = list.find(function (t) { return t && detectRouteKindFromName(t.name) === rk; }) || buildExampleTemplate(rk || "gz_first");
+    }
+    if (matchedTpl && Array.isArray(matchedTpl.nodes) && matchedTpl.nodes.length > 0) {
+      return buildRequiredStopKeys(matchedTpl.nodes);
+    }
+    return buildRequiredStopKeys((run && run.entries) || []);
+  }
+
+  function formatStopKeyDisplay(k) {
+    var parts = String(k || "").split("|");
+    var nm = parts[1] || k;
+    var side = parts[2] || "";
+    if (side === "N") return nm + "北区";
+    if (side === "S") return nm + "南区";
+    return nm;
+  }
+
   function recomputeDynamicNextEntry(currentRun, idx, entry) {
     if (loadShowAllNodes()) return;
     var kept = currentRun.entries.slice(0, idx + 1);
     var visited = buildVisitedSets(kept);
-    var predicted = predictNextNode(entry, visited);
+    var rules = (App.ProjectConfig && App.ProjectConfig.DEFAULT_PROJECT_CONFIG && App.ProjectConfig.DEFAULT_PROJECT_CONFIG.rules) || {};
+    var reqKeys = resolveRunRequiredStopKeys(currentRun);
+    var gateBefore = evaluateReturnToBaseGate({ entries: kept, waivedSkipKeys: currentRun.waivedSkipKeys, earlyReturnAuthorized: currentRun.earlyReturnAuthorized }, reqKeys, rules);
+    var predicted = predictNextNode(entry, visited, { allowRevisitOnRemaining: !gateBefore.returnUnlocked });
     if (predicted) {
       kept.push({
         entryId: "e_dyn_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1000),
@@ -1509,21 +1558,17 @@
         arrivedAt: "", leftAt: "", subLeftAt: "",
         direction: predicted.direction, didUturn: Boolean(predicted.didUturn),
         actionMode: predicted.actionMode,
+        isRevisitPass: Boolean(predicted.isRevisitPass),
         serviceAreaFlags: predicted.nodeType === "service_area" ? defaultServiceAreaFlags(predicted.name) : { hygieneScope: "", parkPrefix: "", lngConstructionEnclosed: false },
         skipped: false, note: predicted.noteTemplate || "",
         geo: null, autoMatchedIssueIds: [], linkedIssueIds: [], linkedConstructionIds: [], excludedIds: []
       });
     }
-    var rules = (App.ProjectConfig && App.ProjectConfig.DEFAULT_PROJECT_CONFIG && App.ProjectConfig.DEFAULT_PROJECT_CONFIG.rules) || {};
-    var reqKeys = Array.isArray(currentRun.requiredStopKeys) && currentRun.requiredStopKeys.length > 0
-      ? currentRun.requiredStopKeys
-      : buildRequiredStopKeys(currentRun.entries);
-    var gate = evaluateReturnToBaseGate({ entries: kept, waivedSkipKeys: currentRun.waivedSkipKeys, earlyReturnAuthorized: currentRun.earlyReturnAuthorized }, reqKeys, rules);
     var hasPendingBaseAfter = kept.slice(idx + 1).some(function (x) {
       return x && x.entryType === "base" && !x.skipped && !x.arrivedAt;
     });
     var isCurrentReturnBase = entry && entry.entryType === "base" && entry.baseRole === "end";
-    if (gate.returnUnlocked && !hasPendingBaseAfter && !isCurrentReturnBase) {
+    if (gateBefore.returnUnlocked && !hasPendingBaseAfter && !isCurrentReturnBase) {
       kept.push(createReturnBaseEntry((entry && (entry.outgoingDirection || entry.direction)) || "广西方向"));
     }
     currentRun.entries = kept;
@@ -2246,6 +2291,7 @@
       status: "active",
       startedAt: nowIso,
       finishedAt: "",
+      requiredStopKeys: buildRequiredStopKeys(tpl.nodes || []),
       entries: entries,
       handoverItems: [],
       equipment: {},
@@ -4080,52 +4126,102 @@
         root.appendChild(card);
       });
 
-      // 存量/空队列活跃趟次兜底：只要本趟仍为 active 且无待打卡站点，始终显示可操作的「回四会中心站 / +临时下收费站 / 结束本趟」操作卡
+      // 存量/空队列活跃趟次兜底：严格受「路线遍历完成门控」约束，未遍历完禁止显示「回四会中心站」与「结束本趟」
       if (!isRunFinished && patrolProg.nextPendingIdx < 0) {
+        var fbRules = (App.ProjectConfig && App.ProjectConfig.DEFAULT_PROJECT_CONFIG && App.ProjectConfig.DEFAULT_PROJECT_CONFIG.rules) || {};
+        var fbReqKeys = resolveRunRequiredStopKeys(currentRun, tpls);
+        var fbGate = evaluateReturnToBaseGate(currentRun, fbReqKeys, fbRules);
         var emptyNextCard = document.createElement("div");
         emptyNextCard.className = "pr-inline-node-card is-empty-fallback";
         var enh = document.createElement("div");
         enh.className = "pr-inline-head";
         var ent = document.createElement("strong");
         ent.className = "pr-inline-title";
-        ent.textContent = "后续暂无待打卡站点 · 可继续巡查或回站";
-        enh.appendChild(ent);
-        emptyNextCard.appendChild(enh);
         var eOpsFb = document.createElement("div");
         eOpsFb.className = "pr-inline-ops";
-        var retBtn = document.createElement("button");
-        retBtn.type = "button"; retBtn.className = "btn btn-sm btn-primary pr-mini-btn"; retBtn.textContent = "回四会中心站";
-        retBtn.addEventListener("click", function () {
-          var lastD = patrolProg.lastDoneStation;
-          var retEntry = createReturnBaseEntry((lastD && lastD.direction) || "广西方向");
-          currentRun.entries.push(retEntry);
-          sharedExpandedEntryId = retEntry.entryId;
-          currentRun.updatedAt = Date.now();
-          App.CustomDB.savePatrolRouteRun(currentRun);
-          rerender();
-        });
-        var tempStopBtn = document.createElement("button");
-        tempStopBtn.type = "button"; tempStopBtn.className = "btn btn-sm btn-outline pr-mini-btn"; tempStopBtn.textContent = "+ 临时下收费站";
-        tempStopBtn.addEventListener("click", function () {
-          openInsertEntryModal(Math.max(0, (currentRun.entries || []).length - 1), currentRun, rerender);
-        });
-        var endTripBtn = document.createElement("button");
-        endTripBtn.type = "button"; endTripBtn.className = "btn btn-sm btn-ghost-subtle pr-mini-btn"; endTripBtn.textContent = "结束本趟";
-        endTripBtn.addEventListener("click", function () {
-          App.UI.confirmDialog("结束本趟巡查", "确认结束本趟巡查吗？结束后可随时查看历史记录或开启新一趟。", { confirmText: "确认结束" }).then(function (ok) {
-            if (!ok) return;
-            currentRun.status = "finished";
-            currentRun.finishedAt = formatIsoWithOffset(Date.now());
+
+        if (!fbGate.returnUnlocked) {
+          var missingNames = fbGate.pendingStopKeys.concat(fbGate.skippedStopKeys).map(formatStopKeyDisplay).join("、");
+          ent.textContent = fbGate.reason === "has_unwaived_skipped"
+            ? ("尚有 " + fbGate.skippedStopKeys.length + " 站跳过未查（" + missingNames + "），完成后再回站")
+            : ("尚有 " + fbGate.pendingStopKeys.length + " 站未遍历（" + missingNames + "），可继续前行重复过站折返");
+          enh.appendChild(ent);
+          emptyNextCard.appendChild(enh);
+
+          if (fbGate.reason === "has_pending") {
+            var contBtn = document.createElement("button");
+            contBtn.type = "button"; contBtn.className = "btn btn-sm btn-primary pr-mini-btn"; contBtn.textContent = "继续巡查下一站（允许重复过站）";
+            contBtn.addEventListener("click", function () {
+              var lastIdx = patrolProg.lastDoneIdx >= 0 ? patrolProg.lastDoneIdx : Math.max(0, currentRun.entries.length - 1);
+              var lastE = currentRun.entries[lastIdx];
+              if (lastE) {
+                recomputeDynamicNextEntry(currentRun, lastIdx, lastE);
+                var nextT = currentRun.entries.find(function (x) { return x && !x.skipped && !x.arrivedAt; });
+                if (nextT) sharedExpandedEntryId = nextT.entryId;
+                currentRun.updatedAt = Date.now();
+                App.CustomDB.savePatrolRouteRun(currentRun);
+                rerender();
+              }
+            });
+            eOpsFb.appendChild(contBtn);
+          } else if (fbGate.reason === "has_unwaived_skipped") {
+            var waiveBtn = document.createElement("button");
+            waiveBtn.type = "button"; waiveBtn.className = "btn btn-sm btn-outline pr-mini-btn"; waiveBtn.textContent = "确认跳过并回站";
+            waiveBtn.addEventListener("click", function () {
+              App.UI.confirmDialog("确认跳过未查站点并回站？", "以下站点已跳过未查：" + missingNames + "。确认免查并解锁回站吗？", { confirmText: "确认并解锁回站" }).then(function (ok) {
+                if (!ok) return;
+                currentRun.waivedSkipKeys = (currentRun.waivedSkipKeys || []).concat(fbGate.skippedStopKeys);
+                currentRun.updatedAt = Date.now();
+                App.CustomDB.savePatrolRouteRun(currentRun);
+                rerender();
+              });
+            });
+            eOpsFb.appendChild(waiveBtn);
+          }
+          var tempStopBtnLock = document.createElement("button");
+          tempStopBtnLock.type = "button"; tempStopBtnLock.className = "btn btn-sm btn-outline pr-mini-btn"; tempStopBtnLock.textContent = "+ 临时下收费站";
+          tempStopBtnLock.addEventListener("click", function () {
+            openInsertEntryModal(Math.max(0, (currentRun.entries || []).length - 1), currentRun, rerender);
+          });
+          eOpsFb.appendChild(tempStopBtnLock);
+        } else {
+          ent.textContent = "全部必巡站点已完成 · 可回站归队";
+          enh.appendChild(ent);
+          emptyNextCard.appendChild(enh);
+          var retBtn = document.createElement("button");
+          retBtn.type = "button"; retBtn.className = "btn btn-sm btn-primary pr-mini-btn"; retBtn.textContent = "回四会中心站";
+          retBtn.addEventListener("click", function () {
+            var lastD = patrolProg.lastDoneStation;
+            var retEntry = createReturnBaseEntry((lastD && lastD.direction) || "广西方向");
+            currentRun.entries.push(retEntry);
+            sharedExpandedEntryId = retEntry.entryId;
             currentRun.updatedAt = Date.now();
-            sharedExpandedEntryId = "";
             App.CustomDB.savePatrolRouteRun(currentRun);
-            var lastEntry = patrolProg.lastDoneStation || { name: "四会中心站", direction: "" };
-            updateSquadLiveStatusFromEntry(currentRun, lastEntry, "standby", lastEntry.direction);
-            if (onChanged) onChanged();
             rerender();
           });
-        });
-        eOpsFb.appendChild(retBtn); eOpsFb.appendChild(tempStopBtn); eOpsFb.appendChild(endTripBtn);
+          var tempStopBtn = document.createElement("button");
+          tempStopBtn.type = "button"; tempStopBtn.className = "btn btn-sm btn-outline pr-mini-btn"; tempStopBtn.textContent = "+ 临时下收费站";
+          tempStopBtn.addEventListener("click", function () {
+            openInsertEntryModal(Math.max(0, (currentRun.entries || []).length - 1), currentRun, rerender);
+          });
+          var endTripBtn = document.createElement("button");
+          endTripBtn.type = "button"; endTripBtn.className = "btn btn-sm btn-ghost-subtle pr-mini-btn"; endTripBtn.textContent = "结束本趟";
+          endTripBtn.addEventListener("click", function () {
+            App.UI.confirmDialog("结束本趟巡查", "确认结束本趟巡查吗？结束后可随时查看历史记录或开启新一趟。", { confirmText: "确认结束" }).then(function (ok) {
+              if (!ok) return;
+              currentRun.status = "finished";
+              currentRun.finishedAt = formatIsoWithOffset(Date.now());
+              currentRun.updatedAt = Date.now();
+              sharedExpandedEntryId = "";
+              App.CustomDB.savePatrolRouteRun(currentRun);
+              var lastEntry = patrolProg.lastDoneStation || { name: "四会中心站", direction: "" };
+              updateSquadLiveStatusFromEntry(currentRun, lastEntry, "standby", lastEntry.direction);
+              if (onChanged) onChanged();
+              rerender();
+            });
+          });
+          eOpsFb.appendChild(retBtn); eOpsFb.appendChild(tempStopBtn); eOpsFb.appendChild(endTripBtn);
+        }
         emptyNextCard.appendChild(eOpsFb);
         root.appendChild(emptyNextCard);
       }

@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.98";
+  const APP_VERSION = "v2.6.99";
   const CHANGELOG = [
+    {
+      version: "v2.6.99",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "彻底修复「中途掉头后仍弹出回四会中心站」缺陷：createRunFromTemplate() 启动即快照全量 requiredStopKeys（存量趟次从模板推导，绝不用截断后的 entries）；当仍有未巡查站点时，predictNextNode() 允许沿新行驶方向重复过站（如龙甫北区掉头往广州后正常推导出大旺站），且空队列兜底卡严禁在未遍历完成前显示「回四会中心站」与「结束本趟」"
+      ]
+    },
     {
       version: "v2.6.98",
       date: "2026-12-30",
