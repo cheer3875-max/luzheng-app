@@ -5835,6 +5835,38 @@
     }
 
     handoverHead.appendChild(handoverLabel);
+    const fillHandoverBtn = document.createElement("button");
+    fillHandoverBtn.type = "button";
+    fillHandoverBtn.className = "btn btn-sm btn-ghost-subtle";
+    fillHandoverBtn.textContent = "填入移交汇总";
+    fillHandoverBtn.addEventListener("click", function () {
+      if (!App.Handover || typeof App.Handover.listShiftHandovers !== "function") return;
+      const hItems = App.Handover.listShiftHandovers(current.date || "", current.shiftKey || "");
+      if (hItems.length === 0) {
+        App.UI.showToast("本班暂无移交事项", "info");
+        return;
+      }
+      const res = App.Handover.appendHandoverSummaryToNote(handoverInput, hItems);
+      current.handoverNote = handoverInput.value;
+      persistDraft({ silent: true });
+      App.UI.showToast(
+        res.added > 0
+          ? ("已追加 " + res.added + " 条移交事项" + (res.skipped > 0 ? ("（跳过重复 " + res.skipped + " 条）") : ""))
+          : "移交事项已全部在备注中，未重复追加",
+        res.added > 0 ? "success" : "info"
+      );
+    });
+    handoverHead.appendChild(fillHandoverBtn);
+    if (App.Handover && typeof App.Handover.renderHandoverCard === "function") {
+      const handoverCardHost = document.createElement("div");
+      handoverCardHost.style.marginBottom = "10px";
+      App.Handover.renderHandoverCard(handoverCardHost, {
+        shiftDate: current.date || "",
+        shiftId: current.shiftKey || "",
+        crewName: current.crewName || ""
+      });
+      counterCard.appendChild(handoverCardHost);
+    }
     handoverGroup.appendChild(handoverHead);
     handoverGroup.appendChild(handoverInput);
     handoverGroup.style.marginBottom = "8px";

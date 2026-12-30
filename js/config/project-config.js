@@ -14,6 +14,15 @@
     projectId: "proj_g55_gz",
     projectName: "二广高速（三中队辖区示例配置）",
     timezoneOffset: "+08:00",
+    shiftSchedule: [
+      { id: "morning", label: "早班" },
+      { id: "middle", label: "中班" },
+      { id: "night", label: "夜班" }
+    ],
+    handoverTargets: [
+      { id: "next_shift", label: "下一班（自动映射）", type: "shift" },
+      { id: "internal_office", label: "内业", type: "office" }
+    ],
     stakeFormat: {
       prefix: "K",
       ascendingDir: {
@@ -71,20 +80,25 @@
     squads: [
       {
         squadId: "squad_1",
+        squadCode: "1",
         squadName: "一中队",
         segments: [],
         splitStakeM: null,
-        splitMode: "by_direction"
+        splitMode: "by_direction",
+        caseNumberFormat: { defaultPrefixPattern: "[{year}]-{squadCode}-" }
       },
       {
         squadId: "squad_2",
+        squadCode: "2",
         squadName: "二中队",
         segments: [],
         splitStakeM: null,
-        splitMode: "by_direction"
+        splitMode: "by_direction",
+        caseNumberFormat: { defaultPrefixPattern: "[{year}]-{squadCode}-" }
       },
       {
         squadId: "squad_3",
+        squadCode: "3",
         squadName: "三中队",
         segments: [
           {
@@ -96,7 +110,8 @@
         ],
         splitStakeM: 2677790,
         splitLabel: "龙甫服务区",
-        splitMode: "by_split_point"
+        splitMode: "by_split_point",
+        caseNumberFormat: { defaultPrefixPattern: "[{year}]-{squadCode}-" }
       }
     ]
   };

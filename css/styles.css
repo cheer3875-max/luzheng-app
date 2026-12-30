@@ -9339,3 +9339,42 @@ body.sat-body-lock {
 [data-theme="light"] .pr-loop-card {
   background: #ffffff;
 }
+
+/* ==================== 当班移交事项卡片（v2.6.97） ==================== */
+.pr-handover-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2, rgba(148, 163, 184, 0.08));
+}
+.pr-handover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pr-handover-incoming {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  background: rgba(245, 158, 11, 0.12);
+}
+.pr-handover-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface, rgba(15, 23, 42, 0.65));
+}
+[data-theme="light"] .pr-handover-item {
+  background: #ffffff;
+}

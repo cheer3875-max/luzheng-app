@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.96";
+  const APP_VERSION = "v2.6.97";
   const CHANGELOG = [
+    {
+      version: "v2.6.97",
+      date: "2026-12-30",
+      type: "minor",
+      major: false,
+      items: [
+        "在「当班巡查 → 交接班备注」上方新增通用配置驱动「移交事项」模块（js/modules/handover.js），内置 未撤场施工 / 赔补偿案件 / 违法案件 / 其他 4 套可编辑模板（支持自定义类别与 LWW 墓碑软删、恢复默认）",
+        "支持勾选本班未撤场施工自动汇总文案、案号自动补齐「号」（防「号号」）、跨班次 pending→received→done 闭环、以及「填入移交汇总」按行追加且不覆盖/不重复写入手写备注"
+      ]
+    },
     {
       version: "v2.6.96",
       date: "2026-12-30",
