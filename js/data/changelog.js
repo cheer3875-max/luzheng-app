@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.67";
+  const APP_VERSION = "v2.6.68";
   const CHANGELOG = [
+    {
+      version: "v2.6.68",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "巡查路线升级为「动态下一站」模式（predictNextNode）：默认仅展示已打卡站与唯一预测的「下一站」卡片，不再提前堆砌掉头后可能作废的旧后续站点",
+        "在任意收费站切换「掉头 / 协助拒超」后，立即翻转驶离方向并动态重算下一站（如大旺站掉头往广西 → 下一站立即变为龙甫服务区北区，而非唐家站）；「更多 ▾」内保留「显示全部预设站点」切换"
+      ]
+    },
     {
       version: "v2.6.67",
       date: "2026-12-30",

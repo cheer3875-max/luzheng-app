@@ -124,6 +124,80 @@
     return out;
   }
 
+  // 三中队物理走廊顺序（严格按 stake-library.js 桩号升序排列；往广州=升序，往广西=降序）
+  var SQUAD3_CORRIDOR = [
+    { key: "ht", name: "黄田站", nodeType: "toll_gate", stake: "K2659+073", stakeM: 2659073, isBoundary: true, defaultAction: "uturn", tpl: TOLL_GATE_MODES[3].tpl },
+    { key: "shx", name: "四会西站", nodeType: "toll_gate", stake: "K2671+133", stakeM: 2671133, defaultAction: "refuse_overload", tpl: TOLL_GATE_MODES[1].tpl },
+    { key: "lf", name: "龙甫服务区", northName: "龙甫服务区北区", southName: "龙甫服务区南区", nodeType: "service_area", stake: "K2677+794", stakeM: 2677794, defaultAction: "service_area", tpl: SERVICE_AREA_TPL },
+    { key: "dw", name: "大旺站", nodeType: "toll_gate", stake: "K2693+786", stakeM: 2693786, defaultAction: "pass", tpl: TOLL_GATE_MODES[0].tpl },
+    { key: "tj", name: "唐家站", nodeType: "toll_gate", stake: "K2705+942", stakeM: 2705942, defaultAction: "plaza_and_refuse", tpl: TOLL_GATE_MODES[2].tpl },
+    { key: "ydh", name: "云东海站", nodeType: "toll_gate", stake: "K2706+000", stakeM: 2706000, isBoundary: true, defaultAction: "uturn", tpl: TOLL_GATE_MODES[3].tpl }
+  ];
+
+  function findCorridorIndexByName(name) {
+    var nm = String(name || "").trim();
+    if (nm === "四会中心站" || /龙甫服务区/.test(nm)) return 2; // 龙甫服务区同址位
+    for (var i = 0; i < SQUAD3_CORRIDOR.length; i++) {
+      var c = SQUAD3_CORRIDOR[i];
+      if (nm === c.name || nm.indexOf(c.name.replace(/站$/, "")) === 0) return i;
+    }
+    return -1;
+  }
+
+  /**
+   * 动态推导下一站：严格依据「上一打卡站 + 实际驶离方向（掉头后取新方向）」。
+   * 杜绝掉头后仍机械显示旧路线的错误后续站。
+   */
+  function predictNextNode(lastEntry) {
+    if (!lastEntry) return null;
+    var curName = String(lastEntry.name || "").trim();
+    var outDir = dirToLabel(lastEntry.direction || "广州方向");
+    // 刚从四会中心站出发：往广州先检龙甫服务区南区，往广西先检龙甫服务区北区
+    if (curName === "四会中心站") {
+      var saName = outDir === "广州方向" ? "龙甫服务区南区" : "龙甫服务区北区";
+      return {
+        name: saName, nodeType: "service_area", stake: "K2677+794", stakeM: 2677794,
+        direction: outDir, didUturn: false, actionMode: "service_area", noteTemplate: SERVICE_AREA_TPL
+      };
+    }
+    var idx = findCorridorIndexByName(curName);
+    if (idx < 0) return null;
+    var step = outDir === "广州方向" ? 1 : -1;
+    var nextIdx = idx + step;
+    if (nextIdx < 0) {
+      // 已到黄田站最南端，自动建议掉头往广州
+      var ht = SQUAD3_CORRIDOR[0];
+      return { name: ht.name, nodeType: ht.nodeType, stake: ht.stake, stakeM: ht.stakeM, direction: "广州方向", didUturn: true, actionMode: "uturn", noteTemplate: TOLL_GATE_MODES[3].tpl };
+    }
+    if (nextIdx >= SQUAD3_CORRIDOR.length) {
+      // 已到云东海站最北端，自动建议掉头往广西
+      var ydh = SQUAD3_CORRIDOR[SQUAD3_CORRIDOR.length - 1];
+      return { name: ydh.name, nodeType: ydh.nodeType, stake: ydh.stake, stakeM: ydh.stakeM, direction: "广西方向", didUturn: true, actionMode: "uturn", noteTemplate: TOLL_GATE_MODES[3].tpl };
+    }
+    var target = SQUAD3_CORRIDOR[nextIdx];
+    var nm = target.nodeType === "service_area" ? (outDir === "广州方向" ? target.southName : target.northName) : target.name;
+    var autoUturn = Boolean(target.isBoundary);
+    var nextDir = autoUturn ? oppositeDir(outDir) : outDir;
+    return {
+      name: nm,
+      nodeType: target.nodeType,
+      stake: target.stake,
+      stakeM: target.stakeM,
+      direction: nextDir,
+      didUturn: autoUturn,
+      actionMode: autoUturn ? "uturn" : target.defaultAction,
+      noteTemplate: autoUturn ? TOLL_GATE_MODES[3].tpl : target.tpl
+    };
+  }
+
+  var SHOW_ALL_PRESET_KEY = "luzheng_pr_show_all_nodes_v1";
+  function loadShowAllNodes() {
+    try { return global.localStorage && global.localStorage.getItem(SHOW_ALL_PRESET_KEY) === "1"; } catch (_) { return false; }
+  }
+  function saveShowAllNodes(val) {
+    try { if (global.localStorage) global.localStorage.setItem(SHOW_ALL_PRESET_KEY, val ? "1" : "0"); } catch (_) {}
+  }
+
   function resolveEntryStakeM(entry) {
     if (!entry) return null;
     if (entry.stakeM !== null && entry.stakeM !== undefined && entry.stakeM !== "" && isFinite(Number(entry.stakeM)) && Number(entry.stakeM) > 0) {
@@ -1283,6 +1357,10 @@
           rerender();
         });
       }
+      addMoreAction(loadShowAllNodes() ? "切换：仅显示下一站（推荐）" : "显示全部预设站点", function () {
+        saveShowAllNodes(!loadShowAllNodes());
+        rerender();
+      });
       if (!o.inModal) {
         addMoreAction("路线管理 / 完整视图", openPatrolRouteModal);
       }
@@ -1432,8 +1510,45 @@
       }
 
       // 4. 紧凑手风琴时间线
+      // 默认动态单下一站模式：不堆砌掉头后可能作废的后续站点，仅根据上一打卡站+方向推出下一张卡片
+      var showAllMode = loadShowAllNodes();
+      if (!showAllMode && entries.length > 0) {
+        var lastCheckedIdx = -1;
+        for (var lc = entries.length - 1; lc >= 0; lc--) {
+          if (entries[lc] && !entries[lc].skipped && entries[lc].arrivedAt) { lastCheckedIdx = lc; break; }
+        }
+        if (lastCheckedIdx >= 0) {
+          var trailing = entries.slice(lastCheckedIdx + 1).filter(function (x) { return x && !x.skipped && !x.arrivedAt; });
+          if (trailing.length === 0) {
+            var pred = predictNextNode(entries[lastCheckedIdx]);
+            if (pred) {
+              var newNext = {
+                entryId: "e_dyn_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1000),
+                nodeId: "", entryType: pred.nodeType, name: pred.name,
+                stake: pred.stake, stakeM: pred.stakeM,
+                arrivedAt: "", leftAt: "", subLeftAt: "",
+                direction: pred.direction, didUturn: Boolean(pred.didUturn),
+                actionMode: pred.actionMode,
+                serviceAreaFlags: pred.nodeType === "service_area" ? defaultServiceAreaFlags(pred.name) : { hygieneScope: "", parkPrefix: "", lngConstructionEnclosed: false },
+                skipped: false, note: pred.noteTemplate || "",
+                geo: null, autoMatchedIssueIds: [], linkedIssueIds: [], linkedConstructionIds: [], excludedIds: []
+              };
+              entries.push(newNext);
+              currentRun.entries = entries;
+            }
+          }
+        }
+      }
+
+      // 4. 紧凑手风琴时间线（动态模式仅显示已打卡站 + 唯一「下一站」预测卡，可随时在「更多」切换显示全部）
+      var visibleCutoffIdx = entries.length - 1;
+      if (!showAllMode) {
+        var firstPendingIdx = entries.findIndex(function (x) { return x && !x.skipped && !x.arrivedAt; });
+        if (firstPendingIdx >= 0) visibleCutoffIdx = firstPendingIdx;
+      }
       var seq = 0;
       entries.forEach(function (e, idx) {
+        if (!showAllMode && idx > visibleCutoffIdx && !e.arrivedAt) return;
         if (!e) return;
         if (legAssign.legMap[idx] && legAssign.legMap[idx].length > 0) {
           var legCardBox = document.createElement("div");
@@ -1781,9 +1896,37 @@
             mb.className = "chip-btn" + (e.actionMode === m.key ? " is-active" : "");
             mb.textContent = m.label;
             mb.addEventListener("click", function () {
+              var prevMode = e.actionMode;
+              var wasUturn = Boolean(e.didUturn);
+              var willUturn = (m.key === "uturn" || m.key === "assist_refuse_uturn");
               e.actionMode = m.key;
-              e.didUturn = (m.key === "uturn" || m.key === "assist_refuse_uturn");
-              e.note = renderNodeNoteTemplate(m.tpl, Object.assign({}, e, { direction: dir }));
+              e.didUturn = willUturn;
+              if (willUturn && !wasUturn) {
+                e.direction = oppositeDir(dir);
+              } else if (!willUturn && wasUturn && (prevMode === "uturn" || prevMode === "assist_refuse_uturn")) {
+                e.direction = oppositeDir(dir);
+              }
+              var activeDirNow = dirToLabel(e.direction || dir);
+              e.note = renderNodeNoteTemplate(m.tpl, Object.assign({}, e, { direction: activeDirNow, newDirection: activeDirNow }));
+              // 掉头方向改变后，若动态模式下后续有未打卡的旧方向预设站，自动重算下一站
+              if (willUturn !== wasUturn && !loadShowAllNodes()) {
+                var kept = currentRun.entries.slice(0, idx + 1);
+                var predicted = predictNextNode(e);
+                if (predicted) {
+                  kept.push({
+                    entryId: "e_dyn_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1000),
+                    nodeId: "", entryType: predicted.nodeType, name: predicted.name,
+                    stake: predicted.stake, stakeM: predicted.stakeM,
+                    arrivedAt: "", leftAt: "", subLeftAt: "",
+                    direction: predicted.direction, didUturn: Boolean(predicted.didUturn),
+                    actionMode: predicted.actionMode,
+                    serviceAreaFlags: predicted.nodeType === "service_area" ? defaultServiceAreaFlags(predicted.name) : { hygieneScope: "", parkPrefix: "", lngConstructionEnclosed: false },
+                    skipped: false, note: predicted.noteTemplate || "",
+                    geo: null, autoMatchedIssueIds: [], linkedIssueIds: [], linkedConstructionIds: [], excludedIds: []
+                  });
+                }
+                currentRun.entries = kept;
+              }
               currentRun.updatedAt = Date.now();
               App.CustomDB.savePatrolRouteRun(currentRun);
               rerender();
@@ -2055,6 +2198,7 @@
     undoRelocatedEntry: undoRelocatedEntry,
     assignConstructionsToLegs: assignConstructionsToLegs,
     validatePatrolCheckinGuard: validatePatrolCheckinGuard,
+    predictNextNode: predictNextNode,
     formatSquadLiveStatusInfo: formatSquadLiveStatusInfo,
     updateSquadLiveStatusFromEntry: updateSquadLiveStatusFromEntry,
     buildLeaderLiveSnapshot: buildLeaderLiveSnapshot,
