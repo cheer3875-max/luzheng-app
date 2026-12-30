@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.68";
+  const APP_VERSION = "v2.6.69";
   const CHANGELOG = [
+    {
+      version: "v2.6.69",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "自定义数据库「巡查与专项」新增「收费站与调头位规则」（tollGateRules）：默认黄田站/云东海站仅掉头，仅唐家站启用「外广场+拒超」，支持后续新增跨高速调头位及同步合并（不计入 getSummaryStats）",
+        "服务区卡片新增「掉头」开关（切换后立即翻转方向并重算下一站），移除「含 LNG加气站建设施工已围蔽」复选框（模板改动统一在自定义数据库维护）",
+        "补齐展开卡片全部打卡按钮的时间校验：一键打卡、完成并收起、记结束时间均接入 validatePatrolCheckinGuard / validateEndTimeGuard（顺序、80 km/h 最小耗时、时间倒流拦截）"
+      ]
+    },
     {
       version: "v2.6.68",
       date: "2026-12-30",

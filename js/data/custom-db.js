@@ -474,6 +474,7 @@
       ? base.patrolRouteRuns.map(normalizePatrolRouteRun).filter(Boolean)
       : [];
     var liveSt = normalizeSquadLiveStatus(base.squadLiveStatus);
+    var tgRules = ensureBuiltinTollGateRules(base.tollGateRules);
     return {
       version: 1,
       updatedAt: Number(base.updatedAt) || 0,
@@ -486,7 +487,8 @@
       driverClaims: dClaims,
       patrolRouteTemplates: prTemplates,
       patrolRouteRuns: prRuns,
-      squadLiveStatus: liveSt
+      squadLiveStatus: liveSt,
+      tollGateRules: tgRules
     };
   }
 
@@ -515,7 +517,8 @@
       patrolRouteRuns: Array.isArray(store && store.patrolRouteRuns)
         ? store.patrolRouteRuns.map(normalizePatrolRouteRun).filter(Boolean)
         : [],
-      squadLiveStatus: normalizeSquadLiveStatus(store && store.squadLiveStatus)
+      squadLiveStatus: normalizeSquadLiveStatus(store && store.squadLiveStatus),
+      tollGateRules: ensureBuiltinTollGateRules(store && store.tollGateRules)
     };
     var srcLists = (store && store.lists) || {};
     Object.keys(srcLists).forEach(function (k) {
@@ -722,7 +725,8 @@
       driverClaims: store.driverClaims || [],
       patrolRouteTemplates: store.patrolRouteTemplates || [],
       patrolRouteRuns: store.patrolRouteRuns || [],
-      squadLiveStatus: store.squadLiveStatus || null
+      squadLiveStatus: store.squadLiveStatus || null,
+      tollGateRules: store.tollGateRules || []
     };
   }
 
@@ -739,7 +743,8 @@
         driverClaims: incoming.driverClaims || [],
         patrolRouteTemplates: incoming.patrolRouteTemplates || [],
         patrolRouteRuns: incoming.patrolRouteRuns || [],
-        squadLiveStatus: incoming.squadLiveStatus || null
+        squadLiveStatus: incoming.squadLiveStatus || null,
+        tollGateRules: incoming.tollGateRules || []
       }, { silent: true });
     }
     var local = loadRawStore();
@@ -904,6 +909,22 @@
       if (incLive && (!exLive || (Date.parse(incLive.updatedAt) || 0) > (Date.parse(exLive.updatedAt) || 0))) {
         local.squadLiveStatus = incLive;
       }
+    }
+    // 增量合并收费站与调头位自定义规则（id + updatedAt + deleted 墓碑合并，不计入 getSummaryStats）
+    if (Array.isArray(incoming.tollGateRules)) {
+      var tgrMap = {};
+      (local.tollGateRules || []).forEach(function (r) { if (r && r.id) tgrMap[r.id] = r; });
+      incoming.tollGateRules.forEach(function (rawR, idx) {
+        var incR = normalizeTollGateRule(rawR, idx);
+        if (!incR || !incR.id) return;
+        var exR = tgrMap[incR.id];
+        if (!exR) {
+          local.tollGateRules.push(incR);
+          tgrMap[incR.id] = incR;
+        } else if ((Number(incR.updatedAt) || 0) > (Number(exR.updatedAt) || 0)) {
+          tgrMap[incR.id] = Object.assign(exR, incR);
+        }
+      });
     }
     return saveRawStore(local, { silent: true });
   }
@@ -1836,6 +1857,134 @@
       list.forEach(function (s) {
         contentWrap.appendChild(renderSchemaCard(s));
       });
+      if (activeGroup === "patrol") {
+        contentWrap.appendChild(renderTollGateRulesCard());
+      }
+    }
+
+    function renderTollGateRulesCard() {
+      var card = document.createElement("div");
+      card.className = "card";
+      var head = document.createElement("div");
+      head.className = "card-header";
+      head.style.marginBottom = "4px";
+      var titleWrap = document.createElement("div");
+      var h3 = document.createElement("h3");
+      h3.className = "card-title";
+      h3.style.fontSize = "14.5px";
+      var rules = getTollGateRules();
+      h3.textContent = "收费站与调头位规则（" + rules.length + "）";
+      var sub = document.createElement("div");
+      sub.className = "text-muted";
+      sub.style.cssText = "font-size:12px;margin-top:2px;";
+      sub.textContent = "配置哪些站「仅掉头」（含跨高速调头位）、哪些站有「外广场+拒超」，联动巡查路线打卡按钮";
+      titleWrap.appendChild(h3);
+      titleWrap.appendChild(sub);
+      var rstBtn = document.createElement("button");
+      rstBtn.type = "button";
+      rstBtn.className = "btn btn-sm btn-ghost-subtle";
+      rstBtn.style.flexShrink = "0";
+      rstBtn.textContent = "恢复默认";
+      rstBtn.addEventListener("click", function () {
+        resetTollGateRules();
+        markMutated();
+        renderContent();
+        App.UI.showToast("已恢复三中队收费站与调头位默认规则", "info");
+      });
+      head.appendChild(titleWrap);
+      head.appendChild(rstBtn);
+      card.appendChild(head);
+
+      var listBox = document.createElement("div");
+      listBox.className = "section-stack";
+      listBox.style.margin = "8px 0";
+      rules.forEach(function (rule) {
+        var row = document.createElement("div");
+        row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 8px;border:1px solid var(--border);border-radius:8px;";
+        var nameEl = document.createElement("strong");
+        nameEl.style.fontSize = "13px";
+        nameEl.textContent = rule.name + (rule.crossHighwayUturn ? "（跨高速）" : "");
+        row.appendChild(nameEl);
+
+        var optsWrap = document.createElement("div");
+        optsWrap.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
+        function makeToggle(label, active, onClick) {
+          var b = document.createElement("button");
+          b.type = "button";
+          b.className = "chip-btn" + (active ? " is-active" : "");
+          b.style.cssText = "font-size:11.5px;padding:3px 8px;min-height:28px;";
+          b.textContent = label;
+          b.addEventListener("click", onClick);
+          return b;
+        }
+        optsWrap.appendChild(makeToggle("仅掉头", Boolean(rule.uturnOnly), function () {
+          saveTollGateRule(Object.assign({}, rule, { uturnOnly: !rule.uturnOnly, updatedAt: Date.now() }));
+          markMutated(); renderContent();
+        }));
+        optsWrap.appendChild(makeToggle("外广场", Boolean(rule.hasOuterPlaza), function () {
+          saveTollGateRule(Object.assign({}, rule, { hasOuterPlaza: !rule.hasOuterPlaza, updatedAt: Date.now() }));
+          markMutated(); renderContent();
+        }));
+        optsWrap.appendChild(makeToggle("跨高速调头", Boolean(rule.crossHighwayUturn), function () {
+          var nextCross = !rule.crossHighwayUturn;
+          saveTollGateRule(Object.assign({}, rule, {
+            crossHighwayUturn: nextCross,
+            uturnOnly: nextCross ? true : rule.uturnOnly,
+            updatedAt: Date.now()
+          }));
+          markMutated(); renderContent();
+        }));
+        if (!rule.isBuiltin) {
+          var delB = document.createElement("button");
+          delB.type = "button";
+          delB.className = "btn btn-sm btn-danger-outline";
+          delB.style.cssText = "padding:2px 8px;min-height:28px;font-size:11.5px;";
+          delB.textContent = "删除";
+          delB.addEventListener("click", function () {
+            deleteTollGateRule(rule.id);
+            markMutated(); renderContent();
+          });
+          optsWrap.appendChild(delB);
+        }
+        row.appendChild(optsWrap);
+        listBox.appendChild(row);
+      });
+      card.appendChild(listBox);
+
+      var addRow = document.createElement("div");
+      addRow.className = "search-row";
+      var addIn = document.createElement("input");
+      addIn.type = "text";
+      addIn.className = "form-control";
+      addIn.placeholder = "新增收费站或跨高速调头位（如：XX高速调头位）";
+      var addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "btn btn-sm btn-primary";
+      addBtn.style.cssText = "flex-shrink:0;min-height:44px;";
+      addBtn.textContent = "+ 添加调头位";
+      function doAddRule() {
+        var nm = addIn.value.trim();
+        if (!nm) return;
+        var isCross = /高速|互通|枢纽|调头|掉头/.test(nm);
+        saveTollGateRule({
+          name: nm,
+          uturnOnly: isCross,
+          hasOuterPlaza: false,
+          crossHighwayUturn: isCross,
+          allowUturn: true
+        });
+        addIn.value = "";
+        markMutated(); renderContent();
+        App.UI.showToast("已添加站点规则「" + nm + "」", "success");
+      }
+      addBtn.addEventListener("click", doAddRule);
+      addIn.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter") { ev.preventDefault(); doAddRule(); }
+      });
+      addRow.appendChild(addIn);
+      addRow.appendChild(addBtn);
+      card.appendChild(addRow);
+      return card;
     }
 
     searchIn.addEventListener("input", function () {
@@ -2208,8 +2357,132 @@
     return true;
   }
 
+  // ==================== 收费站与调头位规则（tollGateRules，隔离 getSummaryStats） ====================
+
+  var BUILTIN_STATION_RULES = Object.freeze([
+    Object.freeze({ id: "tgr_ht", name: "黄田站", nodeType: "toll_gate", uturnOnly: true, hasOuterPlaza: false, crossHighwayUturn: false, allowUturn: true, isBuiltin: true }),
+    Object.freeze({ id: "tgr_shx", name: "四会西站", nodeType: "toll_gate", uturnOnly: false, hasOuterPlaza: false, crossHighwayUturn: false, allowUturn: true, isBuiltin: true }),
+    Object.freeze({ id: "tgr_dw", name: "大旺站", nodeType: "toll_gate", uturnOnly: false, hasOuterPlaza: false, crossHighwayUturn: false, allowUturn: true, isBuiltin: true }),
+    Object.freeze({ id: "tgr_tj", name: "唐家站", nodeType: "toll_gate", uturnOnly: false, hasOuterPlaza: true, crossHighwayUturn: false, allowUturn: true, isBuiltin: true }),
+    Object.freeze({ id: "tgr_ydh", name: "云东海站", nodeType: "toll_gate", uturnOnly: true, hasOuterPlaza: false, crossHighwayUturn: false, allowUturn: true, isBuiltin: true })
+  ]);
+
+  function normalizeTollGateRule(raw, idx) {
+    if (!raw || typeof raw !== "object") return null;
+    var name = String(raw.name || "").trim().slice(0, 40);
+    var id = String(raw.id || ("tgr_u_" + (idx + 1))).trim();
+    if (!id || (!name && !raw.deleted)) return null;
+    var builtinMatch = BUILTIN_STATION_RULES.find(function (b) { return b.id === id || b.name === name; });
+    var isCross = Boolean(raw.crossHighwayUturn);
+    return {
+      id: builtinMatch ? builtinMatch.id : id,
+      name: name || (builtinMatch ? builtinMatch.name : "未命名站"),
+      nodeType: String(raw.nodeType || "toll_gate").trim(),
+      uturnOnly: isCross ? true : Boolean(raw.uturnOnly),
+      hasOuterPlaza: Boolean(raw.hasOuterPlaza),
+      crossHighwayUturn: isCross,
+      allowUturn: raw.allowUturn !== false,
+      isBuiltin: Boolean(builtinMatch || raw.isBuiltin),
+      updatedAt: Number(raw.updatedAt) || 0,
+      deleted: Boolean(raw.deleted) && !Boolean(builtinMatch)
+    };
+  }
+
+  function ensureBuiltinTollGateRules(rawList) {
+    var list = (Array.isArray(rawList) ? rawList : [])
+      .map(function (r, idx) { return normalizeTollGateRule(r, idx); })
+      .filter(Boolean);
+    var byId = {};
+    list.forEach(function (r) { byId[r.id] = r; });
+    BUILTIN_STATION_RULES.forEach(function (b) {
+      if (!byId[b.id]) {
+        list.push({
+          id: b.id,
+          name: b.name,
+          nodeType: b.nodeType,
+          uturnOnly: b.uturnOnly,
+          hasOuterPlaza: b.hasOuterPlaza,
+          crossHighwayUturn: b.crossHighwayUturn,
+          allowUturn: b.allowUturn,
+          isBuiltin: true,
+          updatedAt: 0,
+          deleted: false
+        });
+      }
+    });
+    return list;
+  }
+
+  function getTollGateRules() {
+    var list = loadRawStore().tollGateRules || [];
+    return list.filter(function (r) { return r && !r.deleted; });
+  }
+
+  function getStationRule(name) {
+    var target = String(name || "").trim();
+    if (!target) return { uturnOnly: false, hasOuterPlaza: false, crossHighwayUturn: false, allowUturn: true };
+    var stripped = target.replace(/(收费站|站)$/, "");
+    var rules = getTollGateRules();
+    var hit = rules.find(function (r) {
+      var rName = String(r.name || "").trim();
+      return rName === target || rName.replace(/(收费站|站)$/, "") === stripped;
+    });
+    if (hit) return hit;
+    return { name: target, uturnOnly: false, hasOuterPlaza: false, crossHighwayUturn: false, allowUturn: true };
+  }
+
+  function saveTollGateRule(rule) {
+    if (!rule || typeof rule !== "object") return null;
+    var s = loadRawStore();
+    var list = Array.isArray(s.tollGateRules) ? s.tollGateRules.slice() : [];
+    var now = Date.now();
+    var incomingId = String(rule.id || "").trim();
+    var idx = incomingId ? list.findIndex(function (x) { return x && x.id === incomingId; }) : -1;
+    if (idx < 0 && rule.name) {
+      var nm = String(rule.name).trim();
+      idx = list.findIndex(function (x) { return x && !x.deleted && x.name === nm; });
+    }
+    var norm = normalizeTollGateRule(Object.assign({}, rule, {
+      id: idx >= 0 ? list[idx].id : (incomingId || ("tgr_u_" + now.toString(36) + "_" + Math.floor(Math.random() * 1000))),
+      updatedAt: now,
+      deleted: false
+    }), list.length);
+    if (!norm) return null;
+    if (idx >= 0) list[idx] = norm;
+    else list.push(norm);
+    s.tollGateRules = list;
+    saveRawStore(s);
+    return norm;
+  }
+
+  function deleteTollGateRule(id) {
+    var cleanId = String(id || "").trim();
+    if (!cleanId) return false;
+    var s = loadRawStore();
+    var list = Array.isArray(s.tollGateRules) ? s.tollGateRules.slice() : [];
+    var idx = list.findIndex(function (x) { return x && x.id === cleanId; });
+    if (idx < 0 || list[idx].isBuiltin) return false;
+    list[idx] = Object.assign({}, list[idx], { deleted: true, updatedAt: Date.now() });
+    s.tollGateRules = list;
+    saveRawStore(s);
+    return true;
+  }
+
+  function resetTollGateRules() {
+    var s = loadRawStore();
+    s.tollGateRules = ensureBuiltinTollGateRules([]);
+    saveRawStore(s);
+    return getTollGateRules();
+  }
+
   App.CustomDB = {
     STORAGE_KEY: STORAGE_KEY,
+    BUILTIN_STATION_RULES: BUILTIN_STATION_RULES,
+    getTollGateRules: getTollGateRules,
+    getStationRule: getStationRule,
+    saveTollGateRule: saveTollGateRule,
+    deleteTollGateRule: deleteTollGateRule,
+    resetTollGateRules: resetTollGateRules,
     getRoadTagDefs: getRoadTagDefs,
     getRoadFeatureZones: getRoadFeatureZones,
     getStakeAnchors: getStakeAnchors,
