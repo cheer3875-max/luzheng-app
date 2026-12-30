@@ -406,6 +406,7 @@
   // 模块级统一 UI 状态（主页内嵌与弹窗共享同一份 active 趟次，杜绝状态分叉）
   var sharedSelectedRunId = "";
   var sharedExpandedEntryId = "";
+  var sharedDotDetailKey = ""; // "entry:<id>" | "cons:<idx>" | ""（互斥，仅展开 1 块）
   var TRACK_ISSUES_KEY = "luzheng_pr_track_issues_v1";
   var lastConstructionInsertTs = {};
   var SAME_LOCATION_PAIRS = {
@@ -941,6 +942,29 @@
     if (s === "down" || s === "广西方向" || s === "往广西方向") return "广西方向";
     if (s === "both" || s === "双向") return "双向";
     return s.replace(/^往/, "");
+  }
+
+  /**
+   * 仅真实掉头动作节点返回 true；service_area 与 base 类型默认禁止显示掉头标记，
+   * 彻底修复大旺站 / 龙甫服务区北区等非掉头站误标「掉头→...」。
+   */
+  function isRealUturnNode(entry) {
+    if (!entry) return false;
+    if (entry.entryType === "service_area" || entry.entryType === "base") return false;
+    return Boolean(entry.isUturn === true || entry.actionMode === "uturn" || entry.actionMode === "assist_refuse_uturn");
+  }
+
+  function getShortStationLabel(name) {
+    var s = String(name || "").trim();
+    if (s.indexOf("四会中心") === 0) return "中";
+    if (s.indexOf("大旺") === 0) return "旺";
+    if (s.indexOf("唐家") === 0) return "唐";
+    if (s.indexOf("云东海") === 0) return "云";
+    if (s.indexOf("龙甫服务区北") === 0) return "北";
+    if (s.indexOf("龙甫服务区南") === 0) return "南";
+    if (s.indexOf("四会西") === 0) return "西";
+    if (s.indexOf("黄田") === 0) return "黄";
+    return s.replace(/(收费站|服务区|站)$/, "").slice(0, 2) || "站";
   }
 
   function shortDirLabel(dir) {
@@ -1987,14 +2011,186 @@
         }
       }
 
-      // 4. 紧凑手风琴时间线（动态模式仅显示已打卡站 + 唯一「下一站」预测卡，可随时在「更多」切换显示全部）
+      // 4. 紧凑手风琴时间线（连续已完成/已跳过站压缩为 patrol-dot-chain 圆点串联轨）
       var visibleCutoffIdx = entries.length - 1;
       if (!showAllMode) {
         var firstPendingIdx = entries.findIndex(function (x) { return x && !x.skipped && !x.arrivedAt; });
         if (firstPendingIdx >= 0) visibleCutoffIdx = firstPendingIdx;
       }
-      var seq = 0;
+      var dotRunEnd = 0;
+      while (dotRunEnd < entries.length && entries[dotRunEnd] && (entries[dotRunEnd].arrivedAt || entries[dotRunEnd].skipped)) {
+        dotRunEnd += 1;
+      }
+      var useDotChain = dotRunEnd >= 1;
+      var dotSeqMap = {};
+      var seqCounterDot = 0;
+      for (var ds = 0; ds < dotRunEnd; ds++) {
+        if (entries[ds] && !entries[ds].skipped) { seqCounterDot += 1; dotSeqMap[ds] = seqCounterDot; }
+      }
+      if (useDotChain) {
+        var chainBox = document.createElement("div");
+        chainBox.className = "patrol-dot-chain";
+        var lastDone = null;
+        for (var ld = dotRunEnd - 1; ld >= 0; ld--) {
+          if (entries[ld] && !entries[ld].skipped && entries[ld].arrivedAt) { lastDone = entries[ld]; break; }
+        }
+        var sumLine = document.createElement("div");
+        sumLine.className = "patrol-dot-summary";
+        sumLine.textContent = "已完成 " + seqCounterDot + " 站" + (lastDone
+          ? (" · 最近：" + formatCNTime(lastDone.arrivedAt) + " 过 " + (lastDone.name || "") + "（" + shortDirLabel(lastDone.direction || "广州方向") + "）")
+          : "");
+        chainBox.appendChild(sumLine);
+
+        var track = document.createElement("div");
+        track.className = "patrol-dot-track";
+        var detailSlot = document.createElement("div");
+
+        function renderDotDetail() {
+          detailSlot.textContent = "";
+          if (!sharedDotDetailKey) return;
+          if (sharedDotDetailKey.indexOf("entry:") === 0) {
+            var targetId = sharedDotDetailKey.slice(6);
+            var dIdx = entries.findIndex(function (x) { return x && x.entryId === targetId; });
+            if (dIdx < 0) return;
+            var de = entries[dIdx];
+            var dDir = dirToLabel(de.direction || effDirs[dIdx] || "广州方向");
+            var dBox = document.createElement("div");
+            dBox.className = "patrol-dot-detail";
+            var dh = document.createElement("div");
+            dh.className = "patrol-dot-detail-head";
+            var dt = document.createElement("strong");
+            dt.textContent = (de.skipped ? "已跳过 " : ("（" + (dotSeqMap[dIdx] || "") + "）")) + (de.name || "节点") + " · " + (isRealUturnNode(de) ? ("掉头→" + shortDirLabel(dDir)) : shortDirLabel(dDir)) + (de.arrivedAt ? (" · " + formatCNTime(de.arrivedAt)) : "");
+            var dClose = document.createElement("button");
+            dClose.type = "button"; dClose.className = "btn btn-sm btn-ghost-subtle pr-mini-btn"; dClose.textContent = "收起";
+            dClose.addEventListener("click", function () { sharedDotDetailKey = ""; rerender(); });
+            dh.appendChild(dt); dh.appendChild(dClose);
+            dBox.appendChild(dh);
+            if (de.note) {
+              var dn = document.createElement("div");
+              dn.className = "text-muted";
+              dn.style.cssText = "font-size:12px;line-height:1.45;word-break:break-word;";
+              dn.textContent = de.note;
+              dBox.appendChild(dn);
+            }
+            var dOps = document.createElement("div");
+            dOps.className = "pr-inline-ops";
+            var cpB = document.createElement("button");
+            cpB.type = "button"; cpB.className = "btn btn-sm btn-outline pr-mini-btn"; cpB.textContent = "复制本条";
+            cpB.addEventListener("click", function () {
+              App.Utils.copyText(de.note || "").then(function (ok) {
+                App.UI.showToast(ok ? "已复制本条记录" : "复制失败", ok ? "success" : "warning");
+              });
+            });
+            var editB = document.createElement("button");
+            editB.type = "button"; editB.className = "btn btn-sm btn-outline pr-mini-btn"; editB.textContent = de.skipped ? "恢复" : "修改/撤销";
+            editB.addEventListener("click", function () {
+              if (de.skipped) {
+                de.skipped = false;
+                currentRun.updatedAt = Date.now();
+                App.CustomDB.savePatrolRouteRun(currentRun);
+              } else {
+                sharedDotDetailKey = "";
+                sharedExpandedEntryId = de.entryId;
+              }
+              rerender();
+            });
+            dOps.appendChild(cpB); dOps.appendChild(editB);
+            dBox.appendChild(dOps);
+            detailSlot.appendChild(dBox);
+          } else if (sharedDotDetailKey.indexOf("cons:") === 0) {
+            var legIdx = Number(sharedDotDetailKey.slice(5));
+            var cList = legAssign.legMap[legIdx] || [];
+            if (cList.length === 0) return;
+            var wrapC = document.createElement("div");
+            wrapC.className = "patrol-dot-detail";
+            var ch = document.createElement("div");
+            ch.className = "patrol-dot-detail-head";
+            var ct = document.createElement("strong");
+            ct.textContent = "站间施工（" + cList.length + " 处）";
+            var cClose = document.createElement("button");
+            cClose.type = "button"; cClose.className = "btn btn-sm btn-ghost-subtle pr-mini-btn"; cClose.textContent = "收起";
+            cClose.addEventListener("click", function () { sharedDotDetailKey = ""; rerender(); });
+            ch.appendChild(ct); ch.appendChild(cClose);
+            wrapC.appendChild(ch);
+            cList.forEach(function (cs) {
+              var mini = document.createElement("div");
+              mini.className = "pr-leg-cons-card";
+              var mh = document.createElement("div"); mh.className = "pr-leg-cons-head";
+              var ml = document.createElement("div"); ml.className = "badge-row";
+              if (cs.stake) ml.appendChild(App.UI.createBadge(cs.stake, "primary"));
+              var mTitle = document.createElement("strong"); mTitle.className = "pr-leg-cons-title";
+              mTitle.textContent = String(cs.content || cs.title || cs.project || cs.name || "涉路施工");
+              ml.appendChild(mTitle);
+              mh.appendChild(ml);
+              mh.appendChild(App.UI.createBadge(cs.stage || cs.status || "在施", cs.status === "待整改" ? "danger" : "info"));
+              mini.appendChild(mh);
+              wrapC.appendChild(mini);
+            });
+            detailSlot.appendChild(wrapC);
+          }
+        }
+
+        for (var di = 0; di < dotRunEnd; di++) {
+          (function (ci) {
+            var ce = entries[ci];
+            if (!ce) return;
+            if (ci > 0) {
+              if (legAssign.legMap[ci] && legAssign.legMap[ci].length > 0) {
+                var cHits = legAssign.legMap[ci];
+                var hasRect = cHits.some(function (cs) { return cs && cs.status === "待整改"; });
+                var pill = document.createElement("button");
+                pill.type = "button";
+                pill.className = "patrol-dot-cons-pill";
+                pill.textContent = "施工·" + cHits.length;
+                if (hasRect) {
+                  var rDot = document.createElement("span");
+                  rDot.className = "shift-dual-dot";
+                  pill.appendChild(rDot);
+                }
+                pill.addEventListener("click", function () {
+                  var k = "cons:" + ci;
+                  sharedDotDetailKey = sharedDotDetailKey === k ? "" : k;
+                  rerender();
+                });
+                track.appendChild(pill);
+              } else {
+                var lnk = document.createElement("span");
+                lnk.className = "patrol-dot-link";
+                lnk.setAttribute("aria-hidden", "true");
+                track.appendChild(lnk);
+              }
+            }
+            var dBtn = document.createElement("button");
+            dBtn.type = "button";
+            var isSel = sharedDotDetailKey === ("entry:" + ce.entryId);
+            var isUt = isRealUturnNode(ce);
+            dBtn.className = "patrol-dot-btn" + (ce.skipped ? " is-skipped" : "") + (isUt ? " is-uturn" : "") + (isSel ? " is-selected" : "");
+            var cDir = dirToLabel(ce.direction || effDirs[ci] || "广州方向");
+            dBtn.setAttribute("aria-label", (ce.skipped ? "跳过 " : ("（" + (dotSeqMap[ci] || "") + "）")) + (ce.name || "节点") + (ce.arrivedAt ? (" " + formatCNTime(ce.arrivedAt)) : "") + " " + shortDirLabel(cDir));
+            var dotCircle = document.createElement("span");
+            dotCircle.className = "patrol-dot-circle";
+            var dotLbl = document.createElement("span");
+            dotLbl.className = "patrol-dot-lbl";
+            dotLbl.textContent = getShortStationLabel(ce.name);
+            dBtn.appendChild(dotCircle);
+            dBtn.appendChild(dotLbl);
+            dBtn.addEventListener("click", function () {
+              var k = "entry:" + ce.entryId;
+              sharedDotDetailKey = sharedDotDetailKey === k ? "" : k;
+              rerender();
+            });
+            track.appendChild(dBtn);
+          })(di);
+        }
+        chainBox.appendChild(track);
+        renderDotDetail();
+        chainBox.appendChild(detailSlot);
+        root.appendChild(chainBox);
+      }
+
+      var seq = useDotChain ? seqCounterDot : 0;
       entries.forEach(function (e, idx) {
+        if (useDotChain && idx < dotRunEnd) return;
         if (!showAllMode && idx > visibleCutoffIdx && !e.arrivedAt) return;
         if (!e) return;
         if (legAssign.legMap[idx] && legAssign.legMap[idx].length > 0) {
@@ -2221,8 +2417,8 @@
         if (!e.skipped) seq += 1;
         var dir = dirToLabel(e.direction || effDirs[idx] || "广州方向");
         var isExpanded = sharedExpandedEntryId === e.entryId;
-        // 修正掉头方向文案：节点本身存储的就是掉头后的驶离方向（黄田->往广州，云东海->往广西）
-        var isTrueUturn = Boolean(e.didUturn) && e.actionMode !== "pass" && e.actionMode !== "refuse_overload" && e.actionMode !== "plaza_and_refuse";
+        // 严格判定真实掉头节点（service_area / base 默认禁止显示掉头标记，杜绝误标）
+        var isTrueUturn = isRealUturnNode(e);
         var uturnText = isTrueUturn ? ("掉头→" + shortDirLabel(dir)) : shortDirLabel(dir);
         var tempSuffix = e.isTempStop ? " · 临时下站" : "";
         var badgeSuffix = tempSuffix + (e.recheckBadge ? (" · " + e.recheckBadge) : "");
@@ -2689,6 +2885,8 @@
     undoRelocatedEntry: undoRelocatedEntry,
     detectDuplicateTemplateStops: detectDuplicateTemplateStops,
     deduplicateTemplate: deduplicateTemplate,
+    isRealUturnNode: isRealUturnNode,
+    getShortStationLabel: getShortStationLabel,
     assignConstructionsToLegs: assignConstructionsToLegs,
     validatePatrolCheckinGuard: validatePatrolCheckinGuard,
     validateEndTimeGuard: validateEndTimeGuard,

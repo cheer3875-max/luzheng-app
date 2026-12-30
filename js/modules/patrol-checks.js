@@ -2624,12 +2624,6 @@
         sBadge.style.flexShrink = "0";
         titleWrap.appendChild(sBadge);
       }
-      const catTagCard = site.workCategory === "special" ? "专项" : (site.workCategory === "daily" ? "日养" : "");
-      if (catTagCard) {
-        const cBadge = App.UI.createBadge(catTagCard, site.workCategory === "special" ? "primary" : "neutral");
-        cBadge.style.flexShrink = "0";
-        titleWrap.appendChild(cBadge);
-      }
       const titleEl = document.createElement("h3");
       titleEl.className = "card-title pc-site-title";
       titleEl.textContent = site.title || "";
@@ -2703,40 +2697,16 @@
         card.appendChild(meta);
       }
 
-      // 展示「日常 / 专项 / 未分类」一键切换胶囊 + 「已计入统计 / 仅记录」徽章
+      // 保留统计计入状态徽章（已移除「日常 / 专项 / 未分类」分类控件，旧记录字段容错忽略不删改）
       const csrCard = App.ConstructionStatRules;
       if (csrCard) {
-        const clsRow = document.createElement("div");
-        clsRow.className = "badge-row";
-        clsRow.style.marginTop = "6px";
-        const curCat = site.workCategory === "special" ? "special" : (site.workCategory === "daily" ? "daily" : "");
-        const toggleCatBtn = document.createElement("button");
-        toggleCatBtn.type = "button";
-        toggleCatBtn.className = "btn btn-sm " + (curCat === "special" ? "btn-primary" : "btn-outline");
-        toggleCatBtn.style.cssText = "min-height:24px;padding:1px 8px;font-size:11px;border-radius:999px;" + (curCat === "" ? "border-style:dashed;" : "");
-        toggleCatBtn.textContent = curCat === "special" ? "专项" : (curCat === "daily" ? "日养" : "未分类 · 点此归类");
-        toggleCatBtn.title = "点击一键切换 日养 / 专项 分类";
-        toggleCatBtn.addEventListener("click", function () {
-          site.workCategory = curCat === "special" ? "daily" : "special";
-          site.updatedAt = Date.now();
-          const ctxNow = getShiftCtx();
-          const shiftIdNow = ctxNow.date + "_" + ctxNow.shiftKey;
-          getConstructionActionLogs().forEach(function (l) {
-            if (l && l.siteId === site.id && l.shiftId === shiftIdNow) {
-              l.workType = site.workCategory;
-            }
-          });
-          recomputeShiftConstructionStat(ctxNow.date, ctxNow.shiftKey);
-          App.commitData();
-          rerenderActiveHost();
-          App.UI.showToast("已归类为「" + (site.workCategory === "special" ? "专项" : "日养") + "」，统计已重算", "info");
-        });
-        clsRow.appendChild(toggleCatBtn);
-
         const ctxBadge = getShiftCtx();
         const isSiteCounted = getConstructionActionLogs().some(function (l) {
           return l && l.siteId === site.id && l.shiftId === (ctxBadge.date + "_" + ctxBadge.shiftKey) && !l.revoked && l.isCounted;
         });
+        const clsRow = document.createElement("div");
+        clsRow.className = "badge-row";
+        clsRow.style.marginTop = "6px";
         clsRow.appendChild(App.UI.createBadge(isSiteCounted ? "已计入统计" : "仅记录", isSiteCounted ? "success" : "neutral"));
         card.appendChild(clsRow);
       }

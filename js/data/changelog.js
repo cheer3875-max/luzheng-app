@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.73";
+  const APP_VERSION = "v2.6.74";
   const CHANGELOG = [
+    {
+      version: "v2.6.74",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "仅移除施工模块中的「日常 / 专项 / 未分类」UI 分类角标与切换控件（完整保留独立施工 tab、站间内嵌施工卡及旧记录字段兼容性，总数不受影响）",
+        "巡查路线连续已完成/已跳过节点压缩为「patrol-dot-chain」圆点串联轨（>=36px 热区、掉头环、跳过虚环、自动换行，夹在两完成点间的施工折叠为「施工·N」胶囊可点开，当前待打卡段施工保持展开）",
+        "修复非掉头站（如大旺站、龙甫服务区北区）误标「掉头→...」问题：抽离 isRealUturnNode()，仅真实掉头动作节点显示掉头标记，service_area 默认禁止显示掉头标记"
+      ]
+    },
     {
       version: "v2.6.73",
       date: "2026-12-30",

@@ -2086,14 +2086,6 @@
             sBadge.classList.add("route-stake-pill");
             sBadge.style.flexShrink = "0";
             titleLeft.appendChild(sBadge);
-            if (isCons && wp.raw) {
-              const catLbl = wp.raw.workCategory === "special" ? "专项" : (wp.raw.workCategory === "daily" ? "日养" : "");
-              if (catLbl) {
-                const catBadge = App.UI.createBadge(catLbl, wp.raw.workCategory === "special" ? "primary" : "neutral");
-                catBadge.style.flexShrink = "0";
-                titleLeft.appendChild(catBadge);
-              }
-            }
             const tEl = document.createElement("span");
             tEl.className = "route-leg-item-title";
             tEl.textContent = wp.title;

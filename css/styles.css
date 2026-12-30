@@ -8898,3 +8898,113 @@ body.sat-body-lock {
 [data-theme="dark"] .stake-leg-hint.is-warn {
   color: #fbbf24;
 }
+
+/* ==================== 巡查路线已完成站点：圆点串联轨（patrol-dot-chain） ==================== */
+.patrol-dot-chain {
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2, rgba(148, 163, 184, 0.08));
+}
+.patrol-dot-summary {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+  line-height: 1.4;
+}
+.patrol-dot-track {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 4px;
+  column-gap: 0;
+}
+.patrol-dot-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 2px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: var(--text-sub);
+  border-radius: 8px;
+}
+.patrol-dot-btn.is-selected {
+  background: rgba(37, 99, 235, 0.14);
+}
+.patrol-dot-circle {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-sizing: border-box;
+}
+.patrol-dot-btn.is-uturn .patrol-dot-circle {
+  box-shadow: 0 0 0 2px var(--surface, #0f172a), 0 0 0 4px #38bdf8;
+}
+.patrol-dot-btn.is-skipped .patrol-dot-circle {
+  background: transparent;
+  border: 2px dashed var(--text-muted);
+}
+.patrol-dot-btn.is-selected .patrol-dot-circle {
+  box-shadow: 0 0 0 2px var(--surface, #0f172a), 0 0 0 4px var(--primary, #3b82f6);
+}
+.patrol-dot-lbl {
+  font-size: 10.5px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.patrol-dot-link {
+  width: 12px;
+  height: 2px;
+  background: rgba(34, 197, 94, 0.55);
+  align-self: center;
+  margin-bottom: 12px;
+  flex-shrink: 0;
+}
+.patrol-dot-cons-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  margin: 0 2px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.patrol-dot-cons-pill .shift-dual-dot {
+  width: 6px;
+  height: 6px;
+}
+[data-theme="light"] .patrol-dot-cons-pill {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.16);
+}
+.patrol-dot-detail {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface, rgba(15, 23, 42, 0.72));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.patrol-dot-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
