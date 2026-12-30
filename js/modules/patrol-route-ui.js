@@ -438,6 +438,259 @@
     return { ok: true };
   }
 
+  /**
+   * 从当前 active 巡查趟次推导方向与合法桩号区间（单一上下文源）。
+   * 若 prevNode 为掉头节点，其 direction 已是掉头后的新方向；无活跃趟次时返回 null。
+   */
+  function deriveCurrentPatrolContext(runArg, squadBoundsArg) {
+    var run = runArg !== undefined ? runArg : getActiveRun();
+    if (!run || run.status !== "active") return null;
+    var entries = Array.isArray(run.entries) ? run.entries : [];
+    var prevIdx = -1;
+    for (var i = entries.length - 1; i >= 0; i--) {
+      if (entries[i] && !entries[i].skipped && entries[i].arrivedAt) {
+        prevIdx = i;
+        break;
+      }
+    }
+    if (prevIdx < 0) return null;
+    var prevNode = entries[prevIdx];
+    var currentDirection = dirToLabel(prevNode.direction || "广州方向");
+    var nextUturnNode = null;
+    for (var j = prevIdx + 1; j < entries.length; j++) {
+      var cand = entries[j];
+      if (cand && !cand.skipped && cand.didUturn) {
+        nextUturnNode = cand;
+        break;
+      }
+    }
+    var bounds = squadBoundsArg || getSquadStakeBounds();
+    var minBound = bounds && isFinite(Number(bounds.minM)) ? Number(bounds.minM) : (bounds && isFinite(Number(bounds.minStakeM)) ? Number(bounds.minStakeM) : null);
+    var maxBound = bounds && isFinite(Number(bounds.maxM)) ? Number(bounds.maxM) : (bounds && isFinite(Number(bounds.maxStakeM)) ? Number(bounds.maxStakeM) : null);
+    var prevStakeM = resolveEntryStakeM(prevNode);
+    var nextUturnStakeM = nextUturnNode ? resolveEntryStakeM(nextUturnNode) : null;
+    var minAllowedM = null;
+    var maxAllowedM = null;
+    var usedFallbackBound = false;
+
+    if (currentDirection === "广西方向") {
+      maxAllowedM = prevStakeM;
+      if (nextUturnStakeM !== null) {
+        minAllowedM = nextUturnStakeM;
+      } else if (minBound !== null) {
+        minAllowedM = minBound;
+        usedFallbackBound = true;
+      }
+    } else {
+      minAllowedM = prevStakeM;
+      if (nextUturnStakeM !== null) {
+        maxAllowedM = nextUturnStakeM;
+      } else if (maxBound !== null) {
+        maxAllowedM = maxBound;
+        usedFallbackBound = true;
+      }
+    }
+
+    return {
+      runId: run.id || "",
+      prevNode: prevNode,
+      prevIdx: prevIdx,
+      prevStakeM: prevStakeM,
+      currentDirection: currentDirection,
+      nextUturnNode: nextUturnNode,
+      nextUturnStakeM: nextUturnStakeM,
+      minAllowedM: minAllowedM,
+      maxAllowedM: maxAllowedM,
+      squadBounds: { minM: minBound, maxM: maxBound },
+      usedFallbackBound: usedFallbackBound,
+      missingPrevStake: prevStakeM === null
+    };
+  }
+
+  function formatMetersToStakeLabel(m) {
+    if (m === null || m === undefined || !isFinite(Number(m))) return "";
+    var n = Math.round(Number(m));
+    return "K" + Math.floor(n / 1000) + "+" + String(Math.abs(n % 1000)).padStart(3, "0");
+  }
+
+  /**
+   * 校验输入桩号与当前方向及巡查区间是否一致（纯函数，兼容单桩号与区间桩号）。
+   * - 上一站后方容差默认 300 m；
+   * - 掉头位 / 管段边界容差默认 0 m（上限 200 m，绝不放宽到 1000 m）。
+   */
+  function validateStakeAgainstLeg(stakeInput, selectedDir, patrolCtx, options) {
+    var o = options || {};
+    var prevTol = isFinite(Number(o.prevToleranceM)) ? Math.max(0, Number(o.prevToleranceM)) : 300;
+    var boundaryTol = isFinite(Number(o.boundaryToleranceM)) ? Math.min(200, Math.max(0, Number(o.boundaryToleranceM))) : 0;
+    var parsed = parseStakeFirstAndAll(stakeInput || "");
+    if (parsed.all.length === 0) {
+      return {
+        ok: true,
+        missingPrevHint: (patrolCtx && patrolCtx.missingPrevStake && patrolCtx.prevNode)
+          ? ("当前「" + patrolCtx.prevNode.name + "」未填桩号，仅按管段边界校验（可在自定义库补填）")
+          : ""
+      };
+    }
+    var minM = Math.min.apply(null, parsed.all);
+    var maxM = Math.max.apply(null, parsed.all);
+    var dirLabel = dirToLabel(selectedDir || (patrolCtx ? patrolCtx.currentDirection : "") || "");
+    var missingHint = (patrolCtx && patrolCtx.missingPrevStake && patrolCtx.prevNode)
+      ? ("当前「" + patrolCtx.prevNode.name + "」未填桩号，仅按管段边界校验（可在自定义库补填）")
+      : "";
+
+    // 1. 区间桩号自身起止方向倒置检查
+    if (parsed.all.length >= 2 && parsed.all[0] !== parsed.all[parsed.all.length - 1]) {
+      var isAsc = parsed.all[parsed.all.length - 1] > parsed.all[0];
+      if (dirLabel === "广西方向" && isAsc) {
+        return {
+          ok: false,
+          code: "direction_conflict",
+          suggestedDirection: "广州方向",
+          missingPrevHint: missingHint,
+          message: "区间桩号呈递增趋势（" + formatMetersToStakeLabel(parsed.all[0]) + "→" + formatMetersToStakeLabel(parsed.all[parsed.all.length - 1]) + "），与「往广西方向」相反"
+        };
+      }
+      if (dirLabel === "广州方向" && !isAsc) {
+        return {
+          ok: false,
+          code: "direction_conflict",
+          suggestedDirection: "广西方向",
+          missingPrevHint: missingHint,
+          message: "区间桩号呈递减趋势（" + formatMetersToStakeLabel(parsed.all[0]) + "→" + formatMetersToStakeLabel(parsed.all[parsed.all.length - 1]) + "），与「往广州方向」相反"
+        };
+      }
+    }
+
+    if (!patrolCtx) return { ok: true, missingPrevHint: "" };
+
+    // 2. 掉头位 / 管段边界越界校验（容差默认 0m，严格拦住 K2658+000 vs K2658+639）
+    if (dirLabel === "广西方向") {
+      var lowerBound = patrolCtx.minAllowedM !== null ? patrolCtx.minAllowedM
+        : (patrolCtx.squadBounds && patrolCtx.squadBounds.minM !== null ? patrolCtx.squadBounds.minM : null);
+      if (lowerBound !== null && minM < lowerBound - boundaryTol) {
+        var diffDown = Math.round(lowerBound - minM);
+        var bLabelDown = (patrolCtx.nextUturnNode && !patrolCtx.usedFallbackBound)
+          ? ("掉头位「" + patrolCtx.nextUturnNode.name + "」(" + formatMetersToStakeLabel(lowerBound) + ")")
+          : ("管段边界 " + formatMetersToStakeLabel(lowerBound));
+        return {
+          ok: false,
+          code: "beyond_uturn",
+          diffM: diffDown,
+          missingPrevHint: missingHint,
+          message: "桩号 " + formatMetersToStakeLabel(minM) + " 超出" + bLabelDown + " 约 " + diffDown + " m"
+        };
+      }
+    } else if (dirLabel === "广州方向") {
+      var upperBound = patrolCtx.maxAllowedM !== null ? patrolCtx.maxAllowedM
+        : (patrolCtx.squadBounds && patrolCtx.squadBounds.maxM !== null ? patrolCtx.squadBounds.maxM : null);
+      if (upperBound !== null && maxM > upperBound + boundaryTol) {
+        var diffUp = Math.round(maxM - upperBound);
+        var bLabelUp = (patrolCtx.nextUturnNode && !patrolCtx.usedFallbackBound)
+          ? ("掉头位「" + patrolCtx.nextUturnNode.name + "」(" + formatMetersToStakeLabel(upperBound) + ")")
+          : ("管段边界 " + formatMetersToStakeLabel(upperBound));
+        return {
+          ok: false,
+          code: "beyond_uturn",
+          diffM: diffUp,
+          missingPrevHint: missingHint,
+          message: "桩号 " + formatMetersToStakeLabel(maxM) + " 超出" + bLabelUp + " 约 " + diffUp + " m"
+        };
+      }
+    }
+
+    // 3. 位于上一站后方（仅在当前选择方向与巡查行驶方向一致时提示，避免用户主动切向后重复打扰）
+    if (patrolCtx.prevStakeM !== null && dirLabel === dirToLabel(patrolCtx.currentDirection)) {
+      if (dirLabel === "广西方向" && maxM > patrolCtx.prevStakeM + prevTol) {
+        var behindDown = Math.round(maxM - patrolCtx.prevStakeM);
+        return {
+          ok: false,
+          code: "behind_prev",
+          diffM: behindDown,
+          suggestedDirection: "广州方向",
+          missingPrevHint: missingHint,
+          message: "当前已过「" + patrolCtx.prevNode.name + "」(" + formatMetersToStakeLabel(patrolCtx.prevStakeM) + ") 往广西方向，输入 " + formatMetersToStakeLabel(maxM) + " 位于后方约 " + behindDown + " m，是否应为「往广州方向」？"
+        };
+      }
+      if (dirLabel === "广州方向" && minM < patrolCtx.prevStakeM - prevTol) {
+        var behindUp = Math.round(patrolCtx.prevStakeM - minM);
+        return {
+          ok: false,
+          code: "behind_prev",
+          diffM: behindUp,
+          suggestedDirection: "广西方向",
+          missingPrevHint: missingHint,
+          message: "当前已过「" + patrolCtx.prevNode.name + "」(" + formatMetersToStakeLabel(patrolCtx.prevStakeM) + ") 往广州方向，输入 " + formatMetersToStakeLabel(minM) + " 位于后方约 " + behindUp + " m，是否应为「往广西方向」？"
+        };
+      }
+    }
+
+    return { ok: true, missingPrevHint: missingHint };
+  }
+
+  /**
+   * 绑定非打断式行内桩号预警（防抖 500ms + 避开中文 IME 组合态 + blur 即时校验）。
+   * 仅更新 hintEl.textContent，严禁弹 Toast、严禁重绘表单或抢焦点。
+   */
+  function bindInlineStakeLegGuard(inputEl, hintEl, getDirFn, options) {
+    if (!inputEl || !hintEl) return function () {};
+    var timer = null;
+    var composing = false;
+    function refresh() {
+      if (composing) return;
+      var ctx = deriveCurrentPatrolContext();
+      var dir = typeof getDirFn === "function" ? getDirFn() : "";
+      var res = validateStakeAgainstLeg(inputEl.value, dir, ctx, options);
+      if (!res.ok) {
+        hintEl.textContent = "⚠ " + res.message;
+        hintEl.className = "stake-leg-hint is-warn";
+      } else if (res.missingPrevHint) {
+        hintEl.textContent = res.missingPrevHint;
+        hintEl.className = "stake-leg-hint is-muted";
+      } else {
+        hintEl.textContent = "";
+        hintEl.className = "stake-leg-hint";
+      }
+    }
+    inputEl.addEventListener("compositionstart", function () { composing = true; });
+    inputEl.addEventListener("compositionend", function () { composing = false; refresh(); });
+    inputEl.addEventListener("input", function () {
+      if (composing) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(refresh, 500);
+    });
+    inputEl.addEventListener("focusout", function () {
+      if (timer) { clearTimeout(timer); timer = null; }
+      refresh();
+    });
+    return refresh;
+  }
+
+  function confirmStakeLegGuard(stakeInput, selectedDir, patrolCtx, onApplyDirection, options) {
+    var ctx = patrolCtx !== undefined ? patrolCtx : deriveCurrentPatrolContext();
+    var res = validateStakeAgainstLeg(stakeInput, selectedDir, ctx, options);
+    if (res.ok || !App.UI || typeof App.UI.confirmDialog !== "function") {
+      return Promise.resolve(true);
+    }
+    if ((res.code === "behind_prev" || res.code === "direction_conflict") && res.suggestedDirection) {
+      return App.UI.confirmDialog(
+        "桩号与方向核对",
+        res.message,
+        { confirmText: "改用" + res.suggestedDirection, cancelText: "返回修改" }
+      ).then(function (switchDir) {
+        if (switchDir) {
+          if (typeof onApplyDirection === "function") onApplyDirection(res.suggestedDirection);
+          return true;
+        }
+        return false;
+      });
+    }
+    return App.UI.confirmDialog(
+      "桩号边界提醒",
+      res.message,
+      { confirmText: "确认无误继续保存", cancelText: "返回修改" }
+    );
+  }
+
   function getStationRuleSafe(name) {
     if (App.CustomDB && typeof App.CustomDB.getStationRule === "function") {
       return App.CustomDB.getStationRule(name);
@@ -2283,6 +2536,10 @@
     assignConstructionsToLegs: assignConstructionsToLegs,
     validatePatrolCheckinGuard: validatePatrolCheckinGuard,
     validateEndTimeGuard: validateEndTimeGuard,
+    deriveCurrentPatrolContext: deriveCurrentPatrolContext,
+    validateStakeAgainstLeg: validateStakeAgainstLeg,
+    bindInlineStakeLegGuard: bindInlineStakeLegGuard,
+    confirmStakeLegGuard: confirmStakeLegGuard,
     getAllowedTollGateModes: getAllowedTollGateModes,
     predictNextNode: predictNextNode,
     formatSquadLiveStatusInfo: formatSquadLiveStatusInfo,

@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.70";
+  const APP_VERSION = "v2.6.71";
   const CHANGELOG = [
+    {
+      version: "v2.6.71",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "新增统一巡查区间上下文与桩号校验（deriveCurrentPatrolContext / validateStakeAgainstLeg）：掉头后自动取新方向；上一站后方容差 300 m、掉头位与管段边界容差 0 m（严格拦截 K2658+000 越界）",
+        "右下角「+」快报器支持默认方向自动继承（不覆盖用户手动切换），并接入 IME 安全防抖行内提示与提交确认弹窗（可一键切换建议方向或确认越界补录）",
+        "补充专项测试 test-stake-leg-guard.cjs 覆盖往广西/往广州双向边界、反向建议、缺桩号回退及区间桩号方向倒置校验"
+      ]
+    },
     {
       version: "v2.6.70",
       date: "2026-12-30",

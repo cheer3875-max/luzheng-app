@@ -8879,3 +8879,22 @@ body.sat-body-lock {
     padding: 4px 6px;
   }
 }
+
+/* ==================== 桩号合法区间行内提示 ==================== */
+.stake-leg-hint {
+  display: block;
+  min-height: 16px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  margin-top: 3px;
+}
+.stake-leg-hint.is-warn {
+  color: var(--warning, #d97706);
+  font-weight: 600;
+}
+.stake-leg-hint.is-muted {
+  color: var(--text-muted);
+}
+[data-theme="dark"] .stake-leg-hint.is-warn {
+  color: #fbbf24;
+}

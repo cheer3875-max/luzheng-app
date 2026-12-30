@@ -1600,7 +1600,15 @@
    * - 支持用户自定义话术模板（占位符自动替换，持久化至 luzheng_monitor_templates_v1）
    */
   function renderMonitorGroupPanel(host, shift, dirs, pre) {
-    let dirVal = (pre && pre.direction && dirs.indexOf(pre.direction) !== -1) ? pre.direction : (dirs[0] || "广州方向");
+    const activePatrolCtx = App.PatrolRouteUI && typeof App.PatrolRouteUI.deriveCurrentPatrolContext === "function"
+      ? App.PatrolRouteUI.deriveCurrentPatrolContext()
+      : null;
+    const inheritedDir = (!pre || !pre.direction) && activePatrolCtx && activePatrolCtx.currentDirection
+      ? (dirs.find(function (d) { return d.indexOf(activePatrolCtx.currentDirection.replace("方向", "")) !== -1; }) || "")
+      : "";
+    let dirVal = (pre && pre.direction && dirs.indexOf(pre.direction) !== -1)
+      ? pre.direction
+      : (inheritedDir || dirs[0] || "广州方向");
     let posVal = "中分带";
     let sendType = (pre && pre.sendType) || "obstacle"; // "obstacle" | "brokenVehicle" | "accidentInit" | "accidentEnd" | "pedestrian" | "parking" | "bridge"
     let qtyVal = 1;
@@ -1706,9 +1714,15 @@
     stakeIn.value = (pre && pre.stake) || "";
     const lmHint = document.createElement("div");
     lmHint.className = "qr-lm-hint";
+    const legGuardHint = document.createElement("span");
+    legGuardHint.className = "stake-leg-hint";
     const stakeGroup = App.UI.createFormGroup("桩号（纯数字简输，免敲 K 与 +）", stakeIn);
     stakeGroup.appendChild(lmHint);
+    stakeGroup.appendChild(legGuardHint);
     host.appendChild(stakeGroup);
+    if (App.PatrolRouteUI && typeof App.PatrolRouteUI.bindInlineStakeLegGuard === "function") {
+      App.PatrolRouteUI.bindInlineStakeLegGuard(stakeIn, legGuardHint, function () { return dirVal; });
+    }
 
     // 4. 车道 / 位置胶囊
     const posChipRow = document.createElement("div");
@@ -2420,7 +2434,17 @@
           text: msgTa.value.trim()
         };
       },
-      refreshHistory: renderSendHistory
+      refreshHistory: renderSendHistory,
+      setDirection: function (nextDir) {
+        if (!nextDir) return;
+        const matched = dirs.find(function (d) { return d.indexOf(String(nextDir).replace("方向", "")) !== -1; });
+        if (matched) {
+          dirVal = matched;
+          manualEdited = false;
+          renderMonitorChips();
+          refreshMonitorText();
+        }
+      }
     };
   }
 
@@ -2698,60 +2722,73 @@
     closeBtn.addEventListener("click", close);
     copyBtn.addEventListener("click", function () {
       if (reportMode === "monitor") {
-        const txt = monitorCtrl.getText();
-        const payload = monitorCtrl.getActionPayload();
-        if (payload.isTrack) {
-          const data = App.getData();
-          const now = Date.now();
-          const stakeLbl = [payload.direction, payload.stake].filter(Boolean).join("");
-          data.issues.unshift({
-            id: App.Utils.generateId("issue"),
-            description: "[监控核查跟进] " + (stakeLbl || "辖区路段") + " " + payload.type,
-            stake: stakeLbl,
-            source: "监控转办",
-            status: "跟进中",
-            note: txt,
-            autoTags: [payload.type],
-            eventTypes: [],
-            remindAt: "",
-            imageIds: [],
-            afterImageIds: [],
-            shiftTeam: shift.crewName || "",
-            progressLogs: [{ id: App.Utils.generateId("pl"), time: App.Utils.shortNow(), text: txt }],
-            closedAt: "",
-            createdAt: now,
-            updatedAt: now
+        const payloadPreview = monitorCtrl.getActionPayload();
+        const proceedMonitorSubmit = function () {
+          const txt = monitorCtrl.getText();
+          const payload = monitorCtrl.getActionPayload();
+          if (payload.isTrack) {
+            const data = App.getData();
+            const now = Date.now();
+            const stakeLbl = [payload.direction, payload.stake].filter(Boolean).join("");
+            data.issues.unshift({
+              id: App.Utils.generateId("issue"),
+              description: "[监控核查跟进] " + (stakeLbl || "辖区路段") + " " + payload.type,
+              stake: stakeLbl,
+              source: "监控转办",
+              status: "跟进中",
+              note: txt,
+              autoTags: [payload.type],
+              eventTypes: [],
+              remindAt: "",
+              imageIds: [],
+              afterImageIds: [],
+              shiftTeam: shift.crewName || "",
+              progressLogs: [{ id: App.Utils.generateId("pl"), time: App.Utils.shortNow(), text: txt }],
+              closedAt: "",
+              createdAt: now,
+              updatedAt: now
+            });
+            App.commitData();
+            App.Utils.copyText(txt).then(function (ok) {
+              close();
+              App.UI.showToast((ok ? "已复制回复话术" : "已保存") + "并转入「事件跟踪」", "success");
+            });
+            return;
+          }
+          const ss = App.Modules && App.Modules["shift-stats"];
+          let statMsg = "";
+          if (payload.category && payload.category !== "none" && ss && typeof ss.recordPatrolQuickAction === "function") {
+            statMsg = ss.recordPatrolQuickAction(payload) || "";
+          }
+          pushMonitorSendHistory({
+            sendType: payload.sendType,
+            label: payload.label,
+            direction: payload.direction,
+            stake: payload.stake,
+            position: payload.position,
+            plate: payload.plate,
+            vehicleType: payload.vehicleType,
+            rescuePlate: payload.rescuePlate,
+            text: txt
           });
-          App.commitData();
           App.Utils.copyText(txt).then(function (ok) {
             close();
-            App.UI.showToast((ok ? "已复制回复话术" : "已保存") + "并转入「事件跟踪」", "success");
+            App.UI.showToast(
+              (ok ? "已复制发群话术" : "复制失败") + (statMsg ? " · " + statMsg : ""),
+              ok ? "success" : "warning"
+            );
           });
+        };
+        if (App.PatrolRouteUI && typeof App.PatrolRouteUI.confirmStakeLegGuard === "function") {
+          App.PatrolRouteUI.confirmStakeLegGuard(
+            payloadPreview.stake,
+            payloadPreview.direction,
+            undefined,
+            function (nextDir) { monitorCtrl.setDirection(nextDir); }
+          ).then(function (ok) { if (ok) proceedMonitorSubmit(); });
           return;
         }
-        const ss = App.Modules && App.Modules["shift-stats"];
-        let statMsg = "";
-        if (payload.category && payload.category !== "none" && ss && typeof ss.recordPatrolQuickAction === "function") {
-          statMsg = ss.recordPatrolQuickAction(payload) || "";
-        }
-        pushMonitorSendHistory({
-          sendType: payload.sendType,
-          label: payload.label,
-          direction: payload.direction,
-          stake: payload.stake,
-          position: payload.position,
-          plate: payload.plate,
-          vehicleType: payload.vehicleType,
-          rescuePlate: payload.rescuePlate,
-          text: txt
-        });
-        App.Utils.copyText(txt).then(function (ok) {
-          close();
-          App.UI.showToast(
-            (ok ? "已复制发群话术" : "复制失败") + (statMsg ? " · " + statMsg : ""),
-            ok ? "success" : "warning"
-          );
-        });
+        proceedMonitorSubmit();
         return;
       }
       const txt = reportMode === "formal" ? formalText : previewTa.value;
