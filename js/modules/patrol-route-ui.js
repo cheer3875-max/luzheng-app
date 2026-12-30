@@ -643,6 +643,17 @@
     };
   }
 
+  function alignUturnNoteDirection(noteTxt, entry, dirLabel) {
+    var s = sanitizeNoteForDisplay(noteTxt || "");
+    if (!entry || !isRealUturnNode(entry) || !dirLabel) return s;
+    var canonical = dirToLabel(dirLabel);
+    var opp = oppositeDir(canonical);
+    if (s.indexOf("掉头往" + opp) !== -1) {
+      s = s.replace(new RegExp("掉头往" + opp, "g"), "掉头往" + canonical);
+    }
+    return s;
+  }
+
   function formatMetersToStakeLabel(m) {
     if (m === null || m === undefined || !isFinite(Number(m))) return "";
     var n = Math.round(Number(m));
@@ -2184,7 +2195,7 @@
               var dn = document.createElement("div");
               dn.className = "text-muted";
               dn.style.cssText = "font-size:12px;line-height:1.45;word-break:break-word;";
-              dn.textContent = sanitizeNoteForDisplay(de.note);
+              dn.textContent = alignUturnNoteDirection(de.note, de, dDir);
               dBox.appendChild(dn);
             }
             var dOps = document.createElement("div");
@@ -2218,7 +2229,7 @@
             var cpB = document.createElement("button");
             cpB.type = "button"; cpB.className = "btn btn-sm btn-outline pr-mini-btn"; cpB.textContent = "复制本条";
             cpB.addEventListener("click", function () {
-              App.Utils.copyText(sanitizeNoteForDisplay(de.note || "")).then(function (ok) {
+              App.Utils.copyText(alignUturnNoteDirection(de.note || "", de, dDir)).then(function (ok) {
                 App.UI.showToast(ok ? "已复制本条记录" : "复制失败", ok ? "success" : "warning");
               });
             });
@@ -2754,16 +2765,14 @@
             mb.className = "chip-btn" + (e.actionMode === m.key ? " is-active" : "");
             mb.textContent = m.label;
             mb.addEventListener("click", function () {
-              var prevMode = e.actionMode;
               var wasUturn = Boolean(e.didUturn);
               var willUturn = (m.key === "uturn" || m.key === "assist_refuse_uturn");
+              var prevEntry = entries.slice(0, idx).reverse().find(function (x) { return x && !x.skipped; });
+              var incomingDir = prevEntry ? dirToLabel(prevEntry.direction || dir) : dirToLabel(dir);
               e.actionMode = m.key;
               e.didUturn = willUturn;
-              if (willUturn && !wasUturn) {
-                e.direction = oppositeDir(dir);
-              } else if (!willUturn && wasUturn && (prevMode === "uturn" || prevMode === "assist_refuse_uturn")) {
-                e.direction = oppositeDir(dir);
-              }
+              // 严格基于上一站行驶方向幂等计算，杜绝重复点击造成标题与正文方向矛盾
+              e.direction = willUturn ? oppositeDir(incomingDir) : incomingDir;
               var activeDirNow = dirToLabel(e.direction || dir);
               e.note = renderNodeNoteTemplate(m.tpl, Object.assign({}, e, { direction: activeDirNow, newDirection: activeDirNow }));
               // 掉头方向改变后，动态模式下自动重算下一站

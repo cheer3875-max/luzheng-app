@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.79";
+  const APP_VERSION = "v2.6.80";
   const CHANGELOG = [
+    {
+      version: "v2.6.80",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "修复掉头站标题与正文方向前后矛盾的 Bug（如标题「掉头→往广州」、正文「掉头往广西方向巡查」）：改为严格基于上一站方向幂等计算 e.direction，并在圆点详情展示/复制时通过 alignUturnNoteDirection() 自动对齐历史记录文案"
+      ]
+    },
     {
       version: "v2.6.79",
       date: "2026-12-30",
