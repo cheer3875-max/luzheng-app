@@ -8,6 +8,7 @@
   let siteFilter = "active"; // "active"（在施+待整改） | "planned"（待进场/计划） | "rectify"（待整改） | "ended"（已结束）
   let siteDirFilter = "all"; // "all" | "up"（往广州） | "down"（往广西）
   let siteKeyword = "";
+  let quickCapsuleFilter = ""; // "p1" | "high_lane" | "overnight" | "special" | "morning" | "record_high"
   let onlyMySquad = true; // 默认仅看本中队辖区桩号范围内的施工点
   let nonLaneExpanded = false; // 「不占道 / 移动作业（备查）」默认折叠
   let nonLaneKeyword = "";
@@ -102,35 +103,138 @@
    * @param {object} site - 施工点对象
    * @returns {{label: string, tone: string}} 主状态标签与样式色调
    */
-  function getDisplayStatusBadge(site) {
+  // ==================== 出发前速览与 4 行信息胶囊纯函数（复用 App.ConstructionRiskEngine） ====================
+  function getShiftDefs() {
+    const cfgShifts = (App.ProjectConfig && App.ProjectConfig.getActiveProjectContext && (App.ProjectConfig.getActiveProjectContext().config || {}).shifts) || null;
+    if (Array.isArray(cfgShifts) && cfgShifts.length > 0) return cfgShifts;
+    return [
+      { key: "night", name: "晚班", startMin: 0, endMin: 480 },
+      { key: "morning", name: "早班", startMin: 480, endMin: 960 },
+      { key: "middle", name: "中班", startMin: 960, endMin: 1440 }
+    ];
+  }
+
+  function parseScheduleWindowMin(scheduleStr) {
+    const s = String(scheduleStr || "").replace(/：/g, ":").replace(/[–—~至到]/g, "-");
+    const m = s.match(/(\d{1,2}):(\d{2})\s*-\s*(?:次日)?\s*(\d{1,2}):(\d{2})/);
+    if (!m) return null;
+    const sm = Number(m[1]) * 60 + Number(m[2]);
+    let em = Number(m[3]) * 60 + Number(m[4]);
+    if (!Number.isFinite(sm) || !Number.isFinite(em)) return null;
+    const cross = /次日/.test(s) || em <= sm;
+    if (cross) em += 1440;
+    return { startMin: sm, endMin: em, durationMin: em - sm, startLabel: m[1].padStart(2, "0") + ":" + m[2], endLabel: m[3].padStart(2, "0") + ":" + m[4], cross: cross };
+  }
+
+  function computeShiftOverlapInfo(scheduleStr) {
+    const win = parseScheduleWindowMin(scheduleStr);
+    if (!win) return { label: "", hasMorning: false, durationText: "" };
+    const defs = getShiftDefs();
+    const hit = [];
+    defs.forEach(function (df) {
+      const overlaps = [0, 1440].some(function (off) {
+        const s = Math.max(win.startMin, df.startMin + off);
+        const e = Math.min(win.endMin, df.endMin + off);
+        return e > s;
+      });
+      if (overlaps && hit.indexOf(df.name) === -1) hit.push(df.name);
+    });
+    const hrs = Math.round((win.durationMin / 60) * 10) / 10;
+    const label = hit.length === 0 ? "" : (hit.length === 1 ? hit[0] : ("跨" + hit.map(function (n) { return n.replace(/班$/, ""); }).join("/") + "班"));
+    return { label: label, hasMorning: hit.indexOf("早班") !== -1, durationText: hrs > 0 ? (hrs + "h") : "" };
+  }
+
+  function computeDynamicPlanStatus(site, nowMs) {
     const entry = getEntryStatus(site);
     const exit = getExitStatus(site);
     if (exit === "未进场（已归档）" || site.entryStatus === "不进场") {
-      if (site.noEntryReason === "已过期自动归档") {
-        return { label: "已过期（自动归档）", tone: "neutral" };
-      }
+      if (site.noEntryReason === "已过期自动归档") return { label: "已过期（自动归档）", tone: "neutral" };
       return { label: "未进场（已归档）", tone: "neutral" };
     }
-    if (exit === "已撤场") {
-      return { label: "已撤场", tone: "neutral" };
-    }
-    if (site && site.status === "待整改") {
-      return { label: "待整改", tone: "danger" };
-    }
-    if (exit === "正在撤场") {
-      return { label: "正在撤场", tone: "warning" };
-    }
-    if (entry !== "已进场") {
+    if (exit === "已撤场") return { label: "已撤场", tone: "neutral" };
+    if (site && site.status === "待整改") return { label: "待整改", tone: "danger" };
+    if (exit === "正在撤场") return { label: "正在撤场", tone: "warning" };
+    if (entry === "已进场") return { label: "在施", tone: "primary" };
+
+    const now = new Date(nowMs || Date.now());
+    const sched = String(site.schedule || "").replace(/：/g, ":");
+    const dm = sched.match(/(\d{4})[/\-](\d{1,2})[/\-](\d{1,2})/);
+    const mdm = !dm ? sched.match(/(?:^|\s)(\d{1,2})[/\-](\d{1,2})(?:\s|$)/) : null;
+    const tm = sched.match(/(\d{1,2}):(\d{2})/);
+    const hhmm = tm ? (tm[1].padStart(2, "0") + ":" + tm[2]) : "";
+
+    let planStart = null;
+    if (dm) {
+      planStart = new Date(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3]), tm ? Number(tm[1]) : 8, tm ? Number(tm[2]) : 0, 0);
+    } else if (mdm) {
+      planStart = new Date(now.getFullYear(), Number(mdm[1]) - 1, Number(mdm[2]), tm ? Number(tm[1]) : 8, tm ? Number(tm[2]) : 0, 0);
+    } else {
       const fKind = getFuturePlanKind(site);
-      if (fKind === "tomorrow") {
-        return { label: "未到时间 / 明日计划", tone: "neutral" };
-      }
-      if (fKind === "future") {
-        return { label: "未到时间 / 计划", tone: "neutral" };
-      }
-      return { label: "未进场", tone: "neutral" };
+      if (fKind === "tomorrow") return { label: "明日 " + (hhmm || "计划"), tone: "info" };
+      if (fKind === "future") return { label: hhmm ? ("计划 " + hhmm) : "待进场计划", tone: "neutral" };
+      return { label: "待进场", tone: "neutral" };
     }
-    return { label: "在施", tone: "primary" };
+
+    const diffMin = Math.round((planStart.getTime() - now.getTime()) / 60000);
+    const sameDay = planStart.getFullYear() === now.getFullYear() && planStart.getMonth() === now.getMonth() && planStart.getDate() === now.getDate();
+    const tmr = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const isTmr = planStart.getFullYear() === tmr.getFullYear() && planStart.getMonth() === tmr.getMonth() && planStart.getDate() === tmr.getDate();
+
+    if (diffMin <= 0) {
+      return { label: "已到点待确认", tone: diffMin <= -60 ? "danger" : "warning" };
+    }
+    if (sameDay) {
+      const h = Math.floor(diffMin / 60);
+      const m = diffMin % 60;
+      const dist = h > 0 ? (h + "h" + (m > 0 ? (m + "m") : "")) : (m + "m");
+      return { label: "今日 " + (hhmm || "") + " · 距进场 " + dist, tone: "info" };
+    }
+    if (isTmr) {
+      return { label: "明日 " + (hhmm || "计划"), tone: "info" };
+    }
+    const mmdd = String(planStart.getMonth() + 1).padStart(2, "0") + "-" + String(planStart.getDate()).padStart(2, "0");
+    return { label: mmdd + (hhmm ? (" " + hhmm) : ""), tone: "neutral" };
+  }
+
+  function parseContractorPhone(site) {
+    const raw = [site.unit, site.company, site.contractor, site.ownerName, site.safetyOfficer, site.ownerPhone].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+    const phoneMatch = raw.match(/(1\d{10}|0\d{2,3}-?\d{7,8})/);
+    const phone = phoneMatch ? phoneMatch[1] : "";
+    let unit = String(site.unit || site.company || "").trim();
+    let officer = String(site.ownerName || "").trim();
+    const cStr = String(site.contractor || "").trim();
+    if (!unit && cStr) {
+      unit = cStr.replace(/安全员\s*[:：]?\s*/g, "").replace(/(1\d{10}|0\d{2,3}-?\d{7,8})/g, "").trim().split(/\s+/)[0] || "";
+    }
+    if (!officer && phone && cStr) {
+      const parts = cStr.replace(/安全员\s*[:：]?\s*/g, "").replace(phone, "").trim().split(/\s+/).filter(Boolean);
+      if (parts.length > 0 && parts[parts.length - 1] !== unit) {
+        officer = parts[parts.length - 1];
+      }
+    }
+    return { unit: unit || cStr.replace(phone, "").trim(), officer: officer, phone: phone };
+  }
+
+  function countContractorRecentRectifies(allSites, unitName, lookbackDays) {
+    const u = String(unitName || "").trim();
+    if (!u) return 0;
+    const cutoff = Date.now() - (lookbackDays || 30) * 86400000;
+    let cnt = 0;
+    (allSites || []).forEach(function (s) {
+      if (!s || !Array.isArray(s.rectifyLogs) || s.rectifyLogs.length === 0) return;
+      const su = String(s.unit || s.company || s.contractor || "");
+      if (su.indexOf(u) === -1) return;
+      s.rectifyLogs.forEach(function (lg) {
+        if (!lg) return;
+        const ts = lg.createdAt || s.updatedAt || 0;
+        if (!ts || ts >= cutoff) cnt += 1;
+      });
+    });
+    return cnt;
+  }
+
+  function getDisplayStatusBadge(site) {
+    return computeDynamicPlanStatus(site, Date.now());
   }
 
   // 施工日/月统计汇总已独立拆至 js/modules/patrol-construction-summary.js
@@ -2606,7 +2710,7 @@
     wrap.appendChild(ctrlCard);
 
     const kwNorm = siteKeyword.trim().toLowerCase();
-    const filtered = allSites
+    let filtered = allSites
       .filter(function (s) {
         if (siteFilter === "planned") {
           if (!(s.status !== "已结束" && getEntryStatus(s) !== "已进场")) return false;
@@ -2641,6 +2745,62 @@
         return (b.updatedAt || 0) - (a.updatedAt || 0);
       });
 
+    // 复用 App.ConstructionRiskEngine 计算本页批量风险、冲突与「出发前速览」统计
+    const batchRisk = (App.ConstructionRiskEngine && typeof App.ConstructionRiskEngine.analyzeConstructionBatch === "function")
+      ? App.ConstructionRiskEngine.analyzeConstructionBatch(filtered, { nowMs: Date.now() })
+      : null;
+
+    if (siteFilter === "planned" || siteFilter === "active") {
+      const ctxCap = getShiftCtx();
+      const actionLogsCap = getConstructionActionLogs();
+      function matchQuickCap(site, capKey) {
+        const an = (batchRisk && batchRisk.analysesById && batchRisk.analysesById[site.id]) || null;
+        if (capKey === "p1") return Boolean(an && an.riskLevel === "P1");
+        if (capKey === "high_lane") {
+          return Boolean(an && an.lanes && (an.lanes.closure || an.lanes.multiLane || (an.lanes.occupied && an.lanes.occupied.indexOf(1) !== -1)));
+        }
+        if (capKey === "overnight") return Boolean((an && an.time && an.time.isOvernight) || site.isLongTerm || /长期/.test(String(site.termType || "")));
+        if (capKey === "special") return Boolean(an && Array.isArray(an.features) && an.features.length > 0);
+        if (capKey === "morning") return Boolean(computeShiftOverlapInfo(site.schedule).hasMorning);
+        if (capKey === "record_high") {
+          const counted = actionLogsCap.some(function (l) {
+            return l && l.siteId === site.id && l.shiftId === (ctxCap.date + "_" + ctxCap.shiftKey) && !l.revoked && l.isCounted;
+          });
+          return !counted && Boolean((an && an.riskLevel === "P1") || (an && an.time && an.time.isOvernight));
+        }
+        return true;
+      }
+
+      const capDefs = [
+        { key: "p1", label: "高危 P1" },
+        { key: "high_lane", label: "①超车道 / 多车道" },
+        { key: "overnight", label: "长期·过夜" },
+        { key: "special", label: "隧道 / 桥梁 / 互通" },
+        { key: "morning", label: "早班时段" },
+        { key: "record_high", label: "仅记录·高危" }
+      ];
+      const capBar = document.createElement("div");
+      capBar.className = "pc-quick-cap-bar";
+      capDefs.forEach(function (cd) {
+        const cnt = filtered.filter(function (s) { return matchQuickCap(s, cd.key); }).length;
+        if (cd.key === "special" && cnt === 0) return;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "pc-quick-cap-btn" + (quickCapsuleFilter === cd.key ? " is-active" : "") + (cnt === 0 ? " is-zero" : "");
+        btn.textContent = cd.label + " " + cnt;
+        btn.addEventListener("click", function () {
+          quickCapsuleFilter = quickCapsuleFilter === cd.key ? "" : cd.key;
+          rerenderActiveHost();
+        });
+        capBar.appendChild(btn);
+      });
+      wrap.appendChild(capBar);
+
+      if (quickCapsuleFilter) {
+        filtered = filtered.filter(function (s) { return matchQuickCap(s, quickCapsuleFilter); });
+      }
+    }
+
     if (filtered.length === 0) {
       wrap.appendChild(
         App.UI.createEmptyState(
@@ -2653,108 +2813,204 @@
       const isPendingRect = site.status === "待整改";
       const isEnded = site.status === "已结束";
       const checkedThisShift = site.lastCheckShiftDate === ctx.date && site.lastCheckShiftKey === ctx.shiftKey;
+      const creMod = App.ConstructionRiskEngine;
+      const an = (batchRisk && batchRisk.analysesById && batchRisk.analysesById[site.id]) || null;
+      const rLevel = (an && an.riskLevel) || "P4";
+      const shiftInfo = computeShiftOverlapInfo(site.schedule);
+      const cp = parseContractorPhone(site);
+      const rectCount30 = cp.unit ? countContractorRecentRectifies(allSites, cp.unit, 30) : 0;
+      const csrCard = App.ConstructionStatRules;
+      let isSiteCounted = false;
+      if (csrCard) {
+        const ctxBadge = getShiftCtx();
+        isSiteCounted = getConstructionActionLogs().some(function (l) {
+          return l && l.siteId === site.id && l.shiftId === (ctxBadge.date + "_" + ctxBadge.shiftKey) && !l.revoked && l.isCounted;
+        });
+      }
+      const isHighRiskOnlyRecord = !isSiteCounted && (rLevel === "P1" || (an && an.time && an.time.isOvernight));
+      const siteConflicts = (batchRisk && Array.isArray(batchRisk.conflicts))
+        ? batchRisk.conflicts.filter(function (c) { return c.idA === site.id || c.idB === site.id; })
+        : [];
 
       const card = document.createElement("article");
-      card.className = "card pc-site-card" + (isPendingRect ? " patrol-rectify-card" : "");
+      card.className = "card pc-site-card pc-risk-" + rLevel.toLowerCase() + (isPendingRect ? " patrol-rectify-card" : "");
 
-      // 第 1 行：青蓝桩号胶囊 + 简洁标题 + 右侧状态描边徽章（完全对齐「当班巡查」内嵌点位卡）
+      // 第 1 行：风险等级胶囊 + 加粗标题 + 右侧动态时间状态胶囊
       const head = document.createElement("div");
       head.className = "card-header pc-site-head";
 
       const titleWrap = document.createElement("div");
       titleWrap.className = "pc-site-title-wrap";
-      if (site.stake) {
-        const sBadge = App.UI.createBadge(site.stake, "primary");
-        sBadge.classList.add("route-stake-pill");
-        sBadge.style.flexShrink = "0";
-        titleWrap.appendChild(sBadge);
-      }
+      const rLbl = rLevel === "P1" ? "高危 P1" : (rLevel === "P2" ? "中高 P2" : (rLevel === "P3" ? "关注 P3" : "常规 P4"));
+      const rTone = rLevel === "P1" ? "danger" : (rLevel === "P2" || rLevel === "P3" ? "warning" : "neutral");
+      const rBadge = App.UI.createBadge(rLbl, rTone);
+      rBadge.classList.add("pc-cap-pill", "pc-cap-risk");
+      rBadge.style.cursor = "pointer";
+      rBadge.title = "点击查看命中规则明细";
+      rBadge.addEventListener("click", function () {
+        const detail = an && Array.isArray(an.scoreBreakdown) && an.scoreBreakdown.length > 0
+          ? an.scoreBreakdown.map(function (b) { return b.label + "(+" + b.pts + ")"; }).join(" · ")
+          : "未命中高危因子";
+        const warns = an && Array.isArray(an.warnings) && an.warnings.length > 0 ? (" ｜ 预警：" + an.warnings.join("；")) : "";
+        App.UI.showToast("风险规则：" + detail + warns, rLevel === "P1" ? "warning" : "info");
+      });
+      titleWrap.appendChild(rBadge);
+
       const titleEl = document.createElement("h3");
       titleEl.className = "card-title pc-site-title";
-      titleEl.textContent = site.title || "";
+      titleEl.textContent = site.title || "涉路施工作业";
       titleWrap.appendChild(titleEl);
       head.appendChild(titleWrap);
 
       const mainStatus = getDisplayStatusBadge(site);
-      const statusBadge = App.UI.createBadge(mainStatus.label, mainStatus.tone);
+      const statusBadge = App.UI.createBadge(mainStatus.label, mainStatus.tone === "info" ? "primary" : mainStatus.tone);
+      statusBadge.classList.add("pc-cap-pill");
       statusBadge.style.flexShrink = "0";
       head.appendChild(statusBadge);
       card.appendChild(head);
 
-      // 第 2 行：方向 / 长期 / 本班已查 / PDF 归档徽章 + 右侧淡灰「最近检查」时间
-      const subHead = document.createElement("div");
-      subHead.className = "pc-site-subhead";
-      const badgeRow = document.createElement("div");
-      badgeRow.className = "badge-row";
-      badgeRow.appendChild(App.UI.createBadge(normalizeDirection(site.direction), "neutral"));
-      const isLtSite = Boolean(site.isLongTerm || /长期/.test(String(site.termType || "")));
-      if (isLtSite) {
-        badgeRow.appendChild(App.UI.createBadge("长期", "warning"));
-      } else if (/临时/.test(String(site.termType || ""))) {
-        badgeRow.appendChild(App.UI.createBadge("临时", "primary"));
+      // 第 2 行：空间与车道核心胶囊（起止桩号 / 长度或反向 / 方向 / 微型车道槽位图 / 道路特征）
+      const row2 = document.createElement("div");
+      row2.className = "pc-cap-row";
+      if (site.stake) {
+        const sBadge = App.UI.createBadge(site.stake, "primary");
+        sBadge.classList.add("pc-cap-pill", "route-stake-pill");
+        row2.appendChild(sBadge);
       }
+      if (an && an.stake && an.stake.isReversed) {
+        const revB = App.UI.createBadge("桩号反向", "danger");
+        revB.classList.add("pc-cap-pill");
+        row2.appendChild(revB);
+      } else if (an && an.stake && an.stake.lengthKm > 0) {
+        const lenB = App.UI.createBadge(an.stake.lengthKm + "km", "primary");
+        lenB.classList.add("pc-cap-pill", "pc-cap-soft");
+        row2.appendChild(lenB);
+      }
+      const dirB = App.UI.createBadge(normalizeDirection(site.direction), "neutral");
+      dirB.classList.add("pc-cap-pill");
+      row2.appendChild(dirB);
+      if (creMod && creMod.renderLaneSlotStrip && an && an.lanes) {
+        row2.appendChild(creMod.renderLaneSlotStrip(an.lanes));
+      }
+      if (an && an.lanes) {
+        if (an.lanes.closure) {
+          const cb = App.UI.createBadge("封闭", "danger"); cb.classList.add("pc-cap-pill"); row2.appendChild(cb);
+        } else if (an.lanes.occupied && an.lanes.occupied.indexOf(1) !== -1) {
+          const cb = App.UI.createBadge("①超车道", "danger"); cb.classList.add("pc-cap-pill"); row2.appendChild(cb);
+        } else if (an.lanes.multiLane) {
+          const cb = App.UI.createBadge("多车道", "danger"); cb.classList.add("pc-cap-pill"); row2.appendChild(cb);
+        } else if (an.lanes.emergency && (!an.lanes.occupied || an.lanes.occupied.length === 0)) {
+          const cb = App.UI.createBadge("应急车道", "warning"); cb.classList.add("pc-cap-pill"); row2.appendChild(cb);
+        }
+      }
+      if (an && Array.isArray(an.features)) {
+        const seenFeat = {};
+        an.features.forEach(function (ft) {
+          if (!ft || !ft.kind || seenFeat[ft.kind]) return;
+          seenFeat[ft.kind] = true;
+          const lbl = ft.kind === "tunnel" ? "隧道" : (ft.kind === "bridge" ? "桥梁" : (ft.kind === "interchange" ? "互通" : (ft.label || "")));
+          if (!lbl) return;
+          const fb = App.UI.createBadge(lbl, ft.kind === "tunnel" ? "danger" : "warning");
+          fb.classList.add("pc-cap-pill");
+          row2.appendChild(fb);
+        });
+      }
+      card.appendChild(row2);
+
+      // 第 3 行：时段、时长、班次归属、周期、合规与冲突胶囊
+      const row3 = document.createElement("div");
+      row3.className = "pc-cap-row";
+      if (site.schedule) {
+        const tB = App.UI.createBadge(site.schedule, "neutral");
+        tB.classList.add("pc-cap-pill", "pc-cap-soft");
+        row3.appendChild(tB);
+      }
+      if (shiftInfo.durationText) {
+        const durB = App.UI.createBadge(shiftInfo.durationText, "primary");
+        durB.classList.add("pc-cap-pill", "pc-cap-soft");
+        row3.appendChild(durB);
+      }
+      if (shiftInfo.label) {
+        const shB = App.UI.createBadge(shiftInfo.label, shiftInfo.hasMorning ? "primary" : "neutral");
+        shB.classList.add("pc-cap-pill");
+        row3.appendChild(shB);
+      }
+      const cycText = (an && an.cycleLabel) || ((site.isLongTerm || /长期/.test(String(site.termType || ""))) ? "长期·过夜" : (/临时/.test(String(site.termType || "")) ? "临时/抢修" : "日间"));
+      const cycTone = /过夜|长期/.test(cycText) ? "warning" : (/临时|抢修/.test(cycText) ? "primary" : "neutral");
+      const cycB = App.UI.createBadge(cycText, cycTone);
+      cycB.classList.add("pc-cap-pill");
+      row3.appendChild(cycB);
       if (checkedThisShift) {
-        badgeRow.appendChild(
-          App.UI.createBadge(
-            "本班已查 · " + (site.lastCheckResult || "正常"),
-            site.lastCheckResult === "发现问题" ? "warning" : "success"
-          )
+        const chkB = App.UI.createBadge("本班已查 · " + (site.lastCheckResult || "正常"), site.lastCheckResult === "发现问题" ? "warning" : "success");
+        chkB.classList.add("pc-cap-pill");
+        row3.appendChild(chkB);
+      }
+      if (csrCard) {
+        const stB = App.UI.createBadge(
+          isSiteCounted ? "已计入统计" : (isHighRiskOnlyRecord ? "⚠ 仅记录·待核报备" : "仅记录"),
+          isSiteCounted ? "success" : (isHighRiskOnlyRecord ? "warning" : "neutral")
         );
+        stB.classList.add("pc-cap-pill");
+        row3.appendChild(stB);
+      }
+      if (siteConflicts.length > 0) {
+        const cfB = App.UI.createBadge("冲突(" + siteConflicts.length + ")", "danger");
+        cfB.classList.add("pc-cap-pill");
+        cfB.style.cursor = "pointer";
+        cfB.addEventListener("click", function () {
+          const msg = siteConflicts.map(function (c) {
+            return c.type === "overlap" ? ("与 " + (c.idA === site.id ? c.stakeB : c.stakeA) + " 重叠 " + c.overlapKm + "km") : ("与 " + (c.idA === site.id ? c.stakeB : c.stakeA) + " 净距 " + c.gapM + "m");
+          }).join("；");
+          App.UI.showToast("时空冲突：" + msg, "warning");
+        });
+        row3.appendChild(cfB);
       }
       const sitePdfs = getSiteRectifyPdfs(site);
       if (sitePdfs.length > 0) {
         const archBadge = App.UI.createBadge("已归档 " + sitePdfs.length + " 份", "primary");
-        archBadge.classList.add("scan-archive-badge");
+        archBadge.classList.add("pc-cap-pill", "scan-archive-badge");
         archBadge.title = "点击展开/收起已归档的整改通知书 PDF";
         archBadge.addEventListener("click", function () {
-          if (expandedArchiveSiteIds.has(site.id)) {
-            expandedArchiveSiteIds.delete(site.id);
-          } else {
-            expandedArchiveSiteIds.add(site.id);
-          }
+          if (expandedArchiveSiteIds.has(site.id)) expandedArchiveSiteIds.delete(site.id);
+          else expandedArchiveSiteIds.add(site.id);
           rerenderActiveHost();
         });
-        badgeRow.appendChild(archBadge);
+        row3.appendChild(archBadge);
       }
-      subHead.appendChild(badgeRow);
+      card.appendChild(row3);
+
+      // 第 4 行：施工单位与安全员一键拨号胶囊 + 近 30 天整改次数
+      const row4 = document.createElement("div");
+      row4.className = "pc-cap-row";
+      if (cp.unit) {
+        const uB = App.UI.createBadge(cp.unit, "neutral");
+        uB.classList.add("pc-cap-pill", "pc-cap-unit");
+        row4.appendChild(uB);
+      }
+      if (cp.phone) {
+        const telLink = document.createElement("a");
+        telLink.href = "tel:" + cp.phone.replace(/[^\d+]/g, "");
+        telLink.className = "pc-cap-pill pc-cap-tel";
+        telLink.textContent = "📞 " + (cp.officer ? (cp.officer + " ") : "") + cp.phone;
+        row4.appendChild(telLink);
+      } else {
+        const missTel = App.UI.createBadge("缺安全员电话", "warning");
+        missTel.classList.add("pc-cap-pill");
+        row4.appendChild(missTel);
+      }
+      if (rectCount30 > 0) {
+        const rcB = App.UI.createBadge("近30天整改 " + rectCount30 + "次", "warning");
+        rcB.classList.add("pc-cap-pill");
+        row4.appendChild(rcB);
+      }
       if (site.lastCheckedAt) {
         const timeEl = document.createElement("span");
         timeEl.className = "text-muted pc-site-time";
+        timeEl.style.marginLeft = "auto";
         timeEl.textContent = "最近检查 " + site.lastCheckedAt;
-        subHead.appendChild(timeEl);
+        row4.appendChild(timeEl);
       }
-      card.appendChild(subHead);
-
-      const metaParts = [
-        site.schedule ? "时段：" + site.schedule : "",
-        site.lanes ? "占用车道：" + site.lanes : "",
-        site.contractor ? "施工方：" + site.contractor : ""
-      ].filter(Boolean);
-      if (metaParts.length > 0) {
-        const meta = document.createElement("div");
-        meta.className = "card-meta";
-        meta.style.marginTop = "4px";
-        metaParts.forEach(function (t) {
-          const sp = document.createElement("span");
-          sp.textContent = t;
-          meta.appendChild(sp);
-        });
-        card.appendChild(meta);
-      }
-
-      // 保留统计计入状态徽章（已移除「日常 / 专项 / 未分类」分类控件，旧记录字段容错忽略不删改）
-      const csrCard = App.ConstructionStatRules;
-      if (csrCard) {
-        const ctxBadge = getShiftCtx();
-        const isSiteCounted = getConstructionActionLogs().some(function (l) {
-          return l && l.siteId === site.id && l.shiftId === (ctxBadge.date + "_" + ctxBadge.shiftKey) && !l.revoked && l.isCounted;
-        });
-        const clsRow = document.createElement("div");
-        clsRow.className = "badge-row";
-        clsRow.style.marginTop = "6px";
-        clsRow.appendChild(App.UI.createBadge(isSiteCounted ? "已计入统计" : "仅记录", isSiteCounted ? "success" : "neutral"));
-        card.appendChild(clsRow);
-      }
+      card.appendChild(row4);
 
       // 展示问题整改记录
       const rectLogs = Array.isArray(site.rectifyLogs) ? site.rectifyLogs : [];

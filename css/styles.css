@@ -9502,3 +9502,18 @@ body.shd-drawer-open { overflow: hidden; }
 .audit-rev-btn.is-active { background: #0284c7; border-color: #38bdf8; color: #fff; font-weight: 700; }
 .audit-cfg-rules { display: flex; flex-direction: column; gap: 6px; }
 .audit-cfg-rule-row { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
+
+/* ==================== 施工卡片 4 行信息胶囊化布局 (v2.6.115) ==================== */
+.pc-site-card.pc-risk-p1 { border-left: 4px solid #ef4444; }
+.pc-site-card.pc-risk-p2 { border-left: 4px solid #f59e0b; }
+.pc-site-card.pc-risk-p3 { border-left: 4px solid #eab308; }
+.pc-site-card.pc-risk-p4 { border-left: 4px solid rgba(148, 163, 184, 0.55); }
+.pc-cap-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 6px; }
+.pc-cap-pill { font-size: 11.5px; line-height: 1.3; padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
+.pc-cap-pill.pc-cap-unit { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.pc-cap-pill.pc-cap-tel { display: inline-flex; align-items: center; text-decoration: none; font-weight: 700; color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.45); background: rgba(14, 116, 144, 0.16); }
+.pc-cap-pill.pc-cap-soft { opacity: 0.92; }
+.pc-quick-cap-bar { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 6px; padding: 4px 0 6px; margin-bottom: 4px; -webkit-overflow-scrolling: touch; }
+.pc-quick-cap-btn { flex: 0 0 auto; padding: 4px 10px; border-radius: 999px; font-size: 12px; border: 1px solid var(--border-color, rgba(148, 163, 184, 0.35)); background: rgba(15, 23, 42, 0.35); color: var(--text-main); cursor: pointer; white-space: nowrap; }
+.pc-quick-cap-btn.is-active { background: #0284c7; border-color: #38bdf8; color: #fff; font-weight: 700; }
+.pc-quick-cap-btn.is-zero { opacity: 0.45; }

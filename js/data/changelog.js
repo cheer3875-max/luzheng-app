@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.114";
+  const APP_VERSION = "v2.6.115";
   const CHANGELOG = [
+    {
+      version: "v2.6.115",
+      date: "2026-12-30",
+      type: "minor",
+      major: false,
+      items: [
+        "施工列表卡片全面胶囊化（统一 4 行布局，共用待进场/计划、在施/待查、待整改、已撤场）：复用 App.ConstructionRiskEngine 呈现 P1-P4 左侧色条、微型车道槽位图、作业长度/反向桩号、真实道路特征胶囊、动态时间状态（替代僵硬明日计划）、班次重叠标签、合规与冲突警示胶囊及安全员 tel: 一键拨号胶囊；并在列表上方新增「出发前速览」横向筛选胶囊栏"
+      ]
+    },
     {
       version: "v2.6.114",
       date: "2026-12-30",
