@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.120";
+  const APP_VERSION = "v2.6.121";
   const CHANGELOG = [
+    {
+      version: "v2.6.121",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "修复巡查路线掉头后方向冲突、后续站点折叠卡再次堆叠及序号跳变（如 (2) 跳到 (10)）：固定单下一站动态模式，移除被旧缓存开关阻塞的 recomputeDynamicNextEntry 拦截，自动检测并重算与上一打卡站方向冲突的下一站，并修正待办序号计算"
+      ]
+    },
     {
       version: "v2.6.120",
       date: "2026-12-30",

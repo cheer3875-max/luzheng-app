@@ -1773,7 +1773,6 @@
   }
 
   function recomputeDynamicNextEntry(currentRun, idx, entry) {
-    if (loadShowAllNodes()) return;
     var kept = currentRun.entries.slice(0, idx + 1);
     var visited = buildVisitedSets(kept);
     var rules = (App.ProjectConfig && App.ProjectConfig.DEFAULT_PROJECT_CONFIG && App.ProjectConfig.DEFAULT_PROJECT_CONFIG.rules) || {};
@@ -3210,10 +3209,6 @@
           });
         }
       }
-      addMoreAction(loadShowAllNodes() ? "切换：仅显示下一站（推荐）" : "显示全部预设站点", function () {
-        saveShowAllNodes(!loadShowAllNodes());
-        rerender();
-      });
       if (!o.inModal) {
         addMoreAction("路线管理 / 完整视图", openPatrolRouteModal);
       }
@@ -3379,37 +3374,43 @@
         : { legMap: {}, unassigned: [] };
 
       // 4. 紧凑手风琴时间线
-      // 默认动态单下一站模式：不堆砌掉头后可能作废的后续站点，仅根据上一打卡站+方向推出下一张卡片
-      var showAllMode = loadShowAllNodes();
-      if (!showAllMode && entries.length > 0) {
+      // 始终采用动态单下一站模式：仅根据上一打卡站 + 实际行驶方向推出唯一一张「下一站」操作卡，不堆叠后续可能作废的站点卡片
+      var showAllMode = false;
+      if (entries.length > 0 && currentRun.status === "active") {
         var lastCheckedIdx = -1;
         for (var lc = entries.length - 1; lc >= 0; lc--) {
           if (entries[lc] && !entries[lc].skipped && entries[lc].arrivedAt) { lastCheckedIdx = lc; break; }
         }
         if (lastCheckedIdx >= 0) {
+          var lastCheckedE = entries[lastCheckedIdx];
           var trailing = entries.slice(lastCheckedIdx + 1).filter(function (x) { return x && !x.skipped && !x.arrivedAt; });
-          if (trailing.length === 0) {
-            var pred = predictNextNode(entries[lastCheckedIdx], buildVisitedSets(entries));
-            if (pred) {
-              var newNext = {
-                entryId: "e_dyn_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1000),
-                nodeId: "", entryType: pred.nodeType, name: pred.name,
-                origOrder: entries.length,
-                stake: pred.stake, stakeM: pred.stakeM,
-                arrivedAt: "", leftAt: "", subLeftAt: "",
-                direction: pred.direction, didUturn: Boolean(pred.didUturn),
-                actionMode: pred.actionMode,
-                serviceAreaFlags: pred.nodeType === "service_area" ? defaultServiceAreaFlags(pred.name) : { hygieneScope: "", parkPrefix: "", lngConstructionEnclosed: false },
-                skipped: false, note: pred.noteTemplate || "",
-                geo: null, autoMatchedIssueIds: [], linkedIssueIds: [], linkedConstructionIds: [], excludedIds: []
-              };
-              entries.push(newNext);
-              currentRun.entries = entries;
-              effDirs = computeEffectiveDirections(entries);
-              activeEntryIdx = entries.length - 1;
-              legAssign = assignConstructionsToLegs(entries, effDirs, allSites);
-              if (trackIssuesOn) issueAssign = assignConstructionsToLegs(entries, effDirs, openIssues);
+          // 检测方向冲突：若上一打卡站已掉头/确定行驶方向，而后续首个待办站方向或方位与其冲突，自动重算下一站
+          var firstTrail = trailing[0] || null;
+          var hasDirConflict = false;
+          if (firstTrail && !firstTrail.isTempStop && !firstTrail.isManualExtra && firstTrail.entryType !== "base") {
+            var lastDirLbl = dirToLabel(lastCheckedE.direction || "");
+            var trailDirLbl = dirToLabel(firstTrail.direction || "");
+            var lastCIdx = findCorridorIndexByName(lastCheckedE.name);
+            var trailCIdx = findCorridorIndexByName(firstTrail.name);
+            if (lastCIdx >= 0 && trailCIdx >= 0) {
+              var expStep = lastDirLbl === "广州方向" ? 1 : -1;
+              if ((trailCIdx - lastCIdx) * expStep < 0) {
+                hasDirConflict = true;
+              }
             }
+            if (lastDirLbl && trailDirLbl && lastDirLbl !== trailDirLbl && !firstTrail.didUturn) {
+              hasDirConflict = true;
+            }
+          }
+          if (trailing.length === 0 || hasDirConflict) {
+            recomputeDynamicNextEntry(currentRun, lastCheckedIdx, lastCheckedE);
+            entries = currentRun.entries;
+            effDirs = computeEffectiveDirections(entries);
+            activeEntryIdx = entries.findIndex(function (x) { return x && !x.skipped && !x.arrivedAt; });
+            legAssign = assignConstructionsToLegs(entries, effDirs, allSites);
+            if (trackIssuesOn) issueAssign = assignConstructionsToLegs(entries, effDirs, openIssues);
+            currentRun.updatedAt = Date.now();
+            App.CustomDB.savePatrolRouteRun(currentRun);
           }
         }
       }
@@ -3922,7 +3923,11 @@
         root.appendChild(loopPanel);
       }
 
-      var seq = useDotChain ? seqCounterDot : 0;
+      var seqBeforePending = 0;
+      for (var ds2 = 0; ds2 < dotRunEnd; ds2++) {
+        if (entries[ds2] && !entries[ds2].skipped) seqBeforePending += 1;
+      }
+      var seq = useDotChain ? seqBeforePending : 0;
       entries.forEach(function (e, idx) {
         if (useDotChain && idx < dotRunEnd) return;
         if (isRunFinished && !e.arrivedAt) return;
@@ -4429,16 +4434,13 @@
             sharedTimeDirtyMap[e.entryId] = false;
             sharedTimeDraftMap[e.entryId] = "";
             e.note = sanitizeNoteForDisplay(renderNodeNoteTemplate(ta.value || e.note || "{开始时间}到达{节点}，沿途路况正常。", Object.assign({}, e, { direction: dir })));
-            // 打卡后清理同趟重复待办（每个站点只需遍历一次），全部遍历完自动衔接回站归队
+            // 打卡后清理同趟重复待办，并按本节点实际行驶方向重算下一站（确保掉头后下一站方向 100% 一致）
             pruneDuplicatePendingEntries(currentRun);
-            var gateAfter = evaluateReturnToBaseGate(currentRun, resolveRunRequiredStopKeys(currentRun), {});
-            var hasPendingBase = (currentRun.entries || []).some(function (x) {
-              return x && x.entryType === "base" && (x.baseRole === "end" || x.actionMode === "return_standby") && !x.skipped && !x.arrivedAt;
-            });
-            if (gateAfter.returnUnlocked && !hasPendingBase && !isReturnBaseEntry) {
-              currentRun.entries.push(createReturnBaseEntry(dir || "广西方向"));
-            }
             var curPos = currentRun.entries.indexOf(e);
+            var nextRaw = currentRun.entries.slice(curPos + 1).find(function (x) { return x && !x.skipped && !x.arrivedAt; });
+            if (!isReturnBaseEntry && curPos >= 0 && (!nextRaw || (!nextRaw.isTempStop && !nextRaw.isManualExtra))) {
+              recomputeDynamicNextEntry(currentRun, curPos, e);
+            }
             var nextTodo = currentRun.entries.slice(curPos + 1).find(function (x) { return x && !x.skipped && !x.arrivedAt; });
             sharedExpandedEntryId = nextTodo ? nextTodo.entryId : "";
             currentRun.updatedAt = Date.now();
