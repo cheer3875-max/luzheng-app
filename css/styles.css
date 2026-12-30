@@ -8515,3 +8515,181 @@ body.sat-body-lock {
 [data-theme="dark"] .pr-all-done {
   color: #4ADE80;
 }
+
+/* ===== 巡查路线紧凑手风琴 v2.6.56 ===== */
+.pr-acc-root {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 9px;
+  margin-bottom: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+}
+.pr-acc-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.pr-status-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+.pr-status-tag.is-active {
+  background: rgba(22, 163, 74, 0.14);
+  color: #15803D;
+  border: 1px solid rgba(22, 163, 74, 0.35);
+}
+[data-theme="dark"] .pr-status-tag.is-active {
+  background: rgba(34, 197, 94, 0.18);
+  color: #86EFAC;
+}
+.pr-status-tag.is-idle {
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+.pr-more-menu {
+  position: relative;
+}
+.pr-more-menu > summary {
+  list-style: none;
+}
+.pr-more-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.pr-more-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  min-width: 170px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.22);
+}
+.pr-more-item {
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pr-more-item:hover {
+  background: rgba(56, 189, 248, 0.12);
+}
+.pr-mismatch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(217, 119, 6, 0.4);
+  background: rgba(245, 158, 11, 0.1);
+  color: #B45309;
+  font-size: 12px;
+  font-weight: 600;
+}
+[data-theme="dark"] .pr-mismatch-bar {
+  color: #FDE68A;
+}
+.pr-hdr-line-details, .pr-rel-bar {
+  border-radius: 8px;
+  border: 1px dashed var(--border);
+  padding: 5px 8px;
+  font-size: 12px;
+}
+.pr-hdr-line-details summary, .pr-rel-bar summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.pr-rel-bar {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.06);
+}
+.pr-rel-body {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pr-acc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.05);
+}
+.pr-acc-row.is-done {
+  border-left: 3px solid #16A34A;
+  opacity: 0.82;
+}
+.pr-acc-row.is-skipped {
+  opacity: 0.55;
+  border-style: dashed;
+}
+.pr-acc-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  padding: 2px 0;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pr-time-pill {
+  border: 1px solid rgba(22, 163, 74, 0.35);
+  background: rgba(22, 163, 74, 0.12);
+  color: #15803D;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+[data-theme="dark"] .pr-time-pill {
+  color: #86EFAC;
+}
+.pr-acc-expanded {
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-color: rgba(37, 99, 235, 0.48);
+}
+.pr-acc-expanded.is-done {
+  border-left: 3px solid #16A34A;
+}
+.pr-inline-cons-row.is-issue {
+  border-left: 2px solid #EF4444;
+  padding-left: 6px;
+}
