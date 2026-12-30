@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.57";
+  const APP_VERSION = "v2.6.58";
   const CHANGELOG = [
+    {
+      version: "v2.6.58",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "路产赔（补）偿模块升级为 BigInt 精确十进制计算引擎（exactMul / exactAdd / formatExactDecimal）：消除 JS 浮点误差，全过程不进位、不截断为两位小数（支持最多 6 位有效小数）",
+        "统一导出函数 formatCompensationItemExport()：强制输出项目单位与长/宽/高尺寸，多维之间统一使用标准乘号 ×（U+00D7），覆盖单条、整案汇总与损坏清单导出"
+      ]
+    },
     {
       version: "v2.6.57",
       date: "2026-12-30",

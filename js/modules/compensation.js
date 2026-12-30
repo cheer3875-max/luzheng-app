@@ -274,8 +274,147 @@
     };
   }
 
+  // ==================== 精确十进制计算引擎（BigInt，零浮点误差，严禁进位） ====================
+
+  function parseDecimalParts(val) {
+    var s = String(val === null || val === undefined ? "" : val).trim();
+    if (!s) return { neg: false, digits: "0", scale: 0 };
+    var neg = s[0] === "-";
+    if (neg || s[0] === "+") s = s.slice(1);
+    // 兼容科学计数法
+    if (/[eE]/.test(s)) {
+      var n = Number(val);
+      if (!Number.isFinite(n)) return { neg: false, digits: "0", scale: 0 };
+      s = n.toFixed(12).replace(/\.?0+$/, "");
+      if (s[0] === "-") { neg = true; s = s.slice(1); }
+    }
+    var clean = s.replace(/[^\d.]/g, "");
+    if (!clean || clean === ".") return { neg: false, digits: "0", scale: 0 };
+    var dotIdx = clean.indexOf(".");
+    if (dotIdx === -1) {
+      return { neg: neg, digits: clean.replace(/^0+/, "") || "0", scale: 0 };
+    }
+    var intPart = clean.slice(0, dotIdx);
+    var fracPart = clean.slice(dotIdx + 1).replace(/\./g, "").replace(/0+$/, "");
+    var digits = (intPart + fracPart).replace(/^0+/, "") || "0";
+    return { neg: neg && digits !== "0", digits: digits, scale: fracPart.length };
+  }
+
+  function decimalStrFromBigInt(bi, scale) {
+    var neg = bi < 0n;
+    var absStr = (neg ? -bi : bi).toString();
+    if (scale <= 0) return (neg ? "-" : "") + absStr;
+    if (absStr.length <= scale) {
+      absStr = "0".repeat(scale - absStr.length + 1) + absStr;
+    }
+    var intPart = absStr.slice(0, absStr.length - scale);
+    var fracPart = absStr.slice(absStr.length - scale).replace(/0+$/, "");
+    return (neg ? "-" : "") + (fracPart ? (intPart + "." + fracPart) : intPart);
+  }
+
   /**
-   * 格式化 {损坏清单}（例如：项目名(2.5m×1.2m)3.00㎡、项目名2根）。
+   * 精确十进制乘法（BigInt 整数移位，消除 0.1*0.2 等 IEEE 754 浮点误差，不进位）。
+   */
+  function exactMul(a, b) {
+    if (typeof BigInt !== "function") {
+      return Number((Number(a) * Number(b)).toPrecision(12));
+    }
+    var pa = parseDecimalParts(a);
+    var pb = parseDecimalParts(b);
+    if (pa.digits === "0" || pb.digits === "0") return 0;
+    var prod = BigInt(pa.digits) * BigInt(pb.digits);
+    if (pa.neg !== pb.neg) prod = -prod;
+    var resStr = decimalStrFromBigInt(prod, pa.scale + pb.scale);
+    return Number(resStr);
+  }
+
+  /**
+   * 精确十进制求和（BigInt 对齐最大小数位整数累加，不进位）。
+   */
+  function exactAdd(nums) {
+    var list = Array.isArray(nums) ? nums : [];
+    if (list.length === 0) return 0;
+    if (typeof BigInt !== "function") {
+      return Number(list.reduce(function (s, x) { return s + (Number(x) || 0); }, 0).toPrecision(12));
+    }
+    var parts = list.map(parseDecimalParts);
+    var maxScale = parts.reduce(function (m, p) { return Math.max(m, p.scale); }, 0);
+    var sum = 0n;
+    parts.forEach(function (p) {
+      var scaled = BigInt(p.digits + "0".repeat(maxScale - p.scale));
+      sum += p.neg ? -scaled : scaled;
+    });
+    return Number(decimalStrFromBigInt(sum, maxScale));
+  }
+
+  /**
+   * 精确小数格式化（最多 maxDecimals 位，默认 6 位；去除末尾无效 0，严禁四舍五入进位）。
+   */
+  function formatExactDecimal(val, maxDecimals) {
+    var maxD = Number.isInteger(maxDecimals) && maxDecimals >= 0 ? maxDecimals : 6;
+    var p = parseDecimalParts(val);
+    if (p.digits === "0") return "0";
+    var raw = decimalStrFromBigInt(p.neg ? -BigInt(p.digits) : BigInt(p.digits), p.scale);
+    var dotIdx = raw.indexOf(".");
+    if (dotIdx === -1) return raw;
+    var intPart = raw.slice(0, dotIdx);
+    var fracPart = raw.slice(dotIdx + 1).slice(0, maxD).replace(/0+$/, "");
+    return fracPart ? (intPart + "." + fracPart) : intPart;
+  }
+
+  /**
+   * 全链路统一赔补偿单项导出格式化（强制使用标准乘号 × U+00D7，绝不省略单位与长宽高，严禁进位）。
+   */
+  function formatCompensationItemExport(item, options) {
+    var it = item || {};
+    var opts = options || {};
+    var name = String(it.name || "未命名项目").trim();
+    var L = Number(it.length) > 0 ? Number(it.length) : 0;
+    var W = Number(it.width) > 0 ? Number(it.width) : 0;
+    var H = Number(it.height) > 0 ? Number(it.height) : 0;
+    var dimParts = [];
+    if (L > 0) dimParts.push("长" + formatExactDecimal(L) + "米");
+    if (W > 0) dimParts.push("宽" + formatExactDecimal(W) + "米");
+    if (H > 0) dimParts.push("高" + formatExactDecimal(H) + "米");
+
+    var geomSuffix = "";
+    var defaultUnit = String(it.unit || "").trim();
+    if (dimParts.length === 3) {
+      var vol = exactMul(exactMul(L, W), H);
+      geomSuffix = "，体积" + formatExactDecimal(vol) + "m³";
+      if (!defaultUnit) defaultUnit = "m³";
+    } else if (dimParts.length === 2) {
+      var d1 = L > 0 ? L : W;
+      var d2 = L > 0 ? (W > 0 ? W : H) : H;
+      var area = exactMul(d1, d2);
+      geomSuffix = "，面积" + formatExactDecimal(area) + "㎡";
+      if (!defaultUnit) defaultUnit = "㎡";
+    } else if (!defaultUnit) {
+      defaultUnit = it.pricingType === "area" ? "㎡" : (it.pricingType === "volume" ? "m³" : "项");
+    }
+
+    var dimStr = dimParts.length > 0 ? ("（" + dimParts.join("\u00D7") + geomSuffix + "）") : "";
+    if (opts.damageListOnly) {
+      return dimParts.length >= 2
+        ? (name + dimStr)
+        : (name + dimStr + formatExactDecimal(it.quantity !== undefined ? it.quantity : 0) + defaultUnit);
+    }
+
+    var qtyVal = it.quantity !== undefined && it.quantity !== "" ? Number(it.quantity) : 0;
+    var priceVal = Number(it.unitPrice) || 0;
+    var subVal = it.subtotal !== undefined && it.subtotal !== ""
+      ? Number(it.subtotal)
+      : exactMul(priceVal, qtyVal);
+    if (opts.includePrice === false) {
+      return name + dimStr + " " + formatExactDecimal(qtyVal) + defaultUnit;
+    }
+    return name + dimStr + " " + formatExactDecimal(qtyVal) + defaultUnit +
+      " \u00D7 ¥" + formatExactDecimal(priceVal) +
+      " = ¥" + formatExactDecimal(subVal);
+  }
+
+  /**
+   * 格式化 {损坏清单}（强制使用标准乘号 ×，不省略单位与长宽高，不进位）。
    * @param {Array<object>} items - 规范化明细数组
    * @returns {string}
    */
@@ -285,35 +424,7 @@
         return it && String(it.name || "").trim();
       })
       .map(function (it) {
-        const name = String(it.name || "").trim();
-        const unit = String(it.unit || "").trim();
-        if (it.pricingType === "area") {
-          return (
-            name +
-            "(" +
-            formatDimension(it.length) +
-            "m×" +
-            formatDimension(it.width) +
-            "m)" +
-            App.Utils.formatMoney(it.quantity) +
-            "㎡"
-          );
-        }
-        if (it.pricingType === "volume") {
-          return (
-            name +
-            "(" +
-            formatDimension(it.length) +
-            "m×" +
-            formatDimension(it.width) +
-            "m×" +
-            formatDimension(it.height) +
-            "m)" +
-            App.Utils.formatMoney(it.quantity) +
-            "m³"
-          );
-        }
-        return name + String(it.quantity) + unit;
+        return formatCompensationItemExport(it, { damageListOnly: true });
       })
       .join("、");
   }
@@ -365,48 +476,33 @@
    * @returns {string} 易读数值串
    */
   function formatDimension(num) {
-    return String(App.Utils.roundMoney(Math.max(0, Number(num) || 0)));
+    return formatExactDecimal(Math.max(0, Number(num) || 0), 6);
   }
 
-  /**
-   * 格式化面积计算公式（例如：2.5m × 1.2m = 3.00㎡）。
-   * @param {number} length - 长（米）
-   * @param {number} width - 宽（米）
-   * @param {number} area - 面积（平方米）
-   * @returns {string} 公式文案
-   */
   function formatAreaFormula(length, width, area) {
-    return formatDimension(length) + "m × " + formatDimension(width) + "m = " + App.Utils.formatMoney(area) + "㎡";
+    return formatDimension(length) + "m \u00D7 " + formatDimension(width) + "m = " + formatExactDecimal(area, 6) + "㎡";
   }
 
-  /**
-   * 格式化体积计算公式（例如：2.0m × 1.0m × 0.5m = 1.00m³）。
-   * @param {number} length - 长（米）
-   * @param {number} width - 宽（米）
-   * @param {number} height - 高/厚（米）
-   * @param {number} volume - 体积（立方米）
-   * @returns {string} 公式文案
-   */
   function formatVolumeFormula(length, width, height, volume) {
     return (
       formatDimension(length) +
-      "m × " +
+      "m \u00D7 " +
       formatDimension(width) +
-      "m × " +
+      "m \u00D7 " +
       formatDimension(height) +
       "m = " +
-      App.Utils.formatMoney(volume) +
+      formatExactDecimal(volume, 6) +
       "m³"
     );
   }
 
   /**
-   * 计算全部明细行的精确小计与总赔偿金额（支持常规数量、平方米长×宽、立方米长×宽×高）。
+   * 计算全部明细行的精确小计与总赔偿金额（BigInt 十进制精确算量，严禁进位）。
    * @param {Array<object>} items - 明细行数组
    * @returns {{normalizedItems: Array<object>, total: number}} 规范化明细与总计
    */
   function calculateTotals(items) {
-    let total = 0;
+    const subtotals = [];
     const normalizedItems = (items || []).map(function (row) {
       const price = Math.max(0, Number(row.unitPrice) || 0);
       const pricingType =
@@ -419,31 +515,34 @@
       if (pricingType === "area") {
         length = Math.max(0, Number(row.length) || 0);
         width = Math.max(0, Number(row.width) || 0);
-        qty = App.Utils.roundMoney(length * width);
+        qty = exactMul(length, width);
       } else if (pricingType === "volume") {
         length = Math.max(0, Number(row.length) || 0);
         width = Math.max(0, Number(row.width) || 0);
         height = Math.max(0, Number(row.height) || 0);
-        qty = App.Utils.roundMoney(length * width * height);
+        qty = exactMul(exactMul(length, width), height);
       } else {
+        length = Math.max(0, Number(row.length) || 0);
+        width = Math.max(0, Number(row.width) || 0);
+        height = Math.max(0, Number(row.height) || 0);
         qty = Math.max(0, Number(row.quantity) || 0);
       }
 
-      const subtotal = App.Utils.roundMoney(price * qty);
-      total = App.Utils.roundMoney(total + subtotal);
+      const subtotal = exactMul(price, qty);
+      subtotals.push(subtotal);
       return {
         name: String(row.name || "").trim(),
-        unit: pricingType === "area" ? "㎡" : pricingType === "volume" ? "m³" : String(row.unit || "").trim(),
+        unit: pricingType === "area" ? "㎡" : pricingType === "volume" ? "m³" : (String(row.unit || "").trim() || "项"),
         pricingType: pricingType,
-        length: pricingType === "unit" ? 0 : App.Utils.roundMoney(length),
-        width: pricingType === "unit" ? 0 : App.Utils.roundMoney(width),
-        height: pricingType === "volume" ? App.Utils.roundMoney(height) : 0,
-        unitPrice: App.Utils.roundMoney(price),
+        length: length,
+        width: width,
+        height: height,
+        unitPrice: price,
         quantity: qty,
         subtotal: subtotal
       };
     });
-    return { normalizedItems: normalizedItems, total: total };
+    return { normalizedItems: normalizedItems, total: exactAdd(subtotals) };
   }
 
   /**
@@ -611,14 +710,10 @@
     }
     lines.push("");
     (record.items || []).forEach(function (item) {
-      const name = item.name || "未命名项目";
-      const unit = item.unit || "";
-      const qtyStr = String(item.quantity);
-      const subStr = App.Utils.formatMoney(item.subtotal);
-      lines.push(name + " × " + qtyStr + unit + " = ¥" + subStr);
+      lines.push(formatCompensationItemExport(item, { includePrice: true }));
     });
     lines.push("");
-    lines.push("合计赔偿金额：¥" + App.Utils.formatMoney(record.totalAmount));
+    lines.push("合计赔偿金额：¥" + formatExactDecimal(record.totalAmount, 6));
     return lines.join("\n");
   }
 
@@ -3046,6 +3141,10 @@
 
   App.Modules = App.Modules || {};
   App.Modules.compensation = {
+    exactMul: exactMul,
+    exactAdd: exactAdd,
+    formatExactDecimal: formatExactDecimal,
+    formatCompensationItemExport: formatCompensationItemExport,
     applyExternalPrefill: applyExternalPrefill,
     openSummaryExportModal: openSummaryExportModal,
     loadRecordIntoDraft: loadRecordIntoDraft,
