@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.72";
+  const APP_VERSION = "v2.6.73";
   const CHANGELOG = [
+    {
+      version: "v2.6.73",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "「事件跟踪」新建事件弹窗接入同款巡查方向徽标（「已按当前巡查带入：{方向}」）、IME 安全防抖桩号行内提示与提交确认（支持一键切换建议方向或确认越界补录）"
+      ]
+    },
     {
       version: "v2.6.72",
       date: "2026-12-30",

@@ -804,6 +804,31 @@
       rightEl: manageTagBtn
     });
 
+    // 当前巡查区间默认方向徽标 + 非打断式桩号行内校验提示（仅新建且有活跃巡查时显示徽标）
+    const activePatrolCtxIssue = (!isEdit && App.PatrolRouteUI && typeof App.PatrolRouteUI.deriveCurrentPatrolContext === "function")
+      ? App.PatrolRouteUI.deriveCurrentPatrolContext()
+      : null;
+    let inheritedPatrolDir = (activePatrolCtxIssue && activePatrolCtxIssue.currentDirection) ? activePatrolCtxIssue.currentDirection : "";
+    function getIssueEffectiveDir() {
+      const txt = descInput.value || "";
+      if (/广州方向|北行|上行/.test(txt)) return "广州方向";
+      if (/广西方向|怀集|南行|下行/.test(txt)) return "广西方向";
+      return inheritedPatrolDir || "";
+    }
+    if (inheritedPatrolDir) {
+      const dirInheritBadge = document.createElement("span");
+      dirInheritBadge.className = "badge badge-neutral";
+      dirInheritBadge.style.cssText = "display:inline-flex;align-items:center;font-size:11px;margin-top:4px;";
+      dirInheritBadge.textContent = "已按当前巡查带入：" + inheritedPatrolDir;
+      descGroup.appendChild(dirInheritBadge);
+    }
+    const issueLegHint = document.createElement("span");
+    issueLegHint.className = "stake-leg-hint";
+    descGroup.appendChild(issueLegHint);
+    if (!isEdit && App.PatrolRouteUI && typeof App.PatrolRouteUI.bindInlineStakeLegGuard === "function") {
+      App.PatrolRouteUI.bindInlineStakeLegGuard(descInput, issueLegHint, getIssueEffectiveDir);
+    }
+
     const autoTagPreview = document.createElement("div");
     autoTagPreview.className = "auto-tag-preview";
     descGroup.appendChild(autoTagPreview);
@@ -1626,14 +1651,16 @@
         App.UI.showToast("照片正在压缩保存，请稍候片刻", "warning");
         return;
       }
-      const description = descInput.value.trim();
+      let description = descInput.value.trim();
       if (!description) {
         App.UI.showToast("请填写事件描述", "warning");
         descInput.focus();
         return;
       }
 
-      const remindVal = App.Utils.toSafeIsoString(remindInput.value);
+      const proceedSaveIssue = function () {
+        description = descInput.value.trim();
+        const remindVal = App.Utils.toSafeIsoString(remindInput.value);
       const nextStatus = statusSelect.value;
       const now = Date.now();
       const data = App.getData();
@@ -1766,6 +1793,28 @@
       App.commitData();
       close();
       App.UI.showToast((isEdit ? "事件已更新" : "事件已录入") + defectSyncToast, "success");
+      };
+      if (!isEdit && App.PatrolRouteUI && typeof App.PatrolRouteUI.confirmStakeLegGuard === "function") {
+        const stakeCandidate = extractStakeText(description);
+        if (stakeCandidate) {
+          App.PatrolRouteUI.confirmStakeLegGuard(
+            stakeCandidate,
+            getIssueEffectiveDir(),
+            activePatrolCtxIssue,
+            function (nextDir) {
+              inheritedPatrolDir = nextDir;
+              const curTxt = descInput.value.trim();
+              if (/广州方向|广西方向/.test(curTxt)) {
+                descInput.value = curTxt.replace(/广州方向|广西方向/, nextDir);
+              } else {
+                descInput.value = nextDir + " " + curTxt;
+              }
+            }
+          ).then(function (ok) { if (ok) proceedSaveIssue(); });
+          return;
+        }
+      }
+      proceedSaveIssue();
     });
   }
 
