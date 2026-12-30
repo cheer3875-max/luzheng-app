@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.86";
+  const APP_VERSION = "v2.6.87";
   const CHANGELOG = [
+    {
+      version: "v2.6.87",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "彻底修复「掉头后重复出现已去过的大旺站」与「点跳过连出 8 个灰色虚环」死循环：新增 buildVisitedSets()，predictNextNode() 自动跳过已打卡收费站、同侧服务区与已跳过站",
+        "强化 relocateSkippedEntry() 4 条不变式（严格向后搜未打卡掉头点、禁止重排已搬移节点/已去收费站），新增 800ms 跳过防抖、skipped 虚线连线及「更多 ▾ → 清理重复跳过节点」"
+      ]
+    },
     {
       version: "v2.6.86",
       date: "2026-12-30",

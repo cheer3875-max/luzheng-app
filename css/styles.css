@@ -9117,3 +9117,9 @@ body.sat-body-lock {
 [data-theme="light"] .pr-site-pill.is-gx { color: #6d28d9; }
 [data-theme="light"] .pr-site-pill.is-tel { color: #047857; }
 [data-theme="light"] .pr-site-pill.is-warn { color: #b45309; }
+
+.patrol-dot-link.is-skipped-link {
+  background: transparent;
+  border-top: 2px dashed rgba(148, 163, 184, 0.5);
+  height: 0;
+}

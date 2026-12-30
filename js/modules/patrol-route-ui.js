@@ -144,50 +144,111 @@
     return -1;
   }
 
+  function normalizeStationKey(name) {
+    return String(name || "").trim().replace(/(收费站|站)$/, "");
+  }
+
+  function buildVisitedSets(entries) {
+    var visitedTollGates = new Set();
+    var visitedServiceAreas = new Set();
+    var skippedNames = new Set();
+    (Array.isArray(entries) ? entries : []).forEach(function (e) {
+      if (!e || !e.name) return;
+      var k = normalizeStationKey(e.name);
+      if (e.skipped) {
+        if (!e.isManualExtra) skippedNames.add(k);
+        return;
+      }
+      if (!e.arrivedAt) return;
+      if (e.entryType === "toll_gate") visitedTollGates.add(k);
+      else if (e.entryType === "service_area") visitedServiceAreas.add(String(e.name).trim());
+    });
+    return {
+      visitedTollGates: visitedTollGates,
+      visitedServiceAreas: visitedServiceAreas,
+      skippedNames: skippedNames
+    };
+  }
+
+  function dedupeRedundantSkippedEntries(entries) {
+    var list = Array.isArray(entries) ? entries : [];
+    var seenSkipped = new Set();
+    var kept = [];
+    var removedCount = 0;
+    list.forEach(function (e) {
+      if (!e) return;
+      if (e.skipped && !e.isManualExtra) {
+        var k = normalizeStationKey(e.name) + "|" + dirToLabel(e.direction || "");
+        if (seenSkipped.has(k)) {
+          removedCount += 1;
+          return;
+        }
+        seenSkipped.add(k);
+      }
+      kept.push(e);
+    });
+    return { entries: kept, removedCount: removedCount };
+  }
+
+  var lastSkipClickTs = 0;
+
   /**
    * 动态推导下一站：严格依据「上一打卡站 + 实际驶离方向（掉头后取新方向）」。
-   * 杜绝掉头后仍机械显示旧路线的错误后续站。
+   * 自动跳过同趟已打卡收费站（visitedTollGates）、同侧已查服务区（visitedServiceAreas）与已跳过站（skippedNames），
+   * 彻底消除「掉头后重复出现已去过的大旺站」及「点跳过连出 8 个灰色虚环」死循环。
    */
-  function predictNextNode(lastEntry) {
+  function predictNextNode(lastEntry, visitedArg) {
     if (!lastEntry) return null;
     var curName = String(lastEntry.name || "").trim();
     var outDir = dirToLabel(lastEntry.direction || "广州方向");
+    var visited = visitedArg || { visitedTollGates: new Set(), visitedServiceAreas: new Set(), skippedNames: new Set() };
+    function isAlreadyVisitedOrSkipped(candName, nodeType) {
+      if (nodeType === "toll_gate") {
+        var tk = normalizeStationKey(candName);
+        return visited.visitedTollGates.has(tk) || visited.skippedNames.has(tk);
+      }
+      if (nodeType === "service_area") {
+        return visited.visitedServiceAreas.has(String(candName).trim()) || visited.skippedNames.has(normalizeStationKey(candName));
+      }
+      return false;
+    }
+
     // 刚从四会中心站出发：往广州先检龙甫服务区南区，往广西先检龙甫服务区北区
     if (curName === "四会中心站") {
       var saName = outDir === "广州方向" ? "龙甫服务区南区" : "龙甫服务区北区";
-      return {
-        name: saName, nodeType: "service_area", stake: "K2677+794", stakeM: 2677794,
-        direction: outDir, didUturn: false, actionMode: "service_area", noteTemplate: SERVICE_AREA_TPL
-      };
+      if (!isAlreadyVisitedOrSkipped(saName, "service_area")) {
+        return {
+          name: saName, nodeType: "service_area", stake: "K2677+794", stakeM: 2677794,
+          direction: outDir, didUturn: false, actionMode: "service_area", noteTemplate: SERVICE_AREA_TPL
+        };
+      }
     }
     var idx = findCorridorIndexByName(curName);
     if (idx < 0) return null;
     var step = outDir === "广州方向" ? 1 : -1;
     var nextIdx = idx + step;
-    if (nextIdx < 0) {
-      // 已到黄田站最南端，自动建议掉头往广州
-      var ht = SQUAD3_CORRIDOR[0];
-      return { name: ht.name, nodeType: ht.nodeType, stake: ht.stake, stakeM: ht.stakeM, direction: "广州方向", didUturn: true, actionMode: "uturn", noteTemplate: TOLL_GATE_MODES[3].tpl };
+
+    // 沿走廊推进，跳过已打卡/已跳过站点
+    while (nextIdx >= 0 && nextIdx < SQUAD3_CORRIDOR.length) {
+      var target = SQUAD3_CORRIDOR[nextIdx];
+      var nm = target.nodeType === "service_area" ? (outDir === "广州方向" ? target.southName : target.northName) : target.name;
+      if (!isAlreadyVisitedOrSkipped(nm, target.nodeType)) {
+        var autoUturn = Boolean(target.isBoundary);
+        var nextDir = autoUturn ? oppositeDir(outDir) : outDir;
+        return {
+          name: nm,
+          nodeType: target.nodeType,
+          stake: target.stake,
+          stakeM: target.stakeM,
+          direction: nextDir,
+          didUturn: autoUturn,
+          actionMode: autoUturn ? "uturn" : target.defaultAction,
+          noteTemplate: autoUturn ? TOLL_GATE_MODES[3].tpl : target.tpl
+        };
+      }
+      nextIdx += step;
     }
-    if (nextIdx >= SQUAD3_CORRIDOR.length) {
-      // 已到云东海站最北端，自动建议掉头往广西
-      var ydh = SQUAD3_CORRIDOR[SQUAD3_CORRIDOR.length - 1];
-      return { name: ydh.name, nodeType: ydh.nodeType, stake: ydh.stake, stakeM: ydh.stakeM, direction: "广西方向", didUturn: true, actionMode: "uturn", noteTemplate: TOLL_GATE_MODES[3].tpl };
-    }
-    var target = SQUAD3_CORRIDOR[nextIdx];
-    var nm = target.nodeType === "service_area" ? (outDir === "广州方向" ? target.southName : target.northName) : target.name;
-    var autoUturn = Boolean(target.isBoundary);
-    var nextDir = autoUturn ? oppositeDir(outDir) : outDir;
-    return {
-      name: nm,
-      nodeType: target.nodeType,
-      stake: target.stake,
-      stakeM: target.stakeM,
-      direction: nextDir,
-      didUturn: autoUturn,
-      actionMode: autoUturn ? "uturn" : target.defaultAction,
-      noteTemplate: autoUturn ? TOLL_GATE_MODES[3].tpl : target.tpl
-    };
+    return null;
   }
 
   var SHOW_ALL_PRESET_KEY = "luzheng_pr_show_all_nodes_v1";
@@ -242,13 +303,26 @@
     var target = list[skipIdx];
     if (!target) return { entries: list, relocated: false };
     var tType = String(target.entryType || "toll_gate");
+    // 刚性不变式：service_area/base、已搬移过一次的节点、或同趟已有同名已打卡收费站时，强制原位标记 skipped 打破死循环
     if (tType === "service_area" || tType === "base") {
       target.skipped = true;
       return { entries: list, relocated: false, reason: "stay_in_place" };
     }
+    if (target.relocatedFromSkip) {
+      target.skipped = true;
+      return { entries: list, relocated: false, reason: "already_relocated" };
+    }
+    if (!target.isManualExtra) {
+      var vSet = buildVisitedSets(list);
+      if (vSet.visitedTollGates.has(normalizeStationKey(target.name))) {
+        target.skipped = true;
+        return { entries: list, relocated: false, reason: "already_visited" };
+      }
+    }
     var uturnIdx = -1;
+    // 严格从 skipIdx + 1 向后搜索未打卡的待处理掉头节点，绝不命中前面已打卡的掉头站
     for (var i = skipIdx + 1; i < list.length; i++) {
-      if (list[i] && !list[i].skipped && (list[i].didUturn || list[i].isUturn)) {
+      if (list[i] && !list[i].skipped && !list[i].arrivedAt && (list[i].didUturn || list[i].isUturn)) {
         uturnIdx = i;
         break;
       }
@@ -1000,7 +1074,8 @@
   function recomputeDynamicNextEntry(currentRun, idx, entry) {
     if (loadShowAllNodes()) return;
     var kept = currentRun.entries.slice(0, idx + 1);
-    var predicted = predictNextNode(entry);
+    var visited = buildVisitedSets(kept);
+    var predicted = predictNextNode(entry, visited);
     if (predicted) {
       kept.push({
         entryId: "e_dyn_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1000),
@@ -2080,6 +2155,21 @@
         addMoreAction("临时下收费站", function () {
           openInsertEntryModal(Math.max(0, (currentRun.entries || []).length - 1), currentRun, rerender);
         });
+        addMoreAction("清理重复跳过节点", function () {
+          var res = dedupeRedundantSkippedEntries(currentRun.entries);
+          if (res.removedCount <= 0) {
+            App.UI.showToast("当前趟次没有重复的跳过节点", "info");
+            return;
+          }
+          App.UI.confirmDialog("清理重复跳过节点", "检测到 " + res.removedCount + " 个连续重复的跳过占位点，确认清理吗？（不影响已打卡记录）", { confirmText: "确认清理" }).then(function (ok) {
+            if (!ok) return;
+            currentRun.entries = res.entries;
+            currentRun.updatedAt = Date.now();
+            App.CustomDB.savePatrolRouteRun(currentRun);
+            App.UI.showToast("已清理 " + res.removedCount + " 个重复跳过节点", "success");
+            rerender();
+          });
+        });
         addMoreAction("复制整班合并", function () {
           var same = runs.filter(function (r) { return r.shiftDate === currentRun.shiftDate && r.shiftType === currentRun.shiftType; });
           App.Utils.copyText(exportShiftReportText(same)).then(function (ok) {
@@ -2286,7 +2376,7 @@
         if (lastCheckedIdx >= 0) {
           var trailing = entries.slice(lastCheckedIdx + 1).filter(function (x) { return x && !x.skipped && !x.arrivedAt; });
           if (trailing.length === 0) {
-            var pred = predictNextNode(entries[lastCheckedIdx]);
+            var pred = predictNextNode(entries[lastCheckedIdx], buildVisitedSets(entries));
             if (pred) {
               var newNext = {
                 entryId: "e_dyn_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1000),
@@ -2493,7 +2583,8 @@
                 track.appendChild(pill);
               } else {
                 var lnk = document.createElement("span");
-                lnk.className = "patrol-dot-link";
+                var prevSkipped = ci > 0 && entries[ci - 1] && entries[ci - 1].skipped;
+                lnk.className = "patrol-dot-link" + ((ce.skipped || prevSkipped) ? " is-skipped-link" : "");
                 lnk.setAttribute("aria-hidden", "true");
                 track.appendChild(lnk);
               }
@@ -3056,11 +3147,14 @@
         var skipBtn = document.createElement("button"); skipBtn.type = "button";
         skipBtn.className = "btn btn-sm btn-ghost-subtle pr-mini-btn"; skipBtn.textContent = "跳过";
         skipBtn.addEventListener("click", function () {
+          var nowTs = Date.now();
+          if (nowTs - lastSkipClickTs < 800) return;
+          lastSkipClickTs = nowTs;
           var res = relocateSkippedEntry(currentRun.entries, idx);
           currentRun.entries = res.entries;
           var nextTodo = currentRun.entries.find(function (x) { return x && !x.skipped && !x.arrivedAt; });
           sharedExpandedEntryId = nextTodo ? nextTodo.entryId : "";
-          currentRun.updatedAt = Date.now();
+          currentRun.updatedAt = nowTs;
           App.CustomDB.savePatrolRouteRun(currentRun);
           if (res.relocated) {
             App.UI.showToast(res.mergedIntoExisting ? "已标记返程同名站「补查」" : "已移至掉头后「补查」并翻转方向", "info");
@@ -3513,6 +3607,8 @@
     confirmStakeLegGuard: confirmStakeLegGuard,
     getAllowedTollGateModes: getAllowedTollGateModes,
     predictNextNode: predictNextNode,
+    buildVisitedSets: buildVisitedSets,
+    dedupeRedundantSkippedEntries: dedupeRedundantSkippedEntries,
     formatSquadLiveStatusInfo: formatSquadLiveStatusInfo,
     updateSquadLiveStatusFromEntry: updateSquadLiveStatusFromEntry,
     buildNodesSummary: buildNodesSummary,
