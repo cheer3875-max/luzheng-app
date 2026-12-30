@@ -1684,7 +1684,7 @@
 
     var okBtn = document.createElement("button");
     okBtn.type = "button"; okBtn.className = "btn btn-primary btn-block"; okBtn.textContent = "插入并重编序号";
-    var close = App.UI.openModal({ title: "在此后插一条", bodyEl: body, footerEl: okBtn });
+    var close = App.UI.openModal({ title: "在此前插一条", bodyEl: body, footerEl: okBtn });
     okBtn.addEventListener("click", function () {
       var t = typeSel.value;
       var tpl = "";
@@ -1721,7 +1721,7 @@
         note: renderNodeNoteTemplate(tpl, { name: nm, direction: curDir, newDirection: curDir }),
         geo: null, autoMatchedIssueIds: [], linkedIssueIds: [], linkedConstructionIds: [], excludedIds: []
       };
-      var insertPos = Math.min(run.entries.length, Math.max(0, afterIdx + 1));
+      var insertPos = Math.min(run.entries.length, Math.max(0, afterIdx));
       run.entries.splice(insertPos, 0, newEntry);
       sharedExpandedEntryId = newEntry.entryId;
       run.updatedAt = Date.now();
@@ -2114,11 +2114,16 @@
         }
       }
 
-      // 必须在动态生成「下一站」之后再决定默认展开项，确保「下一站」始终默认展开为完整操作卡！
-      var firstTodoAfterDyn = entries.find(function (e) { return e && !e.skipped && !e.arrivedAt; });
-      var curExpEntry = entries.find(function (e) { return e && e.entryId === sharedExpandedEntryId; });
-      if (!curExpEntry || curExpEntry.skipped || curExpEntry.arrivedAt) {
-        sharedExpandedEntryId = firstTodoAfterDyn ? firstTodoAfterDyn.entryId : "";
+      // 已结束本趟时全部收起（仅保留已完成圆点轨摘要，不自动展开未打卡站）
+      var isRunFinished = currentRun.status === "finished";
+      if (isRunFinished) {
+        sharedExpandedEntryId = "";
+      } else {
+        var firstTodoAfterDyn = entries.find(function (e) { return e && !e.skipped && !e.arrivedAt; });
+        var curExpEntry = entries.find(function (e) { return e && e.entryId === sharedExpandedEntryId; });
+        if (!curExpEntry || curExpEntry.skipped || curExpEntry.arrivedAt) {
+          sharedExpandedEntryId = firstTodoAfterDyn ? firstTodoAfterDyn.entryId : "";
+        }
       }
 
       // 4. 紧凑手风琴时间线（连续已完成/已跳过站压缩为 patrol-dot-chain 圆点串联轨）
@@ -2327,6 +2332,7 @@
       var seq = useDotChain ? seqCounterDot : 0;
       entries.forEach(function (e, idx) {
         if (useDotChain && idx < dotRunEnd) return;
+        if (isRunFinished && !e.arrivedAt) return;
         if (!showAllMode && idx > visibleCutoffIdx && !e.arrivedAt) return;
         if (!e) return;
         if (legAssign.legMap[idx] && legAssign.legMap[idx].length > 0) {
@@ -2619,10 +2625,14 @@
         var head = document.createElement("div"); head.className = "pr-inline-head";
         var hTitle = document.createElement("strong"); hTitle.className = "pr-inline-title";
         hTitle.textContent = "（" + seq + "）" + (e.name || "节点") + " · " + uturnText + badgeSuffix;
-        var collapseBtn = document.createElement("button");
-        collapseBtn.type = "button"; collapseBtn.className = "btn btn-sm btn-ghost-subtle pr-mini-btn"; collapseBtn.textContent = "收起 ▴";
-        collapseBtn.addEventListener("click", function () { sharedExpandedEntryId = ""; rerender(); });
-        head.appendChild(hTitle); head.appendChild(collapseBtn);
+        head.appendChild(hTitle);
+        // 下一站（未打卡）卡片不提供「收起」按钮，保持操作卡常驻
+        if (e.arrivedAt) {
+          var collapseBtn = document.createElement("button");
+          collapseBtn.type = "button"; collapseBtn.className = "btn btn-sm btn-ghost-subtle pr-mini-btn"; collapseBtn.textContent = "收起 ▴";
+          collapseBtn.addEventListener("click", function () { sharedExpandedEntryId = ""; rerender(); });
+          head.appendChild(collapseBtn);
+        }
         card.appendChild(head);
 
         var tRow = document.createElement("div"); tRow.className = "pr-time-row";
@@ -2846,7 +2856,7 @@
           });
         });
         var insBtn = document.createElement("button"); insBtn.type = "button";
-        insBtn.className = "btn btn-sm btn-outline pr-mini-btn"; insBtn.textContent = "在此后插一条";
+        insBtn.className = "btn btn-sm btn-outline pr-mini-btn"; insBtn.textContent = "在此前插一条";
         insBtn.addEventListener("click", function () { openInsertEntryModal(idx, currentRun, rerender); });
         var skipBtn = document.createElement("button"); skipBtn.type = "button";
         skipBtn.className = "btn btn-sm btn-ghost-subtle pr-mini-btn"; skipBtn.textContent = "跳过";

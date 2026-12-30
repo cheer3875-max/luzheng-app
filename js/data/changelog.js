@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.78";
+  const APP_VERSION = "v2.6.79";
   const CHANGELOG = [
+    {
+      version: "v2.6.79",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "「结束本趟」后自动全部收起（仅保留已完成圆点轨摘要，隐藏未打卡待办卡）",
+        "下一站（未打卡）操作卡移除「收起 ▴」按钮，保持操作卡常驻",
+        "「在此后插一条」改为「在此前插一条」，插入位置调整到当前站之前（应对不去下一站直接转场/插单场景）"
+      ]
+    },
     {
       version: "v2.6.78",
       date: "2026-12-30",
