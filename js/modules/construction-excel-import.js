@@ -580,13 +580,13 @@
 
     var fields = Object.keys(GENERIC_HEADER_DICT);
     function matchHeader(cellText, terms, exactOnly) {
-      var cleanRaw = sanitizeCellText(cellText).replace(/[\s\n\r]+/g, "").toLowerCase();
+      var cleanRaw = sanitizeCellText(cellText).replace(/[\s\n\r\u00A0\u200B\uFEFF]+/g, "").toLowerCase();
       // 去掉括号提示（如「占用路面情况（第xx、xx车道）」「施工单位（标段）」）后一并比对
       var cleanNoParen = cleanRaw.replace(/[（(][^）)]*[）)]/g, "");
       if (!cleanRaw || cleanNoParen.length > 20) return false;
       if (ignored.some(function (pat) { return pat && cleanRaw.indexOf(pat) !== -1; })) return false;
       return terms.some(function (t) {
-        var tl = String(t).replace(/\s+/g, "").toLowerCase();
+        var tl = String(t).replace(/[\s\u00A0\u200B\uFEFF]+/g, "").toLowerCase();
         var tlNoParen = tl.replace(/[（(][^）)]*[）)]/g, "");
         if (exactOnly) return cleanRaw === tl || cleanNoParen === tl || (tlNoParen && cleanNoParen === tlNoParen);
         return cleanRaw === tl || cleanRaw.indexOf(tl) !== -1 || (tlNoParen && cleanNoParen.indexOf(tlNoParen) !== -1);
@@ -824,6 +824,19 @@
     if (echoHits >= 2) return null;
 
     var stakeRange = parseStakeRange(stakeStart || stakeRaw, stakeEnd);
+    // 兜底防漏：若映射列无有效桩号，自动从该行其余单元格识别标准桩号区间（兼容异常列名或旧表头记忆缓存）
+    if (stakeRange.minM === null && Array.isArray(rawRow)) {
+      for (var scIdx = 0; scIdx < rawRow.length; scIdx++) {
+        var candText = sanitizeCellText(rawRow[scIdx]);
+        if (candText && /[kKｋ]\s*\d+\s*[+＋]\s*\d+/.test(candText)) {
+          var candRange = parseStakeRange(candText, "");
+          if (candRange.minM !== null) {
+            stakeRange = candRange;
+            break;
+          }
+        }
+      }
+    }
     var dirInfo = resolveDirection(get("direction"), stakeRange, cfg);
     var lineCode = resolveLineCode(get("lineCode"), stakeRange.display, cfg);
     var ownerInfo = splitOwnerAndPhone(get("owner"));
@@ -1027,7 +1040,32 @@
       body.className = "section-stack";
       var curSheet = det.selected;
       var savedProf = loadHeaderProfile(ctx.projectId, curSheet.headerFingerprint);
+      function autoDetectStakeColIfMissing(targetColMap, sheetObj) {
+        var dataRows = (sheetObj && Array.isArray(sheetObj.rows)) ? sheetObj.rows.slice(sheetObj.dataStartRowIndex || (sheetObj.headerRowIndex + 1), (sheetObj.dataStartRowIndex || (sheetObj.headerRowIndex + 1)) + 10) : [];
+        if (dataRows.length === 0) return;
+        function countStakeHits(colIdx) {
+          if (typeof colIdx !== "number" || colIdx < 0) return 0;
+          var h = 0;
+          dataRows.forEach(function (rr) {
+            var v = rr && sanitizeCellText(rr[colIdx]);
+            if (v && /[kKｋ]\s*\d+\s*[+＋]\s*\d+/.test(v)) h += 1;
+          });
+          return h;
+        }
+        if (countStakeHits(targetColMap.stake) > 0 || countStakeHits(targetColMap.stakeStart) > 0) return;
+        var bestCol = -1;
+        var bestHits = 0;
+        var maxCols = 0;
+        dataRows.forEach(function (rr) { if (rr && rr.length > maxCols) maxCols = rr.length; });
+        for (var ci = 0; ci < maxCols; ci++) {
+          var hits = countStakeHits(ci);
+          if (hits > bestHits) { bestHits = hits; bestCol = ci; }
+        }
+        if (bestCol >= 0 && bestHits > 0) targetColMap.stake = bestCol;
+      }
+
       var colMap = mapColumns(curSheet.headerRow, cfg, savedProf);
+      autoDetectStakeColIfMissing(colMap, curSheet);
       var dupStrategy = "skip";
       var checkedMap = {};
       var rememberChk = null;
@@ -1071,6 +1109,7 @@
         curSheet = detectSheetAndHeader(wb, cfg, sheetName, forcedHeaderIdx).selected;
         savedProf = loadHeaderProfile(ctx.projectId, curSheet.headerFingerprint);
         colMap = mapColumns(curSheet.headerRow, cfg, savedProf);
+        autoDetectStakeColIfMissing(colMap, curSheet);
         checkedMap = {};
         renderBody();
       }

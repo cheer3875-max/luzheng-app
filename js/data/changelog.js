@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.102";
+  const APP_VERSION = "v2.6.103";
   const CHANGELOG = [
+    {
+      version: "v2.6.103",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "修复 Excel 导入仍偶发显示「无桩号」：新增数据行桩号正则自动反探列（autoDetectStakeColIfMissing）与行级桩号兜底识别，并清洗不可见空白字符（\\u00A0/\\u200B/\\uFEFF），兼容异常列名或旧表头映射记忆缓存"
+      ]
+    },
     {
       version: "v2.6.102",
       date: "2026-12-30",
