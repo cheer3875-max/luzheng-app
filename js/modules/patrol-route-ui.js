@@ -1292,26 +1292,27 @@
               leftR.appendChild(App.UI.createBadge(cs.stake, "primary"));
             }
             var tSpan = document.createElement("strong");
-            tSpan.style.fontSize = "12.5px";
-            tSpan.textContent = String(cs.name || cs.content || cs.project || "涉路施工");
+            tSpan.className = "pr-leg-cons-title";
+            tSpan.textContent = String(cs.content || cs.title || cs.project || cs.workContent || cs.name || "涉路施工");
             leftR.appendChild(tSpan);
             headR.appendChild(leftR);
             var oor = detectOutOfRangeStakeTag(cs.stake, bounds.minM, bounds.maxM);
             headR.appendChild(App.UI.createBadge(oor ? oor : (cs.status || "在施"), oor ? "warning" : "info"));
             cardEl.appendChild(headR);
 
-            if (cs.timeRange || cs.workTime || cs.period) {
+            var csTimeTxt = cs.timeRange || cs.workTime || cs.period || (cs.startTime && cs.endTime ? (cs.startTime + "-" + cs.endTime) : "");
+            if (csTimeTxt) {
               var timeR = document.createElement("div");
               timeR.className = "text-muted";
-              timeR.style.fontSize = "11.5px";
-              timeR.textContent = "时段：" + String(cs.timeRange || cs.workTime || cs.period);
+              timeR.style.fontSize = "13px";
+              timeR.textContent = "时段：" + String(csTimeTxt);
               cardEl.appendChild(timeR);
             }
 
             var actR = document.createElement("div");
             actR.className = "pr-inline-ops";
             var okBtn = document.createElement("button");
-            okBtn.type = "button"; okBtn.className = "btn btn-sm btn-primary pr-mini-btn";
+            okBtn.type = "button"; okBtn.className = "btn btn-sm btn-primary pr-leg-act-btn";
             okBtn.textContent = "正常已查";
             okBtn.addEventListener("click", function () {
               if (pcMod && typeof pcMod.markConstructionChecked === "function") {
@@ -1320,7 +1321,7 @@
               insertConstructionCheckEntry(currentRun, cs, Math.max(0, idx - 1), rerender);
             });
             var rectBtn = document.createElement("button");
-            rectBtn.type = "button"; rectBtn.className = "btn btn-sm btn-danger-outline pr-mini-btn";
+            rectBtn.type = "button"; rectBtn.className = "btn btn-sm btn-danger-outline pr-leg-act-btn";
             rectBtn.textContent = "问题整改";
             rectBtn.addEventListener("click", function () {
               if (pcMod && typeof pcMod.openConstructionRectifyModal === "function") {
@@ -1330,7 +1331,7 @@
               }
             });
             var insB = document.createElement("button");
-            insB.type = "button"; insB.className = "btn btn-sm btn-outline pr-mini-btn";
+            insB.type = "button"; insB.className = "btn btn-sm btn-outline pr-leg-act-btn";
             insB.textContent = "插入检查";
             insB.addEventListener("click", function () { insertConstructionCheckEntry(currentRun, cs, Math.max(0, idx - 1), rerender); });
             actR.appendChild(okBtn);
@@ -1360,13 +1361,13 @@
             eCard.appendChild(ed);
             var eOps = document.createElement("div"); eOps.className = "pr-inline-ops";
             var openB = document.createElement("button"); openB.type = "button";
-            openB.className = "btn btn-sm btn-outline pr-mini-btn"; openB.textContent = "查看/闭环";
+            openB.className = "btn btn-sm btn-outline pr-leg-act-btn"; openB.textContent = "查看/闭环";
             openB.addEventListener("click", function () {
               var issM = App.Modules && App.Modules.issues;
               if (issM && typeof issM.openIssueModal === "function") issM.openIssueModal(ev);
             });
             var insEB = document.createElement("button"); insEB.type = "button";
-            insEB.className = "btn btn-sm btn-primary pr-mini-btn"; insEB.textContent = "插入记录";
+            insEB.className = "btn btn-sm btn-primary pr-leg-act-btn"; insEB.textContent = "插入记录";
             insEB.addEventListener("click", function () { insertIssueEntry(currentRun, ev, Math.max(0, idx - 1), rerender); });
             eOps.appendChild(openB); eOps.appendChild(insEB);
             eCard.appendChild(eOps);

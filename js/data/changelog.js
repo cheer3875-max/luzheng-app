@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.61";
+  const APP_VERSION = "v2.6.62";
   const CHANGELOG = [
+    {
+      version: "v2.6.62",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "放大站间施工与闭环事件卡片样式（去除双层缩进细框，升级为与原施工模块一致的宽大圆角卡片、14.5px 标题及 36px 高触控按钮，优先展示真实施工内容标题与时段）"
+      ]
+    },
     {
       version: "v2.6.61",
       date: "2026-12-30",
