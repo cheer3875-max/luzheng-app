@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.119";
+  const APP_VERSION = "v2.6.120";
   const CHANGELOG = [
+    {
+      version: "v2.6.120",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "修复巡查路线出现重复站点及归队门控：创建趟次与打卡后按站点自动去重（每站每侧服务区仅遍历一次），关闭 recomputeDynamicNextEntry 自动重复过站；遍历完自动衔接回站归队，未遍历完时点击归队或结束本趟均弹出确认框列出未查站点"
+      ]
+    },
     {
       version: "v2.6.119",
       date: "2026-12-30",
