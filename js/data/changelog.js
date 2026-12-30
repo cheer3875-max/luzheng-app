@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.106";
+  const APP_VERSION = "v2.6.107";
   const CHANGELOG = [
+    {
+      version: "v2.6.107",
+      date: "2026-12-30",
+      type: "minor",
+      major: false,
+      items: [
+        "升级「待接班 → 查看全文 ›」为全屏深色归档详情抽屉（含吸顶概要/分类锚点胶囊、待移交/施工/报修/案件精准明细/文书/服务区/障碍物分区及底部固定操作栏），与「交接班报告已复制」同源",
+        "归档时保存可选结构化明细快照 detailSnapshot，兼容历史旧归档无快照回退提示"
+      ]
+    },
     {
       version: "v2.6.106",
       date: "2026-12-30",

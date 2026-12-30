@@ -2888,6 +2888,311 @@
    * @param {object} rec - 统计记录（草稿或已保存历史记录）
    * @returns {string} 规整纯文本
    */
+  /**
+   * 采集本班归档结构化明细快照（单一数据源；新增字段均为 optional，100% 兼容历史旧归档与云同步）。
+   */
+  function buildShiftArchiveDetailSnapshot(dateStr, shiftKey, rec) {
+    const dAll = App.getData ? App.getData() : {};
+    const dStr = String(dateStr || "");
+    const sKey = String(shiftKey || "");
+    const sites = Array.isArray(dAll.constructionSites) ? dAll.constructionSites : [];
+    const pendingConstructions = sites.filter(function (s) {
+      return s && !s.deleted && s.exitStatus !== "已撤场" && s.status !== "已结束" && s.entryStatus !== "不进场";
+    }).map(function (s) {
+      return {
+        id: s.id, stake: s.stake || "", direction: s.direction || "", title: s.title || "",
+        lanes: s.lanes || "", schedule: s.schedule || "", contractor: s.contractor || "",
+        status: s.status || "", stage: s.stage || "", lastCheckedAt: s.lastCheckedAt || "",
+        rectifyLogs: Array.isArray(s.rectifyLogs) ? s.rectifyLogs.slice() : []
+      };
+    });
+    const checkedConstructions = sites.filter(function (s) {
+      return s && !s.deleted && (s.lastCheckShiftDate === dStr && (!s.lastCheckShiftKey || s.lastCheckShiftKey === sKey));
+    }).map(function (s) {
+      return {
+        id: s.id, stake: s.stake || "", direction: s.direction || "", title: s.title || "",
+        lanes: s.lanes || "", schedule: s.schedule || "", contractor: s.contractor || "",
+        status: s.status || "", lastCheckedAt: s.lastCheckedAt || "",
+        rectifyLogs: Array.isArray(s.rectifyLogs) ? s.rectifyLogs.slice() : []
+      };
+    });
+    const issuesAll = Array.isArray(dAll.issues) ? dAll.issues : [];
+    const pendingIssues = issuesAll.filter(function (ev) {
+      return ev && !ev.deleted && ev.status !== "已闭环" && ev.status !== "已销号";
+    }).map(function (ev) {
+      return {
+        id: ev.id, description: ev.description || "", stake: ev.stake || "",
+        direction: ev.direction || "", status: ev.status || "待处理",
+        source: ev.source || "", foundAt: ev.foundAt || ev.date || "", note: ev.note || ""
+      };
+    });
+    const repairs = issuesAll.filter(function (ev) {
+      if (!ev || ev.deleted) return false;
+      const isRep = Boolean(ev.countAsDefectReport || ev.repairNo);
+      if (!isRep) return false;
+      return !dStr || !ev.reportedShiftDate || (ev.reportedShiftDate === dStr && (!ev.reportedShiftKey || ev.reportedShiftKey === sKey));
+    }).map(function (ev) {
+      return {
+        id: ev.id, repairNo: ev.repairNo || "", stake: ev.stake || "",
+        description: ev.description || "", status: ev.status || "待处理",
+        responsibleDept: ev.responsibleDept || "", repairDate: ev.repairDate || ""
+      };
+    });
+    const comps = (Array.isArray(dAll.compensations) ? dAll.compensations : []).filter(function (c) {
+      if (!c || c.deleted) return false;
+      const cDate = String(c.date || c.occurredAt || "").slice(0, 10);
+      return !dStr || !cDate || cDate === dStr;
+    }).map(function (c) {
+      return {
+        id: c.id, plateNo: c.plateNo || c.plate || "", stake: c.stake || "",
+        direction: c.direction || "", totalAmount: c.totalAmount, status: c.status || "",
+        standardVersion: c.standardVersion || "",
+        items: Array.isArray(c.items) ? c.items.map(function (it) {
+          return {
+            name: it.name || it.itemName || "", spec: it.spec || it.dimensions || "",
+            unit: it.unit || "", quantity: it.quantity, unitPrice: it.unitPrice,
+            subtotal: it.subtotal, length: it.length, width: it.width, height: it.height
+          };
+        }) : []
+      };
+    });
+    const saLogs = (Array.isArray(dAll.serviceAreaLogs) ? dAll.serviceAreaLogs : []).filter(function (lg) {
+      return lg && (!dStr || String(lg.date || "").slice(0, 10) === dStr);
+    }).map(function (lg) {
+      return {
+        id: lg.id, areaName: lg.areaName || "", direction: lg.direction || "",
+        checkTime: lg.checkTime || "", status: lg.rectifyStatus || lg.status || "正常",
+        issue: lg.issue || lg.remark || ""
+      };
+    });
+    const handovers = (App.Handover && typeof App.Handover.listShiftHandovers === "function")
+      ? App.Handover.listShiftHandovers(dStr, sKey).map(function (h) {
+          return { id: h.id, targetLabel: h.targetLabel || "", categoryLabel: h.categoryLabel || "", renderedText: h.renderedText || "", status: h.status || "pending" };
+        })
+      : [];
+    return {
+      schemaVersion: 1,
+      handovers: handovers,
+      pendingConstructions: pendingConstructions,
+      checkedConstructions: checkedConstructions,
+      pendingIssues: pendingIssues,
+      repairs: repairs,
+      compensations: comps,
+      serviceAreaLogs: saLogs,
+      obstacles: normalizeObstacleHits(rec && rec.obstacleHits),
+      legalDocsCount: getEffectiveLegalDocs(normalizeDailySummary(rec || {}), comps.length)
+    };
+  }
+
+  /**
+   * 全屏深色「查看全文 ›」归档详情抽屉（与 buildHandoverReport 同源，兼容旧版无快照记录）。
+   */
+  function openArchivedShiftDetailDrawer(hist) {
+    if (!hist) return;
+    const lMeta = SHIFT_MAP[hist.shiftKey] || SHIFTS[0];
+    const snap = hist.detailSnapshot || null;
+    const reportText = buildHandoverReport(hist);
+    const lP0 = (Array.isArray(hist.vehicles) && hist.vehicles[0]) ? hist.vehicles[0] : null;
+    const overlay = document.createElement("div");
+    overlay.className = "shd-drawer-overlay";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+
+    const closeDrawer = function () {
+      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      document.body.classList.remove("shd-drawer-open");
+    };
+
+    const topBar = document.createElement("div");
+    topBar.className = "shd-drawer-top";
+    const headRow = document.createElement("div");
+    headRow.className = "shd-drawer-head";
+    const titleEl = document.createElement("strong");
+    titleEl.textContent = (hist.date || "") + " " + (lMeta.name || "") + " · " + (hist.crewName || "未标注");
+    const xBtn = document.createElement("button");
+    xBtn.type = "button"; xBtn.className = "btn btn-sm btn-ghost-subtle"; xBtn.textContent = "关闭";
+    xBtn.addEventListener("click", closeDrawer);
+    headRow.appendChild(titleEl); headRow.appendChild(xBtn);
+    topBar.appendChild(headRow);
+
+    const metaLine = document.createElement("div");
+    metaLine.className = "shd-drawer-meta";
+    const archHm = hist.archivedAt ? String(hist.archivedAt).slice(11, 16) : "";
+    const kmInfo = lP0 ? ([lP0.name || "", (lP0.startKm ? lP0.startKm + "→" : "") + (lP0.endKm || "") + (hist.totalDistance > 0 ? ("（" + formatKm(hist.totalDistance) + " km）") : "")].filter(Boolean).join(" · ")) : "";
+    metaLine.textContent = [kmInfo, archHm ? ("归档 " + archHm) : ""].filter(Boolean).join(" · ") || "无车辆里程记录";
+    topBar.appendChild(metaLine);
+
+    const anchorRow = document.createElement("div");
+    anchorRow.className = "shd-anchor-row";
+    const sectionCounts = snap ? {
+      overview: 0,
+      handover: (snap.pendingConstructions || []).length + (snap.pendingIssues || []).length + (snap.handovers || []).length,
+      construction: (snap.checkedConstructions || []).length,
+      repair: (snap.repairs || []).length,
+      case: (snap.compensations || []).length,
+      doc: Number(snap.legalDocsCount || 0),
+      sa: (snap.serviceAreaLogs || []).length,
+      obstacle: (snap.obstacles || []).length
+    } : { overview: 0 };
+
+    const scrollBody = document.createElement("div");
+    scrollBody.className = "shd-drawer-body";
+    const sectionRefs = {};
+    [
+      ["overview", "概览"], ["handover", "待移交"], ["construction", "施工"], ["repair", "报修"],
+      ["case", "案件"], ["doc", "文书"], ["sa", "服务区"], ["obstacle", "障碍物"]
+    ].forEach(function (pair) {
+      const k = pair[0];
+      if (!snap && k !== "overview") return;
+      const chip = document.createElement("button");
+      chip.type = "button"; chip.className = "shd-anchor-chip";
+      const cnt = sectionCounts[k] || 0;
+      chip.textContent = pair[1] + (k !== "overview" ? (" " + cnt) : "");
+      chip.addEventListener("click", function () {
+        if (sectionRefs[k] && typeof sectionRefs[k].scrollIntoView === "function") {
+          sectionRefs[k].scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+      anchorRow.appendChild(chip);
+    });
+    topBar.appendChild(anchorRow);
+    overlay.appendChild(topBar);
+
+    function makeSection(id, title, count, renderItems) {
+      const sec = document.createElement("section");
+      sec.className = "shd-section";
+      sectionRefs[id] = sec;
+      if (count === 0) {
+        const det = document.createElement("details");
+        det.className = "shd-empty-det";
+        const sum = document.createElement("summary");
+        sum.textContent = title + "：0";
+        det.appendChild(sum);
+        sec.appendChild(det);
+      } else {
+        const h = document.createElement("div");
+        h.className = "shd-sec-title";
+        h.textContent = title + "（" + count + "）";
+        sec.appendChild(h);
+        renderItems(sec);
+      }
+      scrollBody.appendChild(sec);
+    }
+
+    const ovSec = document.createElement("section"); ovSec.className = "shd-section"; sectionRefs.overview = ovSec;
+    if (!snap) {
+      const legacyWarn = document.createElement("div");
+      legacyWarn.className = "shd-legacy-warn";
+      legacyWarn.textContent = "历史记录仅含旧版摘要/文本";
+      ovSec.appendChild(legacyWarn);
+    }
+    const ovPre = document.createElement("pre");
+    ovPre.className = "shd-report-pre";
+    ovPre.textContent = reportText;
+    ovSec.appendChild(ovPre);
+    scrollBody.appendChild(ovSec);
+
+    if (snap) {
+      makeSection("handover", "待移交跟进", sectionCounts.handover, function (sec) {
+        (snap.handovers || []).forEach(function (h) {
+          const c = document.createElement("div"); c.className = "shd-item-card is-highlight";
+          c.textContent = "[" + (h.targetLabel || "下一班") + "·" + (h.categoryLabel || "移交") + "] " + (h.renderedText || "");
+          sec.appendChild(c);
+        });
+        (snap.pendingConstructions || []).forEach(function (s) {
+          const c = document.createElement("div"); c.className = "shd-item-card is-highlight";
+          c.textContent = "[施工] " + [s.direction, s.stake, s.title, s.contractor, s.schedule].filter(Boolean).join(" · ");
+          sec.appendChild(c);
+        });
+        (snap.pendingIssues || []).forEach(function (ev) {
+          const c = document.createElement("div"); c.className = "shd-item-card is-highlight";
+          c.textContent = "[事件·" + (ev.status || "待处理") + "] " + [ev.stake, ev.description].filter(Boolean).join(" · ");
+          sec.appendChild(c);
+        });
+      });
+      makeSection("construction", "本班施工检查", sectionCounts.construction, function (sec) {
+        (snap.checkedConstructions || []).forEach(function (s) {
+          const c = document.createElement("div"); c.className = "shd-item-card";
+          const prob = (s.rectifyLogs && s.rectifyLogs.length > 0) ? ("发现问题 " + s.rectifyLogs.length + " 条") : "未发现异常";
+          c.textContent = [s.stake, s.direction, s.title, s.lanes, s.contractor, prob].filter(Boolean).join(" · ");
+          sec.appendChild(c);
+        });
+      });
+      makeSection("repair", "本班新增报修", sectionCounts.repair, function (sec) {
+        (snap.repairs || []).forEach(function (r) {
+          const c = document.createElement("div"); c.className = "shd-item-card";
+          c.textContent = [r.repairNo || "无单号", r.stake, r.description, r.responsibleDept, r.status].filter(Boolean).join(" · ");
+          sec.appendChild(c);
+        });
+      });
+      makeSection("case", "案件与路产赔（补）偿", sectionCounts.case, function (sec) {
+        (snap.compensations || []).forEach(function (cp) {
+          const c = document.createElement("div"); c.className = "shd-item-card";
+          const head = document.createElement("div"); head.style.fontWeight = "600";
+          head.textContent = [cp.plateNo, cp.stake, cp.direction, cp.totalAmount !== undefined ? ("合计 " + cp.totalAmount + " 元") : "", cp.standardVersion].filter(Boolean).join(" · ");
+          c.appendChild(head);
+          (cp.items || []).forEach(function (it) {
+            const li = document.createElement("div"); li.className = "shd-sub-line";
+            const dim = [it.length ? ("长" + it.length + "米") : "", it.width ? ("宽" + it.width + "米") : "", it.height ? ("高" + it.height + "米") : ""].filter(Boolean).join("×");
+            li.textContent = [it.name, dim || it.spec, it.quantity !== undefined ? (it.quantity + (it.unit || "")) : "", it.unitPrice !== undefined ? ("单价" + it.unitPrice) : "", it.subtotal !== undefined ? ("小计" + it.subtotal + "元") : ""].filter(Boolean).join(" · ");
+            c.appendChild(li);
+          });
+          sec.appendChild(c);
+        });
+      });
+      makeSection("doc", "法律文书", sectionCounts.doc, function (sec) {
+        const c = document.createElement("div"); c.className = "shd-item-card";
+        c.textContent = "本班关联法律文书：" + sectionCounts.doc + " 份";
+        sec.appendChild(c);
+      });
+      makeSection("sa", "服务区检查", sectionCounts.sa, function (sec) {
+        (snap.serviceAreaLogs || []).forEach(function (sa) {
+          const c = document.createElement("div"); c.className = "shd-item-card";
+          c.textContent = [sa.areaName, sa.direction, sa.checkTime, sa.status, sa.issue].filter(Boolean).join(" · ");
+          sec.appendChild(c);
+        });
+      });
+      makeSection("obstacle", "障碍物处置与备注", sectionCounts.obstacle, function (sec) {
+        (snap.obstacles || []).forEach(function (ob) {
+          const c = document.createElement("div"); c.className = "shd-item-card";
+          c.textContent = [ob.time, ob.direction, ob.stake, ob.item || ob.type || "障碍物", ob.note].filter(Boolean).join(" · ");
+          sec.appendChild(c);
+        });
+        if (hist.handoverNote) {
+          const n = document.createElement("div"); n.className = "shd-item-card";
+          n.textContent = "交接重点备注：" + hist.handoverNote;
+          sec.appendChild(n);
+        }
+      });
+    }
+    overlay.appendChild(scrollBody);
+
+    const botBar = document.createElement("div");
+    botBar.className = "shd-drawer-bottom";
+    const cpAllBtn = document.createElement("button");
+    cpAllBtn.type = "button"; cpAllBtn.className = "btn btn-primary"; cpAllBtn.textContent = "复制全文报告";
+    cpAllBtn.addEventListener("click", function () {
+      App.Utils.copyText(reportText).then(function (ok) {
+        App.UI.showToast(ok ? "已复制上一班交班报告" : "复制失败", ok ? "success" : "warning");
+      });
+    });
+    botBar.appendChild(cpAllBtn);
+    if (snap && (snap.pendingIssues || []).length > 0 && typeof App.switchTab === "function") {
+      const goIssBtn = document.createElement("button");
+      goIssBtn.type = "button"; goIssBtn.className = "btn btn-outline"; goIssBtn.textContent = "前往事件跟踪";
+      goIssBtn.addEventListener("click", function () { closeDrawer(); App.switchTab("issues"); });
+      botBar.appendChild(goIssBtn);
+    }
+    const closeB = document.createElement("button");
+    closeB.type = "button"; closeB.className = "btn btn-outline"; closeB.textContent = "关闭";
+    closeB.addEventListener("click", closeDrawer);
+    botBar.appendChild(closeB);
+    overlay.appendChild(botBar);
+
+    document.body.classList.add("shd-drawer-open");
+    document.body.appendChild(overlay);
+  }
+
   function buildHandoverReport(rec) {
     const shiftMeta = SHIFT_MAP[rec.shiftKey] || SHIFTS[0];
     const mileage = calculateMileageSummary(rec);
@@ -3486,36 +3791,7 @@
         detailBtn.className = "duty-last-detail-btn";
         detailBtn.textContent = "查看全文 ›";
         detailBtn.addEventListener("click", function () {
-          const dBody = document.createElement("div");
-          dBody.className = "section-stack";
-          const reportBox = document.createElement("pre");
-          reportBox.className = "card";
-          reportBox.style.cssText = "white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.65;margin:0;padding:12px;";
-          reportBox.textContent = buildHandoverReport(lastHist);
-          dBody.appendChild(reportBox);
-          const fRow = document.createElement("div");
-          fRow.className = "modal-footer-actions";
-          const cBtn = document.createElement("button");
-          cBtn.type = "button";
-          cBtn.className = "btn btn-outline";
-          cBtn.textContent = "关闭";
-          const cpBtn = document.createElement("button");
-          cpBtn.type = "button";
-          cpBtn.className = "btn btn-primary";
-          cpBtn.textContent = "复制交班报告";
-          fRow.appendChild(cBtn);
-          fRow.appendChild(cpBtn);
-          const closeD = App.UI.openModal({
-            title: (lastHist.date || "") + " " + (lMeta.name || "") + " 交班详情",
-            bodyEl: dBody,
-            footerEl: fRow
-          });
-          cBtn.addEventListener("click", closeD);
-          cpBtn.addEventListener("click", function () {
-            App.Utils.copyText(buildHandoverReport(lastHist)).then(function (ok) {
-              App.UI.showToast(ok ? "已复制上一班交班报告" : "复制失败", ok ? "success" : "warning");
-            });
-          });
+          openArchivedShiftDetailDrawer(lastHist);
         });
         headRow.appendChild(lTitle);
         headRow.appendChild(detailBtn);
@@ -6339,6 +6615,7 @@
               rushGateLogs: normalizeRushGateLogs(current.rushGateLogs),
               handoverNote: String(current.handoverNote || "").trim(),
               handoverFromCrew: String(current.handoverFromCrew || "").trim(),
+              detailSnapshot: buildShiftArchiveDetailSnapshot(dateStr, current.shiftKey, current),
               acceptedAt: String(current.acceptedAt || "").trim(),
               archivedAt: new Date(now).toISOString(),
               createdAt: now,
