@@ -236,6 +236,13 @@
       defaults: ["建构筑物/施工", "广告/堆放/其他", "管线/公用设施", "重点区域/界桩"]
     },
     {
+      key: "routeRoutineTasks",
+      group: "patrol",
+      title: "每班路线跟进工作词库",
+      hint: "联动「巡查路线 → 在此后插一条」一键快捷插入每班必查工作",
+      defaults: ["蕉园分离桥建筑控制区", "北江特大桥上下游巡查", "沿线隧道广播播报检查", "潮汐借道开口检查", "入口拒超驻点协助"]
+    },
+    {
       key: "compQuickTags",
       group: "compensation",
       title: "赔补偿高频路产搜索标签",

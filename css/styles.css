@@ -8739,3 +8739,21 @@ body.sat-body-lock {
   font-size: 12.5px;
   font-weight: 600;
 }
+
+/* ===== 站间施工卡片 v2.6.60 ===== */
+.pr-leg-cons-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 9px;
+  border-radius: 9px;
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  background: var(--bg-card);
+}
+.pr-leg-cons-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px;
+}

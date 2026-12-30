@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.59";
+  const APP_VERSION = "v2.6.60";
   const CHANGELOG = [
+    {
+      version: "v2.6.60",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "修正「先往广州（云东海→黄田）」路线顺序：从四会中心站出发往南行先检查「龙甫服务区南区」，再到「大旺站」",
+        "自定义数据库新增「每班路线跟进工作词库」（routeRoutineTasks），在巡查路线「在此后插一条」弹窗中可一键快捷插入每班必查工作",
+        "站间施工升级为完整可操作卡片（含桩号徽章、时段、在施状态与「正常已查 / 问题整改 / 插入检查」按钮），直接上移渲染在相邻站点之间"
+      ]
+    },
     {
       version: "v2.6.59",
       date: "2026-12-30",

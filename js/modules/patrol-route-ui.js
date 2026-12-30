@@ -246,15 +246,15 @@
         headerRouteLines: ["1.二广高速（黄田至云东海段）四会中心站--云东海--黄田--四会中心站"],
         nodes: [
           { nodeId: "gz_1", name: "四会中心站", nodeType: "base", allowUturn: false, defaultUturn: false, outDirection: "up", stake: "", stakeM: null, defaultAction: "depart", mergeWithPrevOpt: false, noteTemplate: BASE_TEMPLATES.depart },
-          { nodeId: "gz_2", name: "大旺站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "up", stake: "", stakeM: null, defaultAction: "pass", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[0].tpl },
-          { nodeId: "gz_3", name: "唐家站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "up", stake: "", stakeM: null, defaultAction: "plaza_and_refuse", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[2].tpl },
-          { nodeId: "gz_4", name: "云东海站", nodeType: "toll_gate", allowUturn: true, defaultUturn: true, outDirection: "down", stake: "", stakeM: null, defaultAction: "uturn", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[3].tpl },
-          { nodeId: "gz_5", name: "唐家站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "down", stake: "", stakeM: null, defaultAction: "pass", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[0].tpl },
-          { nodeId: "gz_6", name: "大旺站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "down", stake: "", stakeM: null, defaultAction: "pass", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[0].tpl },
-          { nodeId: "gz_7", name: "龙甫服务区北区", nodeType: "service_area", allowUturn: false, defaultUturn: false, outDirection: "down", stake: "", stakeM: null, defaultAction: "service_area", mergeWithPrevOpt: false, noteTemplate: SERVICE_AREA_TPL },
-          { nodeId: "gz_8", name: "四会西站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "down", stake: "", stakeM: null, defaultAction: "refuse_overload", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[1].tpl },
-          { nodeId: "gz_9", name: "黄田站", nodeType: "toll_gate", allowUturn: true, defaultUturn: true, outDirection: "up", stake: "", stakeM: null, defaultAction: "uturn", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[3].tpl },
-          { nodeId: "gz_10", name: "龙甫服务区南区", nodeType: "service_area", allowUturn: false, defaultUturn: false, outDirection: "up", stake: "", stakeM: null, defaultAction: "service_area", mergeWithPrevOpt: false, noteTemplate: SERVICE_AREA_TPL },
+          { nodeId: "gz_2_sa", name: "龙甫服务区南区", nodeType: "service_area", allowUturn: false, defaultUturn: false, outDirection: "up", stake: "K2677+794", stakeM: 2677794, defaultAction: "service_area", mergeWithPrevOpt: false, noteTemplate: SERVICE_AREA_TPL },
+          { nodeId: "gz_2", name: "大旺站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "up", stake: "K2693+786", stakeM: 2693786, defaultAction: "pass", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[0].tpl },
+          { nodeId: "gz_3", name: "唐家站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "up", stake: "K2705+942", stakeM: 2705942, defaultAction: "plaza_and_refuse", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[2].tpl },
+          { nodeId: "gz_4", name: "云东海站", nodeType: "toll_gate", allowUturn: true, defaultUturn: true, outDirection: "down", stake: "K2706+000", stakeM: 2706000, defaultAction: "uturn", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[3].tpl },
+          { nodeId: "gz_5", name: "唐家站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "down", stake: "K2705+942", stakeM: 2705942, defaultAction: "pass", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[0].tpl },
+          { nodeId: "gz_6", name: "大旺站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "down", stake: "K2693+786", stakeM: 2693786, defaultAction: "pass", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[0].tpl },
+          { nodeId: "gz_7", name: "龙甫服务区北区", nodeType: "service_area", allowUturn: false, defaultUturn: false, outDirection: "down", stake: "K2677+794", stakeM: 2677794, defaultAction: "service_area", mergeWithPrevOpt: false, noteTemplate: SERVICE_AREA_TPL },
+          { nodeId: "gz_8", name: "四会西站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "down", stake: "K2671+133", stakeM: 2671133, defaultAction: "refuse_overload", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[1].tpl },
+          { nodeId: "gz_9", name: "黄田站", nodeType: "toll_gate", allowUturn: true, defaultUturn: true, outDirection: "up", stake: "K2659+073", stakeM: 2659073, defaultAction: "uturn", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[3].tpl },
           { nodeId: "gz_11", name: "四会中心站", nodeType: "base", allowUturn: false, defaultUturn: false, outDirection: "up", stake: "", stakeM: null, defaultAction: "return_standby", mergeWithPrevOpt: false, noteTemplate: BASE_TEMPLATES.return_standby }
         ],
         updatedAt: now,
@@ -874,6 +874,28 @@
     body.appendChild(spWrap);
     body.appendChild(App.UI.createFormGroup("节点名称", nameIn));
 
+    // 自定义数据库 → 每班路线跟进工作词库（一键填入）
+    var routineList = (App.CustomDB && typeof App.CustomDB.getList === "function")
+      ? (App.CustomDB.getList("routeRoutineTasks") || [])
+      : [];
+    if (routineList.length > 0) {
+      var chipWrap = document.createElement("div");
+      chipWrap.className = "quick-tags-box";
+      routineList.forEach(function (label) {
+        var cBtn = document.createElement("button");
+        cBtn.type = "button";
+        cBtn.className = "quick-tag-btn";
+        cBtn.textContent = label;
+        cBtn.addEventListener("click", function () {
+          nameIn.value = label;
+          typeSel.value = /桥|隧道|控制区|广播/.test(label) ? "special_check" : (/拒超/.test(label) ? "toll_gate" : "custom");
+          spWrap.style.display = typeSel.value === "special_check" ? "block" : "none";
+        });
+        chipWrap.appendChild(cBtn);
+      });
+      body.appendChild(App.UI.createFormGroup("每班常用跟进工作（可在「设置 → 自定义数据库」维护）", chipWrap));
+    }
+
     var okBtn = document.createElement("button");
     okBtn.type = "button"; okBtn.className = "btn btn-primary btn-block"; okBtn.textContent = "插入并重编序号";
     var close = App.UI.openModal({ title: "在此后插一条", bodyEl: body, footerEl: okBtn });
@@ -1256,17 +1278,64 @@
         if (legAssign.legMap[idx] && legAssign.legMap[idx].length > 0) {
           var legCardBox = document.createElement("div");
           legCardBox.className = "pr-inline-leg-cons";
+          var pcMod = App.Modules && App.Modules["patrol-checks"];
           legAssign.legMap[idx].forEach(function (cs) {
-            var cRow = document.createElement("div"); cRow.className = "pr-inline-cons-row";
-            var cTxt = document.createElement("span"); cTxt.className = "pr-inline-cons-txt";
+            var cardEl = document.createElement("div");
+            cardEl.className = "pr-leg-cons-card";
+            var headR = document.createElement("div");
+            headR.className = "pr-leg-cons-head";
+            var leftR = document.createElement("div");
+            leftR.className = "badge-row";
+            if (cs.stake) {
+              leftR.appendChild(App.UI.createBadge(cs.stake, "primary"));
+            }
+            var tSpan = document.createElement("strong");
+            tSpan.style.fontSize = "12.5px";
+            tSpan.textContent = String(cs.name || cs.content || cs.project || "涉路施工");
+            leftR.appendChild(tSpan);
+            headR.appendChild(leftR);
             var oor = detectOutOfRangeStakeTag(cs.stake, bounds.minM, bounds.maxM);
-            cTxt.textContent = (cs.stake ? (cs.stake + " · ") : "") + String(cs.name || cs.content || cs.project || "施工") + (oor ? (" [" + oor + "]") : "");
-            var cOps = document.createElement("div"); cOps.className = "pr-inline-ops";
-            var insB = document.createElement("button"); insB.type = "button"; insB.className = "btn btn-sm btn-outline pr-mini-btn"; insB.textContent = "插入检查";
+            headR.appendChild(App.UI.createBadge(oor ? oor : (cs.status || "在施"), oor ? "warning" : "info"));
+            cardEl.appendChild(headR);
+
+            if (cs.timeRange || cs.workTime || cs.period) {
+              var timeR = document.createElement("div");
+              timeR.className = "text-muted";
+              timeR.style.fontSize = "11.5px";
+              timeR.textContent = "时段：" + String(cs.timeRange || cs.workTime || cs.period);
+              cardEl.appendChild(timeR);
+            }
+
+            var actR = document.createElement("div");
+            actR.className = "pr-inline-ops";
+            var okBtn = document.createElement("button");
+            okBtn.type = "button"; okBtn.className = "btn btn-sm btn-primary pr-mini-btn";
+            okBtn.textContent = "正常已查";
+            okBtn.addEventListener("click", function () {
+              if (pcMod && typeof pcMod.markConstructionChecked === "function") {
+                pcMod.markConstructionChecked(cs);
+              }
+              insertConstructionCheckEntry(currentRun, cs, Math.max(0, idx - 1), rerender);
+            });
+            var rectBtn = document.createElement("button");
+            rectBtn.type = "button"; rectBtn.className = "btn btn-sm btn-danger-outline pr-mini-btn";
+            rectBtn.textContent = "问题整改";
+            rectBtn.addEventListener("click", function () {
+              if (pcMod && typeof pcMod.openConstructionRectifyModal === "function") {
+                pcMod.openConstructionRectifyModal(cs);
+              } else {
+                App.UI.showToast("请到施工详情中登记整改", "info");
+              }
+            });
+            var insB = document.createElement("button");
+            insB.type = "button"; insB.className = "btn btn-sm btn-outline pr-mini-btn";
+            insB.textContent = "插入检查";
             insB.addEventListener("click", function () { insertConstructionCheckEntry(currentRun, cs, Math.max(0, idx - 1), rerender); });
-            cOps.appendChild(insB);
-            cRow.appendChild(cTxt); cRow.appendChild(cOps);
-            legCardBox.appendChild(cRow);
+            actR.appendChild(okBtn);
+            actR.appendChild(rectBtn);
+            actR.appendChild(insB);
+            cardEl.appendChild(actR);
+            legCardBox.appendChild(cardEl);
           });
           root.appendChild(legCardBox);
         }
