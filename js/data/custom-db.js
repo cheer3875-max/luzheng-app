@@ -2280,21 +2280,47 @@
     };
   }
 
+  function normalizeNodesSummary(rawList) {
+    if (!Array.isArray(rawList)) return [];
+    var allowed = { done: true, checking: true, skipped: true, pending: true };
+    return rawList.slice(0, 24).filter(function (x) { return x && typeof x === "object"; }).map(function (x, idx) {
+      var st = String(x.state || "pending").trim();
+      if (!allowed[st]) st = "pending";
+      // 严格只保留轻量节点摘要字段，严禁夹带 lat/lng、手机号、note 正文或密钥
+      return {
+        order: isFinite(Number(x.order)) ? Number(x.order) : (idx + 1),
+        short: String(x.short || "").trim().slice(0, 4),
+        name: String(x.name || "").trim().slice(0, 40),
+        dir: String(x.dir || "").trim().slice(0, 16),
+        isUturn: Boolean(x.isUturn),
+        state: st,
+        timeLabel: String(x.timeLabel || "").trim().slice(0, 16)
+      };
+    });
+  }
+
   function normalizeSquadLiveStatus(raw) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-    var nodeName = String(raw.nodeName || "").trim();
+    var nodeName = String(raw.nodeName || raw.lastNodeName || "").trim();
     if (!nodeName) return null;
     var st = String(raw.state || "passed").trim();
     if (st !== "passed" && st !== "checking" && st !== "standby") st = "passed";
-    // 严格只存节点级状态，绝不附带个人设备经纬度/GPS 字段
+    var nodes = normalizeNodesSummary(raw.nodesSummary);
+    // 严格只存节点级状态，绝不附带个人设备经纬度/GPS 字段、手机号或 note 原文
     return {
+      slotKey: String(raw.slotKey || ((raw.squadId || "squad_3") + "_main")).trim().slice(0, 48),
       squadId: String(raw.squadId || "squad_3").trim().slice(0, 32),
+      squadName: String(raw.squadName || "").trim().slice(0, 24),
       shiftType: String(raw.shiftType || "08-16").trim().slice(0, 16),
       plateNo: String(raw.plateNo || "").trim().slice(0, 24),
       nodeName: nodeName.slice(0, 60),
+      lastNodeName: String(raw.lastNodeName || nodeName).trim().slice(0, 60),
+      nextNodeName: String(raw.nextNodeName || "").trim().slice(0, 60),
+      legLabel: String(raw.legLabel || "").trim().slice(0, 80),
       direction: String(raw.direction || "").trim().slice(0, 30),
       state: st,
-      updatedAt: String(raw.updatedAt || "").trim().slice(0, 40)
+      updatedAt: String(raw.updatedAt || "").trim().slice(0, 40),
+      nodesSummary: nodes
     };
   }
 
@@ -2496,6 +2522,7 @@
     getSquadLiveStatus: getSquadLiveStatus,
     setSquadLiveStatus: setSquadLiveStatus,
     normalizeSquadLiveStatus: normalizeSquadLiveStatus,
+    normalizeNodesSummary: normalizeNodesSummary,
     saveRoadTagDefs: saveRoadTagDefs,
     saveRoadFeatureZones: saveRoadFeatureZones,
     saveStakeAnchors: saveStakeAnchors,

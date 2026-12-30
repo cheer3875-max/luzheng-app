@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.74";
+  const APP_VERSION = "v2.6.75";
   const CHANGELOG = [
+    {
+      version: "v2.6.75",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "实时看板 V2.0（realtime-dashboard.js）在 KPI 区下方、「事件业务闭环进度」上方新增只读「车辆巡查路段」卡片（默认三中队，可切全部中队；按打卡节点更新、无地图、零操作按钮）",
+        "扩展 squadLiveStatus 轻量节点摘要 nodesSummary[] 与领导快照白名单（strict whitelist：无 lat/lng、无姓名手机号、无 note 原文、无 AK；plateNo 单独开关控制）"
+      ]
+    },
     {
       version: "v2.6.74",
       date: "2026-12-30",

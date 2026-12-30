@@ -1229,18 +1229,59 @@
     standby: "待命"
   };
 
+  function buildNodesSummary(run, activeEntry, activeState) {
+    var entries = (run && Array.isArray(run.entries)) ? run.entries : [];
+    var order = 0;
+    return entries.filter(Boolean).map(function (e) {
+      var st = "pending";
+      if (e.skipped) st = "skipped";
+      else if (activeEntry && e.entryId === activeEntry.entryId && activeState === "checking") st = "checking";
+      else if (e.arrivedAt) st = "done";
+      if (!e.skipped) order += 1;
+      return {
+        order: e.skipped ? 0 : order,
+        short: getShortStationLabel(e.name),
+        name: String(e.name || "").trim().slice(0, 40),
+        dir: shortDirLabel(e.direction || ""),
+        isUturn: isRealUturnNode(e),
+        state: st,
+        timeLabel: e.arrivedAt ? formatCNTime(e.arrivedAt) : ""
+      };
+    });
+  }
+
   function updateSquadLiveStatusFromEntry(run, entry, state, dirLabel) {
     if (!App.CustomDB || typeof App.CustomDB.setSquadLiveStatus !== "function") return null;
     if (!run || !entry) return null;
     var nowIso = formatIsoWithOffset(Date.now());
+    var sqId = run.squadId || getCurrentSquadId();
+    var entries = Array.isArray(run.entries) ? run.entries : [];
+    var curIdx = entries.findIndex(function (x) { return x && x.entryId === entry.entryId; });
+    var nextEntry = curIdx >= 0
+      ? entries.slice(curIdx + 1).find(function (x) { return x && !x.skipped && !x.arrivedAt; })
+      : null;
+    var lastName = state === "standby" ? (entry.name || "四会中心站") : (entry.name || "巡查节点");
+    var nextName = nextEntry ? (nextEntry.name || "") : "";
+    var dir = dirToLabel(dirLabel || entry.direction || "");
+    var legLabel = state === "checking"
+      ? ("停留检查：" + lastName)
+      : state === "standby"
+        ? ("归队待命：" + lastName)
+        : (nextName ? (lastName + " → " + nextName) : (lastName + "（接近本趟终点）"));
     return App.CustomDB.setSquadLiveStatus({
-      squadId: run.squadId || getCurrentSquadId(),
+      slotKey: sqId + "_main",
+      squadId: sqId,
+      squadName: sqId === "squad_1" ? "一中队" : (sqId === "squad_2" ? "二中队" : "三中队"),
       shiftType: run.shiftType || "08-16",
       plateNo: run.plateNo || "",
-      nodeName: state === "standby" ? (entry.name || "四会中心站") : (entry.name || "巡查节点"),
-      direction: dirToLabel(dirLabel || entry.direction || ""),
+      nodeName: lastName,
+      lastNodeName: lastName,
+      nextNodeName: nextName,
+      legLabel: legLabel,
+      direction: dir,
       state: state || "passed",
-      updatedAt: nowIso
+      updatedAt: nowIso,
+      nodesSummary: buildNodesSummary(run, entry, state)
     });
   }
 
@@ -1263,8 +1304,8 @@
   }
 
   /**
-   * 领导白名单快照导出辅助：仅在明确勾选 includeSquadLiveStatus 时输出节点状态与时间，
-   * 严禁附带任何个人设备经纬度。
+   * 领导白名单快照导出辅助：仅在明确勾选 includeSquadLiveStatus 时输出白名单字段，
+   * plateNo 须单独勾选 includePlateNo 才放行；严禁附带 lat/lng、人员姓名、手机号、note 原文或密钥。
    */
   function buildLeaderLiveSnapshot(opts) {
     if (!opts || !opts.includeSquadLiveStatus) return null;
@@ -1272,14 +1313,36 @@
       ? App.CustomDB.getSquadLiveStatus()
       : null;
     if (!live) return null;
-    return {
+    var out = {
+      slotKey: live.slotKey || ((live.squadId || "squad_3") + "_main"),
       squadId: live.squadId,
+      squadName: live.squadName || "",
       shiftType: live.shiftType,
-      nodeName: live.nodeName,
-      direction: live.direction,
       state: live.state,
-      updatedAt: live.updatedAt
+      legLabel: live.legLabel || "",
+      nodeName: live.nodeName || live.lastNodeName || "",
+      lastNodeName: live.lastNodeName || live.nodeName || "",
+      nextNodeName: live.nextNodeName || "",
+      direction: live.direction,
+      updatedAt: live.updatedAt,
+      nodesSummary: Array.isArray(live.nodesSummary)
+        ? live.nodesSummary.map(function (n) {
+            return {
+              order: n.order,
+              short: n.short,
+              name: n.name,
+              dir: n.dir,
+              isUturn: Boolean(n.isUturn),
+              state: n.state,
+              timeLabel: n.timeLabel || ""
+            };
+          })
+        : []
     };
+    if (opts.includePlateNo && live.plateNo) {
+      out.plateNo = live.plateNo;
+    }
+    return out;
   }
 
   // ==================== 单一数据源读取 ====================
@@ -2898,6 +2961,7 @@
     predictNextNode: predictNextNode,
     formatSquadLiveStatusInfo: formatSquadLiveStatusInfo,
     updateSquadLiveStatusFromEntry: updateSquadLiveStatusFromEntry,
+    buildNodesSummary: buildNodesSummary,
     buildLeaderLiveSnapshot: buildLeaderLiveSnapshot,
     createRunFromTemplate: createRunFromTemplate,
     renderInlineTimeline: renderInlineTimeline,

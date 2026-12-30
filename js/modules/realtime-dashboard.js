@@ -2050,6 +2050,153 @@
       });
       content.appendChild(kpiStrip);
 
+      // ===== 模块 1.5：只读「车辆巡查路段」（KPI 下方、事件业务闭环进度上方，无地图、零操作按钮） =====
+      var patrolCard = document.createElement("section");
+      patrolCard.className = "rd-card rd-bento-full rd-anim-in rd-patrol-rail-card";
+      var prHead = document.createElement("div"); prHead.className = "rd-card-head";
+      var prTw = document.createElement("div"); prTw.className = "rd-card-title-wrap";
+      prTw.appendChild(createIconSvg("pulse"));
+      var prTitle = document.createElement("span"); prTitle.className = "rd-card-title"; prTitle.textContent = "车辆巡查路段";
+      prTw.appendChild(prTitle);
+      var prSub = document.createElement("span"); prSub.className = "rd-radar-tip"; prSub.textContent = "按打卡节点更新 · 无地图";
+      prTw.appendChild(prSub);
+
+      var prToggle = document.createElement("div");
+      prToggle.className = "comp-mode-switch rd-patrol-scope-switch";
+      var scopeVal = (render._patrolScope === "all") ? "all" : "squad_3";
+      [{ k: "squad_3", l: "三中队" }, { k: "all", l: "全部中队" }].forEach(function (sc) {
+        var sb = document.createElement("button");
+        sb.type = "button";
+        sb.className = "comp-mode-btn" + (scopeVal === sc.k ? " is-active" : "");
+        sb.style.cssText = "min-height:26px;padding:2px 8px;font-size:11.5px;";
+        sb.textContent = sc.l;
+        sb.addEventListener("click", function () {
+          render._patrolScope = sc.k;
+          render();
+        });
+        prToggle.appendChild(sb);
+      });
+      prHead.appendChild(prTw);
+      prHead.appendChild(prToggle);
+      patrolCard.appendChild(prHead);
+
+      if (focus.lastError) {
+        var localHint = document.createElement("div");
+        localHint.className = "rd-radar-tip";
+        localHint.textContent = "当前显示本机最近状态";
+        patrolCard.appendChild(localHint);
+      }
+
+      var localLive = (App.CustomDB && typeof App.CustomDB.getSquadLiveStatus === "function")
+        ? App.CustomDB.getSquadLiveStatus()
+        : null;
+      var slotDefs = scopeVal === "all"
+        ? [
+            { squadId: "squad_1", label: "一中队" },
+            { squadId: "squad_2", label: "二中队" },
+            { squadId: "squad_3", label: "三中队" }
+          ]
+        : [{ squadId: "squad_3", label: "三中队" }];
+
+      var nowForFresh = Date.now();
+      slotDefs.forEach(function (sd) {
+        var slotWrap = document.createElement("div");
+        slotWrap.className = "rd-patrol-slot";
+        var stObj = (localLive && (localLive.squadId === sd.squadId || (sd.squadId === "squad_3" && !localLive.squadId)))
+          ? localLive
+          : null;
+        if (!stObj) {
+          var emptyLine = document.createElement("div");
+          emptyLine.className = "rd-patrol-empty";
+          emptyLine.textContent = sd.label + "：暂无本班上报";
+          slotWrap.appendChild(emptyLine);
+          patrolCard.appendChild(slotWrap);
+          return;
+        }
+        var tsMs = stObj.updatedAt ? Date.parse(stObj.updatedAt) : 0;
+        var minAgo = tsMs > 0 ? Math.max(0, Math.floor((nowForFresh - tsMs) / 60000)) : 999;
+        var freshCls = minAgo <= 15 ? "is-fresh" : (minAgo <= 30 ? "is-warm" : "is-stale");
+        var freshLabel = tsMs <= 0 ? "时间未知" : (minAgo > 30 ? ("超时 " + minAgo + " 分钟") : (minAgo + " 分钟前"));
+
+        var sumRow = document.createElement("div");
+        sumRow.className = "rd-patrol-summary-row";
+        var dotF = document.createElement("span");
+        dotF.className = "rd-fresh-dot " + freshCls;
+        var mainTxt = document.createElement("strong");
+        mainTxt.style.fontSize = "12.5px";
+        var lastNm = stObj.lastNodeName || stObj.nodeName || "—";
+        var nextNm = stObj.nextNodeName || "";
+        var dirShort = String(stObj.direction || "").replace(/方向$/, "");
+        var legMain = stObj.state === "checking"
+          ? ("停留检查：" + lastNm + (dirShort ? ("（" + dirShort + "）") : ""))
+          : stObj.state === "standby"
+            ? ("归队待命：" + lastNm)
+            : (nextNm ? (lastNm + " → " + nextNm + (dirShort ? ("（" + dirShort + "）") : "")) : (lastNm + "（接近本趟终点）"));
+        mainTxt.textContent = sd.label + " · " + legMain;
+        var timeEl = document.createElement("span");
+        timeEl.className = "rd-radar-tip";
+        timeEl.textContent = freshLabel;
+        sumRow.appendChild(dotF);
+        sumRow.appendChild(mainTxt);
+        sumRow.appendChild(timeEl);
+        slotWrap.appendChild(sumRow);
+
+        var nodes = Array.isArray(stObj.nodesSummary) ? stObj.nodesSummary : [];
+        if (nodes.length === 0) {
+          var fallbackLine = document.createElement("div");
+          fallbackLine.className = "rd-patrol-empty";
+          fallbackLine.textContent = stObj.legLabel || (lastNm + (nextNm ? (" → " + nextNm) : ""));
+          slotWrap.appendChild(fallbackLine);
+        } else {
+          var track = document.createElement("div");
+          track.className = "patrol-dot-track";
+          var roDetail = document.createElement("div");
+          var lastDoneIdx = -1;
+          for (var li = nodes.length - 1; li >= 0; li--) {
+            if (nodes[li].state === "done" || nodes[li].state === "checking") { lastDoneIdx = li; break; }
+          }
+          var nextPendIdx = nodes.findIndex(function (n, ni) { return ni > lastDoneIdx && n.state === "pending"; });
+
+          nodes.forEach(function (nd, ni) {
+            if (ni > 0) {
+              var lnk = document.createElement("span");
+              var isCurLeg = (ni - 1 === lastDoneIdx && ni === nextPendIdx);
+              lnk.className = "patrol-dot-link" + (isCurLeg ? " rd-dot-link-active" : "");
+              lnk.setAttribute("aria-hidden", "true");
+              track.appendChild(lnk);
+            }
+            var dBtn = document.createElement("button");
+            dBtn.type = "button";
+            var stCls = nd.state === "checking" ? " is-checking" : (nd.state === "skipped" ? " is-skipped" : (nd.state === "pending" ? " is-pending" : ""));
+            dBtn.className = "patrol-dot-btn" + stCls + (nd.isUturn ? " is-uturn" : "");
+            var stZh = nd.state === "done" ? "已通过" : (nd.state === "checking" ? "检查中" : (nd.state === "skipped" ? "已跳过" : "待通过"));
+            dBtn.setAttribute("aria-label", (nd.order ? ("（" + nd.order + "）") : "") + nd.name + " " + (nd.dir || "") + " " + (nd.timeLabel || "") + " " + stZh);
+            var dc = document.createElement("span"); dc.className = "patrol-dot-circle";
+            var dl = document.createElement("span"); dl.className = "patrol-dot-lbl"; dl.textContent = nd.short || nd.name.slice(0, 1);
+            dBtn.appendChild(dc); dBtn.appendChild(dl);
+            dBtn.addEventListener("click", function () {
+              var key = sd.squadId + ":" + ni;
+              if (roDetail.getAttribute("data-key") === key) {
+                roDetail.textContent = "";
+                roDetail.setAttribute("data-key", "");
+                return;
+              }
+              roDetail.setAttribute("data-key", key);
+              roDetail.textContent = "";
+              var line = document.createElement("div");
+              line.className = "patrol-dot-detail";
+              line.textContent = (nd.order ? ("（" + nd.order + "）") : "") + nd.name + " · " + (nd.dir || "") + (nd.timeLabel ? (" · " + nd.timeLabel) : "") + " · " + stZh;
+              roDetail.appendChild(line);
+            });
+            track.appendChild(dBtn);
+          });
+          slotWrap.appendChild(track);
+          slotWrap.appendChild(roDetail);
+        }
+        patrolCard.appendChild(slotWrap);
+      });
+      content.appendChild(patrolCard);
+
       // ===== 事件业务闭环：发现 → 已派单 → 处理中 → 待复核 → 已办结 =====
       var lcCard = document.createElement("section");
       lcCard.className = "rd-card rd-bento-full rd-anim-in";

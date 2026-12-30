@@ -9008,3 +9008,52 @@ body.sat-body-lock {
   justify-content: space-between;
   gap: 8px;
 }
+
+/* ==================== 实时看板 V2.0：只读车辆巡查路段 ==================== */
+.rd-patrol-scope-switch {
+  margin-bottom: 0;
+  width: auto;
+  min-width: 132px;
+}
+.rd-patrol-slot {
+  padding-top: 8px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+}
+.rd-patrol-slot:first-of-type {
+  border-top: none;
+  padding-top: 2px;
+}
+.rd-patrol-summary-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+.rd-patrol-empty {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 4px 0;
+}
+.rd-fresh-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.rd-fresh-dot.is-fresh { background: #22c55e; }
+.rd-fresh-dot.is-warm { background: #f59e0b; }
+.rd-fresh-dot.is-stale { background: #64748b; }
+.patrol-dot-btn.is-checking .patrol-dot-circle {
+  background: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.35);
+}
+.patrol-dot-btn.is-pending .patrol-dot-circle {
+  background: transparent;
+  border: 2px solid rgba(148, 163, 184, 0.48);
+}
+.rd-dot-link-active {
+  background: transparent !important;
+  border-top: 2px dashed #38bdf8;
+  height: 0 !important;
+}
