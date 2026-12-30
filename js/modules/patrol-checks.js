@@ -804,9 +804,53 @@
   }
 
   function syncConstructionExitToShift(site) {
-    if (isNonLaneWork(site)) return 0;
+    if (isNonLaneWork(site) || !loadExitCountsAsCheck()) return 0;
     const rec = recordConstructionAction(site, "withdraw");
     return rec.counted ? 1 : 0;
+  }
+
+  function extractUnitNameOnly(site) {
+    const u = String(site.unit || site.company || "").trim();
+    if (u) return u;
+    const raw = String(site.contractor || "").replace(/安全员\s*[:：]?\s*/g, "").replace(/(1\d{10}|0\d{2,3}-?\d{7,8})/g, "").trim();
+    return raw.split(/\s+/)[0] || "";
+  }
+
+  function buildStageGroupMsg(site, stageKey) {
+    const bj = new Date(Date.now() + 8 * 3600 * 1000);
+    const timeLabel = String(bj.getUTCHours()).padStart(2, "0") + "时" + String(bj.getUTCMinutes()).padStart(2, "0") + "分";
+    const dir = normalizeDirection(site.direction || "");
+    const dirTxt = (dir === "广州方向" || dir === "广西方向") ? dir : "";
+    const stake = String(site.stake || "").trim();
+    const unit = extractUnitNameOnly(site);
+    const lanes = String(site.lanes || "").trim();
+    const laneTxt = lanes ? ("封闭" + lanes.replace(/^封闭/, "")) : "";
+    const content = String(site.content || site.title || "").trim();
+
+    if (stageKey === "布设中") {
+      return "巡查至" + dirTxt + stake + "，" + unit + laneTxt + content + "施工，正在布设交安设施中。";
+    }
+    if (stageKey === "正在撤场" || stageKey === "撤场中") {
+      return timeLabel + "巡查至" + dirTxt + stake + unit + content + "施工现场，已施工完毕，正在回收交安设施。";
+    }
+    if (stageKey === "已撤场") {
+      return timeLabel + "巡查至" + dirTxt + stake + unit + content + "施工现场，已撤场。";
+    }
+    return timeLabel + "巡查至" + dirTxt + stake + unit + content + "施工现场。";
+  }
+
+  function promptCopyStageGroupMsg(site, stageKey) {
+    const msg = buildStageGroupMsg(site, stageKey);
+    App.UI.confirmDialog(
+      "是否复制发群（" + stageKey + "）？",
+      msg,
+      { confirmText: "复制发群", cancelText: "暂不复制" }
+    ).then(function (ok) {
+      if (!ok) return;
+      App.Utils.copyText(msg).then(function (copied) {
+        App.UI.showToast(copied ? "已复制发群文案" : "复制失败", copied ? "success" : "warning");
+      });
+    });
   }
 
   function confirmConstructionEntry(site) {
@@ -844,16 +888,18 @@
       recomputeShiftConstructionStat(ctx.date, ctx.shiftKey);
       site.updatedAt = Date.now();
       App.commitData();
-      App.UI.showToast("已标记「正在撤场」，将自动带入下一班跟进", "info");
+      promptCopyStageGroupMsg(site, "正在撤场");
       return;
     }
     if (nextExit === "已撤场") {
       site.exitedAt = nowText;
       site.status = "已结束";
-      const rec = recordConstructionAction(site, "withdraw");
+      if (loadExitCountsAsCheck()) {
+        recordConstructionAction(site, "withdraw");
+      }
       site.updatedAt = Date.now();
       App.commitData();
-      App.UI.showToast(rec.feedback || "已标记「已撤场」并归档", rec.counted ? "success" : "info");
+      promptCopyStageGroupMsg(site, "已撤场");
       return;
     }
     // 撤销撤场恢复为在施
@@ -2648,29 +2694,6 @@
     });
     toggleGroup.appendChild(squadToggleBtn);
 
-    const exitCountOn = loadExitCountsAsCheck();
-    const exitToggleBtn = document.createElement("button");
-    exitToggleBtn.type = "button";
-    exitToggleBtn.className = "pc-toggle-pill" + (exitCountOn ? " is-on" : "");
-    exitToggleBtn.setAttribute("aria-pressed", exitCountOn ? "true" : "false");
-    exitToggleBtn.title = "开启后，标记「已撤场」会再计入当班「检查施工点」+1（同班查进场+已撤场共算2次；正在撤场不计次）";
-    const exitDot = document.createElement("span");
-    exitDot.className = "pc-toggle-dot";
-    const exitTxt = document.createElement("span");
-    exitTxt.textContent = "撤场计次";
-    exitToggleBtn.appendChild(exitDot);
-    exitToggleBtn.appendChild(exitTxt);
-    exitToggleBtn.addEventListener("click", function () {
-      const next = !loadExitCountsAsCheck();
-      saveExitCountsAsCheck(next);
-      rerenderActiveHost();
-      App.UI.showToast(
-        next ? "已开启：撤场核查计入当班检查次数（同班进场+撤场算2次）" : "已关闭：仅进场检查计入当班检查次数",
-        "info"
-      );
-    });
-    toggleGroup.appendChild(exitToggleBtn);
-
     subCtrlRow.appendChild(toggleGroup);
     ctrlCard.appendChild(subCtrlRow);
 
@@ -3791,6 +3814,10 @@
     isNonLaneWork: isNonLaneWork,
     recomputeCurrentShiftConstructionStat: recomputeCurrentShiftConstructionStat,
     getConstructionActionLogs: getConstructionActionLogs,
+    loadExitCountsAsCheck: loadExitCountsAsCheck,
+    saveExitCountsAsCheck: saveExitCountsAsCheck,
+    buildStageGroupMsg: buildStageGroupMsg,
+    promptCopyStageGroupMsg: promptCopyStageGroupMsg,
     buildActiveConstructionHandoverBlock: buildActiveConstructionHandoverBlock
   };
 })(window);

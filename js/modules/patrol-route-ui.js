@@ -788,14 +788,19 @@
     var lanePart = lanes ? ("，占用" + lanes) : "";
     var issueNote = String(o.issueNote || "").trim() || "存在安全隐患";
 
+    var unitRaw = String(cs.unit || cs.company || "").trim();
+    if (!unitRaw) {
+      unitRaw = String(cs.contractor || "").replace(/安全员\s*[:：]?\s*/g, "").replace(/(1\d{10}|0\d{2,3}-?\d{7,8})/g, "").trim().split(/\s+/)[0] || "";
+    }
+    var laneCloseTxt = lanes ? ("封闭" + lanes.replace(/^封闭/, "")) : "";
     if (key === "setup") {
-      return timeLabel + "，" + loc + "正在布设围蔽" + lanePart + "，现场安全员在岗。";
+      return "巡查至" + dirLabel + stake + "，" + unitRaw + laneCloseTxt + titlePart + "施工，正在布设交安设施中。";
     }
     if (key === "withdrawing") {
-      return timeLabel + "，" + loc + "正在撤场收锥" + lanePart + "，待全部撤离后恢复正常通行。";
+      return timeLabel + "巡查至" + dirLabel + stake + unitRaw + titlePart + "施工现场，已施工完毕，正在回收交安设施。";
     }
     if (key === "withdrawn") {
-      return timeLabel + "，" + loc + "已全部撤场，路面清理完毕，已恢复正常通行。";
+      return timeLabel + "巡查至" + dirLabel + stake + unitRaw + titlePart + "施工现场，已撤场。";
     }
     if (key === "rectify") {
       return timeLabel + "检查" + loc + "发现问题：" + issueNote + "，已责令现场立即整改。";
@@ -4035,11 +4040,28 @@
                   if (stCfg.k === "已撤场") {
                     cs.exitStatus = "已撤场";
                     cs.status = "已结束";
-                    App.UI.showToast("已标记「已撤场」并归档", "success");
-                  } else {
-                    cs.status = stCfg.k;
-                    App.UI.showToast("已更新为「" + stCfg.k + "」", "info");
+                    persistSite();
+                    if (pcMod && typeof pcMod.promptCopyStageGroupMsg === "function") pcMod.promptCopyStageGroupMsg(cs, "已撤场");
+                    else openConstructionStatusCopyDialog(cs, "已撤场", { onDone: rerender });
+                    return;
                   }
+                  if (stCfg.k === "撤场中" || stCfg.k === "正在撤场") {
+                    cs.exitStatus = "正在撤场";
+                    cs.status = "在施";
+                    persistSite();
+                    if (pcMod && typeof pcMod.promptCopyStageGroupMsg === "function") pcMod.promptCopyStageGroupMsg(cs, "正在撤场");
+                    else openConstructionStatusCopyDialog(cs, "撤场中", { onDone: rerender });
+                    return;
+                  }
+                  if (stCfg.k === "布设中") {
+                    cs.status = "在施";
+                    persistSite();
+                    if (pcMod && typeof pcMod.promptCopyStageGroupMsg === "function") pcMod.promptCopyStageGroupMsg(cs, "布设中");
+                    else openConstructionStatusCopyDialog(cs, "布设中", { onDone: rerender });
+                    return;
+                  }
+                  cs.status = stCfg.k;
+                  App.UI.showToast("已更新为「" + stCfg.k + "」", "info");
                   persistSite();
                 });
                 leftActs.appendChild(b);

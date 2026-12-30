@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.122";
+  const APP_VERSION = "v2.6.123";
   const CHANGELOG = [
+    {
+      version: "v2.6.123",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "将「撤场计次」开关从施工页面移入「设置」，并使已撤场统计严格受该开关控制；为「布设中」「正在撤场」「已撤场」新增标准发群话术模板，点击状态后弹窗提示是否复制发群"
+      ]
+    },
     {
       version: "v2.6.122",
       date: "2026-12-31",

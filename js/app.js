@@ -1027,6 +1027,34 @@
         autoDashRow.appendChild(autoDashTxt);
         syncCard.appendChild(autoDashRow);
       }
+      // 施工撤场是否计入当班检查次数开关（统一收归设置，移除施工列表上的外露按钮）
+      {
+        const pcMod = App.Modules && App.Modules["patrol-checks"];
+        const exitCfgRow = document.createElement("label");
+        exitCfgRow.className = "inline-check-row";
+        exitCfgRow.style.marginTop = "8px";
+        const exitCb = document.createElement("input");
+        exitCb.type = "checkbox";
+        exitCb.className = "routine-checkbox";
+        exitCb.style.marginTop = "0";
+        const getExitOn = function () {
+          if (pcMod && typeof pcMod.loadExitCountsAsCheck === "function") return Boolean(pcMod.loadExitCountsAsCheck());
+          try { return global.localStorage.getItem("luzheng_construction_exit_counts_v1") !== "false"; } catch (_) { return true; }
+        };
+        exitCb.checked = getExitOn();
+        exitCb.addEventListener("change", function () {
+          const next = Boolean(exitCb.checked);
+          if (pcMod && typeof pcMod.saveExitCountsAsCheck === "function") pcMod.saveExitCountsAsCheck(next);
+          else { try { global.localStorage.setItem("luzheng_construction_exit_counts_v1", next ? "true" : "false"); } catch (_) {} }
+          App.UI.showToast(next ? "已开启：施工已撤场计入当班检查次数" : "已关闭：仅进场检查计入当班检查次数", "info");
+        });
+        const exitTxt = document.createElement("span");
+        exitTxt.style.fontSize = "12px";
+        exitTxt.textContent = "施工「已撤场」计入当班检查次数";
+        exitCfgRow.appendChild(exitCb);
+        exitCfgRow.appendChild(exitTxt);
+        syncCard.appendChild(exitCfgRow);
+      }
       if (App.ActionBus && typeof App.ActionBus.openAnalytics === "function") {
         const aiAnalyticsBtn = document.createElement("button");
         aiAnalyticsBtn.type = "button";
