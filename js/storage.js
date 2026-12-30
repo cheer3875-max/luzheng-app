@@ -428,6 +428,7 @@
             };
           }),
           status: validStatuses[item.status] ? item.status : "在施",
+          stage: typeof item.stage === "string" ? item.stage.trim() : "",
           entryStatus: typeof item.entryStatus === "string" ? item.entryStatus.trim() : "",
           exitStatus: typeof item.exitStatus === "string" ? item.exitStatus.trim() : "",
           manualEnteredAt: Number(item.manualEnteredAt) || 0,

@@ -9057,3 +9057,63 @@ body.sat-body-lock {
   border-top: 2px dashed #38bdf8;
   height: 0 !important;
 }
+
+/* ==================== 施工 3 段分组与左侧状态条卡片（v2.6.86） ==================== */
+.pr-3leg-wrap {
+  margin-top: 8px;
+  gap: 10px;
+}
+.pr-3leg-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pr-3leg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-sub);
+  padding: 2px 4px;
+}
+.pr-site-card-v2 {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  border-left: 3.5px solid #3b82f6;
+  background: var(--surface, rgba(15, 23, 42, 0.72));
+}
+.pr-site-card-v2.is-exiting { border-left-color: #f59e0b; }
+.pr-site-card-v2.is-rectify { border-left-color: #ef4444; }
+.pr-site-card-v2.is-setup { border-left-color: #6366f1; }
+.pr-site-card-v2.is-ended { border-left-color: #64748b; }
+.pr-site-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.pr-site-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: var(--text-sub);
+  background: rgba(148, 163, 184, 0.14);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pr-site-pill.is-gz { color: #38bdf8; background: rgba(56, 189, 248, 0.14); }
+.pr-site-pill.is-gx { color: #a78bfa; background: rgba(167, 139, 250, 0.14); }
+.pr-site-pill.is-tel { color: #34d399; background: rgba(52, 211, 153, 0.14); }
+.pr-site-pill.is-warn { color: #fbbf24; background: rgba(245, 158, 11, 0.16); }
+[data-theme="light"] .pr-site-pill.is-gz { color: #0369a1; }
+[data-theme="light"] .pr-site-pill.is-gx { color: #6d28d9; }
+[data-theme="light"] .pr-site-pill.is-tel { color: #047857; }
+[data-theme="light"] .pr-site-pill.is-warn { color: #b45309; }

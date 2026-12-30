@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.85";
+  const APP_VERSION = "v2.6.86";
   const CHANGELOG = [
+    {
+      version: "v2.6.86",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "修复施工状态全显示「在施」的根因：storage.js normalizeConstructionSites() 补齐持久化 stage 字段（保留 布设中 / 在施 / 撤场中 / 待整改 / 已撤场 真实状态）",
+        "施工列表恢复按行程 3 段分组（以龙甫服务区 K2677+790 为中界，随往广州/往广西动态翻转顺序并严格段内排序，消除跨方向混排；跨段标「跨段」、异常记录单列尾组）",
+        "施工卡片恢复左侧 3.5px 状态竖条 + 完整信息胶囊栏（方向、占用车道、施工时间、安全员电话可点拨号、跨段/越界提醒）+ 4 按钮操作组（正常已查 / 问题整改 / 发群 / 更多 ▾）"
+      ]
+    },
     {
       version: "v2.6.85",
       date: "2026-12-30",
