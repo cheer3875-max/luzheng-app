@@ -4703,13 +4703,17 @@
         unIssDet.appendChild(unIssBody);
         root.appendChild(unIssDet);
       }
-      // 本班待检施工：按行程 3 段分组（以龙甫服务区 K2677+790 为中界），消除跨方向混排并恢复真实施工状态与 4 按钮卡片
+      // 本班待检与长期施工：包含长期/过夜、待整改、在施、以及今日/本班待进场施工（解决跨午夜班次日期差导致 07:00 施工漏显）
+      var realTodayStr = formatIsoWithOffset(nowScopeMs).slice(0, 10);
+      var realTomorrowStr = formatIsoWithOffset(nowScopeMs + 86400000).slice(0, 10);
       var shiftPendingSites = allSites.filter(function (cs) {
         if (!cs) return false;
         if (cs.isLongTerm || /长期/.test(String(cs.termType || ""))) return true;
-        if (cs.status === "待整改") return true;
-        if (cs.schedule && String(cs.schedule).indexOf(curShiftDate) !== -1) return true;
-        return !cs.schedule || cs.entryStatus === "已进场" || cs.stage === "布设中";
+        if (cs.status === "待整改" || cs.entryStatus === "已进场" || cs.stage === "布设中" || cs.exitStatus === "正在撤场") return true;
+        var sched = String(cs.schedule || "");
+        if (!sched) return true;
+        if (sched.indexOf(curShiftDate) !== -1 || sched.indexOf(realTodayStr) !== -1 || sched.indexOf(realTomorrowStr) !== -1) return true;
+        return cs.entryStatus === "未进场" || !cs.entryStatus;
       });
       if (shiftPendingSites.length > 0) {
         var MID_STAKE_M = 2677790;
@@ -4727,7 +4731,43 @@
               { key: "l3", title: "第 3 段 · 广西↓（云东海 → 龙甫）", dir: "广西方向", asc: false, items: [] }
             ];
         var unknownBucket = [];
+        var pCtxNow = deriveCurrentPatrolContext(currentRun, bounds);
+        var nextActiveEntry = (activeEntryIdx >= 0 && entries[activeEntryIdx]) ? entries[activeEntryIdx] : null;
+        var nextStationStakeM = nextActiveEntry ? resolveEntryStakeM(nextActiveEntry) : null;
+        var pinnedUpNext = [];
+        var pinnedIdSet = new Set();
+
+        // 计算「当前巡查方向前方即将到达」的施工并按距当前站由近到远自动置顶
+        if (pCtxNow && pCtxNow.currentDirection) {
+          var curDirLbl = dirToLabel(pCtxNow.currentDirection);
+          var isCurAsc = curDirLbl === "广州方向";
+          var refStakeM = pCtxNow.prevStakeM !== null ? pCtxNow.prevStakeM : MID_STAKE_M;
+          shiftPendingSites.forEach(function (cs) {
+            var dLbl = dirToLabel(cs.direction || "");
+            if (dLbl !== curDirLbl && dLbl !== "双向") return;
+            var ps = parseStakeFirstAndAll(cs.stake || "");
+            if (ps.all.length === 0) return;
+            var coneM = isCurAsc ? Math.min.apply(null, ps.all) : Math.max.apply(null, ps.all);
+            var delta = isCurAsc ? (coneM - refStakeM) : (refStakeM - coneM);
+            if (delta >= -500) {
+              var inCurrentLeg = false;
+              if (nextStationStakeM !== null) {
+                var lo = Math.min(refStakeM, nextStationStakeM);
+                var hi = Math.max(refStakeM, nextStationStakeM);
+                inCurrentLeg = (coneM >= lo - 500 && coneM <= hi + 500);
+              }
+              pinnedUpNext.push({ cs: cs, distM: Math.max(0, delta), inCurrentLeg: inCurrentLeg, coneM: coneM });
+            }
+          });
+          pinnedUpNext.sort(function (a, b) {
+            if (a.inCurrentLeg !== b.inCurrentLeg) return a.inCurrentLeg ? -1 : 1;
+            return a.distM - b.distM;
+          });
+          pinnedUpNext.forEach(function (x) { pinnedIdSet.add(String(x.cs.id)); });
+        }
+
         shiftPendingSites.forEach(function (cs) {
+          if (pinnedIdSet.has(String(cs.id))) return;
           var parsedS = parseStakeFirstAndAll(cs.stake || "");
           var dLbl = dirToLabel(cs.direction || "");
           if (parsedS.all.length === 0 || (dLbl !== "广州方向" && dLbl !== "广西方向")) {
@@ -4764,22 +4804,20 @@
         }
 
         var pcModPend = App.Modules && App.Modules["patrol-checks"];
-        var pCtxNow = deriveCurrentPatrolContext(currentRun, bounds);
         var nextUpAssigned = false;
 
-        function renderSiteCardV2(cs, crossMid, legDir) {
+        function renderSiteCardV2(cs, crossMid, legDir, pinMeta) {
           var stInfo = resolveTrueStageLabel(cs);
           var cardEl = document.createElement("div");
-          cardEl.className = "pr-site-card-v2 " + stInfo.cls;
+          cardEl.className = "pr-site-card-v2 " + stInfo.cls + (pinMeta && pinMeta.inCurrentLeg ? " is-up-next" : "");
           var hR = document.createElement("div"); hR.className = "pr-leg-cons-head";
           var lR = document.createElement("div"); lR.className = "badge-row";
-          if (!nextUpAssigned && pCtxNow && dirToLabel(cs.direction || "") === pCtxNow.currentDirection && stInfo.label !== "已撤场") {
-            var ps = parseStakeFirstAndAll(cs.stake || "").first;
-            var isUpAhead = pCtxNow.prevStakeM !== null && ps !== null && (pCtxNow.currentDirection === "广州方向" ? ps >= pCtxNow.prevStakeM : ps <= pCtxNow.prevStakeM);
-            if (isUpAhead) {
-              lR.appendChild(App.UI.createBadge("即将到达", "primary"));
-              nextUpAssigned = true;
-            }
+          if (pinMeta && pinMeta.inCurrentLeg) {
+            lR.appendChild(App.UI.createBadge("轮到检查 · 置顶", "danger"));
+            nextUpAssigned = true;
+          } else if (pinMeta && !nextUpAssigned) {
+            lR.appendChild(App.UI.createBadge("即将到达", "primary"));
+            nextUpAssigned = true;
           }
           if (cs.stake) lR.appendChild(App.UI.createBadge(cs.stake, "primary"));
           var tS = document.createElement("strong"); tS.className = "pr-leg-cons-title";
@@ -4912,19 +4950,35 @@
 
         var pendingBox = document.createElement("div");
         pendingBox.className = "section-stack pr-3leg-wrap";
+        if (pinnedUpNext.length > 0) {
+          var pinGroup = document.createElement("div");
+          pinGroup.className = "pr-3leg-group is-pin-top";
+          var pinHead = document.createElement("div");
+          pinHead.className = "pr-3leg-head";
+          var pinTitle = document.createElement("span");
+          pinTitle.textContent = "前方即将到达 · 优先检查（按当前方向自动置顶）";
+          pinHead.appendChild(pinTitle);
+          pinHead.appendChild(App.UI.createBadge(pinnedUpNext.length + " 处", "danger"));
+          pinGroup.appendChild(pinHead);
+          pinnedUpNext.forEach(function (it) {
+            pinGroup.appendChild(renderSiteCardV2(it.cs, false, pCtxNow ? pCtxNow.currentDirection : "", it));
+          });
+          pendingBox.appendChild(pinGroup);
+        }
         legs3.forEach(function (lg) {
+          if (lg.items.length === 0) return;
           var gEl = document.createElement("div");
           gEl.className = "pr-3leg-group";
           var gHead = document.createElement("div");
           gHead.className = "pr-3leg-head";
           var gTitle = document.createElement("span");
           gTitle.textContent = lg.title;
-          var gCnt = App.UI.createBadge(lg.items.length + " 处", lg.items.length > 0 ? "primary" : "neutral");
+          var gCnt = App.UI.createBadge(lg.items.length + " 处", "primary");
           gHead.appendChild(gTitle);
           gHead.appendChild(gCnt);
           gEl.appendChild(gHead);
           lg.items.forEach(function (it) {
-            gEl.appendChild(renderSiteCardV2(it.cs, it.crossMid, lg.dir));
+            gEl.appendChild(renderSiteCardV2(it.cs, it.crossMid, lg.dir, null));
           });
           pendingBox.appendChild(gEl);
         });

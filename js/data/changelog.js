@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.125";
+  const APP_VERSION = "v2.6.126";
   const CHANGELOG = [
+    {
+      version: "v2.6.126",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "修复当班巡查下方待检/长期施工卡片区漏显跨日待进场施工的问题，并新增「前方即将到达 · 优先检查」自动置顶分组：随当前巡查站点与方向动态推进，轮到检查的施工自动置顶至卡片最前"
+      ]
+    },
     {
       version: "v2.6.125",
       date: "2026-12-31",
