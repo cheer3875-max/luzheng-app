@@ -404,6 +404,75 @@
   }
 
   // 模块级统一 UI 状态（主页内嵌与弹窗共享同一份 active 趟次，杜绝状态分叉）
+  /**
+   * 兜底清理任何裸露占位符（如未结束检查时的 {结束时间}），绝不直接展示或复制到剪贴板。
+   */
+  function sanitizeNoteForDisplay(txt) {
+    return String(txt || "")
+      .replace(/\{结束时间\}/g, "--时--分")
+      .replace(/\{开始时间\}/g, "--时--分")
+      .replace(/\{子项结束时间\}/g, "--时--分")
+      .replace(/\{接报时间\}/g, "--时--分");
+  }
+
+  function buildShiftTimeIso(shiftDateStr, hhmm, fallbackNowMs) {
+    var m = String(hhmm || "").trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return formatIsoWithOffset(fallbackNowMs || Date.now());
+    var dStr = /^\d{4}-\d{2}-\d{2}$/.test(String(shiftDateStr || ""))
+      ? String(shiftDateStr)
+      : formatIsoWithOffset(Date.now()).slice(0, 10);
+    return dStr + "T" + String(m[1]).padStart(2, "0") + ":" + m[2] + ":00+08:00";
+  }
+
+  function openDirectionPickerModal(onPicked, tpls) {
+    var body = document.createElement("div");
+    body.className = "section-stack";
+    var grid = document.createElement("div");
+    grid.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:10px;";
+    var closeRef = null;
+    [
+      { kind: "gz_first", label: "先往广州", sub: "云东海 → 黄田" },
+      { kind: "gx_first", label: "先往广西", sub: "黄田 → 云东海" }
+    ].forEach(function (it) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn btn-primary";
+      b.style.cssText = "display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:64px;gap:2px;";
+      var t = document.createElement("strong"); t.textContent = it.label;
+      var s = document.createElement("span"); s.style.cssText = "font-size:11px;opacity:0.85;"; s.textContent = it.sub;
+      b.appendChild(t); b.appendChild(s);
+      b.addEventListener("click", function () {
+        if (closeRef) closeRef();
+        onPicked(it.kind, null);
+      });
+      grid.appendChild(b);
+    });
+    body.appendChild(grid);
+    var customTpls = (tpls || []).filter(function (t) {
+      var k = detectRouteKindFromName(t.name);
+      return k !== "gz_first" && k !== "gx_first";
+    });
+    if (customTpls.length > 0) {
+      var ctBox = document.createElement("div");
+      ctBox.className = "section-stack";
+      customTpls.forEach(function (ct) {
+        var cb = document.createElement("button");
+        cb.type = "button"; cb.className = "btn btn-sm btn-outline";
+        cb.textContent = cleanTemplateDisplayName(ct.name);
+        cb.addEventListener("click", function () {
+          if (closeRef) closeRef();
+          onPicked("custom", ct);
+        });
+        ctBox.appendChild(cb);
+      });
+      body.appendChild(App.UI.createFormGroup("自定义模板", ctBox));
+    }
+    closeRef = App.UI.openModal({ title: "选择巡查方向", bodyEl: body });
+  }
+
+  var sharedTimeDirtyMap = {};
+  var sharedTimeDraftMap = {};
+
   var sharedSelectedRunId = "";
   var sharedExpandedEntryId = "";
   var sharedDotDetailKey = ""; // "entry:<id>" | "cons:<idx>" | ""（互斥，仅展开 1 块）
@@ -1858,14 +1927,18 @@
         b.addEventListener("click", function () { moreDet.open = false; fn(); });
         morePanel.appendChild(b);
       }
-      addMoreAction("开始新一趟（自动匹配班次）", function () {
-        var tpl = findOrBuildTemplateForShift(tpls);
-        var run = createRunFromTemplate(tpl);
-        App.CustomDB.savePatrolRouteRun(run);
-        sharedSelectedRunId = run.id;
-        sharedExpandedEntryId = (run.entries[0] && run.entries[0].entryId) || "";
-        if (onChanged) onChanged();
-        rerender();
+      addMoreAction("开始新一趟（先选方向）", function () {
+        openDirectionPickerModal(function (kind, customTpl) {
+          var nextTpl = customTpl || (tpls.find(function (t) { return detectRouteKindFromName(t.name) === kind; }) || buildExampleTemplate(kind));
+          var prp = App.Modules && App.Modules["patrol-route-planner"];
+          if (!customTpl && prp && typeof prp.setActiveRouteByKind === "function") prp.setActiveRouteByKind(kind);
+          var run = createRunFromTemplate(nextTpl);
+          App.CustomDB.savePatrolRouteRun(run);
+          sharedSelectedRunId = run.id;
+          sharedExpandedEntryId = (run.entries[0] && run.entries[0].entryId) || "";
+          if (onChanged) onChanged();
+          rerender();
+        }, tpls);
       });
       if (currentRun) {
         addMoreAction("临时下收费站", function () {
@@ -1958,71 +2031,39 @@
         root.appendChild(mismatch);
       }
 
-      // 1.5 详情顶部路线选择器（切换后同步更新顶卡班次路线与下方节点列表）
-      var selectorRow = document.createElement("div");
-      selectorRow.className = "pr-route-selector-row";
-      var routeSel = document.createElement("select");
-      routeSel.className = "form-control pr-route-select";
-      routeSel.setAttribute("aria-label", "选择巡查路线");
-      var optList = [
-        { key: "kind:gz_first", label: "先往广州（云东海→黄田）" },
-        { key: "kind:gx_first", label: "先往广西（黄田→云东海）" }
-      ];
-      tpls.forEach(function (t) {
-        var k = detectRouteKindFromName(t.name);
-        if (k === "gz_first" || k === "gx_first") return;
-        optList.push({ key: "tpl:" + t.id, label: cleanTemplateDisplayName(t.name) });
-      });
-      optList.forEach(function (op) {
-        var oEl = document.createElement("option"); oEl.value = op.key; oEl.textContent = op.label;
-        routeSel.appendChild(oEl);
-      });
+      // 1.5 极简单行方向栏（移除重复的路线大下拉框与「线路抬头」多行编辑框，保留「改方向」入口；旧 headerRouteLines 字段静默兼容）
+      var dirBar = document.createElement("div");
+      dirBar.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 2px;";
+      var dirTxtEl = document.createElement("span");
+      dirTxtEl.className = "text-muted";
+      dirTxtEl.style.fontSize = "12.5px";
       var curKindSel = detectRouteKindFromName(currentRun.templateName) || detectShiftRouteKind() || "gz_first";
-      routeSel.value = curKindSel === "gx_first" ? "kind:gx_first" : "kind:gz_first";
-      routeSel.addEventListener("change", function () {
-        var val = routeSel.value;
-        var nextTpl = null;
-        if (val === "kind:gz_first" || val === "kind:gx_first") {
-          var k = val.replace("kind:", "");
-          nextTpl = tpls.find(function (t) { return detectRouteKindFromName(t.name) === k; }) || buildExampleTemplate(k);
-          var prp = App.Modules && App.Modules["patrol-route-planner"];
-          if (prp && typeof prp.setActiveRouteByKind === "function") prp.setActiveRouteByKind(k);
-        } else if (val.indexOf("tpl:") === 0) {
-          var tid = val.slice(4);
-          nextTpl = tpls.find(function (t) { return t.id === tid; }) || null;
-        }
-        if (!nextTpl) return;
-        var nextRun = createRunFromTemplate(nextTpl);
-        currentRun.status = "finished";
-        currentRun.updatedAt = Date.now();
-        App.CustomDB.savePatrolRouteRun(currentRun);
-        App.CustomDB.savePatrolRouteRun(nextRun);
-        sharedSelectedRunId = nextRun.id;
-        sharedExpandedEntryId = (nextRun.entries[0] && nextRun.entries[0].entryId) || "";
-        if (typeof App.renderCurrentTab === "function") App.renderCurrentTab();
-        else rerender();
+      dirTxtEl.textContent = curKindSel === "gx_first" ? "先往广西（黄田→云东海）" : "先往广州（云东海→黄田）";
+      var changeDirBtn = document.createElement("button");
+      changeDirBtn.type = "button";
+      changeDirBtn.className = "btn btn-sm btn-ghost-subtle pr-mini-btn";
+      changeDirBtn.textContent = "改方向";
+      changeDirBtn.addEventListener("click", function () {
+        openDirectionPickerModal(function (kind, customTpl) {
+          var nextTpl = customTpl || (tpls.find(function (t) { return detectRouteKindFromName(t.name) === kind; }) || buildExampleTemplate(kind));
+          if (!customTpl) {
+            var prp = App.Modules && App.Modules["patrol-route-planner"];
+            if (prp && typeof prp.setActiveRouteByKind === "function") prp.setActiveRouteByKind(kind);
+          }
+          var nextRun = createRunFromTemplate(nextTpl);
+          currentRun.status = "finished";
+          currentRun.updatedAt = Date.now();
+          App.CustomDB.savePatrolRouteRun(currentRun);
+          App.CustomDB.savePatrolRouteRun(nextRun);
+          sharedSelectedRunId = nextRun.id;
+          sharedExpandedEntryId = (nextRun.entries[0] && nextRun.entries[0].entryId) || "";
+          if (typeof App.renderCurrentTab === "function") App.renderCurrentTab();
+          else rerender();
+        }, tpls);
       });
-      selectorRow.appendChild(routeSel);
-      root.appendChild(selectorRow);
-
-      // 2. 抬头「巡查线路」默认折叠为 1 行摘要
-      var hdrDet = document.createElement("details");
-      hdrDet.className = "pr-hdr-line-details";
-      var hdrSum = document.createElement("summary");
-      var hPreview = (currentRun.headerRouteLines || []).join(" / ") || "未填";
-      hdrSum.textContent = "线路抬头：" + hPreview.slice(0, 26) + (hPreview.length > 26 ? "…" : "") + " [改]";
-      hdrDet.appendChild(hdrSum);
-      var hdrTa = document.createElement("textarea");
-      hdrTa.className = "form-control pr-inline-ta"; hdrTa.rows = 2;
-      hdrTa.value = (currentRun.headerRouteLines || []).join("\n");
-      hdrTa.addEventListener("change", function () {
-        currentRun.headerRouteLines = hdrTa.value.split(/\r?\n/);
-        currentRun.updatedAt = Date.now();
-        App.CustomDB.savePatrolRouteRun(currentRun);
-        hdrSum.textContent = "线路抬头：" + ((hdrTa.value.replace(/\n/g, " / ") || "未填").slice(0, 26)) + " [改]";
-      });
-      hdrDet.appendChild(hdrTa);
-      root.appendChild(hdrDet);
+      dirBar.appendChild(dirTxtEl);
+      dirBar.appendChild(changeDirBtn);
+      root.appendChild(dirBar);
 
       // 3. 在施施工 (X) · 当班事件 (Y) 顶部紧凑折叠条（不再全堆在 (1) 四会中心站下面！）
       var entries = Array.isArray(currentRun.entries) ? currentRun.entries : [];
@@ -2132,15 +2173,41 @@
               var dn = document.createElement("div");
               dn.className = "text-muted";
               dn.style.cssText = "font-size:12px;line-height:1.45;word-break:break-word;";
-              dn.textContent = de.note;
+              dn.textContent = sanitizeNoteForDisplay(de.note);
               dBox.appendChild(dn);
             }
             var dOps = document.createElement("div");
             dOps.className = "pr-inline-ops";
+            if (!de.leftAt && (de.entryType === "service_area" || de.entryType === "toll_gate" || de.entryType === "construction_check")) {
+              var dotEndCopyBtn = document.createElement("button");
+              dotEndCopyBtn.type = "button"; dotEndCopyBtn.className = "btn btn-sm btn-primary pr-mini-btn"; dotEndCopyBtn.textContent = "结束并复制";
+              dotEndCopyBtn.addEventListener("click", function () {
+                var endIso = formatIsoWithOffset(Date.now());
+                var eg = validateEndTimeGuard(de, endIso);
+                var doDotEnd = function () {
+                  de.leftAt = endIso;
+                  de.note = sanitizeNoteForDisplay(renderNodeNoteTemplate(de.note || "", Object.assign({}, de, { direction: dDir })));
+                  currentRun.updatedAt = Date.now();
+                  App.CustomDB.savePatrolRouteRun(currentRun);
+                  updateSquadLiveStatusFromEntry(currentRun, de, "passed", dDir);
+                  App.Utils.copyText(de.note).then(function (ok) {
+                    App.UI.showToast(ok ? "已记结束时间并复制" : "已记结束时间", "success");
+                  });
+                  rerender();
+                };
+                if (!eg.ok && App.UI && typeof App.UI.confirmDialog === "function") {
+                  App.UI.confirmDialog("行程时序提醒", eg.message, { confirmText: "确认补录", cancelText: "取消（误点了）" })
+                    .then(function (ok) { if (ok) doDotEnd(); });
+                  return;
+                }
+                doDotEnd();
+              });
+              dOps.appendChild(dotEndCopyBtn);
+            }
             var cpB = document.createElement("button");
             cpB.type = "button"; cpB.className = "btn btn-sm btn-outline pr-mini-btn"; cpB.textContent = "复制本条";
             cpB.addEventListener("click", function () {
-              App.Utils.copyText(de.note || "").then(function (ok) {
+              App.Utils.copyText(sanitizeNoteForDisplay(de.note || "")).then(function (ok) {
                 App.UI.showToast(ok ? "已复制本条记录" : "复制失败", ok ? "success" : "warning");
               });
             });
@@ -2553,21 +2620,43 @@
         card.appendChild(head);
 
         var tRow = document.createElement("div"); tRow.className = "pr-time-row";
-        var arrBtn = document.createElement("button"); arrBtn.type = "button";
-        arrBtn.className = "btn btn-sm btn-primary pr-mini-btn";
-        arrBtn.textContent = e.arrivedAt ? ("开始 " + formatCNTime(e.arrivedAt)) : "一键打卡";
-        arrBtn.addEventListener("click", function () {
-          var nowIso = formatIsoWithOffset(Date.now());
-          runWithCheckinGuard(entries, idx, e, nowIso, function () {
-            e.arrivedAt = nowIso;
-            e.note = renderNodeNoteTemplate(e.note || "{开始时间}到达{节点}，沿途路况正常。", Object.assign({}, e, { direction: dir }));
-            currentRun.updatedAt = Date.now();
-            App.CustomDB.savePatrolRouteRun(currentRun);
-            updateSquadLiveStatusFromEntry(currentRun, e, (e.entryType === "service_area" || e.entryType === "construction_check") ? "checking" : "passed", dir);
-            rerender();
-          });
+        var nowHHMM = (function () {
+          var bj = new Date(Date.now() + 8 * 3600 * 1000);
+          return String(bj.getUTCHours()).padStart(2, "0") + ":" + String(bj.getUTCMinutes()).padStart(2, "0");
+        })();
+        var timeInput = document.createElement("input");
+        timeInput.type = "time";
+        timeInput.className = "form-control";
+        timeInput.style.cssText = "width:108px;min-height:34px;height:34px;padding:2px 6px;font-size:13px;";
+        timeInput.setAttribute("aria-label", "到站时间");
+        if (sharedTimeDirtyMap[e.entryId] && sharedTimeDraftMap[e.entryId]) {
+          timeInput.value = sharedTimeDraftMap[e.entryId];
+        } else if (e.arrivedAt) {
+          var bjA = new Date(parseTimeMs(e.arrivedAt) + 8 * 3600 * 1000);
+          timeInput.value = String(bjA.getUTCHours()).padStart(2, "0") + ":" + String(bjA.getUTCMinutes()).padStart(2, "0");
+        } else {
+          timeInput.value = nowHHMM;
+        }
+        timeInput.addEventListener("input", function () {
+          sharedTimeDirtyMap[e.entryId] = true;
+          sharedTimeDraftMap[e.entryId] = timeInput.value;
         });
-        tRow.appendChild(arrBtn);
+        var nowQuickBtn = document.createElement("button");
+        nowQuickBtn.type = "button"; nowQuickBtn.className = "btn btn-sm btn-outline pr-mini-btn"; nowQuickBtn.textContent = "此刻";
+        nowQuickBtn.addEventListener("click", function () {
+          var bjN = new Date(Date.now() + 8 * 3600 * 1000);
+          timeInput.value = String(bjN.getUTCHours()).padStart(2, "0") + ":" + String(bjN.getUTCMinutes()).padStart(2, "0");
+          sharedTimeDirtyMap[e.entryId] = false;
+          sharedTimeDraftMap[e.entryId] = "";
+        });
+        function resolveCardCheckinIso() {
+          if (sharedTimeDirtyMap[e.entryId] && timeInput.value) {
+            return buildShiftTimeIso(currentRun.shiftDate, timeInput.value, Date.now());
+          }
+          return formatIsoWithOffset(Date.now());
+        }
+        tRow.appendChild(timeInput);
+        tRow.appendChild(nowQuickBtn);
 
         if (e.entryType === "service_area" || e.entryType === "toll_gate" || e.entryType === "construction_check") {
           var endBtn = document.createElement("button"); endBtn.type = "button";
@@ -2578,9 +2667,10 @@
             var endGuard = validateEndTimeGuard(e, nowIso);
             var doSetEnd = function () {
               e.leftAt = nowIso;
-              e.note = renderNodeNoteTemplate(e.note || "", Object.assign({}, e, { direction: dir }));
+              e.note = sanitizeNoteForDisplay(renderNodeNoteTemplate(e.note || "", Object.assign({}, e, { direction: dir })));
               currentRun.updatedAt = Date.now();
               App.CustomDB.savePatrolRouteRun(currentRun);
+              updateSquadLiveStatusFromEntry(currentRun, e, "passed", dir);
               rerender();
             };
             if (!endGuard.ok && App.UI && typeof App.UI.confirmDialog === "function") {
@@ -2673,25 +2763,28 @@
 
         var ops = document.createElement("div"); ops.className = "pr-node-ops";
         var finishBtn = document.createElement("button"); finishBtn.type = "button";
-        finishBtn.className = "btn btn-sm btn-primary pr-mini-btn"; finishBtn.textContent = "完成并收起";
+        finishBtn.className = "btn btn-sm btn-primary pr-mini-btn";
+        finishBtn.textContent = e.arrivedAt ? "完成并收起" : "一键打卡并复制";
         finishBtn.addEventListener("click", function () {
-          var nowIso = formatIsoWithOffset(Date.now());
+          var targetIso = resolveCardCheckinIso();
           var doFinish = function () {
-            if (!e.arrivedAt) e.arrivedAt = nowIso;
-            e.note = renderNodeNoteTemplate(ta.value || e.note || "{开始时间}到达{节点}，沿途路况正常。", Object.assign({}, e, { direction: dir }));
+            if (!e.arrivedAt) e.arrivedAt = targetIso;
+            sharedTimeDirtyMap[e.entryId] = false;
+            sharedTimeDraftMap[e.entryId] = "";
+            e.note = sanitizeNoteForDisplay(renderNodeNoteTemplate(ta.value || e.note || "{开始时间}到达{节点}，沿途路况正常。", Object.assign({}, e, { direction: dir })));
             var nextTodo = entries.slice(idx + 1).find(function (x) { return x && !x.skipped && !x.arrivedAt; });
             sharedExpandedEntryId = nextTodo ? nextTodo.entryId : "";
             currentRun.updatedAt = Date.now();
             App.CustomDB.savePatrolRouteRun(currentRun);
             updateSquadLiveStatusFromEntry(currentRun, e, "passed", dir);
             App.Utils.copyText(e.note).then(function (ok) {
-              App.UI.showToast(ok ? ("已完成「" + e.name + "」并复制") : ("已完成「" + e.name + "」"), "success");
+              App.UI.showToast(ok ? ("已打卡「" + e.name + "」并复制") : ("已打卡「" + e.name + "」"), "success");
             });
             if (onChanged) onChanged();
             rerender();
           };
           if (!e.arrivedAt) {
-            runWithCheckinGuard(entries, idx, e, nowIso, doFinish);
+            runWithCheckinGuard(entries, idx, e, targetIso, doFinish);
             return;
           }
           doFinish();
@@ -2950,6 +3043,8 @@
     deduplicateTemplate: deduplicateTemplate,
     isRealUturnNode: isRealUturnNode,
     getShortStationLabel: getShortStationLabel,
+    sanitizeNoteForDisplay: sanitizeNoteForDisplay,
+    buildShiftTimeIso: buildShiftTimeIso,
     assignConstructionsToLegs: assignConstructionsToLegs,
     validatePatrolCheckinGuard: validatePatrolCheckinGuard,
     validateEndTimeGuard: validateEndTimeGuard,

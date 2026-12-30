@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.75";
+  const APP_VERSION = "v2.6.76";
   const CHANGELOG = [
+    {
+      version: "v2.6.76",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "精简「当班巡查 → 详情」顶部：移除重复的路线大下拉框与「线路抬头」编辑栏，改为单行方向提示 +「改方向」弹窗（旧 headerRouteLines 静默兼容）",
+        "「下一站」默认直接展开操作卡，新增可修改到站时间（<input type=\"time\"> + 「此刻」按钮 + timeDirty 防覆盖）并恢复「一键打卡并复制」（仍接入 80 km/h 校验并更新 squadLiveStatus）",
+        "修复圆点展开区裸露 {结束时间} 占位符：引入 sanitizeNoteForDisplay() 兜底显示与复制，并新增「结束并复制」按钮"
+      ]
+    },
     {
       version: "v2.6.75",
       date: "2026-12-30",
