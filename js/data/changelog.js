@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.115";
+  const APP_VERSION = "v2.6.116";
   const CHANGELOG = [
+    {
+      version: "v2.6.116",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "优化「查看全文 ›」归档报告抽屉：顶部锚点胶囊区分有数据高亮与 0 项弱化、概览区改为 4 格 KPI 汇总卡 + 默认折叠原始纯文本报告、待移交/施工/报修/案件/服务区/障碍物全面升级为结构化胶囊卡并支持安全员 tel: 一键拨号，案件合计金额右对齐高亮，空板块改为紧凑单行弱化显示"
+      ]
+    },
     {
       version: "v2.6.115",
       date: "2026-12-30",

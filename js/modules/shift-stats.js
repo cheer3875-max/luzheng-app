@@ -3116,8 +3116,9 @@
       const k = pair[0];
       if (!snap && k !== "overview") return;
       const chip = document.createElement("button");
-      chip.type = "button"; chip.className = "shd-anchor-chip";
+      chip.type = "button";
       const cnt = sectionCounts[k] || 0;
+      chip.className = "shd-anchor-chip" + (k !== "overview" ? (cnt > 0 ? " has-count" : " is-zero") : " is-overview");
       chip.textContent = pair[1] + (k !== "overview" ? (" " + cnt) : "");
       chip.addEventListener("click", function () {
         if (sectionRefs[k] && typeof sectionRefs[k].scrollIntoView === "function") {
@@ -3129,17 +3130,39 @@
     topBar.appendChild(anchorRow);
     overlay.appendChild(topBar);
 
+    function makePill(text, cls) {
+      const sp = document.createElement("span");
+      sp.className = "shd-pill" + (cls ? (" " + cls) : "");
+      sp.textContent = text;
+      return sp;
+    }
+
+    function appendTelOrText(container, text) {
+      const raw = String(text || "").trim();
+      if (!raw) return;
+      const pm = raw.match(/(1\d{10}|0\d{2,3}-?\d{7,8})/);
+      if (pm) {
+        const namePart = raw.replace(/安全员\s*[:：]?\s*/g, "").replace(pm[1], "").trim();
+        if (namePart) container.appendChild(makePill(namePart, "is-unit"));
+        const a = document.createElement("a");
+        a.href = "tel:" + pm[1].replace(/[^\d+]/g, "");
+        a.className = "shd-pill is-tel";
+        a.textContent = "📞 " + pm[1];
+        container.appendChild(a);
+      } else {
+        container.appendChild(makePill(raw, "is-unit"));
+      }
+    }
+
     function makeSection(id, title, count, renderItems) {
       const sec = document.createElement("section");
       sec.className = "shd-section";
       sectionRefs[id] = sec;
       if (count === 0) {
-        const det = document.createElement("details");
-        det.className = "shd-empty-det";
-        const sum = document.createElement("summary");
-        sum.textContent = title + "：0";
-        det.appendChild(sum);
-        sec.appendChild(det);
+        const row = document.createElement("div");
+        row.className = "shd-empty-row";
+        row.textContent = title + " · 0";
+        sec.appendChild(row);
       } else {
         const h = document.createElement("div");
         h.className = "shd-sec-title";
@@ -3157,27 +3180,80 @@
       legacyWarn.textContent = "历史记录仅含旧版摘要/文本";
       ovSec.appendChild(legacyWarn);
     }
-    const ovPre = document.createElement("pre");
-    ovPre.className = "shd-report-pre";
-    ovPre.textContent = reportText;
-    ovSec.appendChild(ovPre);
+    if (snap) {
+      const kpiBar = document.createElement("div");
+      kpiBar.className = "shd-ov-grid";
+      const totalKm = hist.totalDistance > 0 ? formatKm(hist.totalDistance) + "km" : "—";
+      [
+        ["巡查里程", totalKm, ""],
+        ["待移交", sectionCounts.handover, sectionCounts.handover > 0 ? "is-amber" : "is-muted"],
+        ["案件赔补", sectionCounts.case, sectionCounts.case > 0 ? "is-cyan" : "is-muted"],
+        ["法律文书", sectionCounts.doc, sectionCounts.doc > 0 ? "is-cyan" : "is-muted"]
+      ].forEach(function (it) {
+        const cell = document.createElement("div");
+        cell.className = "shd-ov-cell " + it[2];
+        const v = document.createElement("div"); v.className = "shd-ov-val"; v.textContent = String(it[1]);
+        const l = document.createElement("div"); l.className = "shd-ov-lbl"; l.textContent = it[0];
+        cell.appendChild(v); cell.appendChild(l);
+        kpiBar.appendChild(cell);
+      });
+      ovSec.appendChild(kpiBar);
+      const rawDet = document.createElement("details");
+      rawDet.className = "shd-raw-det";
+      const rawSum = document.createElement("summary");
+      rawSum.textContent = "展开原始纯文本交班报告";
+      rawDet.appendChild(rawSum);
+      const ovPre = document.createElement("pre");
+      ovPre.className = "shd-report-pre";
+      ovPre.textContent = reportText;
+      rawDet.appendChild(ovPre);
+      ovSec.appendChild(rawDet);
+    } else {
+      const ovPre = document.createElement("pre");
+      ovPre.className = "shd-report-pre";
+      ovPre.textContent = reportText;
+      ovSec.appendChild(ovPre);
+    }
     scrollBody.appendChild(ovSec);
 
     if (snap) {
       makeSection("handover", "待移交跟进", sectionCounts.handover, function (sec) {
         (snap.handovers || []).forEach(function (h) {
           const c = document.createElement("div"); c.className = "shd-item-card is-highlight";
-          c.textContent = "[" + (h.targetLabel || "下一班") + "·" + (h.categoryLabel || "移交") + "] " + (h.renderedText || "");
+          const top = document.createElement("div"); top.className = "shd-pill-row";
+          top.appendChild(makePill(h.targetLabel || "下一班", "is-amber"));
+          top.appendChild(makePill(h.categoryLabel || "移交", "is-neutral"));
+          c.appendChild(top);
+          const body = document.createElement("div"); body.className = "shd-card-main";
+          body.textContent = h.renderedText || "";
+          c.appendChild(body);
           sec.appendChild(c);
         });
         (snap.pendingConstructions || []).forEach(function (s) {
           const c = document.createElement("div"); c.className = "shd-item-card is-highlight";
-          c.textContent = "[施工] " + [s.direction, s.stake, s.title, s.contractor, s.schedule].filter(Boolean).join(" · ");
+          const top = document.createElement("div"); top.className = "shd-pill-row";
+          top.appendChild(makePill("施工", "is-amber"));
+          if (s.direction) top.appendChild(makePill(s.direction, "is-cyan"));
+          if (s.stake) top.appendChild(makePill(s.stake, "is-stake"));
+          c.appendChild(top);
+          if (s.title) {
+            const ttl = document.createElement("div"); ttl.className = "shd-card-main"; ttl.textContent = s.title;
+            c.appendChild(ttl);
+          }
+          const bot = document.createElement("div"); bot.className = "shd-pill-row";
+          if (s.schedule) bot.appendChild(makePill(s.schedule, "is-neutral"));
+          if (s.contractor) appendTelOrText(bot, s.contractor);
+          if (bot.childNodes.length > 0) c.appendChild(bot);
           sec.appendChild(c);
         });
         drawerHandoverIssues.forEach(function (ev) {
           const c = document.createElement("div"); c.className = "shd-item-card is-highlight";
-          c.textContent = "[事件·" + (ev.status || "待处理") + "] " + formatIssueHandoverLineDedup(ev);
+          const top = document.createElement("div"); top.className = "shd-pill-row";
+          top.appendChild(makePill("事件·" + (ev.status || "待处理"), "is-amber"));
+          c.appendChild(top);
+          const body = document.createElement("div"); body.className = "shd-card-main";
+          body.textContent = formatIssueHandoverLineDedup(ev);
+          c.appendChild(body);
           sec.appendChild(c);
         });
         if (drawerHandoverIssues.length === 0 && drawerNonHandoverCnt > 0) {
@@ -3189,49 +3265,104 @@
       makeSection("construction", "本班施工检查", sectionCounts.construction, function (sec) {
         (snap.checkedConstructions || []).forEach(function (s) {
           const c = document.createElement("div"); c.className = "shd-item-card";
-          const prob = (s.rectifyLogs && s.rectifyLogs.length > 0) ? ("发现问题 " + s.rectifyLogs.length + " 条") : "未发现异常";
-          c.textContent = [s.stake, s.direction, s.title, s.lanes, s.contractor, prob].filter(Boolean).join(" · ");
+          const top = document.createElement("div"); top.className = "shd-pill-row";
+          if (s.stake) top.appendChild(makePill(s.stake, "is-stake"));
+          if (s.direction) top.appendChild(makePill(s.direction, "is-cyan"));
+          const hasProb = s.rectifyLogs && s.rectifyLogs.length > 0;
+          top.appendChild(makePill(hasProb ? ("问题 " + s.rectifyLogs.length + " 条") : "正常", hasProb ? "is-amber" : "is-ok"));
+          c.appendChild(top);
+          if (s.title) {
+            const ttl = document.createElement("div"); ttl.className = "shd-card-main"; ttl.textContent = s.title;
+            c.appendChild(ttl);
+          }
+          const bot = document.createElement("div"); bot.className = "shd-pill-row";
+          if (s.lanes) bot.appendChild(makePill(s.lanes, "is-neutral"));
+          if (s.contractor) appendTelOrText(bot, s.contractor);
+          if (bot.childNodes.length > 0) c.appendChild(bot);
           sec.appendChild(c);
         });
       });
       makeSection("repair", "本班新增报修", sectionCounts.repair, function (sec) {
         drawerRepairs.forEach(function (r) {
           const c = document.createElement("div"); c.className = "shd-item-card";
-          c.textContent = [r.repairNo || "无单号", r.stake, r.description, r.responsibleDept, r.status].filter(Boolean).join(" · ");
+          const top = document.createElement("div"); top.className = "shd-pill-row";
+          top.appendChild(makePill(r.repairNo || "无单号", "is-stake"));
+          if (r.stake) top.appendChild(makePill(r.stake, "is-neutral"));
+          if (r.status) top.appendChild(makePill(r.status, "is-cyan"));
+          c.appendChild(top);
+          if (r.description) {
+            const body = document.createElement("div"); body.className = "shd-card-main"; body.textContent = r.description;
+            c.appendChild(body);
+          }
+          if (r.responsibleDept) {
+            const bot = document.createElement("div"); bot.className = "shd-sub-line"; bot.textContent = "责任单位：" + r.responsibleDept;
+            c.appendChild(bot);
+          }
           sec.appendChild(c);
         });
       });
       makeSection("case", "案件与路产赔（补）偿", sectionCounts.case, function (sec) {
         (snap.compensations || []).forEach(function (cp) {
           const c = document.createElement("div"); c.className = "shd-item-card";
-          const head = document.createElement("div"); head.style.fontWeight = "600";
-          head.textContent = [cp.plateNo, cp.stake, cp.direction, cp.totalAmount !== undefined ? ("合计 " + cp.totalAmount + " 元") : "", cp.standardVersion].filter(Boolean).join(" · ");
+          const head = document.createElement("div"); head.className = "shd-case-head";
+          const left = document.createElement("div"); left.className = "shd-pill-row";
+          if (cp.plateNo) left.appendChild(makePill(cp.plateNo, "is-stake"));
+          if (cp.direction) left.appendChild(makePill(cp.direction, "is-cyan"));
+          if (cp.stake) left.appendChild(makePill(cp.stake, "is-neutral"));
+          head.appendChild(left);
+          if (cp.totalAmount !== undefined) {
+            const amt = document.createElement("span"); amt.className = "shd-amount-badge";
+            amt.textContent = "合计 " + cp.totalAmount + " 元";
+            head.appendChild(amt);
+          }
           c.appendChild(head);
           (cp.items || []).forEach(function (it) {
-            const li = document.createElement("div"); li.className = "shd-sub-line";
+            const li = document.createElement("div"); li.className = "shd-case-item";
             const dim = [it.length ? ("长" + it.length + "米") : "", it.width ? ("宽" + it.width + "米") : "", it.height ? ("高" + it.height + "米") : ""].filter(Boolean).join("×");
-            li.textContent = [it.name, dim || it.spec, it.quantity !== undefined ? (it.quantity + (it.unit || "")) : "", it.unitPrice !== undefined ? ("单价" + it.unitPrice) : "", it.subtotal !== undefined ? ("小计" + it.subtotal + "元") : ""].filter(Boolean).join(" · ");
+            const desc = document.createElement("span");
+            desc.textContent = [it.name, dim || it.spec, it.quantity !== undefined ? (it.quantity + (it.unit || "")) : ""].filter(Boolean).join(" · ");
+            const price = document.createElement("span"); price.className = "shd-case-sub";
+            price.textContent = [it.unitPrice !== undefined ? ("单价" + it.unitPrice) : "", it.subtotal !== undefined ? (it.subtotal + "元") : ""].filter(Boolean).join(" · ");
+            li.appendChild(desc); li.appendChild(price);
             c.appendChild(li);
           });
           sec.appendChild(c);
         });
       });
       makeSection("doc", "法律文书", sectionCounts.doc, function (sec) {
-        const c = document.createElement("div"); c.className = "shd-item-card";
-        c.textContent = "本班关联法律文书：" + sectionCounts.doc + " 份";
+        const c = document.createElement("div"); c.className = "shd-item-card shd-doc-row";
+        const lbl = document.createElement("span"); lbl.textContent = "本班关联法律文书";
+        const badge = makePill(sectionCounts.doc + " 份", "is-cyan");
+        c.appendChild(lbl); c.appendChild(badge);
         sec.appendChild(c);
       });
       makeSection("sa", "服务区检查", sectionCounts.sa, function (sec) {
         (snap.serviceAreaLogs || []).forEach(function (sa) {
           const c = document.createElement("div"); c.className = "shd-item-card";
-          c.textContent = [sa.areaName, sa.direction, sa.checkTime, sa.status, sa.issue].filter(Boolean).join(" · ");
+          const top = document.createElement("div"); top.className = "shd-pill-row";
+          if (sa.areaName) top.appendChild(makePill(sa.areaName, "is-stake"));
+          if (sa.direction) top.appendChild(makePill(sa.direction, "is-cyan"));
+          if (sa.checkTime) top.appendChild(makePill(sa.checkTime, "is-neutral"));
+          if (sa.status) top.appendChild(makePill(sa.status, "is-ok"));
+          c.appendChild(top);
+          if (sa.issue) {
+            const body = document.createElement("div"); body.className = "shd-card-main"; body.textContent = sa.issue;
+            c.appendChild(body);
+          }
           sec.appendChild(c);
         });
       });
       makeSection("obstacle", "障碍物处置与备注", sectionCounts.obstacle, function (sec) {
         (snap.obstacles || []).forEach(function (ob) {
           const c = document.createElement("div"); c.className = "shd-item-card";
-          c.textContent = [ob.time, ob.direction, ob.stake, ob.item || ob.type || "障碍物", ob.note].filter(Boolean).join(" · ");
+          const top = document.createElement("div"); top.className = "shd-pill-row";
+          if (ob.time) top.appendChild(makePill(ob.time, "is-neutral"));
+          if (ob.direction) top.appendChild(makePill(ob.direction, "is-cyan"));
+          if (ob.stake) top.appendChild(makePill(ob.stake, "is-stake"));
+          c.appendChild(top);
+          const body = document.createElement("div"); body.className = "shd-card-main";
+          body.textContent = [ob.item || ob.type || "障碍物", ob.note].filter(Boolean).join(" · ");
+          c.appendChild(body);
           sec.appendChild(c);
         });
         if (hist.handoverNote) {
@@ -3246,7 +3377,7 @@
     const botBar = document.createElement("div");
     botBar.className = "shd-drawer-bottom";
     const cpAllBtn = document.createElement("button");
-    cpAllBtn.type = "button"; cpAllBtn.className = "btn btn-primary"; cpAllBtn.textContent = "复制全文报告";
+    cpAllBtn.type = "button"; cpAllBtn.className = "btn btn-primary shd-copy-main"; cpAllBtn.textContent = "复制全文报告";
     cpAllBtn.addEventListener("click", function () {
       App.Utils.copyText(reportText).then(function (ok) {
         App.UI.showToast(ok ? "已复制上一班交班报告" : "复制失败", ok ? "success" : "warning");
@@ -3259,10 +3390,6 @@
       goIssBtn.addEventListener("click", function () { closeDrawer(); App.switchTab("issues"); });
       botBar.appendChild(goIssBtn);
     }
-    const closeB = document.createElement("button");
-    closeB.type = "button"; closeB.className = "btn btn-outline"; closeB.textContent = "关闭";
-    closeB.addEventListener("click", closeDrawer);
-    botBar.appendChild(closeB);
     overlay.appendChild(botBar);
 
     document.body.classList.add("shd-drawer-open");
