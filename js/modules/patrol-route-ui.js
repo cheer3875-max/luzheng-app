@@ -459,6 +459,67 @@
     return lines.join("\n");
   }
 
+  // ==================== 班组当前进度条（节点级准实时，零连续 GPS） ====================
+
+  var LIVE_STATE_LABELS = {
+    passed: "已通过",
+    checking: "检查中",
+    standby: "待命"
+  };
+
+  function updateSquadLiveStatusFromEntry(run, entry, state, dirLabel) {
+    if (!App.CustomDB || typeof App.CustomDB.setSquadLiveStatus !== "function") return null;
+    if (!run || !entry) return null;
+    var nowIso = formatIsoWithOffset(Date.now());
+    return App.CustomDB.setSquadLiveStatus({
+      squadId: run.squadId || getCurrentSquadId(),
+      shiftType: run.shiftType || "08-16",
+      plateNo: run.plateNo || "",
+      nodeName: state === "standby" ? (entry.name || "四会中心站") : (entry.name || "巡查节点"),
+      direction: dirToLabel(dirLabel || entry.direction || ""),
+      state: state || "passed",
+      updatedAt: nowIso
+    });
+  }
+
+  function formatSquadLiveStatusInfo(status, nowMs) {
+    if (!status || !status.nodeName) return null;
+    var now = isFinite(nowMs) ? Number(nowMs) : Date.now();
+    var ts = parseTimeMs(status.updatedAt);
+    var elapsedMin = ts > 0 ? Math.max(0, Math.floor((now - ts) / 60000)) : 0;
+    var stale = ts > 0 && elapsedMin > 30;
+    var stateTxt = LIVE_STATE_LABELS[status.state] || "已通过";
+    var timeTxt = ts > 0 ? formatCNTime(ts) : "";
+    var dirTxt = shortDirLabel(status.direction || "");
+    var parts = [timeTxt, stateTxt, dirTxt].filter(Boolean).join(" · ");
+    return {
+      text: "最近位置：" + status.nodeName + (parts ? ("（" + parts + "）") : ""),
+      stale: stale,
+      elapsedMin: elapsedMin,
+      staleText: stale ? ("上次更新于 " + elapsedMin + " 分钟前") : ""
+    };
+  }
+
+  /**
+   * 领导白名单快照导出辅助：仅在明确勾选 includeSquadLiveStatus 时输出节点状态与时间，
+   * 严禁附带任何个人设备经纬度。
+   */
+  function buildLeaderLiveSnapshot(opts) {
+    if (!opts || !opts.includeSquadLiveStatus) return null;
+    var live = App.CustomDB && typeof App.CustomDB.getSquadLiveStatus === "function"
+      ? App.CustomDB.getSquadLiveStatus()
+      : null;
+    if (!live) return null;
+    return {
+      squadId: live.squadId,
+      shiftType: live.shiftType,
+      nodeName: live.nodeName,
+      direction: live.direction,
+      state: live.state,
+      updatedAt: live.updatedAt
+    };
+  }
+
   // ==================== 单一数据源读取 ====================
 
   function getCurrentSquadId() {
@@ -857,6 +918,10 @@
           currentRun.finishedAt = currentRun.status === "finished" ? formatIsoWithOffset(Date.now()) : "";
           currentRun.updatedAt = Date.now();
           App.CustomDB.savePatrolRouteRun(currentRun);
+          if (currentRun.status === "finished") {
+            var lastEntry = (currentRun.entries || [])[(currentRun.entries || []).length - 1] || { name: "四会中心站", direction: "" };
+            updateSquadLiveStatusFromEntry(currentRun, lastEntry, "standby", lastEntry.direction);
+          }
           if (onChanged) onChanged();
           rerender();
         });
@@ -868,6 +933,26 @@
       topOps.appendChild(moreDet);
       topBar.appendChild(topOps);
       root.appendChild(topBar);
+
+      // 班组当前进度条（内部同班次视图，超过 30 分钟弱化提示防误判，零经纬度）
+      var liveRaw = App.CustomDB && typeof App.CustomDB.getSquadLiveStatus === "function"
+        ? App.CustomDB.getSquadLiveStatus()
+        : null;
+      var liveInfo = formatSquadLiveStatusInfo(liveRaw, Date.now());
+      if (liveInfo) {
+        var liveBar = document.createElement("div");
+        liveBar.className = "pr-live-bar" + (liveInfo.stale ? " is-stale" : "");
+        var liveMain = document.createElement("span");
+        liveMain.textContent = liveInfo.text;
+        liveBar.appendChild(liveMain);
+        if (liveInfo.stale) {
+          var staleEl = document.createElement("span");
+          staleEl.className = "pr-live-stale";
+          staleEl.textContent = liveInfo.staleText;
+          liveBar.appendChild(staleEl);
+        }
+        root.appendChild(liveBar);
+      }
 
       if (!currentRun) {
         var tip = document.createElement("div");
@@ -1011,6 +1096,7 @@
               e.note = renderNodeNoteTemplate(e.note || "{开始时间}到达{节点}，沿途路况正常。", Object.assign({}, e, { direction: dir }));
               var nextTodo = entries.slice(idx + 1).find(function (x) { return x && !x.skipped && !x.arrivedAt; });
               sharedExpandedEntryId = nextTodo ? nextTodo.entryId : "";
+              updateSquadLiveStatusFromEntry(currentRun, e, e.entryType === "service_area" ? "checking" : "passed", dir);
               App.Utils.copyText(e.note).then(function (ok) {
                 App.UI.showToast(ok ? ("已打卡「" + e.name + "」并复制") : ("已打卡「" + e.name + "」"), "success");
               });
@@ -1050,6 +1136,7 @@
           e.note = renderNodeNoteTemplate(e.note || "{开始时间}到达{节点}，沿途路况正常。", Object.assign({}, e, { direction: dir }));
           currentRun.updatedAt = Date.now();
           App.CustomDB.savePatrolRouteRun(currentRun);
+          updateSquadLiveStatusFromEntry(currentRun, e, (e.entryType === "service_area" || e.entryType === "construction_check") ? "checking" : "passed", dir);
           rerender();
         });
         tRow.appendChild(arrBtn);
@@ -1124,6 +1211,7 @@
           sharedExpandedEntryId = nextTodo ? nextTodo.entryId : "";
           currentRun.updatedAt = Date.now();
           App.CustomDB.savePatrolRouteRun(currentRun);
+          updateSquadLiveStatusFromEntry(currentRun, e, "passed", dir);
           App.Utils.copyText(e.note).then(function (ok) {
             App.UI.showToast(ok ? ("已完成「" + e.name + "」并复制") : ("已完成「" + e.name + "」"), "success");
           });
@@ -1148,6 +1236,7 @@
           sharedExpandedEntryId = nextTodo ? nextTodo.entryId : "";
           currentRun.updatedAt = Date.now();
           App.CustomDB.savePatrolRouteRun(currentRun);
+          updateSquadLiveStatusFromEntry(currentRun, e, (e.entryType === "service_area" || e.entryType === "construction_check") ? "checking" : "passed", dir);
           rerender();
         });
         ops.appendChild(finishBtn); ops.appendChild(cpOne); ops.appendChild(insBtn); ops.appendChild(skipBtn);
@@ -1282,6 +1371,9 @@
     exportShiftReportText: exportShiftReportText,
     getActiveRun: getActiveRun,
     getActiveRunBadge: getActiveRunBadge,
+    formatSquadLiveStatusInfo: formatSquadLiveStatusInfo,
+    updateSquadLiveStatusFromEntry: updateSquadLiveStatusFromEntry,
+    buildLeaderLiveSnapshot: buildLeaderLiveSnapshot,
     createRunFromTemplate: createRunFromTemplate,
     renderInlineTimeline: renderInlineTimeline,
     renderAccordionTimeline: renderAccordionTimeline,

@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.56";
+  const APP_VERSION = "v2.6.57";
   const CHANGELOG = [
+    {
+      version: "v2.6.57",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "巡查路线新增轻量「班组当前进度条」（squadLiveStatus 单条覆盖，零连续 GPS、不累积历史轨迹、不污染 getSummaryStats()）",
+        "仅在主动点击打卡/记开始/完成并收起/结束本趟时更新最新节点位置与状态，超过 30 分钟弱化提示「上次更新于 X 分钟前」，并提供 buildLeaderLiveSnapshot() 白名单脱敏导出（不含个人设备经纬度）"
+      ]
+    },
     {
       version: "v2.6.56",
       date: "2026-12-30",

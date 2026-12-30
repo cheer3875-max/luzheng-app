@@ -8693,3 +8693,35 @@ body.sat-body-lock {
   border-left: 2px solid #EF4444;
   padding-left: 6px;
 }
+
+/* ===== 班组当前进度条 squadLiveStatus ===== */
+.pr-live-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  background: rgba(14, 165, 233, 0.1);
+  border: 1px solid rgba(14, 165, 233, 0.28);
+  color: #0369A1;
+  font-variant-numeric: tabular-nums;
+}
+[data-theme="dark"] .pr-live-bar {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.3);
+  color: #7DD3FC;
+}
+.pr-live-bar.is-stale {
+  background: rgba(148, 163, 184, 0.1);
+  border-color: var(--border);
+  color: var(--text-muted);
+}
+.pr-live-stale {
+  font-size: 11px;
+  font-weight: 500;
+  opacity: 0.85;
+}

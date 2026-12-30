@@ -466,6 +466,7 @@
     var prRuns = Array.isArray(base.patrolRouteRuns)
       ? base.patrolRouteRuns.map(normalizePatrolRouteRun).filter(Boolean)
       : [];
+    var liveSt = normalizeSquadLiveStatus(base.squadLiveStatus);
     return {
       version: 1,
       updatedAt: Number(base.updatedAt) || 0,
@@ -477,7 +478,8 @@
       stakeAnchors: anchors,
       driverClaims: dClaims,
       patrolRouteTemplates: prTemplates,
-      patrolRouteRuns: prRuns
+      patrolRouteRuns: prRuns,
+      squadLiveStatus: liveSt
     };
   }
 
@@ -505,7 +507,8 @@
         : [],
       patrolRouteRuns: Array.isArray(store && store.patrolRouteRuns)
         ? store.patrolRouteRuns.map(normalizePatrolRouteRun).filter(Boolean)
-        : []
+        : [],
+      squadLiveStatus: normalizeSquadLiveStatus(store && store.squadLiveStatus)
     };
     var srcLists = (store && store.lists) || {};
     Object.keys(srcLists).forEach(function (k) {
@@ -711,7 +714,8 @@
       stakeAnchors: store.stakeAnchors || [],
       driverClaims: store.driverClaims || [],
       patrolRouteTemplates: store.patrolRouteTemplates || [],
-      patrolRouteRuns: store.patrolRouteRuns || []
+      patrolRouteRuns: store.patrolRouteRuns || [],
+      squadLiveStatus: store.squadLiveStatus || null
     };
   }
 
@@ -727,7 +731,8 @@
         stakeAnchors: incoming.stakeAnchors || [],
         driverClaims: incoming.driverClaims || [],
         patrolRouteTemplates: incoming.patrolRouteTemplates || [],
-        patrolRouteRuns: incoming.patrolRouteRuns || []
+        patrolRouteRuns: incoming.patrolRouteRuns || [],
+        squadLiveStatus: incoming.squadLiveStatus || null
       }, { silent: true });
     }
     var local = loadRawStore();
@@ -884,6 +889,14 @@
           prrMap[incR.id] = Object.assign(exR, incR);
         }
       });
+    }
+    // 增量合并班组最新节点状态（仅保留最新 1 条，绝不累积历史轨迹，严禁含经纬度）
+    if (incoming.squadLiveStatus) {
+      var incLive = normalizeSquadLiveStatus(incoming.squadLiveStatus);
+      var exLive = normalizeSquadLiveStatus(local.squadLiveStatus);
+      if (incLive && (!exLive || (Date.parse(incLive.updatedAt) || 0) > (Date.parse(exLive.updatedAt) || 0))) {
+        local.squadLiveStatus = incLive;
+      }
     }
     return saveRawStore(local, { silent: true });
   }
@@ -2107,6 +2120,34 @@
     };
   }
 
+  function normalizeSquadLiveStatus(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    var nodeName = String(raw.nodeName || "").trim();
+    if (!nodeName) return null;
+    var st = String(raw.state || "passed").trim();
+    if (st !== "passed" && st !== "checking" && st !== "standby") st = "passed";
+    // 严格只存节点级状态，绝不附带个人设备经纬度/GPS 字段
+    return {
+      squadId: String(raw.squadId || "squad_3").trim().slice(0, 32),
+      shiftType: String(raw.shiftType || "08-16").trim().slice(0, 16),
+      plateNo: String(raw.plateNo || "").trim().slice(0, 24),
+      nodeName: nodeName.slice(0, 60),
+      direction: String(raw.direction || "").trim().slice(0, 30),
+      state: st,
+      updatedAt: String(raw.updatedAt || "").trim().slice(0, 40)
+    };
+  }
+
+  function getSquadLiveStatus() { return loadRawStore().squadLiveStatus || null; }
+  function setSquadLiveStatus(raw) {
+    var norm = normalizeSquadLiveStatus(raw);
+    if (!norm) return null;
+    var s = loadRawStore();
+    s.squadLiveStatus = norm;
+    saveRawStore(s);
+    return norm;
+  }
+
   function getPatrolRouteTemplates() { return loadRawStore().patrolRouteTemplates || []; }
   function getPatrolRouteRuns() { return loadRawStore().patrolRouteRuns || []; }
   function savePatrolRouteTemplate(tpl) {
@@ -2168,6 +2209,9 @@
     getDriverClaims: getDriverClaims,
     getPatrolRouteTemplates: getPatrolRouteTemplates,
     getPatrolRouteRuns: getPatrolRouteRuns,
+    getSquadLiveStatus: getSquadLiveStatus,
+    setSquadLiveStatus: setSquadLiveStatus,
+    normalizeSquadLiveStatus: normalizeSquadLiveStatus,
     saveRoadTagDefs: saveRoadTagDefs,
     saveRoadFeatureZones: saveRoadFeatureZones,
     saveStakeAnchors: saveStakeAnchors,
