@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.64";
+  const APP_VERSION = "v2.6.65";
   const CHANGELOG = [
+    {
+      version: "v2.6.65",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "规范车道枚举描述格式（formatLaneEnum）：完整写出每条车道名称并用「和」连接最后两条（如「第一车道和第二车道」「第三车道和紧急停车带」「第一车道、第二车道和第三车道」）"
+      ]
+    },
     {
       version: "v2.6.64",
       date: "2026-12-30",

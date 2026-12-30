@@ -1760,20 +1760,19 @@
 
   function formatLaneEnum(lanes) {
     if (!Array.isArray(lanes) || lanes.length === 0) return "";
-    if (lanes.length === 1) return lanes[0];
-    const order = ["第一车道", "第二车道", "第三车道", "第四车道"];
-    const drive = lanes.filter(function (x) { return order.indexOf(x) !== -1; });
-    const hasEm = lanes.indexOf("紧急停车带") !== -1;
-    let driveStr = "";
-    if (drive.length === 1) {
-      driveStr = drive[0];
-    } else if (drive.length > 1) {
-      const nums = drive.map(function (d) { return d.replace(/^第/, "").replace(/车道$/, ""); });
-      driveStr = "第" + nums.join("、") + "车道";
-    }
-    if (driveStr && hasEm) return driveStr + "、紧急停车带";
-    if (hasEm) return "紧急停车带";
-    return driveStr;
+    const order = ["第一车道", "第二车道", "第三车道", "第四车道", "紧急停车带"];
+    const unique = [];
+    lanes.forEach(function (ln) {
+      if (ln && unique.indexOf(ln) === -1) unique.push(ln);
+    });
+    unique.sort(function (a, b) {
+      const ia = order.indexOf(a);
+      const ib = order.indexOf(b);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    });
+    if (unique.length === 1) return unique[0];
+    if (unique.length === 2) return unique[0] + "和" + unique[1];
+    return unique.slice(0, -1).join("、") + "和" + unique[unique.length - 1];
   }
 
   /**
@@ -1958,7 +1957,7 @@
     const openInput = document.createElement("input");
     openInput.type = "text";
     openInput.className = "form-control";
-    openInput.placeholder = "如：第一、二车道";
+    openInput.placeholder = "如：第一车道和第二车道";
     openInput.value = laneState.openText || "";
 
     const driveCount = laneState.laneCount || 3;
