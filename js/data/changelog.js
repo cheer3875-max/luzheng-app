@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.101";
+  const APP_VERSION = "v2.6.102";
   const CHANGELOG = [
+    {
+      version: "v2.6.102",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "修复真实施工报备表导入 5 项缺陷：扩充通用词典（施工区域 / 占用路面情况 / 作业内容 / 施工单位（标段） / 施工现场负责人）与项目配置方向别名（南行=广州方向、北行=广西方向）",
+        "识别并跳过表头纵向合并延续行（如「交警已同意」所在行），增加疑似表头行拦截；兼容小写与全角桩号（如 k2692+000-k2689+800）；重复项「跳过已存在」默认不勾选并联动禁用「确认导入（0 条）」"
+      ]
+    },
     {
       version: "v2.6.101",
       date: "2026-12-30",

@@ -18,15 +18,15 @@
     lineCode: ["line", "linecode", "线路", "路线", "高速", "路段编号"],
     stakeStart: ["startstake", "起始桩号", "起点桩号", "开始桩号", "起桩号"],
     stakeEnd: ["endstake", "结束桩号", "终点桩号", "终止桩号", "止桩号"],
-    stake: ["stake", "桩号", "起止桩号", "施工桩号", "作业桩号", "地点", "位置", "区间"],
+    stake: ["stake", "桩号", "起止桩号", "施工桩号", "作业桩号", "施工区域", "施工区间", "作业区域", "作业路段", "地点", "位置", "区间"],
     direction: ["direction", "方向", "行车方向", "上下行", "幅别"],
     title: ["title", "content", "施工内容", "作业内容", "施工项目", "项目名称", "工程名称", "内容"],
-    laneClosure: ["lanes", "lanec", "占用车道", "封闭车道", "围蔽车道", "交通组织", "占道情况", "车道"],
+    laneClosure: ["lanes", "lanec", "占用车道", "封闭车道", "围蔽车道", "占用路面情况", "占用路面", "交通组织", "占道情况", "车道"],
     dateStart: ["startdate", "开始日期", "起始日期", "施工日期"],
     dateEnd: ["enddate", "结束日期", "终止日期", "完工日期"],
-    time: ["schedule", "time", "施工时间", "作业时间", "计划时间", "起止时间", "时间"],
-    unit: ["contractor", "unit", "施工单位", "作业单位", "养护单位", "单位"],
-    owner: ["owner", "contact", "负责人", "安全员", "联系人", "联系方式", "电话"],
+    time: ["schedule", "time", "施工时间", "作业时间段", "作业时间", "计划时间", "起止时间", "时间"],
+    unit: ["contractor", "unit", "施工单位（标段）", "施工单位", "作业单位", "养护单位", "标段", "单位"],
+    owner: ["owner", "contact", "施工现场负责人及联系方式", "现场负责人及联系方式", "施工现场负责人", "负责人", "安全员", "联系人", "联系方式", "电话"],
     status: ["status", "状态", "施工状态", "当前状态", "进度", "阶段"]
   };
 
@@ -378,20 +378,29 @@
   function buildCombinedHeaderRow(rawRows, merges, headerRowIdx) {
     var base = (rawRows[headerRowIdx] || []).slice();
     var nextRow = rawRows[headerRowIdx + 1];
-    var usedSubRow = false;
-    var subMerges = (Array.isArray(merges) ? merges : []).filter(function (mg) {
+    var mList = Array.isArray(merges) ? merges : [];
+    // 检测纵向合并（如 B3:B4..R3:R4 导致 Row 4 仅为合并延续行 / 审批子项如「交警已同意」）
+    var vertHeaderMerges = mList.filter(function (mg) {
+      return mg && mg.s && mg.e && mg.s.r <= headerRowIdx && mg.e.r > headerRowIdx && mg.e.c === mg.s.c && (mg.e.r - headerRowIdx) <= 2;
+    });
+    var maxVertEnd = headerRowIdx;
+    vertHeaderMerges.forEach(function (mg) { if (mg.e.r > maxVertEnd) maxVertEnd = mg.e.r; });
+    if (vertHeaderMerges.length >= 3 && maxVertEnd > headerRowIdx) {
+      return { headerRow: base.map(sanitizeCellText), dataStartRowIndex: maxVertEnd + 1, isDoubleHeader: true };
+    }
+
+    var subMerges = mList.filter(function (mg) {
       return mg && mg.s && mg.e && mg.s.r === headerRowIdx && mg.e.r === headerRowIdx && (mg.e.c - mg.s.c) >= 1 && (mg.e.c - mg.s.c) <= 4;
     });
     if (subMerges.length > 0 && Array.isArray(nextRow)) {
       var hasShortSub = subMerges.some(function (mg) {
         for (var c = mg.s.c; c <= mg.e.c; c++) {
           var sv = sanitizeCellText(nextRow[c]);
-          if (sv && sv.length <= 12 && !/K\d+\+\d+/i.test(sv)) return true;
+          if (sv && sv.length <= 12 && !/[kK]\s*\d+\s*\+\s*\d+/.test(sv)) return true;
         }
         return false;
       });
       if (hasShortSub) {
-        usedSubRow = true;
         var maxLen = Math.max(base.length, nextRow.length);
         var combined = [];
         for (var ci = 0; ci < maxLen; ci++) {
@@ -407,7 +416,7 @@
         return { headerRow: combined, dataStartRowIndex: headerRowIdx + 2, isDoubleHeader: true };
       }
     }
-    return { headerRow: base.map(sanitizeCellText), dataStartRowIndex: headerRowIdx + 1, isDoubleHeader: usedSubRow };
+    return { headerRow: base.map(sanitizeCellText), dataStartRowIndex: headerRowIdx + 1, isDoubleHeader: false };
   }
 
   function scoreHeaderCandidate(cells, rawRows, rowIdx, maxColSpan, effectiveCols, projectConfig) {
@@ -571,12 +580,16 @@
 
     var fields = Object.keys(GENERIC_HEADER_DICT);
     function matchHeader(cellText, terms, exactOnly) {
-      var clean = sanitizeCellText(cellText).replace(/[\s\n\r]+/g, "").toLowerCase();
-      if (!clean || clean.length > 20) return false;
-      if (ignored.some(function (pat) { return pat && clean.indexOf(pat) !== -1; })) return false;
+      var cleanRaw = sanitizeCellText(cellText).replace(/[\s\n\r]+/g, "").toLowerCase();
+      // 去掉括号提示（如「占用路面情况（第xx、xx车道）」「施工单位（标段）」）后一并比对
+      var cleanNoParen = cleanRaw.replace(/[（(][^）)]*[）)]/g, "");
+      if (!cleanRaw || cleanNoParen.length > 20) return false;
+      if (ignored.some(function (pat) { return pat && cleanRaw.indexOf(pat) !== -1; })) return false;
       return terms.some(function (t) {
         var tl = String(t).replace(/\s+/g, "").toLowerCase();
-        return exactOnly ? (clean === tl) : (clean === tl || clean.indexOf(tl) !== -1);
+        var tlNoParen = tl.replace(/[（(][^）)]*[）)]/g, "");
+        if (exactOnly) return cleanRaw === tl || cleanNoParen === tl || (tlNoParen && cleanNoParen === tlNoParen);
+        return cleanRaw === tl || cleanRaw.indexOf(tl) !== -1 || (tlNoParen && cleanNoParen.indexOf(tlNoParen) !== -1);
       });
     }
 
@@ -647,19 +660,27 @@
   }
 
   function parseStakeRange(rawStart, rawEnd) {
-    var combined = [sanitizeCellText(rawStart), sanitizeCellText(rawEnd)].filter(Boolean).join("-");
-    var matches = combined.toUpperCase().replace(/＋/g, "+").match(/K\d+(?:\+\d{1,3})?/g) || [];
+    var combined = [sanitizeCellText(rawStart), sanitizeCellText(rawEnd)]
+      .filter(Boolean).join("-")
+      .replace(/ｋ/gi, "K")
+      .replace(/＋/g, "+")
+      .replace(/[－—–~～至]/g, "-")
+      .toUpperCase();
+    var matches = combined.match(/K\s*\d+(?:\s*\+\s*\d{1,3})?/g) || [];
     if (matches.length >= 2) {
-      var m1 = parseStakeToMetersLocal(matches[0]);
-      var m2 = parseStakeToMetersLocal(matches[1]);
+      var n1 = matches[0].replace(/\s+/g, "");
+      var n2 = matches[1].replace(/\s+/g, "");
+      var m1 = parseStakeToMetersLocal(n1);
+      var m2 = parseStakeToMetersLocal(n2);
       if (m1 !== null && m2 !== null) {
-        return { startRaw: matches[0], endRaw: matches[1], firstM: m1, secondM: m2, minM: Math.min(m1, m2), maxM: Math.max(m1, m2), display: matches[0] + "-" + matches[1] };
+        return { startRaw: n1, endRaw: n2, firstM: m1, secondM: m2, minM: Math.min(m1, m2), maxM: Math.max(m1, m2), display: n1 + "-" + n2 };
       }
     }
     if (matches.length === 1) {
-      var m0 = parseStakeToMetersLocal(matches[0]);
+      var n0 = matches[0].replace(/\s+/g, "");
+      var m0 = parseStakeToMetersLocal(n0);
       if (m0 !== null) {
-        return { startRaw: matches[0], endRaw: matches[0], firstM: m0, secondM: m0, minM: m0, maxM: m0, display: matches[0] };
+        return { startRaw: n0, endRaw: n0, firstM: m0, secondM: m0, minM: m0, maxM: m0, display: n0 };
       }
     }
     return { startRaw: combined, endRaw: "", firstM: null, secondM: null, minM: null, maxM: null, display: combined };
@@ -793,6 +814,14 @@
     var joinedRow = (Array.isArray(rawRow) ? rawRow : []).map(sanitizeCellText).join("").trim();
     if (!joinedRow) return null;
     if (SUMMARY_SKIP_RE.test(sanitizeCellText(rawRow[0])) || (!stakeRaw && !stakeStart && !titleRaw)) return null;
+    // 疑似表头行拦截：绝不让「施工区域 / 作业内容 / 施工单位（标段）」等列头文本混入待导入清单
+    var headerEchoTerms = ["施工区域", "施工区间", "作业内容", "施工内容", "施工单位（标段）", "施工单位", "占用路面情况", "占用车道", "施工现场负责人", "方向"];
+    var echoHits = 0;
+    (Array.isArray(rawRow) ? rawRow : []).forEach(function (cell) {
+      var cNoP = sanitizeCellText(cell).replace(/[\s\n\r]+/g, "").replace(/[（(][^）)]*[）)]/g, "");
+      if (headerEchoTerms.some(function (ht) { return cNoP && cNoP === ht.replace(/[（(][^）)]*[）)]/g, ""); })) echoHits += 1;
+    });
+    if (echoHits >= 2) return null;
 
     var stakeRange = parseStakeRange(stakeStart || stakeRaw, stakeEnd);
     var dirInfo = resolveDirection(get("direction"), stakeRange, cfg);
@@ -830,15 +859,18 @@
     var fp = buildDedupeFingerprint(normalized);
     normalized.dedupeKey = fp;
 
-    // 仅对比同 projectId 作用域的存量记录，杜绝跨项目同桩号误去重
-    var matched = (Array.isArray(existingRecords) ? existingRecords : []).find(function (ex) {
-      if (!ex || ex.deleted) return false;
-      var exProj = String(ex.projectId || "proj_g55_gz");
-      if (exProj !== normalized.projectId) return false;
-      return buildDedupeFingerprint(ex) === fp;
-    });
+    // 仅在包含有效桩号时按作用域指纹比对，避免空桩号假行误标「已存在」
+    var matched = (stakeRange.minM !== null)
+      ? (Array.isArray(existingRecords) ? existingRecords : []).find(function (ex) {
+          if (!ex || ex.deleted) return false;
+          var exProj = String(ex.projectId || "proj_g55_gz");
+          if (exProj !== normalized.projectId) return false;
+          return buildDedupeFingerprint(ex) === fp;
+        })
+      : null;
     normalized.duplicateStatus = matched ? "duplicate" : "new";
     normalized.matchedExistingId = matched ? String(matched.id || "") : "";
+    if (normalized.duplicateStatus === "duplicate") normalized.defaultChecked = false;
     return normalized;
   }
 
@@ -1027,7 +1059,9 @@
       function syncConfirmBtn() {
         var pickedCnt = parsedRows.filter(function (r) { return Boolean(checkedMap[r._rowKey]); }).length;
         confirmBtn.disabled = pickedCnt === 0;
-        confirmBtn.textContent = "确认导入（" + pickedCnt + " 条）";
+        confirmBtn.textContent = dupStrategy === "update"
+          ? ("确认导入/更新（" + pickedCnt + " 条）")
+          : ("确认导入（" + pickedCnt + " 条）");
       }
 
       var close = App.UI.openModal({ title: "智能导入施工计划 · " + sanitizeCellText(file.name).slice(0, 22), bodyEl: body, footerEl: footer });
@@ -1076,7 +1110,7 @@
         for (var hi = 0; hi < hdrLimit; hi++) {
           var opH = document.createElement("option");
           opH.value = String(hi);
-          var snippet = (rawPreviewSource[hi] || []).map(sanitizeCellText).filter(Boolean).slice(0, 4).join(" | ").slice(0, 26);
+          var snippet = (rawPreviewSource[hi] || []).map(sanitizeCellText).filter(function (x) { return x && !/^\d{1,3}$/.test(x); }).slice(0, 4).join(" | ").slice(0, 28);
           opH.textContent = "第 " + (hi + 1) + " 行" + (snippet ? ("：" + snippet) : "（空）");
           if (hi === curSheet.headerRowIndex) opH.selected = true;
           hdrSel.appendChild(opH);
@@ -1177,7 +1211,15 @@
         [{ v: "skip", t: "重复项：跳过已存在" }, { v: "update", t: "重复项：更新已存在" }].forEach(function (it) {
           var op = document.createElement("option"); op.value = it.v; op.textContent = it.t; if (dupStrategy === it.v) op.selected = true; stSel.appendChild(op);
         });
-        stSel.addEventListener("change", function () { dupStrategy = stSel.value; });
+        stSel.addEventListener("change", function () {
+          dupStrategy = stSel.value;
+          parsedRows.forEach(function (r) {
+            if (r.duplicateStatus === "duplicate") {
+              checkedMap[r._rowKey] = (dupStrategy === "update") && r.ownershipStatus !== "out_of_project" && r.ownershipStatus !== "other_squad_same_project";
+            }
+          });
+          renderBody();
+        });
         stratRow.appendChild(stSel);
         body.appendChild(stratRow);
 
