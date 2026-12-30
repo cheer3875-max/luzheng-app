@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.93";
+  const APP_VERSION = "v2.6.94";
   const CHANGELOG = [
+    {
+      version: "v2.6.94",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "抽离单一进度口径纯函数 computePatrolProgress()，统一驱动顶条「最近位置」、轨内标题「已完成 X/T 站（P%）· 途经 Y 项（施工 A · 事件 B）」及右侧紧凑进度胶囊",
+        "采用方案 A 连线进度轨：圆点轨完整渲染全部真实站点（绿实心=已完成、亮蓝虚环=下一站、暗灰空心=待到站、灰虚环=跳过），连线区分已完成绿实线 / 当前行驶段亮蓝虚线 / 后续灰细线 / 跳过灰虚线，消除孤立进度条与节点错位"
+      ]
+    },
     {
       version: "v2.6.93",
       date: "2026-12-30",

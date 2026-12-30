@@ -9179,6 +9179,58 @@ body.sat-body-lock {
 }
 
 /* ==================== 巡查进度条 + 闭环跟踪联动面板（v2.6.92） ==================== */
+/* ==================== 巡查进度条方案 A：节点连线进度 + 紧凑胶囊（v2.6.94） ==================== */
+.patrol-dot-summary-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+.patrol-dot-summary-row .patrol-dot-summary {
+  margin-bottom: 0;
+  flex: 1 1 180px;
+}
+.patrol-prog-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+[data-theme="light"] .patrol-prog-pill {
+  color: #0369a1;
+  background: rgba(14, 165, 233, 0.12);
+  border-color: rgba(14, 165, 233, 0.38);
+}
+.patrol-dot-btn.is-next-pending .patrol-dot-circle {
+  background: transparent;
+  border: 2px dashed #38bdf8;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.22);
+}
+.patrol-dot-btn.is-pending .patrol-dot-circle {
+  background: transparent;
+  border: 2px solid rgba(148, 163, 184, 0.52);
+}
+.patrol-dot-btn.is-pending .patrol-dot-lbl {
+  color: var(--text-muted);
+}
+.patrol-dot-link.is-active-leg {
+  background: transparent;
+  border-top: 2px dashed #38bdf8;
+  height: 0;
+}
+.patrol-dot-link.is-pending-link {
+  background: rgba(148, 163, 184, 0.35);
+  height: 1.5px;
+}
 .patrol-progress-row {
   display: flex;
   align-items: center;

@@ -613,6 +613,77 @@
     return evMs >= (startMs - 10 * 60 * 1000) && evMs <= (endMs + 10 * 60 * 1000);
   }
 
+  function isRealStationEntry(e) {
+    if (!e) return false;
+    var t = String(e.entryType || "").trim();
+    if (t === "obstacle" || t === "construction_check" || t === "issue" || t === "mobile_team") return false;
+    return true;
+  }
+
+  function computePatrolProgress(run, timelineItems, options) {
+    var o = options || {};
+    var entries = (run && Array.isArray(run.entries)) ? run.entries : [];
+    var doneStations = 0;
+    var totalActiveStations = 0;
+    var skippedStations = 0;
+    var lastDoneStation = null;
+    var lastDoneIdx = -1;
+    var nextPendingStation = null;
+    var nextPendingIdx = -1;
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i];
+      if (!isRealStationEntry(e)) continue;
+      if (e.skipped) {
+        skippedStations += 1;
+        continue;
+      }
+      totalActiveStations += 1;
+      if (e.arrivedAt) {
+        doneStations += 1;
+        lastDoneStation = e;
+        lastDoneIdx = i;
+      } else if (!nextPendingStation) {
+        nextPendingStation = e;
+        nextPendingIdx = i;
+      }
+    }
+    var pct = totalActiveStations > 0 ? Math.min(100, Math.round((doneStations / totalActiveStations) * 100)) : 0;
+    var consIds = new Set();
+    var evIds = new Set();
+    (Array.isArray(timelineItems) ? timelineItems : []).forEach(function (it) {
+      if (!it) return;
+      if (it.sourceType === "construction" || it.kind === "construction") {
+        if (it.sourceId) consIds.add(String(it.sourceId));
+      } else {
+        evIds.add(String(it.sourceType || "issue") + ":" + String(it.sourceId || ""));
+      }
+    });
+    if (o.legMap && typeof o.legMap === "object") {
+      Object.keys(o.legMap).forEach(function (k) {
+        var arr = o.legMap[k];
+        if (!Array.isArray(arr)) return;
+        arr.forEach(function (cs) {
+          if (cs && cs.id) consIds.add(String(cs.id));
+        });
+      });
+    }
+    var constructionCount = consIds.size;
+    var eventCount = evIds.size;
+    return {
+      doneStations: doneStations,
+      totalActiveStations: totalActiveStations,
+      skippedStations: skippedStations,
+      pct: pct,
+      lastDoneStation: lastDoneStation,
+      lastDoneIdx: lastDoneIdx,
+      nextPendingStation: nextPendingStation,
+      nextPendingIdx: nextPendingIdx,
+      constructionCount: constructionCount,
+      eventCount: eventCount,
+      viaTotal: constructionCount + eventCount
+    };
+  }
+
   function getActiveRunId() {
     var runs = loadRuns();
     var r = getActiveRun(runs);
@@ -2609,10 +2680,23 @@
       topBar.appendChild(topOps);
       root.appendChild(topBar);
 
-      // 班组当前进度条（内部同班次视图，超过 30 分钟弱化提示防误判，零经纬度）
+      // 班组当前进度条（与下方圆点轨 lastDoneStation 同源，超过 30 分钟弱化提示防误判，零经纬度）
       var liveRaw = App.CustomDB && typeof App.CustomDB.getSquadLiveStatus === "function"
         ? App.CustomDB.getSquadLiveStatus()
         : null;
+      if (currentRun) {
+        var preProg = computePatrolProgress(currentRun, [], {});
+        if (preProg.lastDoneStation && preProg.lastDoneStation.arrivedAt) {
+          var ldSt = preProg.lastDoneStation;
+          var ldDir = dirToLabel(ldSt.direction || "");
+          liveRaw = Object.assign({}, liveRaw || {}, {
+            nodeName: ldSt.name || "四会中心站",
+            direction: ldDir,
+            state: currentRun.status === "finished" ? "standby" : "passed",
+            updatedAt: ldSt.leftAt || ldSt.arrivedAt
+          });
+        }
+      }
       var liveInfo = formatSquadLiveStatusInfo(liveRaw, Date.now());
       if (liveInfo) {
         var liveBar = document.createElement("div");
@@ -2811,11 +2895,21 @@
         dotRunEnd += 1;
       }
       var timelineItems = buildPatrolTimelineItems(currentRun, allSites, scopedIssues);
-      var useDotChain = dotRunEnd >= 1 || timelineItems.length > 0;
+      var legPillMapForProg = {};
+      for (var lpIdx = 0; lpIdx < entries.length; lpIdx++) {
+        if (legAssign.legMap[lpIdx] && legAssign.legMap[lpIdx].length > 0) {
+          legPillMapForProg[lpIdx] = legAssign.legMap[lpIdx];
+        }
+      }
+      var patrolProg = computePatrolProgress(currentRun, timelineItems, { legMap: legPillMapForProg });
+      var useDotChain = entries.length > 0 || timelineItems.length > 0;
       var dotSeqMap = {};
       var seqCounterDot = 0;
-      for (var ds = 0; ds < dotRunEnd; ds++) {
-        if (entries[ds] && !entries[ds].skipped) { seqCounterDot += 1; dotSeqMap[ds] = seqCounterDot; }
+      for (var ds = 0; ds < entries.length; ds++) {
+        if (entries[ds] && isRealStationEntry(entries[ds]) && !entries[ds].skipped) {
+          seqCounterDot += 1;
+          dotSeqMap[ds] = seqCounterDot;
+        }
       }
       function jumpToIssuesTab(issueId) {
         var issMod = App.Modules && App.Modules.issues;
@@ -2883,35 +2977,28 @@
       if (useDotChain) {
         var chainBox = document.createElement("div");
         chainBox.className = "patrol-dot-chain";
-        var lastDone = null;
-        for (var ld = dotRunEnd - 1; ld >= 0; ld--) {
-          if (entries[ld] && !entries[ld].skipped && entries[ld].arrivedAt) { lastDone = entries[ld]; break; }
-        }
-        var totalPlanned = entries.filter(function (x) { return x && !x.skipped; }).length;
+        var lastDone = patrolProg.lastDoneStation;
+        var sumRow = document.createElement("div");
+        sumRow.className = "patrol-dot-summary-row";
         var sumLine = document.createElement("div");
         sumLine.className = "patrol-dot-summary";
-        sumLine.textContent = "已完成 " + seqCounterDot + " 站" +
-          (timelineItems.length > 0 ? (" · 途经 " + timelineItems.length + " 项") : "") +
-          (lastDone ? (" · 最近：" + formatCNTime(lastDone.arrivedAt) + " 过 " + (lastDone.name || "") + "（" + shortDirLabel(lastDone.direction || "广州方向") + "）") : "");
-        chainBox.appendChild(sumLine);
-
-        if (totalPlanned > 0) {
-          var pct = Math.min(100, Math.round((seqCounterDot / totalPlanned) * 100));
-          var progWrap = document.createElement("div");
-          progWrap.className = "patrol-progress-row";
-          var progTrack = document.createElement("div");
-          progTrack.className = "patrol-progress-bar";
-          var progFill = document.createElement("div");
-          progFill.className = "patrol-progress-fill";
-          progFill.style.width = pct + "%";
-          progTrack.appendChild(progFill);
-          var progTxt = document.createElement("span");
-          progTxt.className = "patrol-progress-txt";
-          progTxt.textContent = seqCounterDot + "/" + totalPlanned + " · " + pct + "%";
-          progWrap.appendChild(progTrack);
-          progWrap.appendChild(progTxt);
-          chainBox.appendChild(progWrap);
+        var viaText = "";
+        if (patrolProg.viaTotal > 0) {
+          if (patrolProg.constructionCount > 0 && patrolProg.eventCount > 0) {
+            viaText = " · 途经 " + patrolProg.viaTotal + " 项（施工 " + patrolProg.constructionCount + " · 事件 " + patrolProg.eventCount + "）";
+          } else {
+            viaText = " · 途经 " + patrolProg.viaTotal + " 项";
+          }
         }
+        sumLine.textContent = "已完成 " + patrolProg.doneStations + "/" + patrolProg.totalActiveStations + " 站（" + patrolProg.pct + "%）" +
+          viaText +
+          (lastDone ? (" · 最近：" + formatCNTime(lastDone.arrivedAt) + " 过 " + (lastDone.name || "") + "（" + shortDirLabel(lastDone.direction || "广州方向") + "）") : "");
+        var progPill = document.createElement("span");
+        progPill.className = "patrol-prog-pill";
+        progPill.textContent = patrolProg.doneStations + "/" + patrolProg.totalActiveStations + " 站 · " + patrolProg.pct + "%";
+        sumRow.appendChild(sumLine);
+        sumRow.appendChild(progPill);
+        chainBox.appendChild(sumRow);
 
         var track = document.createElement("div");
         track.className = "patrol-dot-track";
@@ -3070,7 +3157,7 @@
           }
         }
 
-        // 按 afterNodeId 将事件点紧邻挂在对应已打卡站后；无 afterNodeId 或未匹配站点的统一挂在最新已打卡站后（确保新增障碍物立即显示）
+        // 方案 A：全量渲染真实站点（绿实心=已完成，亮蓝虚环=下一站，暗灰空心○=待到站，灰虚环=跳过）+ 连线表达进度
         var visibleEvItems = (trackIssuesOn && sharedLoopOnlyOpen)
           ? timelineItems.filter(function (it) { return it.state !== "done"; })
           : timelineItems.slice();
@@ -3078,7 +3165,7 @@
         var trailingEvItems = [];
         visibleEvItems.forEach(function (it) {
           var targetEntryIdx = it.afterNodeId
-            ? entries.findIndex(function (x, i2) { return i2 < dotRunEnd && x && x.entryId === it.afterNodeId; })
+            ? entries.findIndex(function (x) { return x && x.entryId === it.afterNodeId; })
             : -1;
           if (targetEntryIdx >= 0) {
             if (!evAfterMap[targetEntryIdx]) evAfterMap[targetEntryIdx] = [];
@@ -3087,11 +3174,16 @@
             trailingEvItems.push(it);
           }
         });
-        for (var di = 0; di < dotRunEnd; di++) {
+        var renderAnchorIdx = patrolProg.lastDoneIdx >= 0 ? patrolProg.lastDoneIdx : -1;
+        var hasRenderedStation = false;
+        for (var di = 0; di < entries.length; di++) {
           (function (ci) {
             var ce = entries[ci];
-            if (!ce) return;
-            if (ci > 0) {
+            if (!ce || !isRealStationEntry(ce)) return;
+            var isDoneCe = Boolean(!ce.skipped && ce.arrivedAt);
+            var isNextCe = ci === patrolProg.nextPendingIdx;
+            var isPendingCe = !ce.skipped && !ce.arrivedAt && !isNextCe;
+            if (hasRenderedStation) {
               if (legAssign.legMap[ci] && legAssign.legMap[ci].length > 0) {
                 var cHits = legAssign.legMap[ci];
                 var hasRect = cHits.some(function (cs) { return cs && cs.status === "待整改"; });
@@ -3113,18 +3205,29 @@
               } else {
                 var lnk = document.createElement("span");
                 var prevSkipped = ci > 0 && entries[ci - 1] && entries[ci - 1].skipped;
-                lnk.className = "patrol-dot-link" + ((ce.skipped || prevSkipped) ? " is-skipped-link" : "");
+                var isActiveLeg = isNextCe && patrolProg.lastDoneIdx >= 0;
+                var lnkCls = "patrol-dot-link";
+                if (ce.skipped || prevSkipped) lnkCls += " is-skipped-link";
+                else if (isActiveLeg) lnkCls += " is-active-leg";
+                else if (!isDoneCe) lnkCls += " is-pending-link";
+                lnk.className = lnkCls;
                 lnk.setAttribute("aria-hidden", "true");
                 track.appendChild(lnk);
               }
             }
+            hasRenderedStation = true;
             var dBtn = document.createElement("button");
             dBtn.type = "button";
             var isSel = sharedDotDetailKey === ("entry:" + ce.entryId);
             var isUt = isRealUturnNode(ce);
-            dBtn.className = "patrol-dot-btn" + (ce.skipped ? " is-skipped" : "") + (isUt ? " is-uturn" : "") + (isSel ? " is-selected" : "");
+            dBtn.className = "patrol-dot-btn" +
+              (ce.skipped ? " is-skipped" : "") +
+              (isNextCe ? " is-next-pending" : (isPendingCe ? " is-pending" : "")) +
+              (isUt ? " is-uturn" : "") +
+              (isSel ? " is-selected" : "");
             var cDir = dirToLabel(ce.direction || effDirs[ci] || "广州方向");
-            dBtn.setAttribute("aria-label", (ce.skipped ? "跳过 " : ("（" + (dotSeqMap[ci] || "") + "）")) + (ce.name || "节点") + (ce.arrivedAt ? (" " + formatCNTime(ce.arrivedAt)) : "") + " " + shortDirLabel(cDir));
+            var stLabel = ce.skipped ? "已跳过" : (isDoneCe ? "已完成" : (isNextCe ? "下一站" : "待到站"));
+            dBtn.setAttribute("aria-label", (ce.skipped ? "跳过 " : ("（" + (dotSeqMap[ci] || "") + "）")) + (ce.name || "节点") + " " + stLabel + (ce.arrivedAt ? (" " + formatCNTime(ce.arrivedAt)) : "") + " " + shortDirLabel(cDir));
             var dotCircle = document.createElement("span");
             dotCircle.className = "patrol-dot-circle";
             var dotLbl = document.createElement("span");
@@ -3133,8 +3236,13 @@
             dBtn.appendChild(dotCircle);
             dBtn.appendChild(dotLbl);
             dBtn.addEventListener("click", function () {
-              var k = "entry:" + ce.entryId;
-              sharedDotDetailKey = sharedDotDetailKey === k ? "" : k;
+              if (isDoneCe || ce.skipped) {
+                var k = "entry:" + ce.entryId;
+                sharedDotDetailKey = sharedDotDetailKey === k ? "" : k;
+              } else {
+                sharedDotDetailKey = "";
+                sharedExpandedEntryId = ce.entryId;
+              }
               rerender();
             });
             track.appendChild(dBtn);
@@ -3147,17 +3255,28 @@
                 track.appendChild(makeEventDotBtn(evIt));
               });
             }
+            if (ci === renderAnchorIdx && trailingEvItems.length > 0) {
+              trailingEvItems.forEach(function (evIt) {
+                var lnkTr = document.createElement("span");
+                lnkTr.className = "patrol-dot-link is-active-leg";
+                lnkTr.setAttribute("aria-hidden", "true");
+                track.appendChild(lnkTr);
+                track.appendChild(makeEventDotBtn(evIt));
+              });
+            }
           })(di);
         }
-        trailingEvItems.forEach(function (evIt) {
-          if (dotRunEnd > 0) {
-            var lnkTr = document.createElement("span");
-            lnkTr.className = "patrol-dot-link";
-            lnkTr.setAttribute("aria-hidden", "true");
-            track.appendChild(lnkTr);
-          }
-          track.appendChild(makeEventDotBtn(evIt));
-        });
+        if (renderAnchorIdx < 0 && trailingEvItems.length > 0) {
+          trailingEvItems.forEach(function (evIt) {
+            if (hasRenderedStation) {
+              var lnkTr2 = document.createElement("span");
+              lnkTr2.className = "patrol-dot-link is-pending-link";
+              lnkTr2.setAttribute("aria-hidden", "true");
+              track.appendChild(lnkTr2);
+            }
+            track.appendChild(makeEventDotBtn(evIt));
+          });
+        }
         chainBox.appendChild(track);
         renderDotDetail();
         chainBox.appendChild(detailSlot);
@@ -4266,6 +4385,8 @@
     sanitizeNoteForDisplay: sanitizeNoteForDisplay,
     buildShiftTimeIso: buildShiftTimeIso,
     parseMonitorAlertText: parseMonitorAlertText,
+    isRealStationEntry: isRealStationEntry,
+    computePatrolProgress: computePatrolProgress,
     getActiveRunId: getActiveRunId,
     isIssueClosedStatus: isIssueClosedStatus,
     isIssueInRunScope: isIssueInRunScope,
