@@ -555,14 +555,68 @@
     overload: { short: "超", label: "拒超" }
   };
 
+  function isIssueClosedStatus(status) {
+    var s = String(status || "").trim();
+    return s === "已闭环" || s === "已销号" || s === "已办结";
+  }
+
   function classifyIssueEventKind(ev) {
-    var txt = [ev && ev.eventTypes ? ev.eventTypes.join(" ") : "", ev && ev.description || "", ev && ev.note || ""].join(" ");
-    if (/事故|追尾|侧翻|撞/.test(txt)) return "accident";
-    if (/故障车|抛锚|违停/.test(txt)) return "breakdown";
-    if (/行人|火情|应急|燃/.test(txt)) return "emergency";
-    if (/拒超|治超|超限/.test(txt)) return "overload";
-    if (/清障|障碍|抛洒|轮胎|木方|纸箱|散落/.test(txt)) return "clearing";
+    var parts = [
+      ev && ev.category || "",
+      ev && ev.type || "",
+      ev && ev.eventType || "",
+      ev && Array.isArray(ev.eventTypes) ? ev.eventTypes.join(" ") : "",
+      ev && Array.isArray(ev.autoTags) ? ev.autoTags.join(" ") : "",
+      ev && ev.description || "",
+      ev && ev.note || ""
+    ];
+    var txt = parts.join(" ");
+    var lower = txt.toLowerCase();
+    // 优先识别清障/障碍物别名（如“撞障碍物”、“路面障碍物”、“处理路面障碍物”、“抛洒物”），避免误判为事故
+    if (/撞障碍物|路面障碍物|处理路面障碍物|障碍物|清障|抛洒|散落|轮胎皮|轮胎|木方|木板|纸箱|铁块/.test(txt) || /\b(clearing|obstacle)\b/.test(lower)) {
+      return "clearing";
+    }
+    if (/故障车|抛锚|违停|坏车/.test(txt) || /\bbreakdown\b/.test(lower)) return "breakdown";
+    if (/拒超|治超|超限/.test(txt) || /\boverload\b/.test(lower)) return "overload";
+    if (/事故|追尾|侧翻|碰撞|撞车|撞护栏|单方事故/.test(txt) || /\baccident\b/.test(lower)) return "accident";
+    if (/行人|火情|自燃|起火|应急/.test(txt) || /\bemergency\b/.test(lower)) return "emergency";
     return "emergency";
+  }
+
+  function isIssueInRunScope(ev, run, nowMs) {
+    if (!ev || ev.deleted || !run) return false;
+    if (ev.sourceRunId && String(ev.sourceRunId) === String(run.id)) return true;
+    var evMs = NaN;
+    var rawTime = ev.foundAt || ev.createdAt || ev.date || "";
+    if (typeof rawTime === "number" && isFinite(rawTime) && rawTime > 0) {
+      evMs = rawTime;
+    } else if (typeof rawTime === "string" && rawTime.trim()) {
+      var parsed = parseTimeMs(rawTime);
+      if (isFinite(parsed) && parsed > 0) evMs = parsed;
+    }
+    if (!isFinite(evMs) || evMs <= 0) return false;
+    var startMs = parseTimeMs(run.startedAt || "");
+    if (!isFinite(startMs) || startMs <= 0) {
+      var firstArr = (Array.isArray(run.entries) ? run.entries : []).find(function (x) { return x && x.arrivedAt; });
+      if (firstArr) startMs = parseTimeMs(firstArr.arrivedAt);
+    }
+    if (!isFinite(startMs) || startMs <= 0) {
+      // 回退：仅匹配同一班次日期，不混入跨日历史旧账
+      var runDate = String(run.shiftDate || "").slice(0, 10);
+      var evDate = formatIsoWithOffset(evMs).slice(0, 10);
+      return Boolean(runDate && evDate === runDate);
+    }
+    var endMs = (run.status === "active")
+      ? ((typeof nowMs === "number" && isFinite(nowMs) ? nowMs : Date.now()) + 10 * 60 * 1000)
+      : (parseTimeMs(run.finishedAt || "") || (startMs + 8 * 3600 * 1000));
+    if (!isFinite(endMs) || endMs < startMs) endMs = startMs + 8 * 3600 * 1000;
+    return evMs >= (startMs - 10 * 60 * 1000) && evMs <= (endMs + 10 * 60 * 1000);
+  }
+
+  function getActiveRunId() {
+    var runs = loadRuns();
+    var r = getActiveRun(runs);
+    return (r && r.id) ? String(r.id) : "";
   }
 
   function buildPatrolTimelineItems(run, constructions, issues) {
@@ -591,7 +645,7 @@
     (Array.isArray(issues) ? issues : []).forEach(function (ev) {
       if (!ev || !ev.id || ev.deleted) return;
       var kind = classifyIssueEventKind(ev);
-      var k = kind + ":" + ev.id;
+      var k = "issue:" + ev.id;
       if (seen.has(k)) return;
       seen.add(k);
       var meta = EVENT_DOT_META[kind] || EVENT_DOT_META.emergency;
@@ -603,8 +657,10 @@
         label: String(ev.description || meta.label).slice(0, 36),
         dir: shortDirLabel(ev.direction || ""),
         stakeText: String(ev.stake || ""),
-        state: (ev.status === "已闭环" || ev.status === "已办结") ? "done" : "active",
+        state: isIssueClosedStatus(ev.status) ? "done" : "active",
+        statusText: String(ev.status || "待处理"),
         timeLabel: ev.foundAt ? formatCNTime(ev.foundAt) : (ev.createdAt ? formatCNTime(ev.createdAt) : ""),
+        afterNodeId: String(ev.afterNodeId || ""),
         raw: ev
       });
     });
@@ -1307,6 +1363,7 @@
   function saveTrackIssuesOn(val) {
     try { if (global.localStorage) global.localStorage.setItem(TRACK_ISSUES_KEY, val ? "1" : "0"); } catch (_) {}
   }
+  var sharedLoopOnlyOpen = false;
 
   // ==================== 正式路线模板（无示例①/②前缀，未知桩号留空） ====================
 
@@ -2193,7 +2250,7 @@
 
     var okBtn = document.createElement("button");
     okBtn.type = "button"; okBtn.className = "btn btn-primary btn-block"; okBtn.textContent = "插入并重编序号";
-    var close = App.UI.openModal({ title: "在此前插一条", bodyEl: body, footerEl: okBtn });
+    var close = App.UI.openModal({ title: "在此后插一条", bodyEl: body, footerEl: okBtn });
     okBtn.addEventListener("click", function () {
       var t = typeSel.value;
       var tpl = "";
@@ -2230,8 +2287,43 @@
         note: renderNodeNoteTemplate(tpl, { name: nm, direction: curDir, newDirection: curDir }),
         geo: null, autoMatchedIssueIds: [], linkedIssueIds: [], linkedConstructionIds: [], excludedIds: []
       };
-      var insertPos = Math.min(run.entries.length, Math.max(0, afterIdx));
+      var insertPos = Math.min(run.entries.length, Math.max(0, afterIdx + 1));
       run.entries.splice(insertPos, 0, newEntry);
+      // 若插入障碍物/清障/事故等非站点项，同步写入/关联 issues 记录并记录 afterNodeId
+      if (t === "obstacle_acc") {
+        try {
+          var dIns = App.getData ? App.getData() : null;
+          if (dIns && Array.isArray(dIns.issues)) {
+            var nowIns = Date.now();
+            var afterRef = run.entries[Math.max(0, afterIdx)];
+            var issDesc = "[巡查记录] " + nm + (curDir ? ("（" + curDir + "）") : "");
+            var newIssId = (App.Utils && typeof App.Utils.generateId === "function") ? App.Utils.generateId("issue") : ("issue_" + nowIns.toString(36));
+            dIns.issues.unshift({
+              id: newIssId,
+              description: issDesc,
+              stake: "",
+              direction: curDir,
+              sourceRunId: run.id,
+              afterNodeId: (afterRef && afterRef.entryId) || "",
+              source: "现场巡查",
+              status: "跟进中",
+              note: newEntry.note || "",
+              autoTags: [nm.indexOf("事故") !== -1 ? "事故/清障" : "路面障碍物"],
+              eventTypes: [nm.indexOf("事故") !== -1 ? "事故/清障" : "路面障碍物"],
+              remindAt: "",
+              imageIds: [],
+              afterImageIds: [],
+              shiftTeam: "",
+              progressLogs: [{ id: "pl_" + nowIns.toString(36), time: formatCNTime(nowIns), text: "从巡查路线「在此后插一条」新增" }],
+              closedAt: "",
+              createdAt: nowIns,
+              updatedAt: nowIns
+            });
+            newEntry.linkedIssueIds = [newIssId];
+            if (typeof App.commitData === "function") App.commitData();
+          }
+        } catch (_) {}
+      }
       sharedExpandedEntryId = newEntry.entryId;
       run.updatedAt = Date.now();
       App.CustomDB.savePatrolRouteRun(run);
@@ -2363,18 +2455,22 @@
       var allSites = (Array.isArray(dAll.constructionSites) ? dAll.constructionSites : []).filter(function (s) {
         return s && !s.deleted && s.status !== "已结束" && s.exitStatus !== "已撤场" && s.entryStatus !== "不进场";
       });
-      var curShiftDate = (currentRun && currentRun.shiftDate) || formatIsoWithOffset(Date.now()).slice(0, 10);
-      var openIssues = (Array.isArray(dAll.issues) ? dAll.issues : []).filter(function (ev) {
-        if (!ev || ev.deleted || ev.status === "已闭环" || ev.status === "已销号") return false;
-        var evDate = String(ev.date || ev.foundAt || "").slice(0, 10);
-        if (!evDate && ev.createdAt) {
-          var tMs = Number(ev.createdAt);
-          if (isFinite(tMs) && tMs > 0) evDate = formatIsoWithOffset(tMs).slice(0, 10);
-        }
-        return !evDate || evDate === curShiftDate;
-      });
+      var nowScopeMs = Date.now();
+      var rawIssuesAll = (Array.isArray(dAll.issues) ? dAll.issues : []).filter(function (ev) { return ev && !ev.deleted; });
+      var scopedIssues = currentRun
+        ? rawIssuesAll.filter(function (ev) { return isIssueInRunScope(ev, currentRun, nowScopeMs); })
+        : rawIssuesAll.filter(function (ev) {
+            var curShiftDate = formatIsoWithOffset(nowScopeMs).slice(0, 10);
+            var evDate = String(ev.date || ev.foundAt || "").slice(0, 10);
+            if (!evDate && ev.createdAt) {
+              var tMs = Number(ev.createdAt);
+              if (isFinite(tMs) && tMs > 0) evDate = formatIsoWithOffset(tMs).slice(0, 10);
+            }
+            return !evDate || evDate === curShiftDate;
+          });
+      var openIssues = scopedIssues.filter(function (ev) { return !isIssueClosedStatus(ev.status); });
 
-      // 1. 顶部紧凑条（状态徽标不可点 + 复制整趟 + +施工/事件 + 更多）
+      // 1. 顶部紧凑条（状态徽标不可点 + 闭环跟踪 (N) + 掉头 + 复制整趟 + 更多）
       var topBar = document.createElement("div");
       topBar.className = "pr-acc-topbar";
       var statusBadge = document.createElement("span");
@@ -2387,7 +2483,7 @@
       var trackBtn = document.createElement("button");
       trackBtn.type = "button";
       trackBtn.className = "btn btn-sm " + (trackIssuesOn ? "btn-primary" : "btn-outline") + " pr-mini-btn";
-      trackBtn.textContent = trackIssuesOn ? "闭环跟踪：开" : "闭环跟踪";
+      trackBtn.textContent = "闭环跟踪 (" + openIssues.length + ")";
       trackBtn.setAttribute("aria-pressed", trackIssuesOn ? "true" : "false");
       trackBtn.addEventListener("click", function () {
         saveTrackIssuesOn(!trackIssuesOn);
@@ -2714,11 +2810,75 @@
       while (dotRunEnd < entries.length && entries[dotRunEnd] && (entries[dotRunEnd].arrivedAt || entries[dotRunEnd].skipped)) {
         dotRunEnd += 1;
       }
-      var useDotChain = dotRunEnd >= 1;
+      var timelineItems = buildPatrolTimelineItems(currentRun, allSites, scopedIssues);
+      var useDotChain = dotRunEnd >= 1 || timelineItems.length > 0;
       var dotSeqMap = {};
       var seqCounterDot = 0;
       for (var ds = 0; ds < dotRunEnd; ds++) {
         if (entries[ds] && !entries[ds].skipped) { seqCounterDot += 1; dotSeqMap[ds] = seqCounterDot; }
+      }
+      function jumpToIssuesTab(issueId) {
+        var issMod = App.Modules && App.Modules.issues;
+        if (typeof App.switchTab === "function") App.switchTab("issues");
+        if (issMod && typeof issMod.focusIssueCard === "function") {
+          global.setTimeout(function () { issMod.focusIssueCard(issueId); }, 40);
+        }
+      }
+      function advanceIssueStatus(ev, targetStatus) {
+        var dRef = App.getData ? App.getData() : null;
+        if (!dRef || !Array.isArray(dRef.issues) || !ev || !ev.id) return;
+        var target = dRef.issues.find(function (x) { return x && x.id === ev.id; });
+        if (!target) return;
+        var doUpdate = function () {
+          var nowU = Date.now();
+          target.status = targetStatus;
+          target.updatedAt = nowU;
+          if (isIssueClosedStatus(targetStatus)) target.closedAt = nowU;
+          if (!Array.isArray(target.progressLogs)) target.progressLogs = [];
+          target.progressLogs.push({
+            id: "pl_" + nowU.toString(36) + "_" + Math.floor(Math.random() * 1000),
+            time: formatCNTime(nowU),
+            text: "巡查闭环跟踪更新状态为「" + targetStatus + "」"
+          });
+          if (typeof App.commitData === "function") App.commitData();
+          App.UI.showToast("已更新为「" + targetStatus + "」", "success");
+          if (onChanged) onChanged();
+          rerender();
+        };
+        if (isIssueClosedStatus(targetStatus) && App.UI && typeof App.UI.confirmDialog === "function") {
+          App.UI.confirmDialog("确认办结", "确定将「" + String(ev.description || "该事件").slice(0, 40) + "」标记为「已闭环」吗？将同步更新事件跟踪台账。", { confirmText: "确认办结" })
+            .then(function (ok) { if (ok) doUpdate(); });
+          return;
+        }
+        doUpdate();
+      }
+      function makeEventDotBtn(item) {
+        var isSelEv = sharedDotDetailKey === ("ev:" + item.sourceType + ":" + item.sourceId);
+        var isOpenEv = item.state !== "done";
+        var cls = "patrol-dot-btn is-ev-" + item.kind;
+        if (isSelEv) cls += " is-selected";
+        if (trackIssuesOn) {
+          cls += isOpenEv ? " is-loop-highlight" : " is-loop-closed";
+        }
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = cls;
+        b.setAttribute("data-ev-key", item.sourceType + ":" + item.sourceId);
+        var meta = EVENT_DOT_META[item.kind] || EVENT_DOT_META.emergency;
+        b.setAttribute("aria-label", meta.label + " " + (item.stakeText || "") + " " + (item.dir || "") + " " + (item.timeLabel || "") + " " + (item.label || ""));
+        var c = document.createElement("span");
+        c.className = "patrol-dot-circle";
+        var lbl = document.createElement("span");
+        lbl.className = "patrol-dot-lbl";
+        lbl.textContent = item.short || meta.short;
+        b.appendChild(c);
+        b.appendChild(lbl);
+        b.addEventListener("click", function () {
+          var k = "ev:" + item.sourceType + ":" + item.sourceId;
+          sharedDotDetailKey = sharedDotDetailKey === k ? "" : k;
+          rerender();
+        });
+        return b;
       }
       if (useDotChain) {
         var chainBox = document.createElement("div");
@@ -2727,12 +2887,31 @@
         for (var ld = dotRunEnd - 1; ld >= 0; ld--) {
           if (entries[ld] && !entries[ld].skipped && entries[ld].arrivedAt) { lastDone = entries[ld]; break; }
         }
+        var totalPlanned = entries.filter(function (x) { return x && !x.skipped; }).length;
         var sumLine = document.createElement("div");
         sumLine.className = "patrol-dot-summary";
-        sumLine.textContent = "已完成 " + seqCounterDot + " 站" + (lastDone
-          ? (" · 最近：" + formatCNTime(lastDone.arrivedAt) + " 过 " + (lastDone.name || "") + "（" + shortDirLabel(lastDone.direction || "广州方向") + "）")
-          : "");
+        sumLine.textContent = "已完成 " + seqCounterDot + " 站" +
+          (timelineItems.length > 0 ? (" · 途经 " + timelineItems.length + " 项") : "") +
+          (lastDone ? (" · 最近：" + formatCNTime(lastDone.arrivedAt) + " 过 " + (lastDone.name || "") + "（" + shortDirLabel(lastDone.direction || "广州方向") + "）") : "");
         chainBox.appendChild(sumLine);
+
+        if (totalPlanned > 0) {
+          var pct = Math.min(100, Math.round((seqCounterDot / totalPlanned) * 100));
+          var progWrap = document.createElement("div");
+          progWrap.className = "patrol-progress-row";
+          var progTrack = document.createElement("div");
+          progTrack.className = "patrol-progress-bar";
+          var progFill = document.createElement("div");
+          progFill.className = "patrol-progress-fill";
+          progFill.style.width = pct + "%";
+          progTrack.appendChild(progFill);
+          var progTxt = document.createElement("span");
+          progTxt.className = "patrol-progress-txt";
+          progTxt.textContent = seqCounterDot + "/" + totalPlanned + " · " + pct + "%";
+          progWrap.appendChild(progTrack);
+          progWrap.appendChild(progTxt);
+          chainBox.appendChild(progWrap);
+        }
 
         var track = document.createElement("div");
         track.className = "patrol-dot-track";
@@ -2741,6 +2920,48 @@
         function renderDotDetail() {
           detailSlot.textContent = "";
           if (!sharedDotDetailKey) return;
+          if (sharedDotDetailKey.indexOf("ev:") === 0) {
+            var evKey = sharedDotDetailKey.slice(3);
+            var hitEv = timelineItems.find(function (it) { return (it.sourceType + ":" + it.sourceId) === evKey; });
+            if (!hitEv) return;
+            var metaEv = EVENT_DOT_META[hitEv.kind] || EVENT_DOT_META.emergency;
+            var evBox = document.createElement("div");
+            evBox.className = "patrol-dot-detail";
+            var ehD = document.createElement("div");
+            ehD.className = "patrol-dot-detail-head";
+            var etD = document.createElement("strong");
+            etD.textContent = "[" + metaEv.label + "] " + [hitEv.timeLabel, hitEv.dir, hitEv.stakeText].filter(Boolean).join(" · ");
+            var eClose = document.createElement("button");
+            eClose.type = "button"; eClose.className = "btn btn-sm btn-ghost-subtle pr-mini-btn"; eClose.textContent = "收起";
+            eClose.addEventListener("click", function () { sharedDotDetailKey = ""; rerender(); });
+            ehD.appendChild(etD); ehD.appendChild(eClose);
+            evBox.appendChild(ehD);
+            var edTxt = document.createElement("div");
+            edTxt.className = "text-muted";
+            edTxt.style.cssText = "font-size:12px;line-height:1.45;word-break:break-word;";
+            edTxt.textContent = (hitEv.label || metaEv.label) + (hitEv.statusText ? (" · 状态：" + hitEv.statusText) : "");
+            evBox.appendChild(edTxt);
+            var evOps = document.createElement("div");
+            evOps.className = "pr-inline-ops";
+            var cpEvBtn = document.createElement("button");
+            cpEvBtn.type = "button"; cpEvBtn.className = "btn btn-sm btn-outline pr-mini-btn"; cpEvBtn.textContent = "复制本条";
+            cpEvBtn.addEventListener("click", function () {
+              var copyTxt = [hitEv.timeLabel, hitEv.dir, hitEv.stakeText, hitEv.label].filter(Boolean).join(" ");
+              App.Utils.copyText(copyTxt).then(function (ok) {
+                App.UI.showToast(ok ? "已复制事件摘要" : "复制失败", ok ? "success" : "warning");
+              });
+            });
+            evOps.appendChild(cpEvBtn);
+            if (hitEv.sourceType === "issue") {
+              var goEvBtn = document.createElement("button");
+              goEvBtn.type = "button"; goEvBtn.className = "btn btn-sm btn-primary pr-mini-btn"; goEvBtn.textContent = "去事件跟踪";
+              goEvBtn.addEventListener("click", function () { jumpToIssuesTab(hitEv.sourceId); });
+              evOps.appendChild(goEvBtn);
+            }
+            evBox.appendChild(evOps);
+            detailSlot.appendChild(evBox);
+            return;
+          }
           if (sharedDotDetailKey.indexOf("entry:") === 0) {
             var targetId = sharedDotDetailKey.slice(6);
             var dIdx = entries.findIndex(function (x) { return x && x.entryId === targetId; });
@@ -2849,6 +3070,23 @@
           }
         }
 
+        // 按 afterNodeId 将事件点紧邻挂在对应已打卡站后；无 afterNodeId 或未匹配站点的统一挂在最新已打卡站后（确保新增障碍物立即显示）
+        var visibleEvItems = (trackIssuesOn && sharedLoopOnlyOpen)
+          ? timelineItems.filter(function (it) { return it.state !== "done"; })
+          : timelineItems.slice();
+        var evAfterMap = {};
+        var trailingEvItems = [];
+        visibleEvItems.forEach(function (it) {
+          var targetEntryIdx = it.afterNodeId
+            ? entries.findIndex(function (x, i2) { return i2 < dotRunEnd && x && x.entryId === it.afterNodeId; })
+            : -1;
+          if (targetEntryIdx >= 0) {
+            if (!evAfterMap[targetEntryIdx]) evAfterMap[targetEntryIdx] = [];
+            evAfterMap[targetEntryIdx].push(it);
+          } else {
+            trailingEvItems.push(it);
+          }
+        });
         for (var di = 0; di < dotRunEnd; di++) {
           (function (ci) {
             var ce = entries[ci];
@@ -2859,7 +3097,7 @@
                 var hasRect = cHits.some(function (cs) { return cs && cs.status === "待整改"; });
                 var pill = document.createElement("button");
                 pill.type = "button";
-                pill.className = "patrol-dot-cons-pill";
+                pill.className = "patrol-dot-cons-pill" + (trackIssuesOn && hasRect ? " is-loop-highlight" : "");
                 pill.textContent = "施工·" + cHits.length;
                 if (hasRect) {
                   var rDot = document.createElement("span");
@@ -2900,12 +3138,133 @@
               rerender();
             });
             track.appendChild(dBtn);
+            if (evAfterMap[ci] && evAfterMap[ci].length > 0) {
+              evAfterMap[ci].forEach(function (evIt) {
+                var lnkEv = document.createElement("span");
+                lnkEv.className = "patrol-dot-link";
+                lnkEv.setAttribute("aria-hidden", "true");
+                track.appendChild(lnkEv);
+                track.appendChild(makeEventDotBtn(evIt));
+              });
+            }
           })(di);
         }
+        trailingEvItems.forEach(function (evIt) {
+          if (dotRunEnd > 0) {
+            var lnkTr = document.createElement("span");
+            lnkTr.className = "patrol-dot-link";
+            lnkTr.setAttribute("aria-hidden", "true");
+            track.appendChild(lnkTr);
+          }
+          track.appendChild(makeEventDotBtn(evIt));
+        });
         chainBox.appendChild(track);
         renderDotDetail();
         chainBox.appendChild(detailSlot);
         root.appendChild(chainBox);
+      }
+
+      // 闭环跟踪联动面板（单数据源直连 issues）
+      if (trackIssuesOn) {
+        var loopPanel = document.createElement("div");
+        loopPanel.className = "pr-closed-loop-panel";
+        var loopHead = document.createElement("div");
+        loopHead.className = "pr-loop-head";
+        var loopTitle = document.createElement("strong");
+        loopTitle.textContent = "闭环跟踪清单（" + openIssues.length + "）";
+        var onlyOpenBtn = document.createElement("button");
+        onlyOpenBtn.type = "button";
+        onlyOpenBtn.className = "btn btn-sm " + (sharedLoopOnlyOpen ? "btn-primary" : "btn-outline") + " pr-mini-btn";
+        onlyOpenBtn.textContent = sharedLoopOnlyOpen ? "仅看未闭环：开" : "仅看未闭环";
+        onlyOpenBtn.addEventListener("click", function () {
+          sharedLoopOnlyOpen = !sharedLoopOnlyOpen;
+          rerender();
+        });
+        loopHead.appendChild(loopTitle);
+        loopHead.appendChild(onlyOpenBtn);
+        loopPanel.appendChild(loopHead);
+
+        if (openIssues.length === 0) {
+          var emptyLoop = document.createElement("div");
+          emptyLoop.className = "text-muted";
+          emptyLoop.style.cssText = "font-size:12px;padding:4px 2px;";
+          emptyLoop.textContent = "本趟暂无未闭环事件";
+          loopPanel.appendChild(emptyLoop);
+        } else {
+          openIssues.forEach(function (ev) {
+            var kindEv = classifyIssueEventKind(ev);
+            var metaL = EVENT_DOT_META[kindEv] || EVENT_DOT_META.emergency;
+            var cardL = document.createElement("div");
+            cardL.className = "pr-loop-card";
+            cardL.setAttribute("data-loop-issue-id", ev.id);
+
+            var topL = document.createElement("div");
+            topL.className = "pr-loop-card-top";
+            var leftL = document.createElement("div");
+            leftL.className = "badge-row";
+            var tagL = document.createElement("span");
+            tagL.className = "pr-loop-kind is-ev-" + kindEv;
+            tagL.textContent = metaL.short + " · " + metaL.label;
+            leftL.appendChild(tagL);
+            if (ev.stake || ev.direction) {
+              leftL.appendChild(App.UI.createBadge([shortDirLabel(ev.direction || ""), ev.stake || ""].filter(Boolean).join(" "), "neutral"));
+            }
+            var tStr = ev.foundAt ? formatCNTime(ev.foundAt) : (ev.createdAt ? formatCNTime(ev.createdAt) : "");
+            if (tStr) {
+              var tmL = document.createElement("span");
+              tmL.className = "text-muted";
+              tmL.style.fontSize = "11px";
+              tmL.textContent = tStr;
+              leftL.appendChild(tmL);
+            }
+            topL.appendChild(leftL);
+            topL.appendChild(App.UI.createBadge(ev.status || "待处理", ev.status === "待处理" ? "danger" : "warning"));
+            cardL.appendChild(topL);
+
+            var descL = document.createElement("div");
+            descL.className = "pr-loop-desc";
+            descL.textContent = String(ev.description || metaL.label).slice(0, 96);
+            cardL.appendChild(descL);
+
+            var opsL = document.createElement("div");
+            opsL.className = "pr-inline-ops";
+            var locBtn = document.createElement("button");
+            locBtn.type = "button"; locBtn.className = "btn btn-sm btn-outline pr-mini-btn"; locBtn.textContent = "定位";
+            locBtn.addEventListener("click", function () {
+              sharedDotDetailKey = "ev:issue:" + ev.id;
+              rerender();
+              if (global.requestAnimationFrame) {
+                global.requestAnimationFrame(function () {
+                  var dotEl = root.querySelector('[data-ev-key="issue:' + ev.id + '"]');
+                  if (dotEl && typeof dotEl.scrollIntoView === "function") {
+                    dotEl.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+                  }
+                });
+              }
+            });
+            opsL.appendChild(locBtn);
+
+            if ((ev.status || "待处理") === "待处理") {
+              var advBtn = document.createElement("button");
+              advBtn.type = "button"; advBtn.className = "btn btn-sm btn-outline pr-mini-btn"; advBtn.textContent = "推进：跟进中";
+              advBtn.addEventListener("click", function () { advanceIssueStatus(ev, "跟进中"); });
+              opsL.appendChild(advBtn);
+            }
+            var closeBtnL = document.createElement("button");
+            closeBtnL.type = "button"; closeBtnL.className = "btn btn-sm btn-primary pr-mini-btn"; closeBtnL.textContent = "办结";
+            closeBtnL.addEventListener("click", function () { advanceIssueStatus(ev, "已闭环"); });
+            opsL.appendChild(closeBtnL);
+
+            var goBtnL = document.createElement("button");
+            goBtnL.type = "button"; goBtnL.className = "btn btn-sm btn-ghost-subtle pr-mini-btn"; goBtnL.textContent = "去事件跟踪";
+            goBtnL.addEventListener("click", function () { jumpToIssuesTab(ev.id); });
+            opsL.appendChild(goBtnL);
+
+            cardL.appendChild(opsL);
+            loopPanel.appendChild(cardL);
+          });
+        }
+        root.appendChild(loopPanel);
       }
 
       var seq = useDotChain ? seqCounterDot : 0;
@@ -3439,7 +3798,7 @@
           });
         });
         var insBtn = document.createElement("button"); insBtn.type = "button";
-        insBtn.className = "btn btn-sm btn-outline pr-mini-btn"; insBtn.textContent = "在此前插一条";
+        insBtn.className = "btn btn-sm btn-outline pr-mini-btn"; insBtn.textContent = "在此后插一条";
         insBtn.addEventListener("click", function () { openInsertEntryModal(idx, currentRun, rerender); });
         var skipBtn = document.createElement("button"); skipBtn.type = "button";
         skipBtn.className = "btn btn-sm btn-ghost-subtle pr-mini-btn"; skipBtn.textContent = "跳过";
@@ -3907,6 +4266,10 @@
     sanitizeNoteForDisplay: sanitizeNoteForDisplay,
     buildShiftTimeIso: buildShiftTimeIso,
     parseMonitorAlertText: parseMonitorAlertText,
+    getActiveRunId: getActiveRunId,
+    isIssueClosedStatus: isIssueClosedStatus,
+    isIssueInRunScope: isIssueInRunScope,
+    classifyIssueEventKind: classifyIssueEventKind,
     buildPatrolTimelineItems: buildPatrolTimelineItems,
     groupConstructionsInto3Legs: groupConstructionsInto3Legs,
     deriveSquadLiveStatus: deriveSquadLiveStatus,

@@ -2730,10 +2730,13 @@
             const data = App.getData();
             const now = Date.now();
             const stakeLbl = [payload.direction, payload.stake].filter(Boolean).join("");
+            const activeRunId = (App.PatrolRouteUI && typeof App.PatrolRouteUI.getActiveRunId === "function") ? (App.PatrolRouteUI.getActiveRunId() || "") : "";
             data.issues.unshift({
               id: App.Utils.generateId("issue"),
               description: "[监控核查跟进] " + (stakeLbl || "辖区路段") + " " + payload.type,
               stake: stakeLbl,
+              direction: payload.direction || "",
+              sourceRunId: activeRunId,
               source: "监控转办",
               status: "跟进中",
               note: txt,
@@ -2759,6 +2762,42 @@
           let statMsg = "";
           if (payload.category && payload.category !== "none" && ss && typeof ss.recordPatrolQuickAction === "function") {
             statMsg = ss.recordPatrolQuickAction(payload) || "";
+          }
+          // 同步写入/关联一条 issues 记录（带 sourceRunId），确保清障/障碍物/故障车/事故立即上巡查路线轨与闭环跟踪
+          const shouldLinkIssue = ["obstacle", "brokenVehicle", "accidentInit", "pedestrian", "fire", "overload", "wrongWay", "illegalPark", "bridgeCheck"].indexOf(String(payload.sendType || "")) !== -1 ||
+            /清障|障碍|抛洒|散落|事故|故障|行人|火情|拒超|超限|违停/.test(String(payload.label || ""));
+          if (shouldLinkIssue) {
+            try {
+              const dataForRoute = App.getData();
+              if (dataForRoute && Array.isArray(dataForRoute.issues)) {
+                const nowIss = Date.now();
+                const stakeLblIss = [payload.direction, payload.stake].filter(Boolean).join("");
+                const activeRunIdIss = (App.PatrolRouteUI && typeof App.PatrolRouteUI.getActiveRunId === "function") ? (App.PatrolRouteUI.getActiveRunId() || "") : "";
+                const clearedAlready = payload.sendType === "obstacle" && /已清理|清理完毕/.test(String(txt || ""));
+                const tagName = String(payload.label || payload.sendType || "路面障碍物").trim();
+                dataForRoute.issues.unshift({
+                  id: App.Utils.generateId("issue"),
+                  description: "[" + tagName + "] " + (stakeLblIss || "辖区路段") + (payload.position ? (" " + payload.position) : ""),
+                  stake: stakeLblIss,
+                  direction: payload.direction || "",
+                  sourceRunId: activeRunIdIss,
+                  source: "现场巡查",
+                  status: clearedAlready ? "已闭环" : "跟进中",
+                  note: txt,
+                  autoTags: [tagName],
+                  eventTypes: [tagName],
+                  remindAt: "",
+                  imageIds: [],
+                  afterImageIds: [],
+                  shiftTeam: shift.crewName || "",
+                  progressLogs: [{ id: App.Utils.generateId("pl"), time: App.Utils.shortNow(), text: txt }],
+                  closedAt: clearedAlready ? nowIss : "",
+                  createdAt: nowIss,
+                  updatedAt: nowIss
+                });
+                App.commitData();
+              }
+            } catch (_) {}
           }
           pushMonitorSendHistory({
             sendType: payload.sendType,
@@ -2886,6 +2925,8 @@
         id: App.Utils.generateId("issue"),
         description: desc,
         stake: stakeLabel,
+        direction: dirVal || "",
+        sourceRunId: (App.PatrolRouteUI && typeof App.PatrolRouteUI.getActiveRunId === "function") ? (App.PatrolRouteUI.getActiveRunId() || "") : "",
         source: "现场巡查",
         status: !isFormal && activeStage === "终报" ? "已闭环" : "跟进中",
         note: noteText,

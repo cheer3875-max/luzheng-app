@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.91";
+  const APP_VERSION = "v2.6.92";
   const CHANGELOG = [
+    {
+      version: "v2.6.92",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "打通「障碍物/清障」全入口上巡查路线轨：修复 buildPatrolTimelineItems() 未接入渲染及 classifyIssueEventKind() 将「撞障碍物」误判为事故的缺陷；快报器（+）与「在此后插一条」新增障碍物自动关联 issues（sourceRunId），路线轨实时显示青蓝菱形「障」与「已完成 X 站 · 途经 Y 项」+ 细进度条",
+        "升级「闭环跟踪 (N)」与「事件跟踪」双向联动：仅统计本趟关联的未闭环事件（不混入跨日旧账），开启后高亮轨道未闭环点位并展开联动清单（支持定位 / 推进状态 / 办结确认 / 去事件跟踪并定位高亮），修复「在此前插一条」笔误为「在此后插一条」"
+      ]
+    },
     {
       version: "v2.6.91",
       date: "2026-12-30",

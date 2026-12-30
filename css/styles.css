@@ -9177,3 +9177,113 @@ body.sat-body-lock {
 .patrol-dot-btn.is-ev-overload .patrol-dot-circle {
   background: #3b82f6; border-radius: 3px;
 }
+
+/* ==================== 巡查进度条 + 闭环跟踪联动面板（v2.6.92） ==================== */
+.patrol-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.patrol-progress-bar {
+  flex: 1;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.22);
+  overflow: hidden;
+}
+.patrol-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #22c55e, #38bdf8);
+  transition: width 0.25s ease;
+}
+.patrol-progress-txt {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.patrol-dot-btn.is-loop-highlight .patrol-dot-circle {
+  box-shadow: 0 0 0 2px var(--surface, #0f172a), 0 0 0 4px #f97316, 0 0 8px rgba(249, 115, 22, 0.55);
+}
+.patrol-dot-btn.is-loop-closed {
+  opacity: 0.42;
+}
+.patrol-dot-cons-pill.is-loop-highlight {
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.55);
+}
+.pr-closed-loop-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: var(--surface-2, rgba(15, 23, 42, 0.55));
+}
+.pr-loop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.pr-loop-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  border-left: 3.5px solid #06b6d4;
+  background: var(--surface, rgba(15, 23, 42, 0.8));
+  scroll-margin-top: 76px;
+  scroll-margin-bottom: 88px;
+}
+.pr-loop-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pr-loop-kind {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  background: #06b6d4;
+}
+.pr-loop-kind.is-ev-accident { background: #ef4444; }
+.pr-loop-kind.is-ev-breakdown { background: #8b5cf6; }
+.pr-loop-kind.is-ev-emergency { background: #ec4899; }
+.pr-loop-kind.is-ev-overload { background: #3b82f6; }
+.pr-loop-kind.is-ev-construction { background: #f59e0b; }
+.pr-loop-desc {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text);
+  word-break: break-word;
+}
+.pr-leg-cons-card,
+.pr-acc-row,
+[data-issue-id] {
+  scroll-margin-top: 76px;
+  scroll-margin-bottom: 88px;
+}
+.patrol-dot-track {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  max-width: 100%;
+}
+[data-theme="light"] .pr-closed-loop-panel {
+  background: rgba(14, 165, 233, 0.06);
+  border-color: rgba(14, 165, 233, 0.32);
+}
+[data-theme="light"] .pr-loop-card {
+  background: #ffffff;
+}

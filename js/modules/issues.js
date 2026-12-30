@@ -1776,6 +1776,7 @@
           isUrge: isUrgeVal,
           reportedShiftDate: reportedShiftDate,
           reportedShiftKey: reportedShiftKey,
+          sourceRunId: (App.PatrolRouteUI && typeof App.PatrolRouteUI.getActiveRunId === "function") ? (App.PatrolRouteUI.getActiveRunId() || "") : "",
           stakeM: snapStakeM !== null ? snapStakeM : undefined,
           matchedZoneIds: snapZoneIds.slice(),
           autoTagIds: snapAutoTagIds.slice(),
@@ -2007,7 +2008,9 @@
     if (!issueId) {
       return;
     }
-    filterStatus = "未闭环";
+    const dataAll = App.getData ? App.getData() : null;
+    const hit = (dataAll && Array.isArray(dataAll.issues)) ? dataAll.issues.find(function (x) { return x && x.id === issueId; }) : null;
+    filterStatus = (hit && isClosedStatus(hit.status)) ? "全部" : "未闭环";
     filterSource = "全部";
     searchKeyword = "";
     highlightedIssueId = issueId;
@@ -3148,6 +3151,7 @@
     render: render,
     openIssueModal: openIssueModal,
     openClipboardQuickIssue: openClipboardQuickIssue,
+    focusIssueCard: focusIssueCard,
     focusByKeyStake: focusByKeyStake,
     getUrgentIssues: getUrgentIssues,
     computeStats: computeStats,
