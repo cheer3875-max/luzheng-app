@@ -2247,7 +2247,7 @@
       dirTxtEl.className = "text-muted";
       dirTxtEl.style.fontSize = "12.5px";
       var curKindSel = detectRouteKindFromName(currentRun.templateName) || detectShiftRouteKind() || "gz_first";
-      dirTxtEl.textContent = curKindSel === "gx_first" ? "先往广西（黄田→云东海）" : "先往广州（云东海→黄田）";
+      dirTxtEl.textContent = curKindSel === "gx_first" ? "出发方向：往广西" : "出发方向：往广州";
       var changeDirBtn = document.createElement("button");
       changeDirBtn.type = "button";
       changeDirBtn.className = "btn btn-sm btn-outline pr-mini-btn";

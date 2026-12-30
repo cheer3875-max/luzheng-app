@@ -4218,7 +4218,13 @@
       mainStrong.textContent = crewText + " · " + activeShift.name;
       const routeSpan = document.createElement("span");
       routeSpan.className = "text-muted";
-      routeSpan.textContent = " · " + (activeRouteInfo ? activeRouteInfo.name : "暂未选路线");
+      function formatRouteDirectionLabel(name) {
+        const s = String(name || "");
+        if (/路线一|先云东海|先往广州|往广州|北往南/.test(s)) return "往广州";
+        if (/路线二|先黄田|先往广西|往广西|南往北/.test(s)) return "往广西";
+        return s || "暂未选方向";
+      }
+      routeSpan.textContent = " · " + (activeRouteInfo ? formatRouteDirectionLabel(activeRouteInfo.name) : "暂未选方向");
       infoSpan.appendChild(mainStrong);
       infoSpan.appendChild(routeSpan);
 
@@ -4477,19 +4483,27 @@
 
         const routePickLbl = document.createElement("span");
         routePickLbl.className = "shift-crew-label";
-        routePickLbl.textContent = "本班路线";
+        routePickLbl.textContent = "出发方向";
 
         const routeChips = document.createElement("div");
         routeChips.className = "badge-row";
+        routeChips.style.cssText = "display:grid;grid-template-columns:repeat(2,1fr);gap:6px;flex:1;";
         const curRouteId =
           pcRouteMod && typeof pcRouteMod.getActiveRouteId === "function"
             ? pcRouteMod.getActiveRouteId()
             : presetRoutes[0].id;
+        function formatSetupRouteLabel(name) {
+          const s = String(name || "");
+          if (/路线一|先云东海|先往广州|往广州|北往南/.test(s)) return "往广州";
+          if (/路线二|先黄田|先往广西|往广西|南往北/.test(s)) return "往广西";
+          return s || "未命名";
+        }
         presetRoutes.forEach(function (rt) {
           const rb = document.createElement("button");
           rb.type = "button";
           rb.className = "chip-btn" + (rt.id === curRouteId ? " is-active" : "");
-          rb.textContent = rt.name || "未命名路线";
+          rb.style.cssText = "text-align:center;justify-content:center;white-space:nowrap;";
+          rb.textContent = formatSetupRouteLabel(rt.name);
           rb.addEventListener("click", function () {
             if (pcRouteMod && typeof pcRouteMod.setActiveRouteId === "function") {
               pcRouteMod.setActiveRouteId(rt.id);
@@ -4506,7 +4520,7 @@
       const startPatrolGuide = document.createElement("p");
       startPatrolGuide.className = "shift-compact-empty";
       startPatrolGuide.style.marginTop = "6px";
-      startPatrolGuide.textContent = "请先选择巡查车辆并填写接班公里数后点击「开始巡查」，下方将展开施工 / 事件跟踪列表。";
+      startPatrolGuide.textContent = "请先选择巡查车辆、填写接班公里数并选择出发方向后点击「开始巡查」，下方将展开施工 / 事件跟踪列表。";
       shiftCard.appendChild(startPatrolGuide);
 
       const setupBtnRow = document.createElement("div");

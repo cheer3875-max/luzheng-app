@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.83";
+  const APP_VERSION = "v2.6.84";
   const CHANGELOG = [
+    {
+      version: "v2.6.84",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "精简开班页路线选择为「出发方向：往广州 / 往广西」（等宽两列紧凑按钮，保留底层 route_demo_1 / route_demo_2 存储键不变）",
+        "统一顶卡与巡查路线详情栏显示口径为「往广州 / 往广西」，并对历史含「路线一：北往南 / 路线二：南往北 / 先云东海后黄田」的记录做只读映射展示"
+      ]
+    },
     {
       version: "v2.6.83",
       date: "2026-12-30",
