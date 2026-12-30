@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.112";
+  const APP_VERSION = "v2.6.113";
   const CHANGELOG = [
+    {
+      version: "v2.6.113",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "修复施工计划审核助手上传 Excel/CSV 后无反应：正确 await 异步 readWorkbookSafely()、改用 App.ProjectConfig.getActiveProjectContext() 读取配置，并从 dataStartRowIndex 开始解析跳过表头与横幅行"
+      ]
+    },
     {
       version: "v2.6.112",
       date: "2026-12-30",

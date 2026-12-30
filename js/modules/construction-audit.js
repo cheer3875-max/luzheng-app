@@ -1190,24 +1190,28 @@
     function applySheetFromWorkbook(sheetName) {
       const EI = App.ConstructionExcelImport;
       if (!EI || !uploadedWorkbook) return;
-      const cfg = (App.ProjectConfig && App.ProjectConfig.getCurrentProjectConfig)
-        ? App.ProjectConfig.getCurrentProjectConfig()
-        : {};
-      const activeSquadId = (App.ProjectConfig && App.ProjectConfig.getActiveSquadId)
-        ? App.ProjectConfig.getActiveSquadId()
-        : "";
+      const ctx = (App.ProjectConfig && App.ProjectConfig.getActiveProjectContext)
+        ? App.ProjectConfig.getActiveProjectContext()
+        : { activeSquadId: "", config: {} };
+      const cfg = (ctx && ctx.config) || {};
+      const activeSquadId = (ctx && ctx.activeSquadId) || "";
       const det = EI.detectSheetAndHeader(uploadedWorkbook, cfg, sheetName || undefined);
       const sel = det && det.selected;
       if (!sel || !Array.isArray(sel.rows)) {
         uploadedUnrecognized = 0;
         textarea.value = "";
+        renderUploadStatusBar("", 0);
         renderResults();
+        App.UI.showToast("未找到可解析的工作表", "warning");
         return;
       }
       const colMap = EI.mapColumns(sel.headerRow, cfg, null);
+      const startRow = (typeof sel.dataStartRowIndex === "number" && sel.dataStartRowIndex >= 0)
+        ? sel.dataStartRowIndex
+        : ((typeof sel.headerRowIndex === "number" ? sel.headerRowIndex : 0) + 1);
       const validRows = [];
       let unrecognized = 0;
-      for (let i = 0; i < sel.rows.length; i += 1) {
+      for (let i = startRow; i < sel.rows.length; i += 1) {
         const raw = sel.rows[i];
         if (!Array.isArray(raw) || raw.every(function (c) { return String(c == null ? "" : c).trim() === ""; })) {
           continue;
@@ -1287,17 +1291,25 @@
       }
       const reader = new FileReader();
       reader.onload = function (ev) {
-        try {
-          const buf = ev.target && ev.target.result;
-          uploadedWorkbook = EI.readWorkbookSafely(buf, file.name);
-          uploadedFileName = file.name || "施工报备表";
-          applySheetFromWorkbook(null);
-        } catch (err) {
-          uploadedWorkbook = null;
-          uploadedFileName = "";
-          statusBar.style.display = "none";
-          App.UI.showToast("文件解析失败：" + ((err && err.message) || "格式不支持"), "error");
-        }
+        const buf = ev.target && ev.target.result;
+        Promise.resolve()
+          .then(function () {
+            return EI.readWorkbookSafely(buf, file.name);
+          })
+          .then(function (wb) {
+            if (!wb || !Array.isArray(wb.SheetNames) || wb.SheetNames.length === 0) {
+              throw new Error("未读取到工作表");
+            }
+            uploadedWorkbook = wb;
+            uploadedFileName = file.name || "施工报备表";
+            applySheetFromWorkbook(null);
+          })
+          .catch(function (err) {
+            uploadedWorkbook = null;
+            uploadedFileName = "";
+            statusBar.style.display = "none";
+            App.UI.showToast("文件解析失败：" + ((err && err.message) || "格式不支持"), "error");
+          });
       };
       reader.onerror = function () {
         App.UI.showToast("读取本地文件失败", "error");
