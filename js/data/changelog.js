@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.45";
+  const APP_VERSION = "v2.6.46";
   const CHANGELOG = [
+    {
+      version: "v2.6.46",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "优化施工现场问题整改联动口径：未开具整改/停工通知书的小问题现场整改，不再自动计入「纠正公路违法行为」+1 次（仅勾选开具整改通知书或选择停工整改时计入）"
+      ]
+    },
     {
       version: "v2.6.45",
       date: "2026-12-30",

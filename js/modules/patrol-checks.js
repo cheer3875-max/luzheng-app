@@ -1466,6 +1466,7 @@
       if (!Array.isArray(site.rectifyLogs)) {
         site.rectifyLogs = [];
       }
+      const shouldCountViolation = isStopWork || Boolean(legalDocCb.checked);
       site.rectifyLogs.unshift({
         id: App.Utils.generateId("crect"),
         time: nowTimeStr,
@@ -1474,6 +1475,7 @@
         rectifyType: rectifyType,
         problem: problem,
         action: action,
+        issuedNotice: shouldCountViolation,
         resolved: resolvedNow,
         resolvedAt: resolvedNow ? nowTimeStr : "",
         imageIds: imgIds
@@ -1493,7 +1495,7 @@
       }
       site.updatedAt = now;
 
-      const syncRes = syncConstructionCheckToShift(site, 1);
+      const syncRes = syncConstructionCheckToShift(site, shouldCountViolation ? 1 : 0);
       const sm = App.Modules && App.Modules["shift-stats"];
       if (isStopWork && sm && typeof sm.adjustStopWorkNotices === "function") {
         sm.adjustStopWorkNotices(ctx.date, ctx.shiftKey, 1);
@@ -1542,7 +1544,9 @@
             (markExitingNow ? "、已标正在撤场" : "") +
             (toIssueCb.checked ? "、已生成跟踪回执事件" : "") +
             "）"
-          : "已记录施工问题整改（当班检查 +" + syncRes.checkedAdded + " 个，纠正违规 +1 次" + (legalDocCb.checked ? "，发出法律文书 +1 份" : "") + "）",
+          : "已记录施工问题整改（当班检查 +" + syncRes.checkedAdded + " 个" +
+            (shouldCountViolation ? "，纠正违规 +1 次" : "，未开整改通知书，不计入纠正违规") +
+            (legalDocCb.checked ? "，发出法律文书 +1 份" : "") + "）",
         "warning"
       );
     });
