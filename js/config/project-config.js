@@ -14,6 +14,12 @@
     projectId: "proj_g55_gz",
     projectName: "二广高速（三中队辖区示例配置）",
     timezoneOffset: "+08:00",
+    rules: {
+      requireFullTraversalBeforeReturn: true
+    },
+    featureFlags: {
+      hasServiceArea: true
+    },
     shiftSchedule: [
       { id: "morning", label: "早班" },
       { id: "middle", label: "中班" },

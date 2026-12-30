@@ -1408,6 +1408,80 @@
     onProceed();
   }
 
+  function normalizeStopKey(entry, lineCode) {
+    if (!entry) return "";
+    var nm = normalizeStationKey(entry.name || "");
+    var rawName = String(entry.name || "").trim();
+    var side = "";
+    if (/北区|北侧/.test(rawName)) side = "N";
+    else if (/南区|南侧/.test(rawName)) side = "S";
+    else if (/东区|东侧/.test(rawName)) side = "E";
+    else if (/西区|西侧/.test(rawName)) side = "W";
+    var lc = String(lineCode || entry.lineCode || "").trim().toUpperCase();
+    return [lc, nm, side].join("|");
+  }
+
+  function buildRequiredStopKeys(templateNodes, config) {
+    var cfg = config || (App.ProjectConfig && App.ProjectConfig.DEFAULT_PROJECT_CONFIG) || {};
+    var hasServiceArea = !(cfg.featureFlags && cfg.featureFlags.hasServiceArea === false);
+    var keys = [];
+    var seen = new Set();
+    (Array.isArray(templateNodes) ? templateNodes : []).forEach(function (nd) {
+      if (!nd) return;
+      var t = String(nd.nodeType || nd.entryType || "");
+      if (t === "base" || nd.isManualExtra) return;
+      if (t === "service_area" && !hasServiceArea) return;
+      var k = normalizeStopKey(nd, nd.lineCode);
+      if (!k || seen.has(k)) return;
+      seen.add(k);
+      keys.push(k);
+    });
+    return keys;
+  }
+
+  /**
+   * 通用「路线遍历完成才解锁回站终点」纯门控函数（零硬编码地名）。
+   */
+  function evaluateReturnToBaseGate(run, requiredStopKeys, rules) {
+    var r = rules || {};
+    var requireFull = r.requireFullTraversalBeforeReturn !== false;
+    if (!requireFull) {
+      return { returnUnlocked: true, pendingStopKeys: [], skippedStopKeys: [], reason: "rule_disabled" };
+    }
+    if (run && run.earlyReturnAuthorized === true) {
+      return { returnUnlocked: true, pendingStopKeys: [], skippedStopKeys: [], reason: "early_return" };
+    }
+    var reqKeys = Array.isArray(requiredStopKeys) ? requiredStopKeys.filter(Boolean) : [];
+    var entries = (run && Array.isArray(run.entries)) ? run.entries : [];
+    var waivedSet = new Set((run && Array.isArray(run.waivedSkipKeys)) ? run.waivedSkipKeys.map(String) : []);
+    var doneSet = new Set();
+    var skippedSet = new Set();
+    entries.forEach(function (e) {
+      if (!e || e.entryType === "base" || e.isManualExtra) return;
+      var k = normalizeStopKey(e, e.lineCode);
+      if (!k) return;
+      if (e.arrivedAt && !e.skipped) doneSet.add(k);
+      else if (e.skipped) skippedSet.add(k);
+    });
+    var pendingStopKeys = [];
+    var skippedStopKeys = [];
+    reqKeys.forEach(function (k) {
+      if (doneSet.has(k)) return;
+      if (skippedSet.has(k)) {
+        if (!waivedSet.has(k)) skippedStopKeys.push(k);
+      } else {
+        pendingStopKeys.push(k);
+      }
+    });
+    if (pendingStopKeys.length > 0) {
+      return { returnUnlocked: false, pendingStopKeys: pendingStopKeys, skippedStopKeys: skippedStopKeys, reason: "has_pending" };
+    }
+    if (skippedStopKeys.length > 0) {
+      return { returnUnlocked: false, pendingStopKeys: [], skippedStopKeys: skippedStopKeys, reason: "has_unwaived_skipped" };
+    }
+    return { returnUnlocked: true, pendingStopKeys: [], skippedStopKeys: [], reason: "all_traversed" };
+  }
+
   function createReturnBaseEntry(direction) {
     var d = dirToLabel(direction || "广西方向");
     return {
@@ -1440,13 +1514,17 @@
         geo: null, autoMatchedIssueIds: [], linkedIssueIds: [], linkedConstructionIds: [], excludedIds: []
       });
     }
-    // 保底回程基地站：visitedTollGates / visitedServiceAreas 绝不删空回程四会中心站
+    var rules = (App.ProjectConfig && App.ProjectConfig.DEFAULT_PROJECT_CONFIG && App.ProjectConfig.DEFAULT_PROJECT_CONFIG.rules) || {};
+    var reqKeys = Array.isArray(currentRun.requiredStopKeys) && currentRun.requiredStopKeys.length > 0
+      ? currentRun.requiredStopKeys
+      : buildRequiredStopKeys(currentRun.entries);
+    var gate = evaluateReturnToBaseGate({ entries: kept, waivedSkipKeys: currentRun.waivedSkipKeys, earlyReturnAuthorized: currentRun.earlyReturnAuthorized }, reqKeys, rules);
     var hasPendingBaseAfter = kept.slice(idx + 1).some(function (x) {
       return x && x.entryType === "base" && !x.skipped && !x.arrivedAt;
     });
     var isCurrentReturnBase = entry && entry.entryType === "base" && entry.baseRole === "end";
-    if (!hasPendingBaseAfter && !isCurrentReturnBase) {
-      kept.push(createReturnBaseEntry((entry && entry.direction) || "广西方向"));
+    if (gate.returnUnlocked && !hasPendingBaseAfter && !isCurrentReturnBase) {
+      kept.push(createReturnBaseEntry((entry && (entry.outgoingDirection || entry.direction)) || "广西方向"));
     }
     currentRun.entries = kept;
   }
@@ -2677,6 +2755,25 @@
           });
         });
         if (currentRun.status === "active") {
+          addMoreAction("提前返站（应急出口）", function () {
+            var reqK = Array.isArray(currentRun.requiredStopKeys) && currentRun.requiredStopKeys.length > 0
+              ? currentRun.requiredStopKeys
+              : buildRequiredStopKeys(currentRun.entries);
+            var gNow = evaluateReturnToBaseGate(currentRun, reqK, {});
+            var missCount = gNow.pendingStopKeys.length + gNow.skippedStopKeys.length;
+            App.UI.confirmDialog(
+              "确认提前返站？",
+              missCount > 0 ? ("当前仍有 " + missCount + " 处必巡站点未遍历完成，确认因突发情况提前返站并解锁回站操作卡吗？") : "已满足回站条件，确认解锁回站操作卡吗？",
+              { confirmText: "确认提前返站" }
+            ).then(function (ok) {
+              if (!ok) return;
+              currentRun.earlyReturnAuthorized = true;
+              currentRun.earlyReturnAt = formatIsoWithOffset(Date.now());
+              currentRun.updatedAt = Date.now();
+              App.CustomDB.savePatrolRouteRun(currentRun);
+              rerender();
+            });
+          });
           addMoreAction("结束本趟", function () {
             currentRun.status = "finished";
             currentRun.finishedAt = formatIsoWithOffset(Date.now());
@@ -2715,7 +2812,7 @@
             nodeName: ldSt.name || "四会中心站",
             direction: ldDir,
             state: currentRun.status === "finished" ? "standby" : "passed",
-            updatedAt: ldSt.leftAt || ldSt.arrivedAt
+            updatedAt: ldSt.arrivedAt
           });
         }
       }
@@ -4451,6 +4548,9 @@
     sanitizeNoteForDisplay: sanitizeNoteForDisplay,
     buildShiftTimeIso: buildShiftTimeIso,
     parseMonitorAlertText: parseMonitorAlertText,
+    normalizeStopKey: normalizeStopKey,
+    buildRequiredStopKeys: buildRequiredStopKeys,
+    evaluateReturnToBaseGate: evaluateReturnToBaseGate,
     createReturnBaseEntry: createReturnBaseEntry,
     recomputeDynamicNextEntry: recomputeDynamicNextEntry,
     isRealStationEntry: isRealStationEntry,

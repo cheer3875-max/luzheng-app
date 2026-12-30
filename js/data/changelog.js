@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.97";
+  const APP_VERSION = "v2.6.98";
   const CHANGELOG = [
+    {
+      version: "v2.6.98",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "新增配置驱动的「路线遍历完成才解锁回站终点」纯门控 evaluateReturnToBaseGate() 与 requiredStopKeys 快照（支持 featureFlags.hasServiceArea: false 与 rules.requireFullTraversalBeforeReturn: false）",
+        "新增「更多 ▾ → 提前返站（应急出口）」二次确认解锁；统一顶条「最近位置」与轨内标题时间字段（均为 arrivedAt），消除 1 分钟差值"
+      ]
+    },
     {
       version: "v2.6.97",
       date: "2026-12-30",
