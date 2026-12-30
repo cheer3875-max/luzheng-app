@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.71";
+  const APP_VERSION = "v2.6.72";
   const CHANGELOG = [
+    {
+      version: "v2.6.72",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "默认巡查路线精简为 9 节点（5 个收费站各 1 次、龙甫南/北服务区各 1 次），旧模板检测重复站时显示「含重复停靠站 · 一键去重」（不静默覆写）",
+        "修复跳过重排：service_area / base 原地灰显不跨掉头；收费站跳过使用固定 origOrder 降序稳定排列，消除多站跳过乱序 Bug",
+        "强化「临时下收费站」快捷添加：置于「在此后插一条」首项与「更多 ▾」菜单，支持快捷选站/动作、自动继承当前方向、标「临时下站」及二次确认删除"
+      ]
+    },
     {
       version: "v2.6.71",
       date: "2026-12-30",

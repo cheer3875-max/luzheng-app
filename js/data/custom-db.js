@@ -2215,6 +2215,10 @@
           return {
             entryId: String(e.entryId || ("e_" + idx)).trim(),
             nodeId: String(e.nodeId || "").trim(),
+            origOrder: isFinite(Number(e.origOrder)) ? Number(e.origOrder) : idx,
+            isTempStop: Boolean(e.isTempStop),
+            relocatedFromSkip: Boolean(e.relocatedFromSkip),
+            recheckBadge: typeof e.recheckBadge === "string" ? e.recheckBadge : "",
             entryType: String(e.entryType || "toll_gate").trim(),
             name: String(e.name || "").trim(),
             arrivedAt: String(e.arrivedAt || "").trim(),

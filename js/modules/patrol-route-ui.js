@@ -227,15 +227,25 @@
   }
 
   /**
-   * 核心规则：跳过站点自动移至下一掉头节点 U 之后（翻转方向并标「补查」）。
-   * - U 后同方向已存在同名站点时防重，直接标记既有返程站「去程跳过 · 补查」
-   * - 多站连续跳过移至 U 后按返程物理顺序反转
-   * - 前方无掉头节点时原地灰显 skipped: true
+   * 核心规则：
+   * - service_area / base（单侧场区与基站）：跳过原地灰显，严禁跨掉头移到对向车道
+   * - toll_gate（收费站）：向后找最近未跳过掉头节点 U，移至 U 之后并翻转方向、标「补查」；
+   *   多站跳过时严格按不变的 origOrder 降序稳定排列（与跳过点击顺序无关）
+   * - U 后同方向已存在同名站点时合并标为「去程跳过 · 补查」，不重复生成
    */
   function relocateSkippedEntry(entries, skipIdx) {
-    var list = Array.isArray(entries) ? entries.map(function (x) { return Object.assign({}, x); }) : [];
+    var list = Array.isArray(entries) ? entries.map(function (x, i) {
+      var copy = Object.assign({}, x);
+      if (copy && !isFinite(Number(copy.origOrder))) copy.origOrder = i;
+      return copy;
+    }) : [];
     var target = list[skipIdx];
     if (!target) return { entries: list, relocated: false };
+    var tType = String(target.entryType || "toll_gate");
+    if (tType === "service_area" || tType === "base") {
+      target.skipped = true;
+      return { entries: list, relocated: false, reason: "stay_in_place" };
+    }
     var uturnIdx = -1;
     for (var i = skipIdx + 1; i < list.length; i++) {
       if (list[i] && !list[i].skipped && (list[i].didUturn || list[i].isUturn)) {
@@ -274,7 +284,63 @@
     removed.relocatedFromSkip = true;
     removed.recheckBadge = "补查";
     list.splice(adjustedUturnIdx + 1, 0, removed);
+
+    // 对紧邻 U 之后的「补查」站群按 origOrder 降序稳定重排（彻底消除跳过顺序导致的乱序 Bug）
+    var blkStart = adjustedUturnIdx + 1;
+    var blkEnd = blkStart;
+    while (blkEnd < list.length && list[blkEnd] && list[blkEnd].relocatedFromSkip && list[blkEnd].recheckBadge === "补查") {
+      blkEnd += 1;
+    }
+    if (blkEnd - blkStart > 1) {
+      var block = list.slice(blkStart, blkEnd).sort(function (a, b) {
+        return (Number(b.origOrder) || 0) - (Number(a.origOrder) || 0);
+      });
+      for (var k = 0; k < block.length; k++) {
+        list[blkStart + k] = block[k];
+      }
+    }
     return { entries: list, relocated: true, mergedIntoExisting: false };
+  }
+
+  /**
+   * 检测模板中是否存在重复收费站或重复同区服务区（不删改原模板）。
+   */
+  function detectDuplicateTemplateStops(tpl) {
+    var nodes = (tpl && Array.isArray(tpl.nodes)) ? tpl.nodes : [];
+    var seenToll = {};
+    var seenSa = {};
+    var dups = [];
+    nodes.forEach(function (n) {
+      if (!n || !n.name) return;
+      var nm = String(n.name).trim();
+      if (n.nodeType === "toll_gate") {
+        if (seenToll[nm]) dups.push(nm);
+        seenToll[nm] = true;
+      } else if (n.nodeType === "service_area") {
+        if (seenSa[nm]) dups.push(nm);
+        seenSa[nm] = true;
+      }
+    });
+    return dups;
+  }
+
+  function deduplicateTemplate(tpl) {
+    if (!tpl || !Array.isArray(tpl.nodes)) return tpl;
+    var seenToll = {};
+    var seenSa = {};
+    var nextNodes = tpl.nodes.filter(function (n) {
+      if (!n || !n.name) return true;
+      var nm = String(n.name).trim();
+      if (n.nodeType === "toll_gate") {
+        if (seenToll[nm]) return false;
+        seenToll[nm] = true;
+      } else if (n.nodeType === "service_area") {
+        if (seenSa[nm]) return false;
+        seenSa[nm] = true;
+      }
+      return true;
+    });
+    return Object.assign({}, tpl, { nodes: nextNodes, updatedAt: Date.now() });
   }
 
   function undoRelocatedEntry(entries, entryId) {
@@ -762,6 +828,7 @@
     var sq = squadId || getCurrentSquadId();
     var now = Date.now();
     if (kind === "gz_first") {
+      // 9 节点默认路线：5 收费站各 1 次、龙甫南/北服务区各 1 次（无重复）
       return {
         id: "prt_gz_" + now.toString(36),
         squadId: sq,
@@ -770,21 +837,20 @@
         headerRouteLines: ["1.二广高速（黄田至云东海段）四会中心站--云东海--黄田--四会中心站"],
         nodes: [
           { nodeId: "gz_1", name: "四会中心站", nodeType: "base", allowUturn: false, defaultUturn: false, outDirection: "up", stake: "", stakeM: null, defaultAction: "depart", mergeWithPrevOpt: false, noteTemplate: BASE_TEMPLATES.depart },
-          { nodeId: "gz_2_sa", name: "龙甫服务区南区", nodeType: "service_area", allowUturn: false, defaultUturn: false, outDirection: "up", stake: "K2677+794", stakeM: 2677794, defaultAction: "service_area", mergeWithPrevOpt: false, noteTemplate: SERVICE_AREA_TPL },
           { nodeId: "gz_2", name: "大旺站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "up", stake: "K2693+786", stakeM: 2693786, defaultAction: "pass", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[0].tpl },
           { nodeId: "gz_3", name: "唐家站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "up", stake: "K2705+942", stakeM: 2705942, defaultAction: "plaza_and_refuse", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[2].tpl },
           { nodeId: "gz_4", name: "云东海站", nodeType: "toll_gate", allowUturn: true, defaultUturn: true, outDirection: "down", stake: "K2706+000", stakeM: 2706000, defaultAction: "uturn", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[3].tpl },
-          { nodeId: "gz_5", name: "唐家站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "down", stake: "K2705+942", stakeM: 2705942, defaultAction: "pass", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[0].tpl },
-          { nodeId: "gz_6", name: "大旺站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "down", stake: "K2693+786", stakeM: 2693786, defaultAction: "pass", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[0].tpl },
-          { nodeId: "gz_7", name: "龙甫服务区北区", nodeType: "service_area", allowUturn: false, defaultUturn: false, outDirection: "down", stake: "K2677+794", stakeM: 2677794, defaultAction: "service_area", mergeWithPrevOpt: false, noteTemplate: SERVICE_AREA_TPL },
-          { nodeId: "gz_8", name: "四会西站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "down", stake: "K2671+133", stakeM: 2671133, defaultAction: "refuse_overload", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[1].tpl },
-          { nodeId: "gz_9", name: "黄田站", nodeType: "toll_gate", allowUturn: true, defaultUturn: true, outDirection: "up", stake: "K2659+073", stakeM: 2659073, defaultAction: "uturn", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[3].tpl },
-          { nodeId: "gz_11", name: "四会中心站", nodeType: "base", allowUturn: false, defaultUturn: false, outDirection: "up", stake: "", stakeM: null, defaultAction: "return_standby", mergeWithPrevOpt: false, noteTemplate: BASE_TEMPLATES.return_standby }
+          { nodeId: "gz_5", name: "龙甫服务区北区", nodeType: "service_area", allowUturn: false, defaultUturn: false, outDirection: "down", stake: "K2677+794", stakeM: 2677794, defaultAction: "service_area", mergeWithPrevOpt: false, noteTemplate: SERVICE_AREA_TPL },
+          { nodeId: "gz_6", name: "四会西站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "down", stake: "K2671+133", stakeM: 2671133, defaultAction: "refuse_overload", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[1].tpl },
+          { nodeId: "gz_7", name: "黄田站", nodeType: "toll_gate", allowUturn: true, defaultUturn: true, outDirection: "up", stake: "K2659+073", stakeM: 2659073, defaultAction: "uturn", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[3].tpl },
+          { nodeId: "gz_8", name: "龙甫服务区南区", nodeType: "service_area", allowUturn: false, defaultUturn: false, outDirection: "up", stake: "K2677+794", stakeM: 2677794, defaultAction: "service_area", mergeWithPrevOpt: false, noteTemplate: SERVICE_AREA_TPL },
+          { nodeId: "gz_9", name: "四会中心站", nodeType: "base", allowUturn: false, defaultUturn: false, outDirection: "up", stake: "", stakeM: null, defaultAction: "return_standby", mergeWithPrevOpt: false, noteTemplate: BASE_TEMPLATES.return_standby }
         ],
         updatedAt: now,
         deleted: false
       };
     }
+    // 9 节点默认路线：5 收费站各 1 次、龙甫南/北服务区各 1 次（无重复）
     return {
       id: "prt_gx_" + now.toString(36),
       squadId: sq,
@@ -793,15 +859,14 @@
       headerRouteLines: ["1.二广高速（黄田至云东海段）四会中心站--黄田--云东海--四会中心站"],
       nodes: [
         { nodeId: "gx_1", name: "四会中心站", nodeType: "base", allowUturn: false, defaultUturn: false, outDirection: "down", stake: "", stakeM: null, defaultAction: "depart", mergeWithPrevOpt: false, noteTemplate: BASE_TEMPLATES.depart },
-        { nodeId: "gx_2", name: "龙甫服务区北区", nodeType: "service_area", allowUturn: false, defaultUturn: false, outDirection: "down", stake: "", stakeM: null, defaultAction: "service_area", mergeWithPrevOpt: false, noteTemplate: SERVICE_AREA_TPL },
-        { nodeId: "gx_3", name: "四会西站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "down", stake: "", stakeM: null, defaultAction: "refuse_overload", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[1].tpl },
-        { nodeId: "gx_4", name: "黄田站", nodeType: "toll_gate", allowUturn: true, defaultUturn: true, outDirection: "up", stake: "", stakeM: null, defaultAction: "uturn", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[3].tpl },
-        { nodeId: "gx_5", name: "龙甫服务区南区", nodeType: "service_area", allowUturn: false, defaultUturn: false, outDirection: "up", stake: "", stakeM: null, defaultAction: "service_area", mergeWithPrevOpt: false, noteTemplate: SERVICE_AREA_TPL },
-        { nodeId: "gx_6", name: "大旺站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "up", stake: "", stakeM: null, defaultAction: "pass", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[0].tpl },
-        { nodeId: "gx_7", name: "唐家站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "up", stake: "", stakeM: null, defaultAction: "plaza_and_refuse", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[2].tpl },
-        { nodeId: "gx_8", name: "云东海站", nodeType: "toll_gate", allowUturn: true, defaultUturn: true, outDirection: "down", stake: "", stakeM: null, defaultAction: "uturn", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[3].tpl },
-        { nodeId: "gx_9", name: "大旺站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "down", stake: "", stakeM: null, defaultAction: "pass", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[0].tpl },
-        { nodeId: "gx_10", name: "四会中心站", nodeType: "base", allowUturn: false, defaultUturn: false, outDirection: "down", stake: "", stakeM: null, defaultAction: "return_standby", mergeWithPrevOpt: false, noteTemplate: BASE_TEMPLATES.return_standby }
+        { nodeId: "gx_2", name: "龙甫服务区北区", nodeType: "service_area", allowUturn: false, defaultUturn: false, outDirection: "down", stake: "K2677+794", stakeM: 2677794, defaultAction: "service_area", mergeWithPrevOpt: false, noteTemplate: SERVICE_AREA_TPL },
+        { nodeId: "gx_3", name: "四会西站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "down", stake: "K2671+133", stakeM: 2671133, defaultAction: "refuse_overload", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[1].tpl },
+        { nodeId: "gx_4", name: "黄田站", nodeType: "toll_gate", allowUturn: true, defaultUturn: true, outDirection: "up", stake: "K2659+073", stakeM: 2659073, defaultAction: "uturn", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[3].tpl },
+        { nodeId: "gx_5", name: "龙甫服务区南区", nodeType: "service_area", allowUturn: false, defaultUturn: false, outDirection: "up", stake: "K2677+794", stakeM: 2677794, defaultAction: "service_area", mergeWithPrevOpt: false, noteTemplate: SERVICE_AREA_TPL },
+        { nodeId: "gx_6", name: "大旺站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "up", stake: "K2693+786", stakeM: 2693786, defaultAction: "pass", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[0].tpl },
+        { nodeId: "gx_7", name: "唐家站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "up", stake: "K2705+942", stakeM: 2705942, defaultAction: "plaza_and_refuse", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[2].tpl },
+        { nodeId: "gx_8", name: "云东海站", nodeType: "toll_gate", allowUturn: true, defaultUturn: true, outDirection: "down", stake: "K2706+000", stakeM: 2706000, defaultAction: "uturn", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[3].tpl },
+        { nodeId: "gx_9", name: "四会中心站", nodeType: "base", allowUturn: false, defaultUturn: false, outDirection: "down", stake: "", stakeM: null, defaultAction: "return_standby", mergeWithPrevOpt: false, noteTemplate: BASE_TEMPLATES.return_standby }
       ],
       updatedAt: now,
       deleted: false
@@ -1256,6 +1321,7 @@
       return {
         entryId: "e_" + Date.now().toString(36) + "_" + idx + "_" + Math.floor(Math.random() * 1000),
         nodeId: n.nodeId || "",
+        origOrder: idx,
         entryType: n.nodeType || "toll_gate",
         name: n.name || "",
         arrivedAt: "",
@@ -1371,7 +1437,7 @@
     body.className = "section-stack";
     var typeSel = document.createElement("select"); typeSel.className = "form-control";
     [
-      { k: "toll_gate", l: "临时停靠收费站（如大旺站拒超）" },
+      { k: "toll_gate", l: "临时下收费站（如大旺站拒超）" },
       { k: "special_check", l: "专项检查点（蕉园分离桥/北江特大桥/隧道广播）" },
       { k: "construction_check", l: "施工现场检查" },
       { k: "obstacle_acc", l: "路面障碍物 / 路产受损事故" },
@@ -1384,6 +1450,44 @@
     var nameIn = document.createElement("input");
     nameIn.type = "text"; nameIn.className = "form-control";
     nameIn.placeholder = "名称（如：大旺站 / 机动班组 / 蕉园分离桥）";
+    var tempActionKey = "refuse_overload";
+    var tollQuickWrap = document.createElement("div");
+    tollQuickWrap.className = "section-stack";
+    var stationChips = document.createElement("div");
+    stationChips.className = "chip-scroll-x";
+    ["大旺站", "唐家站", "云东海站", "四会西站", "黄田站"].forEach(function (stName) {
+      var sb = document.createElement("button");
+      sb.type = "button"; sb.className = "quick-tag-btn"; sb.textContent = stName;
+      sb.addEventListener("click", function () {
+        nameIn.value = stName;
+        renderActionChips();
+      });
+      stationChips.appendChild(sb);
+    });
+    var actionChips = document.createElement("div");
+    actionChips.className = "chip-scroll-x";
+    function renderActionChips() {
+      actionChips.textContent = "";
+      var modes = getAllowedTollGateModes(nameIn.value.trim() || "大旺站");
+      if (!modes.some(function (m) { return m.key === tempActionKey; })) {
+        tempActionKey = (modes[0] && modes[0].key) || "uturn";
+      }
+      modes.forEach(function (m) {
+        var ab = document.createElement("button");
+        ab.type = "button";
+        ab.className = "chip-btn" + (tempActionKey === m.key ? " is-active" : "");
+        ab.textContent = m.label;
+        ab.addEventListener("click", function () {
+          tempActionKey = m.key;
+          renderActionChips();
+        });
+        actionChips.appendChild(ab);
+      });
+    }
+    renderActionChips();
+    tollQuickWrap.appendChild(App.UI.createFormGroup("快捷选收费站", stationChips));
+    tollQuickWrap.appendChild(App.UI.createFormGroup("本次下站动作", actionChips));
+
     var spSel = document.createElement("select"); spSel.className = "form-control";
     SPECIAL_CHECK_TEMPLATES.forEach(function (sp) {
       var opt = document.createElement("option"); opt.value = sp.key; opt.textContent = sp.label;
@@ -1393,8 +1497,10 @@
     spWrap.style.display = "none";
     typeSel.addEventListener("change", function () {
       spWrap.style.display = typeSel.value === "special_check" ? "block" : "none";
+      tollQuickWrap.style.display = typeSel.value === "toll_gate" ? "flex" : "none";
     });
     body.appendChild(App.UI.createFormGroup("插入类型", typeSel));
+    body.appendChild(tollQuickWrap);
     body.appendChild(spWrap);
     body.appendChild(App.UI.createFormGroup("节点名称", nameIn));
 
@@ -1428,8 +1534,15 @@
       var tpl = "";
       var nm = nameIn.value.trim();
       var entryType = t;
+      var chosenAction = t === "toll_gate" ? tempActionKey : "custom";
+      var isUturnAdd = false;
       if (t === "mobile_team") { tpl = EXTRA_TEMPLATES.mobile_team; if (!nm) nm = "机动班组"; }
-      else if (t === "toll_gate") { tpl = TOLL_GATE_MODES[4].tpl; if (!nm) nm = "大旺站"; }
+      else if (t === "toll_gate") {
+        if (!nm) nm = "大旺站";
+        var foundMode = TOLL_GATE_MODES.find(function (m) { return m.key === chosenAction; }) || TOLL_GATE_MODES[1];
+        tpl = foundMode.tpl;
+        isUturnAdd = (chosenAction === "uturn" || chosenAction === "assist_refuse_uturn");
+      }
       else if (t === "special_check") {
         var found = SPECIAL_CHECK_TEMPLATES.find(function (x) { return x.key === spSel.value; }) || SPECIAL_CHECK_TEMPLATES[0];
         tpl = found.tpl; if (!nm) nm = found.label;
@@ -1437,15 +1550,19 @@
       else if (t === "obstacle_acc") { entryType = "obstacle"; tpl = EXTRA_TEMPLATES.obstacle; if (!nm) nm = "障碍物/事故"; }
       else { tpl = "{开始时间}{节点}"; if (!nm) nm = "补充记录"; }
       var nowIso = formatIsoWithOffset(Date.now());
-      var curDir = (run.entries[afterIdx] && run.entries[afterIdx].direction) || "广州方向";
+      var pCtxAdd = deriveCurrentPatrolContext(run);
+      var baseDir = (pCtxAdd && pCtxAdd.currentDirection) || (run.entries[afterIdx] && run.entries[afterIdx].direction) || "广州方向";
+      var curDir = isUturnAdd ? oppositeDir(baseDir) : baseDir;
       var newEntry = {
         entryId: "e_ins_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1000),
         nodeId: "", entryType: entryType, name: nm,
-        arrivedAt: nowIso, leftAt: "", subLeftAt: "", direction: curDir, didUturn: false,
-        actionMode: t === "toll_gate" ? "refuse_overload" : "custom",
+        origOrder: afterIdx + 0.5,
+        isTempStop: t === "toll_gate",
+        arrivedAt: "", leftAt: "", subLeftAt: "", direction: curDir, didUturn: isUturnAdd,
+        actionMode: chosenAction,
         serviceAreaFlags: { hygieneScope: "", parkPrefix: "", lngConstructionEnclosed: false },
         skipped: false,
-        note: renderNodeNoteTemplate(tpl, { name: nm, arrivedAt: nowIso, direction: curDir }),
+        note: renderNodeNoteTemplate(tpl, { name: nm, direction: curDir, newDirection: curDir }),
         geo: null, autoMatchedIssueIds: [], linkedIssueIds: [], linkedConstructionIds: [], excludedIds: []
       };
       var insertPos = Math.min(run.entries.length, Math.max(0, afterIdx + 1));
@@ -1664,6 +1781,9 @@
         rerender();
       });
       if (currentRun) {
+        addMoreAction("临时下收费站", function () {
+          openInsertEntryModal(Math.max(0, (currentRun.entries || []).length - 1), currentRun, rerender);
+        });
         addMoreAction("复制整班合并", function () {
           var same = runs.filter(function (r) { return r.shiftDate === currentRun.shiftDate && r.shiftType === currentRun.shiftType; });
           App.Utils.copyText(exportShiftReportText(same)).then(function (ok) {
@@ -2104,7 +2224,8 @@
         // 修正掉头方向文案：节点本身存储的就是掉头后的驶离方向（黄田->往广州，云东海->往广西）
         var isTrueUturn = Boolean(e.didUturn) && e.actionMode !== "pass" && e.actionMode !== "refuse_overload" && e.actionMode !== "plaza_and_refuse";
         var uturnText = isTrueUturn ? ("掉头→" + shortDirLabel(dir)) : shortDirLabel(dir);
-        var badgeSuffix = e.recheckBadge ? (" · " + e.recheckBadge) : "";
+        var tempSuffix = e.isTempStop ? " · 临时下站" : "";
+        var badgeSuffix = tempSuffix + (e.recheckBadge ? (" · " + e.recheckBadge) : "");
 
         if (!isExpanded) {
           // 折叠单行
@@ -2341,6 +2462,21 @@
           rerender();
         });
         ops.appendChild(finishBtn); ops.appendChild(cpOne); ops.appendChild(insBtn); ops.appendChild(skipBtn);
+        if (e.isTempStop) {
+          var delTempBtn = document.createElement("button"); delTempBtn.type = "button";
+          delTempBtn.className = "btn btn-sm btn-danger-outline pr-mini-btn"; delTempBtn.textContent = "删除临时站";
+          delTempBtn.addEventListener("click", function () {
+            App.UI.confirmDialog("删除临时下站", "确认删除临时添加的「" + (e.name || "收费站") + "」吗？", { confirmText: "确认删除", danger: true }).then(function (ok) {
+              if (!ok) return;
+              currentRun.entries = currentRun.entries.filter(function (x) { return x && x.entryId !== e.entryId; });
+              sharedExpandedEntryId = "";
+              currentRun.updatedAt = Date.now();
+              App.CustomDB.savePatrolRouteRun(currentRun);
+              rerender();
+            });
+          });
+          ops.appendChild(delTempBtn);
+        }
         if (e.relocatedFromSkip) {
           var undoMoveBtn = document.createElement("button"); undoMoveBtn.type = "button";
           undoMoveBtn.className = "btn btn-sm btn-outline pr-mini-btn"; undoMoveBtn.textContent = "放回原位";
@@ -2446,6 +2582,12 @@
       topRow.appendChild(impGz); topRow.appendChild(impGx);
       contentBox.appendChild(topRow);
 
+      var tplNote = document.createElement("div");
+      tplNote.className = "text-muted";
+      tplNote.style.cssText = "font-size:12px;line-height:1.45;";
+      tplNote.textContent = "默认每趟各收费站 1 次、服务区每区 1 次；特殊情况请在当班手动添加临时下站";
+      contentBox.appendChild(tplNote);
+
       if (tpls.length === 0) {
         contentBox.appendChild(App.UI.createEmptyState("暂无路线模板", "点击上方按钮导入「先往广州」或「先往广西」路线框架。"));
         return;
@@ -2455,6 +2597,18 @@
         var head = document.createElement("div"); head.className = "card-header";
         var title = document.createElement("strong"); title.textContent = cleanTemplateDisplayName(tpl.name) + "（" + (tpl.nodes ? tpl.nodes.length : 0) + " 节点）";
         var ops = document.createElement("div"); ops.className = "badge-row";
+        var dups = detectDuplicateTemplateStops(tpl);
+        if (dups.length > 0) {
+          var dupBtn = document.createElement("button"); dupBtn.type = "button";
+          dupBtn.className = "btn btn-sm btn-outline pr-mini-btn";
+          dupBtn.textContent = "含重复停靠站 · 一键去重";
+          dupBtn.addEventListener("click", function () {
+            App.CustomDB.savePatrolRouteTemplate(deduplicateTemplate(tpl));
+            App.UI.showToast("已完成模板去重", "success");
+            renderTemplatesView();
+          });
+          ops.appendChild(dupBtn);
+        }
         var startBtn = document.createElement("button"); startBtn.type = "button"; startBtn.className = "btn btn-sm btn-primary pr-mini-btn"; startBtn.textContent = "以此开趟";
         startBtn.addEventListener("click", function () {
           var run = createRunFromTemplate(tpl);
@@ -2533,6 +2687,8 @@
     previewEntryNote: previewEntryNote,
     relocateSkippedEntry: relocateSkippedEntry,
     undoRelocatedEntry: undoRelocatedEntry,
+    detectDuplicateTemplateStops: detectDuplicateTemplateStops,
+    deduplicateTemplate: deduplicateTemplate,
     assignConstructionsToLegs: assignConstructionsToLegs,
     validatePatrolCheckinGuard: validatePatrolCheckinGuard,
     validateEndTimeGuard: validateEndTimeGuard,
