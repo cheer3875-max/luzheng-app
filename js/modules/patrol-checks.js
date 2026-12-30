@@ -2163,6 +2163,49 @@
     info.textContent = (site.stake ? site.stake + " " : "") + (site.title || "涉路施工");
     body.appendChild(info);
 
+    // 联系人与一键拨号电话（从施工方/联系人/安全员/备注提取）
+    const contactTextParts = [
+      site.contractor ? String(site.contractor).trim() : "",
+      site.contact ? String(site.contact).trim() : "",
+      site.safetyOfficer ? ("安全员：" + String(site.safetyOfficer).trim()) : "",
+      site.phone ? String(site.phone).trim() : ""
+    ].filter(Boolean);
+    const contactHaystack = contactTextParts.concat(site.note ? [String(site.note)] : []).join(" ");
+    const phoneMatches = [];
+    const phoneSeen = {};
+    const phoneRe = /(1[3-9]\d{9}|0\d{2,3}-?\d{7,8})/g;
+    let pm;
+    while ((pm = phoneRe.exec(contactHaystack)) !== null) {
+      if (!phoneSeen[pm[1]]) {
+        phoneSeen[pm[1]] = true;
+        phoneMatches.push(pm[1]);
+      }
+    }
+    if (contactTextParts.length > 0 || phoneMatches.length > 0) {
+      const contactBox = document.createElement("div");
+      contactBox.style.cssText = "padding:8px 10px;border-radius:10px;border:1px solid var(--border);background:var(--bg-subtle);display:flex;flex-direction:column;gap:6px;";
+      if (contactTextParts.length > 0) {
+        const cTxt = document.createElement("div");
+        cTxt.style.cssText = "font-size:12.5px;line-height:1.45;color:var(--text-main);";
+        cTxt.textContent = "施工/联系：" + contactTextParts.join(" · ");
+        contactBox.appendChild(cTxt);
+      }
+      if (phoneMatches.length > 0) {
+        const callRow = document.createElement("div");
+        callRow.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;";
+        phoneMatches.forEach(function (ph) {
+          const a = document.createElement("a");
+          a.href = "tel:" + ph;
+          a.className = "btn btn-sm btn-outline";
+          a.style.cssText = "text-decoration:none;min-height:32px;display:inline-flex;align-items:center;";
+          a.textContent = "拨打 " + ph;
+          callRow.appendChild(a);
+        });
+        contactBox.appendChild(callRow);
+      }
+      body.appendChild(contactBox);
+    }
+
     let closeFn = null;
     if (exitStatus !== "正在撤场") {
       const exitingBtn = document.createElement("button");
@@ -2526,6 +2569,12 @@
         sBadge.style.flexShrink = "0";
         titleWrap.appendChild(sBadge);
       }
+      const catTagCard = site.workCategory === "special" ? "专项" : (site.workCategory === "daily" ? "日养" : "");
+      if (catTagCard) {
+        const cBadge = App.UI.createBadge(catTagCard, site.workCategory === "special" ? "primary" : "neutral");
+        cBadge.style.flexShrink = "0";
+        titleWrap.appendChild(cBadge);
+      }
       const titleEl = document.createElement("h3");
       titleEl.className = "card-title pc-site-title";
       titleEl.textContent = site.title || "";
@@ -2610,8 +2659,8 @@
         toggleCatBtn.type = "button";
         toggleCatBtn.className = "btn btn-sm " + (curCat === "special" ? "btn-primary" : "btn-outline");
         toggleCatBtn.style.cssText = "min-height:24px;padding:1px 8px;font-size:11px;border-radius:999px;" + (curCat === "" ? "border-style:dashed;" : "");
-        toggleCatBtn.textContent = curCat === "special" ? "专项" : (curCat === "daily" ? "日常" : "未分类 · 点此归类");
-        toggleCatBtn.title = "点击一键切换 日常 / 专项 分类";
+        toggleCatBtn.textContent = curCat === "special" ? "专项" : (curCat === "daily" ? "日养" : "未分类 · 点此归类");
+        toggleCatBtn.title = "点击一键切换 日养 / 专项 分类";
         toggleCatBtn.addEventListener("click", function () {
           site.workCategory = curCat === "special" ? "daily" : "special";
           site.updatedAt = Date.now();
@@ -2624,7 +2673,8 @@
           });
           recomputeShiftConstructionStat(ctxNow.date, ctxNow.shiftKey);
           App.commitData();
-          App.UI.showToast("已归类为「" + (site.workCategory === "special" ? "专项" : "日常") + "」，统计已重算", "info");
+          rerenderActiveHost();
+          App.UI.showToast("已归类为「" + (site.workCategory === "special" ? "专项" : "日养") + "」，统计已重算", "info");
         });
         clsRow.appendChild(toggleCatBtn);
 

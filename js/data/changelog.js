@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.43";
+  const APP_VERSION = "v2.6.44";
   const CHANGELOG = [
+    {
+      version: "v2.6.44",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "修复「总体施工详情」弹窗内「未分类 · 点此归类」点击无反应 bug（根因：提交后未调用 rerenderActiveHost() 重绘弹窗容器），并统一文案为「专项 / 日养」",
+        "「施工 → 更多 ▾」弹窗顶部新增施工方/联系人信息与一键拨号按钮（自动提取手机号/座机生成 tel: 拨打按钮）",
+        "「当班巡查」内嵌施工卡片及「总体施工详情」卡片在施工内容标题前清晰标注「专项」/「日养」徽章"
+      ]
+    },
     {
       version: "v2.6.43",
       date: "2026-12-30",
