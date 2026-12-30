@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.48";
+  const APP_VERSION = "v2.6.49";
   const CHANGELOG = [
+    {
+      version: "v2.6.49",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "服务区快捷打卡支持两步流程：首次点击记录「到达时间」（胶囊显示「检查中」），第二次点击弹出复制发群页面并记录结束时间",
+        "胶囊下方实时展示当前状态时间/检查时间段（如「到达 11:09」或「11:09–11:25」），弹窗内同步显示检查时段与撤销/新一轮打卡入口"
+      ]
+    },
     {
       version: "v2.6.48",
       date: "2026-12-30",

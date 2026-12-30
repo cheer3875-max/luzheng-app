@@ -264,9 +264,106 @@
     footer.addEventListener("click", close);
   }
 
+  function nowHHMM(dateObj) {
+    const d = dateObj instanceof Date ? dateObj : new Date();
+    return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  }
+
+  function extractHHMM(val) {
+    if (!val) return "";
+    const m = String(val).match(/(\d{1,2}:\d{2})/);
+    if (!m) return "";
+    const parts = m[1].split(":");
+    return String(parts[0]).padStart(2, "0") + ":" + parts[1];
+  }
+
+  function formatServiceAreaTimeRange(log) {
+    if (!log) return "";
+    const arr = extractHHMM(log.arrivedAt);
+    const dep = extractHHMM(log.departedAt);
+    if (log.inProgress && arr) {
+      return "到达 " + arr;
+    }
+    if (arr && dep) {
+      return arr === dep ? arr : (arr + "–" + dep);
+    }
+    if (dep) return dep;
+    if (arr) return arr;
+    return extractHHMM(log.checkedAt);
+  }
+
+  function getLatestShiftAreaLog(areaName, ctx, logs) {
+    const list = Array.isArray(logs) ? logs : getServiceAreaLogs();
+    const sameShift = list.filter(function (l) {
+      return l && l.areaName === areaName && l.shiftDate === ctx.date && l.shiftKey === ctx.shiftKey;
+    });
+    if (sameShift.length === 0) return null;
+    const inProg = sameShift.find(function (l) { return Boolean(l.inProgress); });
+    return inProg || sameShift[0];
+  }
+
+  function markServiceAreaArrival(area) {
+    const ctx = getShiftCtx();
+    const logs = getServiceAreaLogs();
+    const now = Date.now();
+    const timeStr = shortNow();
+    const hhmm = nowHHMM(new Date(now));
+
+    const inProg = logs.find(function (l) {
+      return l && l.areaName === area.name && l.shiftDate === ctx.date && l.shiftKey === ctx.shiftKey && l.inProgress;
+    });
+    if (inProg) {
+      inProg.arrivedAt = hhmm;
+      inProg.arrivedAtMs = now;
+      inProg.checkedAt = timeStr;
+      inProg.updatedAt = now;
+    } else {
+      logs.unshift({
+        id: App.Utils.generateId("salog"),
+        areaName: area.name,
+        stake: area.stake || "",
+        direction: area.direction || "双向",
+        shiftDate: ctx.date,
+        shiftKey: ctx.shiftKey,
+        checkedAt: timeStr,
+        arrivedAt: hhmm,
+        arrivedAtMs: now,
+        departedAt: "",
+        departedAtMs: 0,
+        inProgress: true,
+        hasIssue: false,
+        problem: "",
+        rectifyDemand: "",
+        rectifyStatus: "检查中",
+        linkedIssueId: "",
+        imageIds: [],
+        createdAt: now,
+        updatedAt: now
+      });
+    }
+
+    App.commitData();
+    App.UI.showToast("已记录到达「" + area.name + "」" + hhmm + "，再次点击发群", "info");
+  }
+
+  function cancelServiceAreaArrival(log) {
+    if (!log) return;
+    const targetIdStr = String(log.id || "");
+    const d = App.getData();
+    d.serviceAreaLogs = getServiceAreaLogs().filter(function (x) {
+      return String((x && x.id) || "") !== targetIdStr;
+    });
+    if (targetIdStr && App.Sync && typeof App.Sync.recordTombstone === "function") {
+      App.Sync.recordTombstone(targetIdStr);
+    }
+    App.commitData();
+    App.UI.showToast("已撤销到达记录", "info");
+  }
+
   /**
    * 服务区一键记录「巡查正常」（不自动勾选 26 项外业清单）。
-   * 若本班已有该服务区的“正常”记录则更新时间，避免同班重复堆叠空记录。
+   * 若本班已有该服务区的“检查中”记录则自动补全结束时间形成检查时间段；
+   * 若本班已有“正常”记录则更新时间，避免同班重复堆叠空记录。
    * @param {{name: string, stake?: string, direction?: string}} area - 服务区配置
    * @returns {void}
    */
@@ -275,13 +372,25 @@
     const logs = getServiceAreaLogs();
     const now = Date.now();
     const timeStr = shortNow();
+    const hhmm = nowHHMM(new Date(now));
 
-    const existingSameShift = logs.find(function (l) {
+    const inProg = logs.find(function (l) {
+      return l && l.areaName === area.name && l.shiftDate === ctx.date && l.shiftKey === ctx.shiftKey && l.inProgress;
+    });
+    const existingSameShift = inProg || logs.find(function (l) {
       return l && l.areaName === area.name && l.shiftDate === ctx.date && l.shiftKey === ctx.shiftKey && !l.hasIssue;
     });
 
     if (existingSameShift) {
       existingSameShift.checkedAt = timeStr;
+      existingSameShift.departedAt = hhmm;
+      existingSameShift.departedAtMs = now;
+      existingSameShift.inProgress = false;
+      existingSameShift.rectifyStatus = "正常";
+      if (!existingSameShift.arrivedAt) {
+        existingSameShift.arrivedAt = hhmm;
+        existingSameShift.arrivedAtMs = now;
+      }
       existingSameShift.updatedAt = now;
     } else {
       logs.unshift({
@@ -292,6 +401,11 @@
         shiftDate: ctx.date,
         shiftKey: ctx.shiftKey,
         checkedAt: timeStr,
+        arrivedAt: hhmm,
+        arrivedAtMs: now,
+        departedAt: hhmm,
+        departedAtMs: now,
+        inProgress: false,
         hasIssue: false,
         problem: "",
         rectifyDemand: "",
@@ -564,6 +678,23 @@
         }
 
         const issuedNotice = Boolean(noticeCb && noticeCb.checked);
+        const nowHHMMStr = nowHHMM(new Date(now));
+        const inProgIdx = getServiceAreaLogs().findIndex(function (l) {
+          return l && l.areaName === areaName && l.shiftDate === ctx.date && l.shiftKey === ctx.shiftKey && l.inProgress;
+        });
+        let inheritedArrivedAt = nowHHMMStr;
+        let inheritedArrivedAtMs = now;
+        if (inProgIdx >= 0) {
+          const oldInProg = getServiceAreaLogs()[inProgIdx];
+          if (oldInProg && oldInProg.arrivedAt) {
+            inheritedArrivedAt = oldInProg.arrivedAt;
+            inheritedArrivedAtMs = oldInProg.arrivedAtMs || now;
+          }
+          getServiceAreaLogs().splice(inProgIdx, 1);
+          if (oldInProg && oldInProg.id && App.Sync && typeof App.Sync.recordTombstone === "function") {
+            App.Sync.recordTombstone(String(oldInProg.id));
+          }
+        }
         getServiceAreaLogs().unshift({
           id: App.Utils.generateId("salog"),
           areaName: areaName,
@@ -572,6 +703,11 @@
           shiftDate: ctx.date,
           shiftKey: ctx.shiftKey,
           checkedAt: timeStr,
+          arrivedAt: inheritedArrivedAt,
+          arrivedAtMs: inheritedArrivedAtMs,
+          departedAt: nowHHMMStr,
+          departedAtMs: now,
+          inProgress: false,
           foundAt: foundAtVal,
           closedAt: closedAtVal,
           hasIssue: true,
@@ -833,12 +969,13 @@
 
       const cHead = document.createElement("div");
       cHead.className = "card-header";
+      const isInProgress = Boolean(log.inProgress);
       const bRow = document.createElement("div");
       bRow.className = "badge-row";
       bRow.appendChild(
         App.UI.createBadge(
-          !log.hasIssue ? "巡查正常" : log.rectifyStatus === "已整改" ? "已整改" : "待整改",
-          !log.hasIssue || log.rectifyStatus === "已整改" ? "success" : "danger"
+          isInProgress ? "检查中" : !log.hasIssue ? "巡查正常" : log.rectifyStatus === "已整改" ? "已整改" : "待整改",
+          isInProgress ? "warning" : (!log.hasIssue || log.rectifyStatus === "已整改" ? "success" : "danger")
         )
       );
       const areaTitle = document.createElement("strong");
@@ -850,9 +987,12 @@
       timeTxt.className = "text-muted";
       const foundDisp = formatDisplayDateTime(resolveLogFoundAtLocal(log));
       const closedDisp = log.rectifyStatus === "已整改" && log.closedAt ? formatDisplayDateTime(log.closedAt) : "";
+      const saRange = formatServiceAreaTimeRange(log);
       if (log.hasIssue) {
         timeTxt.textContent = "发现：" + (foundDisp || log.checkedAt || log.shiftDate || "—") +
           " · 闭环：" + (closedDisp || (isPending ? "未闭环" : "—"));
+      } else if (saRange) {
+        timeTxt.textContent = (log.shiftDate ? log.shiftDate + " " : "") + (isInProgress ? saRange : ("时段 " + saRange));
       } else {
         timeTxt.textContent = foundDisp || log.checkedAt || log.shiftDate || "";
       }
@@ -1202,7 +1342,7 @@
     closeBtn.addEventListener("click", close);
   }
 
-  function openServiceAreaQuickActionModal(area, isCheckedThisShift) {
+  function openServiceAreaQuickActionModal(area, isCheckedThisShift, activeLog) {
     const body = document.createElement("div");
     body.className = "section-stack";
     const sub = document.createElement("div");
@@ -1211,11 +1351,26 @@
     sub.textContent = [area.name, area.stake || "", area.direction || ""].filter(Boolean).join(" · ");
     body.appendChild(sub);
 
+    const isInProgress = Boolean(activeLog && activeLog.inProgress);
+    const curHHMM = nowHHMM();
+    if (activeLog && (activeLog.arrivedAt || activeLog.departedAt)) {
+      const timeBox = document.createElement("div");
+      timeBox.className = "sa-modal-time-pill";
+      const arr = extractHHMM(activeLog.arrivedAt);
+      const dep = isInProgress ? curHHMM : extractHHMM(activeLog.departedAt);
+      timeBox.textContent = isInProgress
+        ? ("检查时段：" + (arr || curHHMM) + " – " + curHHMM + "（点下方完成并记录结束时间）")
+        : ("本班检查时段：" + formatServiceAreaTimeRange(activeLog));
+      body.appendChild(timeBox);
+    }
+
     let closeFn = null;
     const okCopyBtn = document.createElement("button");
     okCopyBtn.type = "button";
     okCopyBtn.className = "btn btn-primary btn-block";
-    okCopyBtn.textContent = isCheckedThisShift ? "重新复制发群（正常）" : "巡查正常并复制发群";
+    okCopyBtn.textContent = isInProgress
+      ? "结束检查 · 正常并复制发群"
+      : isCheckedThisShift ? "重新复制发群（正常）" : "巡查正常并复制发群";
     okCopyBtn.addEventListener("click", function () {
       if (closeFn) closeFn();
       markServiceAreaNormal(area);
@@ -1239,7 +1394,7 @@
     const okOnlyBtn = document.createElement("button");
     okOnlyBtn.type = "button";
     okOnlyBtn.className = "btn btn-outline btn-block";
-    okOnlyBtn.textContent = "仅记录巡查正常";
+    okOnlyBtn.textContent = isInProgress ? "仅结束检查（不发群）" : "仅记录巡查正常";
     okOnlyBtn.addEventListener("click", function () {
       if (closeFn) closeFn();
       markServiceAreaNormal(area);
@@ -1257,6 +1412,28 @@
     body.appendChild(okCopyBtn);
     body.appendChild(okOnlyBtn);
     body.appendChild(issueBtn);
+
+    if (isInProgress) {
+      const undoBtn = document.createElement("button");
+      undoBtn.type = "button";
+      undoBtn.className = "btn btn-sm btn-ghost-subtle btn-block";
+      undoBtn.textContent = "撤销本次到达时间";
+      undoBtn.addEventListener("click", function () {
+        if (closeFn) closeFn();
+        cancelServiceAreaArrival(activeLog);
+      });
+      body.appendChild(undoBtn);
+    } else if (isCheckedThisShift) {
+      const reArriveBtn = document.createElement("button");
+      reArriveBtn.type = "button";
+      reArriveBtn.className = "btn btn-sm btn-ghost-subtle btn-block";
+      reArriveBtn.textContent = "开始新一轮到达打卡";
+      reArriveBtn.addEventListener("click", function () {
+        if (closeFn) closeFn();
+        markServiceAreaArrival(area);
+      });
+      body.appendChild(reArriveBtn);
+    }
 
     // 快捷发群模板（自动置顶匹配当前服务区）
     const tplWrap = document.createElement("div");
@@ -1371,35 +1548,58 @@
     }
 
     areas.forEach(function (area) {
-      const checked = logs.some(function (l) {
-        return l && l.areaName === area.name && l.shiftDate === ctx.date && l.shiftKey === ctx.shiftKey;
-      });
+      const latestLog = getLatestShiftAreaLog(area.name, ctx, logs);
+      const isInProgress = Boolean(latestLog && latestLog.inProgress);
+      const checked = Boolean(latestLog && !isInProgress);
       const hasPending = logs.some(function (l) {
         return l && l.areaName === area.name && l.hasIssue && l.rectifyStatus === "待整改";
       });
       const shortName = formatCompactServiceAreaName(area.name);
+      const timeRangeTxt = latestLog ? formatServiceAreaTimeRange(latestLog) : "";
+
+      const item = document.createElement("div");
+      item.className = "sa-compact-item";
+
       const chip = document.createElement("button");
       chip.type = "button";
       chip.className =
         "sa-compact-chip " +
-        (hasPending ? "is-pending" : checked ? "is-checked" : "is-unchecked");
-      chip.setAttribute("aria-pressed", checked ? "true" : "false");
+        (hasPending ? "is-pending" : isInProgress ? "is-arrived" : checked ? "is-checked" : "is-unchecked");
+      chip.setAttribute("aria-pressed", (checked || isInProgress) ? "true" : "false");
 
       const nameSpan = document.createElement("span");
       nameSpan.className = "sa-compact-chip-name";
-      nameSpan.textContent = (hasPending ? "⚠ " : checked ? "✓ " : "") + shortName;
+      nameSpan.textContent = (hasPending ? "⚠ " : isInProgress ? "● " : checked ? "✓ " : "") + shortName;
 
       const stateSpan = document.createElement("span");
       stateSpan.className = "sa-compact-chip-state";
-      stateSpan.textContent = hasPending ? "待整改" : checked ? "已查" : "待查";
+      stateSpan.textContent = hasPending ? "待整改" : isInProgress ? "检查中" : checked ? "已查" : "待查";
 
       chip.appendChild(nameSpan);
       chip.appendChild(stateSpan);
-      chip.title = area.name + (hasPending ? "（有待整改问题）" : checked ? "（本班已查）" : "（点击打卡/发群/整改）");
+      chip.title = area.name + (
+        hasPending ? "（有待整改问题）"
+          : isInProgress ? "（已到达，再次点击复制发群并结束检查）"
+            : checked ? "（本班已查，点击查看/发群）"
+              : "（点击记录到达时间）"
+      );
       chip.addEventListener("click", function () {
-        openServiceAreaQuickActionModal(area, checked);
+        if (!latestLog) {
+          markServiceAreaArrival(area);
+        } else {
+          openServiceAreaQuickActionModal(area, checked, latestLog);
+        }
       });
-      grid.appendChild(chip);
+      item.appendChild(chip);
+
+      if (timeRangeTxt) {
+        const timeEl = document.createElement("div");
+        timeEl.className = "sa-compact-time" + (isInProgress ? " is-arrived" : checked ? " is-checked" : "");
+        timeEl.textContent = timeRangeTxt;
+        item.appendChild(timeEl);
+      }
+
+      grid.appendChild(item);
     });
     row.appendChild(grid);
 
@@ -1419,7 +1619,9 @@
   App.Modules = App.Modules || {};
   App.Modules["patrol-service-areas"] = {
     openServiceAreaManagerModal: openServiceAreaManagerModal,
+    markServiceAreaArrival: markServiceAreaArrival,
     markServiceAreaNormal: markServiceAreaNormal,
+    formatServiceAreaTimeRange: formatServiceAreaTimeRange,
     openServiceAreaRectifyModal: openServiceAreaRectifyModal,
     openServiceAreaLogsModal: openServiceAreaLogsModal,
     createCompactServiceAreaRow: createCompactServiceAreaRow,
