@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.50";
+  const APP_VERSION = "v2.6.51";
   const CHANGELOG = [
+    {
+      version: "v2.6.51",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "修复卫星热力图与离线线性热力条严重漏数根因：旧版 Number(null)===0 导致缺失 stakeM 的历史事件全部被误判为 K0+000 而被丢弃",
+        "统一 resolveIssueStakeMeters() 支持回退解析 stake/pileNo 及区间桩号取中点（不篡改原记录）；拆清「无桩号」与「超锚点范围」计数并支持只读查看抽样明细",
+        "卫星图默认按落图热点/锚点中位数居中缩放（修复固定停在首端黄田镇的问题），新增「锚点圆点预览」开关与单点核心高亮，锚点管理内补充只读覆盖范围与重复坐标对数"
+      ]
+    },
     {
       version: "v2.6.50",
       date: "2026-12-30",

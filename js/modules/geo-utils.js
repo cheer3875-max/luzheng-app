@@ -126,7 +126,8 @@
     if (!raw || typeof raw !== "object") return null;
     var id = String(raw.id || "").trim();
     if (!id) return null;
-    var stakeM = Number.isFinite(Number(raw.stakeM)) ? Math.round(Number(raw.stakeM)) : parseStakeM(raw.stake);
+    var hasRawStakeM = raw.stakeM !== null && raw.stakeM !== undefined && raw.stakeM !== "" && Number.isFinite(Number(raw.stakeM));
+    var stakeM = hasRawStakeM ? Math.round(Number(raw.stakeM)) : parseStakeM(raw.stake);
     var lat = Number(raw.lat);
     var lng = Number(raw.lng);
     if (stakeM === null || !isValidLatLng(lat, lng)) return null;

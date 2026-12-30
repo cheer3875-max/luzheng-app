@@ -307,12 +307,94 @@
     return c > 0 && (Date.now() - c) >= 7 * 86400000;
   }
 
-  function computeEventStakeM(ev) {
-    if (!ev) return null;
-    if (Number.isFinite(Number(ev.stakeM))) return Math.round(Number(ev.stakeM));
+  function extractStakeFromText(rawText) {
     var rf = _rf();
-    if (!rf) return null;
-    return rf.parseStakeToMeters(ev.stake || "");
+    var s = String(rawText || "").trim();
+    if (!s || !rf) return null;
+    // 1. 优先尝试直接解析区间桩号（如 K2659+600-K2659+050）
+    if (/[~\-–—至到]/.test(s) && typeof rf.parseStakeRangeToMeters === "function") {
+      var rng = rf.parseStakeRangeToMeters(s, "");
+      if (rng && Number.isFinite(rng.startM) && Number.isFinite(rng.endM)) {
+        return Math.round((rng.startM + rng.endM) / 2);
+      }
+    }
+    // 2. 直接单桩号解析
+    var direct = rf.parseStakeToMeters(s);
+    if (direct !== null && Number.isFinite(direct)) return Math.round(direct);
+    // 3. 从含方向/括号/备注文本中提取桩号区间或单桩号
+    var rngMatch = s.match(/([kK]\d{3,4}(?:\+\d{1,3})?)\s*[~\-–—至到]+\s*([kK]?\d{3,4}(?:\+\d{1,3})?)/);
+    if (rngMatch && typeof rf.parseStakeRangeToMeters === "function") {
+      var r2 = rf.parseStakeRangeToMeters(rngMatch[1], rngMatch[2]);
+      if (r2 && Number.isFinite(r2.startM) && Number.isFinite(r2.endM)) {
+        return Math.round((r2.startM + r2.endM) / 2);
+      }
+    }
+    var singleMatch = s.match(/[kK]\d{3,4}(?:\+\d{1,3})?/);
+    if (singleMatch) {
+      var p1 = rf.parseStakeToMeters(singleMatch[0]);
+      if (p1 !== null && Number.isFinite(p1)) return Math.round(p1);
+    }
+    return null;
+  }
+
+  /**
+   * 统一解析事件桩号（米）：
+   * - 严禁将 null / "" / 0 误判为合法 stakeM（修复 Number(null) === 0 导致旧事件全部落至 K0+000 的根因）
+   * - 缺失 stakeM 时回退解析 stake / pileNo，区间桩号取中点供热力落图（不篡改原记录）
+   */
+  function resolveIssueStakeMeters(ev) {
+    if (!ev) return null;
+    if (ev.stakeM !== null && ev.stakeM !== undefined && ev.stakeM !== "") {
+      var num = Number(ev.stakeM);
+      if (Number.isFinite(num) && num > 0) return Math.round(num);
+    }
+    var fromStake = extractStakeFromText(ev.stake || ev.pileNo || "");
+    if (fromStake !== null) return fromStake;
+    var fromLoc = extractStakeFromText(ev.location || ev.description || "");
+    return fromLoc;
+  }
+
+  function computeEventStakeM(ev) {
+    return resolveIssueStakeMeters(ev);
+  }
+
+  function medianNum(arr) {
+    if (!Array.isArray(arr) || arr.length === 0) return null;
+    var sorted = arr.slice().sort(function (a, b) { return a - b; });
+    var mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  }
+
+  /**
+   * 计算卫星图默认居中点与缩放级别（优先按落图热点/有效锚点中位数居中，避免被单一端点或离群错点拉偏）。
+   */
+  function computeMapViewport(anchors, heatPoints) {
+    var src = Array.isArray(heatPoints) && heatPoints.length > 0 ? heatPoints : (Array.isArray(anchors) ? anchors : []);
+    if (src.length === 0) return { lat: 23.35, lng: 112.45, zoom: 11 };
+    var lats = src.map(function (p) { return Number(p.lat); }).filter(Number.isFinite);
+    var lngs = src.map(function (p) { return Number(p.lng); }).filter(Number.isFinite);
+    if (lats.length === 0 || lngs.length === 0) return { lat: 23.35, lng: 112.45, zoom: 11 };
+    var medLat = medianNum(lats);
+    var medLng = medianNum(lngs);
+    if (src.length === 1) return { lat: medLat, lng: medLng, zoom: 14 };
+    var span = Math.max(Math.max.apply(null, lats) - Math.min.apply(null, lats), Math.max.apply(null, lngs) - Math.min.apply(null, lngs));
+    var zoom = span > 0.35 ? 10 : (span > 0.18 ? 11 : (span > 0.08 ? 12 : (span > 0.03 ? 13 : 14)));
+    return { lat: medLat, lng: medLng, zoom: zoom };
+  }
+
+  function countDuplicateAnchorCoords(anchors) {
+    var geo = _geo();
+    if (!geo || typeof geo.haversineMeters !== "function") return 0;
+    var list = Array.isArray(anchors) ? anchors : [];
+    var dupPairs = 0;
+    for (var i = 0; i < list.length; i++) {
+      for (var j = i + 1; j < list.length; j++) {
+        if (Math.abs((list[i].stakeM || 0) - (list[j].stakeM || 0)) < 50) continue;
+        var d = geo.haversineMeters(list[i].lat, list[i].lng, list[j].lat, list[j].lng);
+        if (d < 15) dupPairs += 1;
+      }
+    }
+    return dupPairs;
   }
 
   function buildHeatPoints(heatMode, filterTagId, squadId, anchors, tagMap) {
@@ -321,7 +403,8 @@
     var issues = Array.isArray(data.issues) ? data.issues : [];
     var sites = Array.isArray(data.constructionSites) ? data.constructionSites : [];
     var points = [];
-    var skippedCount = 0;
+    var noStakeItems = [];
+    var outOfRangeItems = [];
 
     if (heatMode !== "features_only") {
       issues.forEach(function (ev) {
@@ -332,10 +415,13 @@
         var evTags = [].concat(Array.isArray(ev.autoTagIds) ? ev.autoTagIds : [], Array.isArray(ev.manualTagIds) ? ev.manualTagIds : []);
         if (filterTagId && evTags.indexOf(filterTagId) === -1) return;
 
-        var sm = computeEventStakeM(ev);
-        if (sm === null) { skippedCount += 1; return; }
+        var sm = resolveIssueStakeMeters(ev);
+        if (sm === null) { noStakeItems.push(ev); return; }
         var coord = geo ? geo.interpolateStakeCoord(sm, anchors, squadId) : null;
-        if (!coord) { skippedCount += 1; return; }
+        if (!coord) {
+          outOfRangeItems.push({ item: ev, stakeM: sm });
+          return;
+        }
         var maxW = 1;
         evTags.forEach(function (tid) {
           var td = tagMap[tid];
@@ -349,15 +435,21 @@
     if (heatMode === "with_construction") {
       sites.forEach(function (s) {
         if (!s || s.status === "已结束" || s.exitStatus === "已撤场") return;
-        var rf = _rf();
-        var sm = rf ? rf.parseStakeToMeters(s.stake || "") : null;
+        var sm = extractStakeFromText(s.stake || "");
         if (sm === null) return;
         var coord = geo ? geo.interpolateStakeCoord(sm, anchors, squadId) : null;
         if (!coord) return;
         points.push({ lat: coord.lat, lng: coord.lng, stakeM: sm, weight: 1.4, type: "construction", item: s });
       });
     }
-    return { points: points, skippedCount: skippedCount };
+    return {
+      points: points,
+      noStakeCount: noStakeItems.length,
+      outOfRangeCount: outOfRangeItems.length,
+      noStakeItems: noStakeItems,
+      outOfRangeItems: outOfRangeItems,
+      skippedCount: noStakeItems.length + outOfRangeItems.length
+    };
   }
 
   /**
@@ -1101,17 +1193,39 @@
         var bpt = new bmapApi.Point(bd.lng, bd.lat);
         var px = typeof mapInst.pointToPixel === "function" ? mapInst.pointToPixel(bpt) : null;
         if (!px || px.x < -80 || px.x > w + 80 || px.y < -80 || px.y > h + 80) return;
-        var r = Math.min(54, Math.max(24, 22 + pt.weight * 9));
+        var r = Math.min(56, Math.max(18, 22 + pt.weight * 9));
         var grad = ctx2d.createRadialGradient(px.x, px.y, 2, px.x, px.y, r);
-        var alpha = Math.min(0.62, 0.24 + pt.weight * 0.12);
+        var alpha = Math.min(0.72, 0.30 + pt.weight * 0.14);
         grad.addColorStop(0, "rgba(239, 68, 68, " + alpha.toFixed(2) + ")");
-        grad.addColorStop(0.45, "rgba(245, 158, 11, " + (alpha * 0.65).toFixed(2) + ")");
+        grad.addColorStop(0.45, "rgba(245, 158, 11, " + (alpha * 0.68).toFixed(2) + ")");
         grad.addColorStop(1, "rgba(56, 189, 248, 0)");
         ctx2d.fillStyle = grad;
         ctx2d.beginPath();
         ctx2d.arc(px.x, px.y, r, 0, Math.PI * 2);
         ctx2d.fill();
+        // 单点核心微亮点，防止低缩放倍率下热斑不易察觉
+        ctx2d.fillStyle = "rgba(255, 255, 255, 0.92)";
+        ctx2d.beginPath();
+        ctx2d.arc(px.x, px.y, 3.2, 0, Math.PI * 2);
+        ctx2d.fill();
+        ctx2d.strokeStyle = "rgba(220, 38, 38, 0.9)";
+        ctx2d.lineWidth = 1.5;
+        ctx2d.stroke();
       });
+      if (showAnchorDots && Array.isArray(lastAnchorList)) {
+        lastAnchorList.forEach(function (a) {
+          var bdA = geo ? geo.wgs84ToBd09(a.lat, a.lng) : a;
+          var pxA = typeof mapInst.pointToPixel === "function" ? mapInst.pointToPixel(new bmapApi.Point(bdA.lng, bdA.lat)) : null;
+          if (!pxA || pxA.x < -20 || pxA.x > w + 20 || pxA.y < -20 || pxA.y > h + 20) return;
+          ctx2d.fillStyle = a.source === "gps" ? "#22C55E" : "#38BDF8";
+          ctx2d.beginPath();
+          ctx2d.arc(pxA.x, pxA.y, 3.5, 0, Math.PI * 2);
+          ctx2d.fill();
+          ctx2d.strokeStyle = "#0F172A";
+          ctx2d.lineWidth = 1;
+          ctx2d.stroke();
+        });
+      }
     }
 
     function scheduleViewportRedraw() {
@@ -1165,11 +1279,76 @@
       global.addEventListener("resize", onWinResize);
     }
 
+    var showAnchorDots = true;
+    var lastAnchorList = [];
+
+    function openUnmappedDetailModal(hp, anchors) {
+      var box = document.createElement("div");
+      box.className = "section-stack";
+      var minS = anchors.length > 0 ? geo.formatMetersToStake(anchors[0].stakeM) : "—";
+      var maxS = anchors.length > 0 ? geo.formatMetersToStake(anchors[anchors.length - 1].stakeM) : "—";
+      var head = document.createElement("div");
+      head.className = "text-muted";
+      head.style.fontSize = "12.5px";
+      head.textContent = "当前锚点范围：" + minS + " ～ " + maxS + "（共 " + anchors.length + " 个）· 疑似重复坐标对：" + countDuplicateAnchorCoords(anchors);
+      box.appendChild(head);
+
+      var oorTitle = document.createElement("strong");
+      oorTitle.textContent = "超出锚点范围（" + hp.outOfRangeCount + " 条，抽样前 20 条）";
+      box.appendChild(oorTitle);
+      if (hp.outOfRangeCount === 0) {
+        var none1 = document.createElement("div"); none1.className = "text-muted"; none1.style.fontSize = "12px"; none1.textContent = "无超范围事件";
+        box.appendChild(none1);
+      } else {
+        hp.outOfRangeItems.slice(0, 20).forEach(function (x) {
+          var row = document.createElement("div"); row.style.cssText = "font-size:12px;padding:4px 0;border-bottom:1px dashed var(--border);";
+          row.textContent = (x.item.stake || geo.formatMetersToStake(x.stakeM)) + " · " + String(x.item.description || "").slice(0, 36);
+          box.appendChild(row);
+        });
+      }
+
+      var nsTitle = document.createElement("strong");
+      nsTitle.textContent = "无有效桩号（" + hp.noStakeCount + " 条，抽样前 20 条）";
+      box.appendChild(nsTitle);
+      if (hp.noStakeCount === 0) {
+        var none2 = document.createElement("div"); none2.className = "text-muted"; none2.style.fontSize = "12px"; none2.textContent = "无缺少桩号事件";
+        box.appendChild(none2);
+      } else {
+        hp.noStakeItems.slice(0, 20).forEach(function (ev) {
+          var row = document.createElement("div"); row.style.cssText = "font-size:12px;padding:4px 0;border-bottom:1px dashed var(--border);";
+          row.textContent = (ev.stake ? ("[" + ev.stake + "] ") : "[无桩号] ") + String(ev.description || "").slice(0, 36);
+          box.appendChild(row);
+        });
+      }
+      var closeB = document.createElement("button"); closeB.type = "button"; closeB.className = "btn btn-outline btn-block"; closeB.textContent = "关闭";
+      var cl = App.UI.openModal({ title: "未落图事件明细（只读排查）", bodyEl: box, footerEl: closeB });
+      closeB.addEventListener("click", cl);
+    }
+
     function renderOverlaysAndHeat() {
       var c = getContext();
+      lastAnchorList = c.anchors;
       var hp = buildHeatPoints(heatMode, filterTagId, squadId, c.anchors, c.tagMap);
-      statusTip.textContent = "已校准锚点 " + c.anchors.length + " 个 · 落图热点 " + hp.points.length + " 个" +
-        (hp.skippedCount > 0 ? (" · " + hp.skippedCount + " 条因缺少桩号/超出锚点范围未落图") : "");
+      var rangeHint = "";
+      if (c.anchors.length > 0 && geo && typeof geo.formatMetersToStake === "function") {
+        rangeHint = "（" + geo.formatMetersToStake(c.anchors[0].stakeM) + "–" + geo.formatMetersToStake(c.anchors[c.anchors.length - 1].stakeM) + "）";
+      }
+      statusTip.textContent = "";
+      var summarySpan = document.createElement("span");
+      summarySpan.textContent = "已校准锚点 " + c.anchors.length + " 个" + rangeHint +
+        " · 落图热点 " + hp.points.length + " 个" +
+        " · 无桩号 " + hp.noStakeCount + " 条" +
+        " · 超锚点范围 " + hp.outOfRangeCount + " 条";
+      statusTip.appendChild(summarySpan);
+      if (hp.skippedCount > 0) {
+        var detBtn = document.createElement("button");
+        detBtn.type = "button";
+        detBtn.className = "btn btn-sm btn-ghost-subtle";
+        detBtn.style.cssText = "margin-left:6px;min-height:24px;padding:1px 7px;font-size:11.5px;";
+        detBtn.textContent = "查看明细";
+        detBtn.addEventListener("click", function () { openUnmappedDetailModal(hp, c.anchors); });
+        statusTip.appendChild(detBtn);
+      }
       renderOfflineLinearHeatmap(fallbackHost, Object.assign({}, c, { heatMode: heatMode, filterTagId: filterTagId }));
       if (!mapInst || !bmapApi) return;
       if (typeof mapInst.clearOverlays === "function") mapInst.clearOverlays();
@@ -1199,10 +1378,23 @@
       anchorBody.textContent = "";
       var hint = document.createElement("p");
       hint.className = "text-muted"; hint.style.cssText = "margin:0;font-size:12px;";
-      hint.textContent = "建议先在起终点、龙甫服务区、各互通及急弯/桥隧口标注约 15–25 个锚点，以贴合弯道线形。";
+      var dupCnt = countDuplicateAnchorCoords(c.anchors);
+      var covTxt = c.anchors.length > 0 && geo
+        ? ("覆盖 " + geo.formatMetersToStake(c.anchors[0].stakeM) + "–" + geo.formatMetersToStake(c.anchors[c.anchors.length - 1].stakeM) + " · 疑似重复坐标对 " + dupCnt)
+        : "尚未录入锚点";
+      hint.textContent = "只读排查：" + covTxt + "。建议在起终点、服务区、互通及急弯/桥隧口标注 15–25 个锚点。";
       anchorBody.appendChild(hint);
 
       var btnRow = document.createElement("div"); btnRow.className = "rf-chip-group";
+      var dotsBtn = document.createElement("button"); dotsBtn.type = "button";
+      dotsBtn.className = "btn btn-sm " + (showAnchorDots ? "btn-primary" : "btn-outline");
+      dotsBtn.textContent = showAnchorDots ? "隐藏锚点圆点" : "显示锚点圆点";
+      dotsBtn.addEventListener("click", function () {
+        showAnchorDots = !showAnchorDots;
+        renderAnchorDrawer();
+        renderOverlaysAndHeat();
+      });
+      btnRow.appendChild(dotsBtn);
       var pickBtn = document.createElement("button"); pickBtn.type = "button";
       pickBtn.className = "btn btn-sm " + (pickMode ? "btn-primary" : "btn-outline");
       pickBtn.textContent = pickMode ? "正在拾点（点卫星图）" : "地图点击拾取";
@@ -1346,8 +1538,11 @@
 
         mapInst = new bmapApi.Map(mapDiv);
         var c = getContext();
-        var initPt = c.anchors.length > 0 ? geo.wgs84ToBd09(c.anchors[0].lat, c.anchors[0].lng) : { lat: 23.35, lng: 112.45 };
-        mapInst.centerAndZoom(new bmapApi.Point(initPt.lng, initPt.lat), c.anchors.length > 0 ? 13 : 11);
+        lastAnchorList = c.anchors;
+        var initHp = buildHeatPoints(heatMode, filterTagId, squadId, c.anchors, c.tagMap);
+        var vp = computeMapViewport(c.anchors, initHp.points);
+        var initPt = geo.wgs84ToBd09(vp.lat, vp.lng);
+        mapInst.centerAndZoom(new bmapApi.Point(initPt.lng, initPt.lat), vp.zoom);
         if (typeof mapInst.enableScrollWheelZoom === "function") mapInst.enableScrollWheelZoom(true);
         if (isGL && global.BMAP_EARTH_MAP) mapInst.setMapType(baseLayer === "satellite" ? global.BMAP_EARTH_MAP : global.BMAP_SATELLITE_MAP);
         else if (global.BMAP_HYBRID_MAP && global.BMAP_SATELLITE_MAP) mapInst.setMapType(baseLayer === "satellite" ? global.BMAP_SATELLITE_MAP : global.BMAP_HYBRID_MAP);
@@ -1425,6 +1620,10 @@
     LOCAL_AK_KEY: LOCAL_AK_KEY,
     getLocalAk: getLocalAk,
     setLocalAk: setLocalAk,
+    resolveIssueStakeMeters: resolveIssueStakeMeters,
+    buildHeatPoints: buildHeatPoints,
+    computeMapViewport: computeMapViewport,
+    countDuplicateAnchorCoords: countDuplicateAnchorCoords,
     createSettingsCard: createSettingsCard,
     openMapModal: openMapModal
   };
