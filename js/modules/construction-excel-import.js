@@ -794,6 +794,33 @@
     return { ownershipStatus: "out_of_project", ownerSquadId: "", ownerSquadName: "", defaultChecked: false, note: "项目外/线路不符" };
   }
 
+  function isSoftDeleted(rec) {
+    return Boolean(!rec || rec.deleted === true || (rec.deletedAt !== null && rec.deletedAt !== undefined && rec.deletedAt !== ""));
+  }
+
+  function isArchivedOrWithdrawn(rec) {
+    if (!rec) return false;
+    return Boolean(
+      rec.archived === true ||
+      Boolean(rec.archivedAt) ||
+      rec.status === "已结束" ||
+      rec.exitStatus === "已撤场" ||
+      rec.entryStatus === "不进场"
+    );
+  }
+
+  function extractDateKeys(str) {
+    var m = String(str || "").match(/\d{4}-\d{2}-\d{2}/g);
+    return m ? Array.from(new Set(m)) : [];
+  }
+
+  function schedulesOverlapOrUnspecified(schA, schB) {
+    var da = extractDateKeys(schA);
+    var db = extractDateKeys(schB);
+    if (da.length === 0 || db.length === 0) return true;
+    return da.some(function (d) { return db.indexOf(d) !== -1; });
+  }
+
   function buildDedupeFingerprint(rec) {
     return [
       String(rec.orgId || ""),
@@ -883,18 +910,46 @@
     var fp = buildDedupeFingerprint(normalized);
     normalized.dedupeKey = fp;
 
-    // 仅在包含有效桩号时按作用域指纹比对，避免空桩号假行误标「已存在」
-    var matched = (stakeRange.minM !== null)
-      ? (Array.isArray(existingRecords) ? existingRecords : []).find(function (ex) {
-          if (!ex || ex.deleted) return false;
-          var exProj = String(ex.projectId || "proj_g55_gz");
-          if (exProj !== normalized.projectId) return false;
-          return buildDedupeFingerprint(ex) === fp;
-        })
-      : null;
-    normalized.duplicateStatus = matched ? "duplicate" : "new";
-    normalized.matchedExistingId = matched ? String(matched.id || "") : "";
-    if (normalized.duplicateStatus === "duplicate") normalized.defaultChecked = false;
+    // 4 态作用域去重：
+    // 1) 忽略软删墓碑（deleted / deletedAt != null），绝不复活旧墓碑 ID；
+    // 2) 仅命中历史归档/已撤场记录：日期不重合 -> new（历史曾施工）；日期重合/缺日期 -> matched_archived；
+    // 3) 命中当前活跃记录 -> duplicate_active（跳过模式默认不勾）。
+    var matchedActive = null;
+    var matchedArchived = null;
+    if (stakeRange.minM !== null && Array.isArray(existingRecords)) {
+      for (var exi = 0; exi < existingRecords.length; exi++) {
+        var ex = existingRecords[exi];
+        if (!ex || isSoftDeleted(ex)) continue;
+        var exProj = String(ex.projectId || "proj_g55_gz");
+        if (exProj !== normalized.projectId) continue;
+        if (buildDedupeFingerprint(ex) !== fp) continue;
+        if (isArchivedOrWithdrawn(ex)) {
+          if (!matchedArchived) matchedArchived = ex;
+        } else {
+          matchedActive = ex;
+          break;
+        }
+      }
+    }
+    if (matchedActive) {
+      normalized.duplicateStatus = "duplicate_active";
+      normalized.matchedExistingId = String(matchedActive.id || "");
+      normalized.defaultChecked = false;
+    } else if (matchedArchived) {
+      if (schedulesOverlapOrUnspecified(normalized.schedule, matchedArchived.schedule)) {
+        normalized.duplicateStatus = "matched_archived";
+        normalized.matchedExistingId = String(matchedArchived.id || "");
+        normalized.archivedReason = "曾归档/已撤场" + (matchedArchived.archivedAt ? ("（" + String(matchedArchived.archivedAt).slice(0, 10) + "）") : "");
+        normalized.defaultChecked = true;
+      } else {
+        normalized.duplicateStatus = "new";
+        normalized.matchedExistingId = "";
+        normalized.historyNote = "历史曾施工";
+      }
+    } else {
+      normalized.duplicateStatus = "new";
+      normalized.matchedExistingId = "";
+    }
     return normalized;
   }
 
@@ -924,15 +979,27 @@
     if (!d) throw new Error("业务数据尚未就绪");
     if (!Array.isArray(d.constructionSites)) d.constructionSites = [];
     var dupStrategy = o.duplicateStrategy || "skip"; // skip | update
+    var archivedStrategy = o.archivedStrategy || "create_new"; // create_new | restore | skip
     var batchId = "imp_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1000);
     var createdIds = [];
     var updatedSnapshots = [];
     var skippedCount = 0;
+    var restoredCount = 0;
+    var breakdown = { active: 0, planned: 0, withdrawn: 0 };
     var now = Date.now();
+
+    function tallyStatus(st) {
+      if (st === "已结束") breakdown.withdrawn += 1;
+      else if (st === "未进场") breakdown.planned += 1;
+      else breakdown.active += 1;
+    }
 
     (Array.isArray(selectedRows) ? selectedRows : []).forEach(function (row) {
       if (!row) return;
-      if (row.duplicateStatus === "duplicate" && row.matchedExistingId) {
+      var isDupActive = (row.duplicateStatus === "duplicate_active" || row.duplicateStatus === "duplicate") && row.matchedExistingId;
+      var isMatchedArch = row.duplicateStatus === "matched_archived" && row.matchedExistingId;
+
+      if (isDupActive) {
         if (dupStrategy === "skip") { skippedCount += 1; return; }
         var ex = d.constructionSites.find(function (x) { return x && x.id === row.matchedExistingId; });
         if (ex) {
@@ -953,12 +1020,47 @@
           ex.contractor = row.contractor || ex.contractor;
           ex.status = row.status || ex.status;
           ex.updatedAt = now;
+          tallyStatus(ex.status);
           return;
         }
       }
+
+      if (isMatchedArch) {
+        if (archivedStrategy === "skip") { skippedCount += 1; return; }
+        if (archivedStrategy === "restore") {
+          var archTarget = d.constructionSites.find(function (x) { return x && x.id === row.matchedExistingId; });
+          if (archTarget) {
+            updatedSnapshots.push({
+              id: archTarget.id,
+              prev: {
+                archived: archTarget.archived, archivedAt: archTarget.archivedAt,
+                exitStatus: archTarget.exitStatus, entryStatus: archTarget.entryStatus,
+                status: archTarget.status, schedule: archTarget.schedule,
+                lanes: archTarget.lanes, contractor: archTarget.contractor, updatedAt: archTarget.updatedAt
+              }
+            });
+            archTarget.archived = false;
+            archTarget.archivedAt = "";
+            archTarget.restoredAt = now;
+            archTarget.exitStatus = "";
+            archTarget.status = (row.status && row.status !== "已结束") ? row.status : "在施";
+            archTarget.entryStatus = archTarget.status === "在施" ? "已进场" : "";
+            archTarget.schedule = row.schedule || archTarget.schedule;
+            archTarget.lanes = row.lanes || archTarget.lanes;
+            archTarget.contractor = row.contractor || archTarget.contractor;
+            archTarget.updatedAt = now;
+            restoredCount += 1;
+            tallyStatus(archTarget.status);
+            return;
+          }
+        }
+        // archivedStrategy === "create_new" -> fall through and insert fresh active record
+      }
+
       var newId = (App.Utils && typeof App.Utils.generateId === "function")
         ? App.Utils.generateId("csite")
         : ("csite_" + now.toString(36) + "_" + Math.floor(Math.random() * 10000));
+      var nextSt = row.status || "未进场";
       d.constructionSites.unshift({
         id: newId,
         orgId: row.orgId || "",
@@ -975,15 +1077,18 @@
         schedule: row.schedule || "",
         contractor: row.contractor || "",
         lanes: row.lanes || "",
-        status: row.status || "未进场",
-        entryStatus: row.status === "在施" ? "已进场" : "",
+        status: nextSt,
+        entryStatus: nextSt === "在施" ? "已进场" : "",
         stage: "",
-        exitStatus: row.status === "已结束" ? "已撤场" : "",
+        exitStatus: nextSt === "已结束" ? "已撤场" : "",
+        archived: false,
+        archivedAt: "",
         rectifyLogs: [],
         createdAt: now,
         updatedAt: now
       });
       createdIds.push(newId);
+      tallyStatus(nextSt);
     });
 
     if (typeof o.commitFn === "function") o.commitFn(d);
@@ -996,7 +1101,9 @@
       createdAt: now,
       createdIds: createdIds,
       updatedSnapshots: updatedSnapshots,
-      skippedCount: skippedCount
+      skippedCount: skippedCount,
+      restoredCount: restoredCount,
+      breakdown: breakdown
     };
     var batches = loadBatches();
     batches.unshift(batchMeta);
@@ -1078,6 +1185,7 @@
       var colMap = mapColumns(curSheet.headerRow, cfg, savedProf);
       autoDetectStakeColIfMissing(colMap, curSheet);
       var dupStrategy = "skip";
+      var archivedStrategy = "create_new";
       var checkedMap = {};
       var rememberChk = null;
       var parsedRows = [];
@@ -1306,13 +1414,37 @@
         stSel.addEventListener("change", function () {
           dupStrategy = stSel.value;
           parsedRows.forEach(function (r) {
-            if (r.duplicateStatus === "duplicate") {
+            if (r.duplicateStatus === "duplicate_active" || r.duplicateStatus === "duplicate") {
               checkedMap[r._rowKey] = (dupStrategy === "update") && r.ownershipStatus !== "out_of_project" && r.ownershipStatus !== "other_squad_same_project";
             }
           });
           renderBody();
         });
         stratRow.appendChild(stSel);
+
+        var hasArchivedMatch = parsedRows.some(function (r) { return r.duplicateStatus === "matched_archived"; });
+        if (hasArchivedMatch) {
+          var archSel = document.createElement("select");
+          archSel.className = "form-control";
+          archSel.style.cssText = "min-width:210px;width:auto;max-width:100%;";
+          [
+            { v: "create_new", t: "归档同项：新建记录（推荐）" },
+            { v: "restore", t: "归档同项：恢复原记录并更新" },
+            { v: "skip", t: "归档同项：跳过" }
+          ].forEach(function (it) {
+            var op = document.createElement("option"); op.value = it.v; op.textContent = it.t; if (archivedStrategy === it.v) op.selected = true; archSel.appendChild(op);
+          });
+          archSel.addEventListener("change", function () {
+            archivedStrategy = archSel.value;
+            parsedRows.forEach(function (r) {
+              if (r.duplicateStatus === "matched_archived") {
+                checkedMap[r._rowKey] = (archivedStrategy !== "skip") && r.ownershipStatus !== "out_of_project" && r.ownershipStatus !== "other_squad_same_project";
+              }
+            });
+            renderBody();
+          });
+          stratRow.appendChild(archSel);
+        }
         body.appendChild(stratRow);
 
         // 行列表
@@ -1330,7 +1462,10 @@
           var line2 = document.createElement("div");
           line2.className = "text-muted";
           line2.style.fontSize = "11px";
-          line2.textContent = [row.ownershipNote || "本中队", row.duplicateStatus === "duplicate" ? "已存在" : "新增", row.contractor].filter(Boolean).join(" · ");
+          var stTag = row.duplicateStatus === "duplicate_active" || row.duplicateStatus === "duplicate"
+            ? "活跃已存在"
+            : (row.duplicateStatus === "matched_archived" ? (row.archivedReason || "曾归档/已撤场") : (row.historyNote || "新增"));
+          line2.textContent = [row.ownershipNote || "本中队", stTag, row.contractor].filter(Boolean).join(" · ");
           txt.appendChild(line1); txt.appendChild(line2);
           rc.appendChild(cb); rc.appendChild(txt);
           listBox.appendChild(rc);
@@ -1345,9 +1480,16 @@
           saveHeaderProfile(ctx.projectId, curSheet.headerFingerprint, colMap);
         }
         try {
-          var meta = commitConstructionImportBatch(picked, { fileName: file.name, duplicateStrategy: dupStrategy });
+          var meta = commitConstructionImportBatch(picked, { fileName: file.name, duplicateStrategy: dupStrategy, archivedStrategy: archivedStrategy });
           close();
-          App.UI.showToast("导入完成：新增 " + meta.createdIds.length + "，更新 " + meta.updatedSnapshots.length + "，跳过 " + meta.skippedCount, "success");
+          var bd = meta.breakdown || { active: 0, planned: 0, withdrawn: 0 };
+          var totalDone = meta.createdIds.length + meta.updatedSnapshots.length;
+          App.UI.showToast(
+            "已导入 " + totalDone + " 条（在施/待查 " + bd.active + " · 待进场 " + bd.planned + " · 已撤场 " + bd.withdrawn +
+            (meta.restoredCount > 0 ? (" · 恢复 " + meta.restoredCount) : "") +
+            (meta.skippedCount > 0 ? (" · 跳过 " + meta.skippedCount) : "") + "）",
+            "success"
+          );
           if (typeof o.onImported === "function") o.onImported(meta);
           else if (typeof App.renderCurrentTab === "function") App.renderCurrentTab();
         } catch (err) {

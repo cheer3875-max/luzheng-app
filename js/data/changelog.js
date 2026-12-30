@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.105";
+  const APP_VERSION = "v2.6.106";
   const CHANGELOG = [
+    {
+      version: "v2.6.106",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "修复施工归档后重新导入不显示 Bug：去重升级为 4 态（忽略软删墓碑 deleted/deletedAt；仅命中归档/已撤场时若日期不重合则判为 new 新建，日期重合则判为 matched_archived；活跃同项为 duplicate_active）",
+        "commitConstructionImportBatch() 新增 archivedStrategy（create_new 新建记录默认 / restore 恢复原记录并清除 archived/exitStatus / skip 跳过），支持一键回滚完整还原归档状态并返回 breakdown 落位分布"
+      ]
+    },
     {
       version: "v2.6.105",
       date: "2026-12-30",
