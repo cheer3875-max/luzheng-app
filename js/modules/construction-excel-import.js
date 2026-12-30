@@ -206,7 +206,7 @@
     var rm;
     while ((rm = rowRe.exec(xmlText)) !== null) {
       var rowContent = rm[1];
-      var cellRe = /<c\b([^>]*)(?:\/>|>([\s\S]*?)<\/c>)/g;
+      var cellRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
       var cm;
       var rArr = [];
       var rIdx = rows.length;
@@ -1227,6 +1227,48 @@
           body.appendChild(rawWarn);
         }
 
+        // 异常诊断提醒（当出现「无桩号 / 待核实 / 0 条」时展示脱敏诊断摘要并支持一键复制，方便秒级定位根因）
+        var missingStakeCnt = parsedRows.filter(function (r) { return r.stakeMinM === null; }).length;
+        if (parsedRows.length === 0 || missingStakeCnt > 0) {
+          var diagBox = document.createElement("details");
+          diagBox.style.cssText = "font-size:11.5px;padding:6px 8px;border-radius:8px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.1);";
+          var diagSum = document.createElement("summary");
+          diagSum.style.cssText = "cursor:pointer;font-weight:600;color:#f87171;";
+          diagSum.textContent = "解析异常诊断（" + (parsedRows.length === 0 ? "0 条数据" : (missingStakeCnt + " 条缺有效桩号")) + " · 点此查看/复制排查信息）";
+          diagBox.appendChild(diagSum);
+          var firstDataRow = curSheet.rows[typeof curSheet.dataStartRowIndex === "number" ? curSheet.dataStartRowIndex : (curSheet.headerRowIndex + 1)] || [];
+          var colSummary = mapFields.map(function (p) {
+            var idx = colMap[p[0]];
+            if (typeof idx !== "number" || idx < 0) return p[0] + ":未映射";
+            var sampleVal = sanitizeCellText(firstDataRow[idx]);
+            var hasK = /[kKｋ]\s*\d+\s*[+＋]\s*\d+/.test(sampleVal);
+            return p[0] + "=col" + idx + "(" + (sampleVal ? (hasK ? "含桩号" : ("长" + sampleVal.length)) : "空") + ")";
+          }).join("; ");
+          var diagText = [
+            "版本: " + ((App.Data && App.Data.APP_VERSION) || "unknown"),
+            "工作表: " + curSheet.sheetName + " | 总行: " + curSheet.rows.length + " | 表头行: 第" + (curSheet.headerRowIndex + 1) + "行 | 数据起始行: 第" + ((curSheet.dataStartRowIndex || (curSheet.headerRowIndex + 1)) + 1) + "行",
+            "列映射与首行状态(已脱敏): " + colSummary,
+            "首数据行非空列索引: " + firstDataRow.map(function (v, i) { return sanitizeCellText(v) ? ("col" + i) : ""; }).filter(Boolean).join(",")
+          ].join("\n");
+          var diagPre = document.createElement("pre");
+          diagPre.style.cssText = "margin:6px 0;white-space:pre-wrap;word-break:break-all;font-size:11px;line-height:1.4;color:var(--text-sub);";
+          diagPre.textContent = diagText;
+          var copyDiagBtn = document.createElement("button");
+          copyDiagBtn.type = "button";
+          copyDiagBtn.className = "btn btn-sm btn-outline";
+          copyDiagBtn.textContent = "复制排查信息（已脱敏）";
+          copyDiagBtn.addEventListener("click", function () {
+            if (App.Utils && typeof App.Utils.copyText === "function") {
+              App.Utils.copyText(diagText).then(function (ok) {
+                App.UI.showToast(ok ? "已复制脱敏排查信息" : "复制失败", ok ? "success" : "warning");
+              });
+            }
+          });
+          diagBox.appendChild(diagPre);
+          diagBox.appendChild(copyDiagBtn);
+          body.appendChild(diagBox);
+        }
+
         // 动态汇总条
         var counts = { in_current_squad: 0, cross_boundary: 0, other_squad_same_project: 0, pending_scope: 0, out_of_project: 0, dup: 0, fresh: 0 };
         parsedRows.forEach(function (r) {
@@ -1354,6 +1396,7 @@
   }
 
   App.ConstructionExcelImport = {
+    parseXlsxXmlSheet: parseXlsxXmlSheet,
     sanitizeCellText: sanitizeCellText,
     escapeFormulaForExport: escapeFormulaForExport,
     readWorkbookSafely: readWorkbookSafely,

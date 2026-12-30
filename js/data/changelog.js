@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.103";
+  const APP_VERSION = "v2.6.104";
   const CHANGELOG = [
+    {
+      version: "v2.6.104",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "定位并修复 .xlsx XML 解析致命 Bug：parseXlsxXmlSheet() 单元格正则 /<c\\b([^>]*)(?:\\/>|>/ 因贪婪匹配吃掉自闭合空单元格（如 <c r=\"I5\" s=\"12\"/>）末尾斜杠，导致紧邻的 J5/J6/J7 桩号列被整格吞噬为空；改为非贪婪 /<c\\b([^>]*?)(?:\\/>|>/ 彻底恢复",
+        "导入预览弹窗新增「解析异常诊断（已脱敏 · 一键复制）」面板：出现 0 条或缺有效桩号时自动输出版本号、表头/起始行、各列映射与首行命中状态，便于秒级定位问题"
+      ]
+    },
     {
       version: "v2.6.103",
       date: "2026-12-30",
