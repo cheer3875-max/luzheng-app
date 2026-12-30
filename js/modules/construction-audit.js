@@ -1042,13 +1042,631 @@
     closeBtn.addEventListener("click", closeP);
   }
 
+  // ==================== 智能风险预警引擎与配置/人工复核存储 ====================
+  const RISK_CONFIG_STORAGE_KEY = "luzheng_audit_risk_config_v1";
+  const MANUAL_OVERRIDE_STORAGE_KEY = "luzheng_audit_manual_overrides_v1";
+
+  const DEFAULT_RISK_RULES_CONFIG = {
+    version: 1,
+    updatedAt: "",
+    nightStart: "22:00",
+    nightEnd: "06:00",
+    nearDistKm: 2,
+    midDistKm: 5,
+    specialBufferKm: 0.3,
+    enabledRules: {
+      traffic: true,
+      specialArea: true,
+      night: true,
+      timeConflict: true,
+      nearDistance: true,
+      trafficOverlay: true,
+      nightCluster: true,
+      missingDocs: true
+    },
+    changeLog: []
+  };
+
+  const RISK_RULE_DEFINITIONS = [
+    { id: "traffic", name: "交通组织风险", desc: "识别占用行车道、封闭车道、借道通行、单幅双向、交通导改、多车道同时占用及资料待核实" },
+    { id: "specialArea", name: "特殊区域风险", desc: "基于真实桩号库匹配桥梁、隧道、洞口、互通立交、匝道、弯道及视距不良路段" },
+    { id: "night", name: "夜间施工风险", desc: "基于可配置夜间时段精确计算交集（支持跨午夜、昼转夜、夜转昼与多时段）" },
+    { id: "timeConflict", name: "时间冲突检测", desc: "两两比较同日施工时间重叠并区分同向/异向" },
+    { id: "nearDistance", name: "施工距离过近", desc: "同路线同方向桩号区间距离检测（默认 ≤2km 重点提醒，2–5km 一般提醒）" },
+    { id: "trafficOverlay", name: "交通组织叠加", desc: "检测同方向同时占道、连续封闭或叠加导改风险" },
+    { id: "nightCluster", name: "夜间施工集中", desc: "检测同路段或相邻路段多项夜间同时施工" },
+    { id: "missingDocs", name: "资料待核实", desc: "方案/安全员/审批信息缺失独立标记待核实，不直接认定为现场违规" }
+  ];
+
+  function loadRiskConfig() {
+    try {
+      const raw = global.localStorage && global.localStorage.getItem(RISK_CONFIG_STORAGE_KEY);
+      if (!raw) return Object.assign({}, DEFAULT_RISK_RULES_CONFIG, { enabledRules: Object.assign({}, DEFAULT_RISK_RULES_CONFIG.enabledRules), changeLog: [] });
+      const parsed = JSON.parse(raw);
+      return Object.assign({}, DEFAULT_RISK_RULES_CONFIG, parsed, {
+        enabledRules: Object.assign({}, DEFAULT_RISK_RULES_CONFIG.enabledRules, (parsed && parsed.enabledRules) || {}),
+        changeLog: Array.isArray(parsed && parsed.changeLog) ? parsed.changeLog.slice(0, 30) : []
+      });
+    } catch (_) {
+      return Object.assign({}, DEFAULT_RISK_RULES_CONFIG, { enabledRules: Object.assign({}, DEFAULT_RISK_RULES_CONFIG.enabledRules), changeLog: [] });
+    }
+  }
+
+  function saveRiskConfig(cfg, reason) {
+    const prev = loadRiskConfig();
+    const nextVersion = (Number(prev.version) || 1) + 1;
+    const nowStr = new Date().toLocaleString("zh-CN", { hour12: false });
+    const entry = {
+      version: nextVersion,
+      at: nowStr,
+      reason: String(reason || "调整风险规则配置").trim()
+    };
+    const next = Object.assign({}, prev, cfg, {
+      version: nextVersion,
+      updatedAt: nowStr,
+      enabledRules: Object.assign({}, DEFAULT_RISK_RULES_CONFIG.enabledRules, (cfg && cfg.enabledRules) || prev.enabledRules),
+      changeLog: [entry].concat(Array.isArray(prev.changeLog) ? prev.changeLog : []).slice(0, 30)
+    });
+    try {
+      global.localStorage && global.localStorage.setItem(RISK_CONFIG_STORAGE_KEY, JSON.stringify(next));
+    } catch (_) {}
+    return next;
+  }
+
+  function loadManualOverrides() {
+    try {
+      const raw = global.localStorage && global.localStorage.getItem(MANUAL_OVERRIDE_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) || {}) : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function saveManualOverride(itemKey, patch, auditMeta) {
+    const store = loadManualOverrides();
+    const prev = store[itemKey] || {
+      addedTags: [],
+      removedTags: [],
+      customReminders: [],
+      reviewStatus: "pending",
+      reviewNote: "",
+      history: []
+    };
+    const next = Object.assign({}, prev, patch);
+    const nowStr = new Date().toLocaleString("zh-CN", { hour12: false });
+    const rec = {
+      operator: (auditMeta && auditMeta.operator) || "当前值班员",
+      at: nowStr,
+      beforeLevel: (auditMeta && auditMeta.beforeLevel) || "",
+      afterLevel: (auditMeta && auditMeta.afterLevel) || "",
+      reason: (auditMeta && auditMeta.reason) || "人工调整"
+    };
+    next.history = [rec].concat(Array.isArray(prev.history) ? prev.history : []).slice(0, 20);
+    store[itemKey] = next;
+    try {
+      global.localStorage && global.localStorage.setItem(MANUAL_OVERRIDE_STORAGE_KEY, JSON.stringify(store));
+    } catch (_) {}
+    return next;
+  }
+
+  function getItemStableKey(it) {
+    return [it && it.date, it && it.stakeArea, it && it.direction, it && it.content].map(function (v) {
+      return String(v || "").trim();
+    }).join("|");
+  }
+
+  function hhmmToMin(str, fallback) {
+    const m = String(str || "").trim().match(/^(\d{1,2})\s*[:：]\s*(\d{1,2})$/);
+    if (!m) return fallback;
+    const h = Number(m[1]);
+    const mm = Number(m[2]);
+    if (!Number.isFinite(h) || !Number.isFinite(mm) || h < 0 || h > 24 || mm < 0 || mm > 59) return fallback;
+    return h * 60 + mm;
+  }
+
+  function minToHHMM(min) {
+    const m = ((Math.round(min) % 1440) + 1440) % 1440;
+    const hh = String(Math.floor(m / 60)).padStart(2, "0");
+    const mm = String(m % 60).padStart(2, "0");
+    return hh + ":" + mm;
+  }
+
+  function formatDurationCn(minutes) {
+    if (!Number.isFinite(minutes) || minutes <= 0) return "0分钟";
+    const h = Math.floor(minutes / 60);
+    const m = Math.round(minutes % 60);
+    if (h > 0 && m > 0) return h + "小时" + m + "分钟";
+    if (h > 0) return h + "小时";
+    return m + "分钟";
+  }
+
+  function parseMultiTimeIntervals(rawTimeRange) {
+    const text = String(rawTimeRange || "").replace(/：/g, ":").replace(/[–—~至到]/g, "-");
+    const parts = text.split(/[、,，;；\n]+/);
+    const intervals = [];
+    parts.forEach(function (part) {
+      const m = part.match(/(\d{1,2}:\d{2})\s*-\s*(?:次日)?\s*(\d{1,2}:\d{2})/);
+      if (!m) return;
+      const s = hhmmToMin(m[1], null);
+      let e = hhmmToMin(m[2], null);
+      if (s === null || e === null) return;
+      const crossMidnight = /次日/.test(part) || e <= s;
+      if (crossMidnight) e += 1440;
+      intervals.push({ startMin: s, endMin: e, crossMidnight: crossMidnight, label: m[1] + "—" + m[2] });
+    });
+    return intervals;
+  }
+
+  function calcNightOverlapMinutes(intervals, nightStartStr, nightEndStr) {
+    const ns = hhmmToMin(nightStartStr, 22 * 60);
+    const ne = hhmmToMin(nightEndStr, 6 * 60);
+    const nightWins = [];
+    if (ns >= ne) {
+      nightWins.push([0, ne]);
+      nightWins.push([ns, 1440 + ne]);
+      nightWins.push([1440 + ns, 2880]);
+    } else {
+      nightWins.push([ns, ne]);
+      nightWins.push([1440 + ns, 1440 + ne]);
+    }
+    let total = 0;
+    (intervals || []).forEach(function (iv) {
+      nightWins.forEach(function (nw) {
+        const s = Math.max(iv.startMin, nw[0]);
+        const e = Math.min(iv.endMin, nw[1]);
+        if (e > s) total += (e - s);
+      });
+    });
+    return total;
+  }
+
+  function calcIntervalOverlap(intervalsA, intervalsB) {
+    let bestMin = 0;
+    let bestWin = "";
+    (intervalsA || []).forEach(function (a) {
+      (intervalsB || []).forEach(function (b) {
+        [0, 1440, -1440].forEach(function (shift) {
+          const s = Math.max(a.startMin, b.startMin + shift);
+          const e = Math.min(a.endMin, b.endMin + shift);
+          if (e > s && (e - s) > bestMin) {
+            bestMin = e - s;
+            bestWin = minToHHMM(s) + "—" + minToHHMM(e);
+          }
+        });
+      });
+    });
+    return { minutes: bestMin, windowText: bestWin };
+  }
+
+  function calcStakeGapKm(rangeA, rangeB) {
+    if (!rangeA || !rangeB) return null;
+    if (rangeA.maxKm < rangeB.minKm) return Math.round((rangeB.minKm - rangeA.maxKm) * 100) / 100;
+    if (rangeB.maxKm < rangeA.minKm) return Math.round((rangeA.minKm - rangeB.maxKm) * 100) / 100;
+    return 0;
+  }
+
+  function getSpecialAreaLibrary() {
+    const out = [];
+    const lib = App.Data && App.Data.StakeLibrary && App.Data.StakeLibrary.ITEMS_BY_SQUAD;
+    const parseKm = App.Utils && typeof App.Utils.parseExactStake === "function" ? App.Utils.parseExactStake : parseStakeKm;
+    if (lib) {
+      ["squad1", "squad2", "squad3"].forEach(function (sqKey) {
+        (lib[sqKey] || []).forEach(function (item) {
+          if (!item || !item.category) return;
+          if (!/隧道|桥梁|大桥|特大桥|互通|立交|匝道|弯道|视距/.test(item.category)) return;
+          const sKm = parseKm(item.stake);
+          const eKm = item.endStake ? parseKm(item.endStake) : sKm;
+          if (sKm === null) return;
+          out.push({
+            name: item.name,
+            category: item.category,
+            minKm: Math.min(sKm, eKm !== null ? eKm : sKm),
+            maxKm: Math.max(sKm, eKm !== null ? eKm : sKm)
+          });
+        });
+      });
+    }
+    return out;
+  }
+
+  function evaluateRiskIntelligence(rawItems, opts) {
+    const o = opts || {};
+    const cfg = o.riskConfig || loadRiskConfig();
+    const overrides = o.manualOverrides || loadManualOverrides();
+    const en = cfg.enabledRules || {};
+    const specialLib = getSpecialAreaLibrary();
+    const baseItems = auditConstructionItems(rawItems, {
+      minStake: o.minStake,
+      maxStake: o.maxStake
+    });
+
+    const enriched = baseItems.map(function (it, idx) {
+      const key = getItemStableKey(it);
+      const ov = overrides[key] || null;
+      const intervals = parseMultiTimeIntervals(it.timeRange);
+      const laneText = String(it.lanes || "");
+      const combinedText = [it.lanes, it.content, it.remark, it.termType].join(" ");
+      const autoTags = [];
+      const reminders = [];
+      const reasons = [];
+      let needsVerification = false;
+      let isNightWork = false;
+      let isCrossMidnight = false;
+      let isMajorTraffic = false;
+      let isSpecialArea = false;
+
+      function addTag(t) {
+        if (t && autoTags.indexOf(t) === -1) autoTags.push(t);
+      }
+      function addReminder(cat, text) {
+        if (!reminders.some(function (r) { return r.cat === cat && r.text === text; })) {
+          reminders.push({ cat: cat, text: text });
+        }
+      }
+
+      if (en.traffic !== false) {
+        const isClosure = /封闭|封道|半幅封闭|全幅封闭|中断交通/.test(combinedText);
+        const isBorrow = /借道|单幅双向|双向通行|交通导改|导改/.test(combinedText);
+        const occLaneCnt = (laneText.match(/超车道|第一车道|第1车道|主车道|第二车道|第2车道|慢车道|第三车道|第3车道|第四车道|第4车道|行车道/g) || []).length;
+        const isMulti = /超、主|超\/主|主、慢|双车道|多车道|两车道/.test(laneText) || occLaneCnt >= 2;
+        const isLaneOcc = /占道|占用|行车道|超车道|主车道|慢车道|第[一二三四1-4]车道/.test(laneText);
+
+        if (isClosure) {
+          addTag("封闭车道");
+          isMajorTraffic = true;
+          reasons.push("涉及封闭车道");
+          addReminder("交通组织", "核实封闭范围、车辆绕行路线及现场交通组织方案。");
+        }
+        if (isBorrow) {
+          addTag(/导改/.test(combinedText) ? "交通导改" : "借道通行");
+          isMajorTraffic = true;
+          reasons.push("涉及借道/交通导改");
+          addReminder("交通组织", "核实借道/导改范围及对向交通安全组织措施。");
+        }
+        if (isMulti) {
+          addTag("多车道占用");
+          isMajorTraffic = true;
+          reasons.push("同时占用多条行车道");
+          addReminder("交通组织", "核实多车道占用后的保通能力及上游渐变区布设长度。");
+        }
+        if (isLaneOcc) {
+          addTag("占用行车道");
+          addReminder("交通组织", "核实车道占用范围、交通组织方案及安全警示设施。");
+        }
+        if (/超车道|第1车道|第一车道/.test(laneText)) {
+          addTag("占用超车道");
+        }
+      }
+
+      const hitAreas = [];
+      if (en.specialArea !== false && it.range) {
+        const buf = Number(cfg.specialBufferKm);
+        const bufKm = Number.isFinite(buf) ? buf : 0.3;
+        specialLib.forEach(function (area) {
+          if (it.range.minKm - bufKm <= area.maxKm && it.range.maxKm + bufKm >= area.minKm) {
+            hitAreas.push(area);
+          }
+        });
+        if (hitAreas.length > 0) {
+          isSpecialArea = true;
+          const cats = [];
+          hitAreas.forEach(function (a) {
+            if (cats.indexOf(a.category) === -1) cats.push(a.category);
+          });
+          cats.forEach(function (c) { addTag("特殊区域·" + c); });
+          const areaNames = hitAreas.slice(0, 3).map(function (a) { return a.name; }).join("、");
+          reasons.push("真实桩号命中特殊区域（" + areaNames + "）");
+          addReminder("特殊区域", "命中 " + areaNames + "，请核实特殊路段施工组织与专项安全防护措施。");
+        }
+      }
+
+      const nightMin = calcNightOverlapMinutes(intervals, cfg.nightStart, cfg.nightEnd);
+      isCrossMidnight = intervals.some(function (iv) { return iv.crossMidnight; });
+      if (en.night !== false && nightMin > 0) {
+        isNightWork = true;
+        addTag(isCrossMidnight ? "跨午夜施工" : "夜间施工");
+        reasons.push("夜间时段作业 " + formatDurationCn(nightMin));
+        addReminder("夜间施工", "夜间作业约 " + formatDurationCn(nightMin) + "：核实夜间照明、警示灯与反光设施、夜间管理人员、恶劣天气应对及交通组织。");
+      }
+
+      if (en.missingDocs !== false) {
+        const missList = [];
+        if (!it.safetyOfficer || !String(it.safetyOfficer).trim()) missList.push("现场安全员及电话");
+        if (!it.stakeArea || !String(it.stakeArea).trim()) missList.push("起止桩号");
+        if (!it.direction || it.direction === "待确认方向") missList.push("行驶方向");
+        if (!laneText.trim()) missList.push("占道方式");
+        if (!it.timeRange || intervals.length === 0) missList.push("有效作业时段");
+        if (isMajorTraffic && !/方案|同意|交通组织|审批/.test([it.approval, it.remark].join(" "))) {
+          missList.push("交通组织方案/审批备注");
+        }
+        if (missList.length > 0) {
+          needsVerification = true;
+          addTag("资料待核实");
+          addReminder("资料待核实", "缺少/待确认：" + missList.join("、") + "（资料缺失不等同于现场未落实措施）。");
+        }
+      }
+
+      (it.riskTags || []).forEach(addTag);
+
+      return Object.assign({}, it, {
+        _key: key,
+        _domId: "audit-card-" + idx,
+        intervals: intervals,
+        isNightWork: isNightWork,
+        isCrossMidnight: isCrossMidnight,
+        isMajorTraffic: isMajorTraffic,
+        isSpecialArea: isSpecialArea,
+        hitSpecialAreas: hitAreas,
+        needsVerification: needsVerification,
+        hasTimeConflict: false,
+        hasNearDistance: false,
+        hasTrafficOverlay: false,
+        hasNightCluster: false,
+        autoTags: autoTags,
+        reminders: reminders,
+        reasons: reasons,
+        manualOverride: ov,
+        reviewStatus: (ov && ov.reviewStatus) || "pending"
+      });
+    });
+
+    const correlations = [];
+    const nearKm = Number(cfg.nearDistKm) || 2;
+    const midKm = Number(cfg.midDistKm) || 5;
+
+    for (let i = 0; i < enriched.length; i += 1) {
+      const a = enriched[i];
+      for (let j = i + 1; j < enriched.length; j += 1) {
+        const b = enriched[j];
+        if (a.lineCode && b.lineCode && a.lineCode !== b.lineCode) continue;
+        const sameDir = a.direction === b.direction || a.direction === "双向" || b.direction === "双向";
+        const overlap = calcIntervalOverlap(a.intervals, b.intervals);
+        const gapKm = calcStakeGapKm(a.range, b.range);
+        const triggers = [];
+        const details = [];
+
+        if (en.timeConflict !== false && overlap.minutes > 0) {
+          if (sameDir) {
+            triggers.push("time_conflict");
+            details.push("两项同向施工存在 " + formatDurationCn(overlap.minutes) + " 时间重叠（" + overlap.windowText + "）");
+          } else {
+            triggers.push("time_overlap_diff_dir");
+            details.push("异向施工时间重叠 " + formatDurationCn(overlap.minutes) + "（" + overlap.windowText + "），通常影响较小");
+          }
+        }
+
+        if (en.nearDistance !== false && sameDir && gapKm !== null && gapKm <= midKm) {
+          triggers.push("near_distance");
+          details.push(
+            gapKm === 0
+              ? "施工桩号区间重叠"
+              : ("两处施工相距约 " + gapKm + " km（" + (gapKm <= nearKm ? "重点提醒 ≤" + nearKm + "km" : "一般提醒 ≤" + midKm + "km") + "）")
+          );
+        }
+
+        if (en.trafficOverlay !== false && sameDir && overlap.minutes > 0 && gapKm !== null && gapKm <= midKm && (a.isMajorTraffic || b.isMajorTraffic || (/占道|车道/.test(a.lanes) && /占道|车道/.test(b.lanes)))) {
+          triggers.push("traffic_overlay");
+          details.push("同方向重叠时段内存在占道/交通组织叠加影响");
+        }
+
+        if (en.nightCluster !== false && a.isNightWork && b.isNightWork && overlap.minutes > 0 && (gapKm === null || gapKm <= midKm)) {
+          triggers.push("night_cluster");
+          details.push("夜间施工集中：请核实照明、警示与现场人员安排是否相互影响");
+        }
+
+        const significantTriggers = triggers.filter(function (t) { return t !== "time_overlap_diff_dir"; });
+        if (significantTriggers.length === 0) continue;
+
+        const isSevere = significantTriggers.indexOf("traffic_overlay") !== -1 ||
+          (significantTriggers.indexOf("near_distance") !== -1 && gapKm !== null && gapKm <= nearKm && overlap.minutes > 0);
+
+        correlations.push({
+          id: "corr_" + i + "_" + j,
+          indexA: i,
+          indexB: j,
+          domIdA: a._domId,
+          domIdB: b._domId,
+          labelA: (a.seq ? "#" + a.seq + " " : "") + (a.stakeArea || a.content || "施工A"),
+          labelB: (b.seq ? "#" + b.seq + " " : "") + (b.stakeArea || b.content || "施工B"),
+          direction: sameDir ? a.direction : (a.direction + " / " + b.direction),
+          overlapMinutes: overlap.minutes,
+          overlapWindow: overlap.windowText,
+          gapKm: gapKm,
+          triggers: significantTriggers,
+          severity: isSevere ? "high" : "medium",
+          details: details
+        });
+
+        [a, b].forEach(function (target, tidx) {
+          const other = tidx === 0 ? b : a;
+          const otherName = (other.stakeArea || other.content || "另一施工");
+          if (significantTriggers.indexOf("time_conflict") !== -1) {
+            target.hasTimeConflict = true;
+            if (target.autoTags.indexOf("施工时间冲突") === -1) target.autoTags.push("施工时间冲突");
+            target.reminders.push({ cat: "时间冲突", text: "与 " + otherName + " 重叠 " + formatDurationCn(overlap.minutes) + "（" + overlap.windowText + "），核实能否同时作业。" });
+          }
+          if (significantTriggers.indexOf("near_distance") !== -1) {
+            target.hasNearDistance = true;
+            if (target.autoTags.indexOf("相邻施工距离过近") === -1) target.autoTags.push("相邻施工距离过近");
+            target.reminders.push({ cat: "距离过近", text: "与 " + otherName + (gapKm === 0 ? " 区间重叠" : (" 相距约 " + gapKm + "km")) + "，核实交通组织与防护是否相互影响。" });
+          }
+          if (significantTriggers.indexOf("traffic_overlay") !== -1) {
+            target.hasTrafficOverlay = true;
+            if (target.autoTags.indexOf("交通组织叠加") === -1) target.autoTags.push("交通组织叠加");
+          }
+          if (significantTriggers.indexOf("night_cluster") !== -1) {
+            target.hasNightCluster = true;
+            if (target.autoTags.indexOf("夜间施工集中") === -1) target.autoTags.push("夜间施工集中");
+          }
+        });
+      }
+    }
+
+    enriched.forEach(function (item) {
+      let autoLevel = "normal";
+      if (
+        item.hasTrafficOverlay ||
+        (item.isMajorTraffic && item.isSpecialArea) ||
+        (item.hasNearDistance && item.hasTimeConflict && item.isMajorTraffic) ||
+        (item.errors && item.errors.length > 0 && item.isMajorTraffic)
+      ) {
+        autoLevel = "high";
+      } else if (
+        item.isNightWork ||
+        item.isSpecialArea ||
+        item.isMajorTraffic ||
+        item.hasNearDistance ||
+        item.hasTimeConflict ||
+        (item.warnings && item.warnings.length > 0)
+      ) {
+        autoLevel = "medium";
+      }
+      item.autoRiskLevel = autoLevel;
+
+      const ov = item.manualOverride;
+      const removed = (ov && Array.isArray(ov.removedTags)) ? ov.removedTags : [];
+      const added = (ov && Array.isArray(ov.addedTags)) ? ov.addedTags : [];
+      const finalTags = item.autoTags.filter(function (t) { return removed.indexOf(t) === -1; });
+      added.forEach(function (t) {
+        if (t && finalTags.indexOf(t) === -1) finalTags.push(t);
+      });
+      item.riskTags = finalTags;
+      item.finalRiskLevel = (ov && ov.overrideRiskLevel) ? ov.overrideRiskLevel : autoLevel;
+      if (ov && Array.isArray(ov.customReminders)) {
+        ov.customReminders.forEach(function (txt) {
+          if (txt && txt.trim()) item.reminders.push({ cat: "人工补充", text: txt.trim() });
+        });
+      }
+    });
+
+    const levelOrder = { high: 0, medium: 1, normal: 2 };
+    enriched.sort(function (a, b) {
+      if (a.inJurisdiction !== b.inJurisdiction) return a.inJurisdiction ? -1 : 1;
+      const la = levelOrder[a.finalRiskLevel] != null ? levelOrder[a.finalRiskLevel] : 2;
+      const lb = levelOrder[b.finalRiskLevel] != null ? levelOrder[b.finalRiskLevel] : 2;
+      return la - lb;
+    });
+
+    const summary = {
+      total: enriched.length,
+      inJur: enriched.filter(function (x) { return x.inJurisdiction; }).length,
+      high: enriched.filter(function (x) { return x.finalRiskLevel === "high"; }).length,
+      medium: enriched.filter(function (x) { return x.finalRiskLevel === "medium"; }).length,
+      normal: enriched.filter(function (x) { return x.finalRiskLevel === "normal"; }).length,
+      attention: enriched.filter(function (x) { return x.finalRiskLevel !== "normal" || (x.reminders && x.reminders.length > 0); }).length,
+      pendingVerify: enriched.filter(function (x) { return x.needsVerification; }).length,
+      pendingReview: enriched.filter(function (x) { return x.reviewStatus === "pending"; }).length,
+      timeConflicts: correlations.filter(function (c) { return c.triggers.indexOf("time_conflict") !== -1; }).length,
+      nearPairs: correlations.filter(function (c) { return c.triggers.indexOf("near_distance") !== -1; }).length,
+      overlays: correlations.filter(function (c) { return c.triggers.indexOf("traffic_overlay") !== -1; }).length,
+      nightClusters: correlations.filter(function (c) { return c.triggers.indexOf("night_cluster") !== -1; }).length
+    };
+
+    return { items: enriched, correlations: correlations, summary: summary, config: cfg };
+  }
+
+  function openRiskConfigModal(onSaved) {
+    const cfg = loadRiskConfig();
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    const nightRow = document.createElement("div");
+    nightRow.className = "form-row-2";
+    const nsIn = document.createElement("input");
+    nsIn.type = "text";
+    nsIn.className = "form-control";
+    nsIn.value = cfg.nightStart || "22:00";
+    const neIn = document.createElement("input");
+    neIn.type = "text";
+    neIn.className = "form-control";
+    neIn.value = cfg.nightEnd || "06:00";
+    nightRow.appendChild(App.UI.createFormGroup("夜间开始（HH:mm）", nsIn));
+    nightRow.appendChild(App.UI.createFormGroup("夜间结束（HH:mm）", neIn));
+    body.appendChild(nightRow);
+
+    const distRow = document.createElement("div");
+    distRow.className = "form-row-2";
+    const nearIn = document.createElement("input");
+    nearIn.type = "text";
+    nearIn.className = "form-control";
+    nearIn.value = String(cfg.nearDistKm != null ? cfg.nearDistKm : 2);
+    const midIn = document.createElement("input");
+    midIn.type = "text";
+    midIn.className = "form-control";
+    midIn.value = String(cfg.midDistKm != null ? cfg.midDistKm : 5);
+    distRow.appendChild(App.UI.createFormGroup("重点距离阈值（km）", nearIn));
+    distRow.appendChild(App.UI.createFormGroup("一般距离阈值（km）", midIn));
+    body.appendChild(distRow);
+
+    const toggleWrap = document.createElement("div");
+    toggleWrap.className = "audit-cfg-rules";
+    const ruleChecks = {};
+    RISK_RULE_DEFINITIONS.forEach(function (def) {
+      const lbl = document.createElement("label");
+      lbl.className = "audit-cfg-rule-row";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = cfg.enabledRules[def.id] !== false;
+      ruleChecks[def.id] = cb;
+      const span = document.createElement("span");
+      span.innerHTML = "<strong>" + escapeHtml(def.name) + "</strong> <small class=\"text-muted\">" + escapeHtml(def.desc) + "</small>";
+      lbl.appendChild(cb);
+      lbl.appendChild(span);
+      toggleWrap.appendChild(lbl);
+    });
+    body.appendChild(toggleWrap);
+
+    if (cfg.changeLog && cfg.changeLog.length > 0) {
+      const logDet = document.createElement("details");
+      const logSum = document.createElement("summary");
+      logSum.textContent = "规则变更记录（当前 v" + (cfg.version || 1) + "）";
+      logDet.appendChild(logSum);
+      const logList = document.createElement("div");
+      logList.className = "text-muted";
+      logList.style.fontSize = "12px";
+      cfg.changeLog.slice(0, 8).forEach(function (c) {
+        const d = document.createElement("div");
+        d.textContent = "v" + c.version + " · " + c.at + " · " + c.reason;
+        logList.appendChild(d);
+      });
+      logDet.appendChild(logList);
+      body.appendChild(logDet);
+    }
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn btn-primary";
+    saveBtn.textContent = "保存规则配置";
+    const closeCfg = App.UI.openModal({ title: "智能风险规则设置", bodyEl: body, footerEl: saveBtn });
+    saveBtn.addEventListener("click", function () {
+      const nextRules = {};
+      RISK_RULE_DEFINITIONS.forEach(function (def) {
+        nextRules[def.id] = ruleChecks[def.id].checked;
+      });
+      const nearVal = parseFloat(nearIn.value);
+      const midVal = parseFloat(midIn.value);
+      saveRiskConfig({
+        nightStart: nsIn.value.trim() || "22:00",
+        nightEnd: neIn.value.trim() || "06:00",
+        nearDistKm: Number.isFinite(nearVal) && nearVal >= 0 ? nearVal : 2,
+        midDistKm: Number.isFinite(midVal) && midVal >= 0 ? midVal : 5,
+        enabledRules: nextRules
+      }, "管理员在审核助手内更新规则");
+      closeCfg();
+      App.UI.showToast("风险规则已保存", "success");
+      if (typeof onSaved === "function") onSaved();
+    });
+  }
+
   /**
-   * 打开中班「施工审核助手」主弹窗：粘贴 Excel 行 → 自动筛辖区 / 间距校验 / 高风险高亮 / 一键转施工检查。
+   * 打开中班「施工审核助手」主弹窗：上传/粘贴 Excel 行 → 智能风险预警 / 关联分析 / 4区卡片 / 人工复核 / 一键转施工检查。
    * @returns {void}
    */
   function openAuditModal() {
     const j = loadJurisdiction();
     let latestResults = [];
+    let latestIntel = null;
+    let activeFilter = "all";
 
     const body = document.createElement("div");
     body.className = "section-stack";
@@ -1082,8 +1700,17 @@
       }
     });
 
+    const ruleCfgBtn = document.createElement("button");
+    ruleCfgBtn.type = "button";
+    ruleCfgBtn.className = "btn btn-sm btn-outline btn-block";
+    ruleCfgBtn.textContent = "规则设置";
+    ruleCfgBtn.addEventListener("click", function () {
+      openRiskConfigModal(renderResults);
+    });
+
     toolRow.appendChild(layoutToolBtn);
     toolRow.appendChild(pasteTextBtn);
+    toolRow.appendChild(ruleCfgBtn);
     body.appendChild(toolRow);
 
     // 辖区范围微调行
@@ -1356,32 +1983,118 @@
         return;
       }
 
-      latestResults = auditConstructionItems(parsed, {
+      latestIntel = evaluateRiskIntelligence(parsed, {
         minStake: jMinInput.value,
         maxStake: jMaxInput.value
       });
+      latestResults = latestIntel.items;
 
+      const sum = latestIntel.summary;
       const inJur = latestResults.filter(function (x) { return x.inJurisdiction; });
       const outJur = latestResults.filter(function (x) { return !x.inJurisdiction; });
-      const errItems = inJur.filter(function (x) { return x.errors.length > 0; });
       const metaEl = statusBar.querySelector(".audit-upload-meta");
       if (metaEl && uploadedWorkbook) {
         metaEl.textContent =
           "已解析 " + latestResults.length + " 条 · 辖区内 " + inJur.length + " 条 · 辖区外 " + outJur.length + " 条 · 未识别 " + uploadedUnrecognized + " 行";
       }
-      const sumBar = document.createElement("div");
-      sumBar.className = errItems.length > 0 ? "alert-banner" : "backup-status-ok";
-      sumBar.textContent =
-        "共识别 " +
-        latestResults.length +
-        " 条（本辖区 " +
-        inJur.length +
-        " 条" +
-        (outJur.length > 0 ? " · 辖区外已跳过间距校验 " + outJur.length + " 条" : "") +
-        "）：发现问题 " +
-        errItems.length +
-        " 条";
-      resultWrap.appendChild(sumBar);
+
+      const kpiGrid = document.createElement("div");
+      kpiGrid.className = "audit-kpi-grid";
+      [
+        { key: "all", label: "计划总数", val: sum.total, cls: "" },
+        { key: "high", label: "高风险", val: sum.high, cls: "is-high" },
+        { key: "medium", label: "中风险", val: sum.medium, cls: "is-med" },
+        { key: "attention", label: "需要注意", val: sum.attention, cls: "is-warn" },
+        { key: "verify", label: "待核实", val: sum.pendingVerify, cls: "is-verify" },
+        { key: "review", label: "待人工审核", val: sum.pendingReview, cls: "is-review" }
+      ].forEach(function (k) {
+        const tile = document.createElement("button");
+        tile.type = "button";
+        tile.className = "audit-kpi-tile " + k.cls + (activeFilter === k.key ? " is-active" : "");
+        tile.innerHTML = '<div class="audit-kpi-val">' + k.val + '</div><div class="audit-kpi-lbl">' + escapeHtml(k.label) + "</div>";
+        tile.addEventListener("click", function () {
+          activeFilter = k.key;
+          renderResults();
+        });
+        kpiGrid.appendChild(tile);
+      });
+      resultWrap.appendChild(kpiGrid);
+
+      const chipBar = document.createElement("div");
+      chipBar.className = "audit-chip-bar";
+      [
+        { key: "all", label: "全部施工" },
+        { key: "high", label: "高风险" },
+        { key: "medium", label: "中风险" },
+        { key: "normal", label: "常规施工" },
+        { key: "time_conflict", label: "时间冲突" },
+        { key: "near", label: "距离过近" },
+        { key: "night", label: "夜间施工" },
+        { key: "verify", label: "待核实" }
+      ].forEach(function (ch) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "audit-filter-chip" + (activeFilter === ch.key ? " is-active" : "");
+        b.textContent = ch.label;
+        b.addEventListener("click", function () {
+          activeFilter = ch.key;
+          renderResults();
+        });
+        chipBar.appendChild(b);
+      });
+      resultWrap.appendChild(chipBar);
+
+      if (latestIntel.correlations.length > 0) {
+        const corrPanel = document.createElement("div");
+        corrPanel.className = "audit-corr-panel";
+        const corrHead = document.createElement("div");
+        corrHead.className = "audit-corr-head";
+        corrHead.textContent =
+          "施工计划关联分析 · 时间冲突 " + sum.timeConflicts +
+          " · 相邻施工 " + sum.nearPairs +
+          " · 交通叠加 " + sum.overlays +
+          " · 夜间集中 " + sum.nightClusters;
+        corrPanel.appendChild(corrHead);
+
+        latestIntel.correlations.forEach(function (c) {
+          const row = document.createElement("div");
+          row.className = "audit-corr-item " + (c.severity === "high" ? "is-high" : "is-med");
+          const title = document.createElement("div");
+          title.className = "audit-corr-title";
+          title.textContent = "[" + (c.severity === "high" ? "重点关联" : "一般关联") + "] " + c.labelA + " ↔ " + c.labelB + "（" + c.direction + "）";
+          row.appendChild(title);
+          c.details.forEach(function (d) {
+            const p = document.createElement("div");
+            p.className = "audit-corr-desc";
+            p.textContent = "• " + d;
+            row.appendChild(p);
+          });
+          const jumpRow = document.createElement("div");
+          jumpRow.className = "audit-corr-jumps";
+          [
+            { id: c.domIdA, txt: "定位 " + c.labelA },
+            { id: c.domIdB, txt: "定位 " + c.labelB }
+          ].forEach(function (jp) {
+            const jb = document.createElement("button");
+            jb.type = "button";
+            jb.className = "btn btn-xs btn-outline";
+            jb.textContent = jp.txt;
+            jb.addEventListener("click", function () {
+              const target = resultWrap.querySelector("#" + jp.id);
+              if (target) {
+                target.open = true;
+                target.scrollIntoView({ behavior: "smooth", block: "center" });
+                target.classList.add("is-flash");
+                global.setTimeout(function () { target.classList.remove("is-flash"); }, 1400);
+              }
+            });
+            jumpRow.appendChild(jb);
+          });
+          row.appendChild(jumpRow);
+          corrPanel.appendChild(row);
+        });
+        resultWrap.appendChild(corrPanel);
+      }
 
       if (outJur.length > 0) {
         const outDet = document.createElement("details");
@@ -1401,78 +2114,138 @@
         resultWrap.appendChild(outDet);
       }
 
-      latestResults.forEach(function (item) {
-        const card = document.createElement("div");
+      const filtered = latestResults.filter(function (x) {
+        if (activeFilter === "high") return x.finalRiskLevel === "high";
+        if (activeFilter === "medium") return x.finalRiskLevel === "medium";
+        if (activeFilter === "normal") return x.finalRiskLevel === "normal";
+        if (activeFilter === "attention") return x.finalRiskLevel !== "normal" || (x.reminders && x.reminders.length > 0);
+        if (activeFilter === "time_conflict") return x.hasTimeConflict;
+        if (activeFilter === "near") return x.hasNearDistance;
+        if (activeFilter === "night") return x.isNightWork;
+        if (activeFilter === "verify") return x.needsVerification;
+        if (activeFilter === "review") return x.reviewStatus === "pending";
+        return true;
+      });
+
+      filtered.forEach(function (item) {
+        const card = document.createElement("details");
+        card.id = item._domId;
+        card.open = item.finalRiskLevel === "high" || item.finalRiskLevel === "medium";
         card.className =
-          "card audit-item-card" +
+          "card audit-item-card is-level-" + item.finalRiskLevel +
           (item.errors.length > 0 ? " has-error" : "") +
           (!item.inJurisdiction ? " is-out" : "");
 
-        // 顶部高风险标签与方向
-        const badgeRow = document.createElement("div");
-        badgeRow.className = "badge-row";
-        badgeRow.appendChild(App.UI.createBadge(item.inJurisdiction ? item.direction : "辖区外", item.inJurisdiction ? "primary" : "neutral"));
-        if (item.timeRange) {
-          badgeRow.appendChild(App.UI.createBadge(item.timeRange, "neutral"));
-        }
-        if (item.isTempWork) {
-          const hrs =
-            item.durationMin !== null && item.durationMin > 0 && item.durationMin <= 240
-              ? Math.round((item.durationMin / 60) * 10) / 10 + "h"
-              : "≤4h";
-          badgeRow.appendChild(App.UI.createBadge("临时(" + hrs + ")", "primary"));
-        }
-        item.riskTags.forEach(function (rt) {
-          const b = App.UI.createBadge(rt, "danger");
-          b.classList.add("audit-risk-badge");
-          badgeRow.appendChild(b);
-        });
-        card.appendChild(badgeRow);
+        const lvlText = item.finalRiskLevel === "high" ? "高风险" : (item.finalRiskLevel === "medium" ? "中风险" : "常规");
+        const summaryEl = document.createElement("summary");
+        summaryEl.className = "audit-card-summary";
+        summaryEl.innerHTML =
+          '<span class="audit-lvl-pill is-' + item.finalRiskLevel + '">' + lvlText + "</span>" +
+          '<strong class="audit-sum-stake">' + escapeHtml((item.seq ? "#" + item.seq + " " : "") + (item.stakeArea || "无桩号")) + "</strong>" +
+          '<span class="audit-sum-meta">' + escapeHtml((item.direction || "待选") + (item.timeRange ? " · " + item.timeRange : "")) + "</span>";
+        card.appendChild(summaryEl);
 
-        // 核心审核信息：桩号 / 施工单位 / 占用车道 / 施工内容 / 现场安全员
+        const bodyWrap = document.createElement("div");
+        bodyWrap.className = "audit-card-body";
+
         const coreBox = document.createElement("div");
         coreBox.className = "audit-core-box";
         coreBox.innerHTML =
-          '<div><span class="audit-core-lbl">桩号：</span><strong>' +
-          escapeHtml(item.stakeArea || "未填") +
-          "</strong></div>" +
-          '<div><span class="audit-core-lbl">施工单位：</span><strong>' +
-          escapeHtml(item.unit || "未填") +
-          "</strong></div>" +
-          '<div><span class="audit-core-lbl">占用车道：</span><strong>' +
-          escapeHtml(item.lanes || "未填") +
-          (item.termType ? "（" + escapeHtml(item.termType) + "）" : "") +
-          "</strong></div>" +
-          '<div><span class="audit-core-lbl">施工内容：</span><strong>' +
-          escapeHtml(item.content || "未填") +
-          "</strong></div>" +
-          '<div><span class="audit-core-lbl">现场安全员：</span><strong class="' +
-          (!item.safetyOfficer ? "is-err-txt" : "") +
-          '">' +
-          escapeHtml(item.safetyOfficer || "未填（必填！）") +
-          "</strong></div>";
-        card.appendChild(coreBox);
+          '<div><span class="audit-core-lbl">施工单位：</span><strong>' + escapeHtml(item.unit || "待核实") + "</strong></div>" +
+          '<div><span class="audit-core-lbl">占用车道：</span><strong>' + escapeHtml(item.lanes || "待核实") + (item.termType ? "（" + escapeHtml(item.termType) + "）" : "") + "</strong></div>" +
+          '<div><span class="audit-core-lbl">施工内容：</span><strong>' + escapeHtml(item.content || "未填") + "</strong></div>" +
+          '<div><span class="audit-core-lbl">现场安全员：</span><strong class="' + (!item.safetyOfficer ? "is-err-txt" : "") + '">' + escapeHtml(item.safetyOfficer || "待核实（必填）") + "</strong></div>";
+        bodyWrap.appendChild(coreBox);
 
-        // 错误与格式警告
-        if (item.errors.length > 0 || item.warnings.length > 0) {
-          const alertList = document.createElement("div");
-          alertList.className = "audit-alert-list";
-          item.errors.forEach(function (e) {
+        const badgeRow = document.createElement("div");
+        badgeRow.className = "badge-row";
+        badgeRow.style.marginTop = "8px";
+        item.riskTags.forEach(function (rt) {
+          const b = App.UI.createBadge(rt, item.finalRiskLevel === "high" ? "danger" : (item.finalRiskLevel === "medium" ? "warning" : "neutral"));
+          b.classList.add("audit-risk-badge");
+          badgeRow.appendChild(b);
+        });
+        bodyWrap.appendChild(badgeRow);
+
+        if (item.reminders && item.reminders.length > 0) {
+          const remBox = document.createElement("div");
+          remBox.className = "audit-alert-list";
+          item.reminders.forEach(function (r) {
             const d = document.createElement("div");
-            d.className = "audit-err-line";
-            d.textContent = "⛔ " + e;
-            alertList.appendChild(d);
+            d.className = r.cat === "时间冲突" || r.cat === "距离过近" ? "audit-err-line" : "audit-warn-line";
+            d.textContent = "【" + r.cat + "】" + r.text;
+            remBox.appendChild(d);
           });
-          item.warnings.forEach(function (w) {
-            const d = document.createElement("div");
-            d.className = "audit-warn-line";
-            d.textContent = "⚠ " + w;
-            alertList.appendChild(d);
-          });
-          card.appendChild(alertList);
+          bodyWrap.appendChild(remBox);
         }
 
-        // 操作栏：核对布设桩号 + 智能推荐规范图
+        const revBox = document.createElement("div");
+        revBox.className = "audit-review-box";
+        const revBtns = document.createElement("div");
+        revBtns.className = "audit-review-btns";
+        [
+          { key: "verified", label: "已核实" },
+          { key: "need_docs", label: "需补资料" },
+          { key: "focus", label: "现场重点关注" },
+          { key: "rejected", label: "暂不通过" }
+        ].forEach(function (st) {
+          const rb = document.createElement("button");
+          rb.type = "button";
+          rb.className = "audit-rev-btn" + (item.reviewStatus === st.key ? " is-active" : "");
+          rb.textContent = st.label;
+          rb.addEventListener("click", function () {
+            saveManualOverride(item._key, { reviewStatus: st.key }, {
+              beforeLevel: item.finalRiskLevel,
+              afterLevel: item.finalRiskLevel,
+              reason: "标记审核状态：" + st.label
+            });
+            renderResults();
+          });
+          revBtns.appendChild(rb);
+        });
+        revBox.appendChild(revBtns);
+
+        const editDet = document.createElement("details");
+        editDet.className = "audit-more-details";
+        const editSum = document.createElement("summary");
+        editSum.textContent = "人工修改标签 / 补充说明";
+        editDet.appendChild(editSum);
+        const editInner = document.createElement("div");
+        editInner.style.cssText = "display:flex;flex-direction:column;gap:6px;margin-top:6px;";
+        const addTagIn = document.createElement("input");
+        addTagIn.type = "text";
+        addTagIn.className = "form-control";
+        addTagIn.placeholder = "添加自定义风险标签（多个用逗号分隔）";
+        const remIn = document.createElement("input");
+        remIn.type = "text";
+        remIn.className = "form-control";
+        remIn.placeholder = "添加补充审核提醒";
+        const saveOvBtn = document.createElement("button");
+        saveOvBtn.type = "button";
+        saveOvBtn.className = "btn btn-xs btn-primary";
+        saveOvBtn.textContent = "保存人工修改";
+        saveOvBtn.addEventListener("click", function () {
+          const prevOv = item.manualOverride || { addedTags: [], removedTags: [], customReminders: [] };
+          const newTags = addTagIn.value.split(/[,，、]+/).map(function (s) { return s.trim(); }).filter(Boolean);
+          const newRem = remIn.value.trim();
+          saveManualOverride(item._key, {
+            addedTags: (prevOv.addedTags || []).concat(newTags),
+            customReminders: (prevOv.customReminders || []).concat(newRem ? [newRem] : [])
+          }, {
+            beforeLevel: item.finalRiskLevel,
+            afterLevel: item.finalRiskLevel,
+            reason: "人工补充标签/提醒"
+          });
+          App.UI.showToast("已保存人工修改", "success");
+          renderResults();
+        });
+        editInner.appendChild(addTagIn);
+        editInner.appendChild(remIn);
+        editInner.appendChild(saveOvBtn);
+        editDet.appendChild(editInner);
+        revBox.appendChild(editDet);
+        bodyWrap.appendChild(revBox);
+
         const opsRow = document.createElement("div");
         opsRow.className = "badge-row";
         opsRow.style.marginTop = "8px";
@@ -1496,35 +2269,14 @@
           recBtn.type = "button";
           recBtn.className = "btn btn-sm btn-outline";
           recBtn.textContent = "看推荐规范图";
-          recBtn.title = recImg.title;
           recBtn.addEventListener("click", function () {
             openSingleGalleryPreview(recImg);
           });
           opsRow.appendChild(recBtn);
         }
+        bodyWrap.appendChild(opsRow);
 
-        const detailEl = document.createElement("details");
-        detailEl.className = "audit-more-details";
-        const sumEl = document.createElement("summary");
-        sumEl.textContent = "展开其他报备信息";
-        const dBody = document.createElement("div");
-        dBody.className = "text-muted";
-        dBody.style.marginTop = "4px";
-        dBody.textContent = [
-          item.date ? "日期：" + item.date : "",
-          item.termType ? "周期：" + item.termType : "",
-          item.lanes ? "占用车道：" + item.lanes : "",
-          item.unit ? "单位：" + item.unit : "",
-          item.leader ? "负责人：" + item.leader : "",
-          item.remark ? "备注：" + item.remark : ""
-        ]
-          .filter(Boolean)
-          .join(" ｜ ");
-        detailEl.appendChild(sumEl);
-        detailEl.appendChild(dBody);
-        opsRow.appendChild(detailEl);
-        card.appendChild(opsRow);
-
+        card.appendChild(bodyWrap);
         resultWrap.appendChild(card);
       });
     }
@@ -1647,6 +2399,8 @@
   App.Modules["construction-audit"] = {
     parseExcelRows: parseExcelRows,
     auditConstructionItems: auditConstructionItems,
+    evaluateRiskIntelligence: evaluateRiskIntelligence,
+    RISK_RULE_DEFINITIONS: RISK_RULE_DEFINITIONS,
     calcLayoutPlan: calcLayoutPlan,
     detectLayoutSchemeKey: detectLayoutSchemeKey,
     recommendLayoutGalleryImage: recommendLayoutGalleryImage,
@@ -1654,6 +2408,7 @@
     openAuditModal: openAuditModal,
     openLayoutCalculatorModal: openLayoutCalculatorModal,
     openLayoutGalleryModal: openLayoutGalleryModal,
+    openRiskConfigModal: openRiskConfigModal,
     LAYOUT_GALLERY_IMAGES: LAYOUT_GALLERY_IMAGES
   };
 })(window);

@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.113";
+  const APP_VERSION = "v2.6.114";
   const CHANGELOG = [
+    {
+      version: "v2.6.114",
+      date: "2026-12-30",
+      type: "minor",
+      major: false,
+      items: [
+        "施工计划审核助手升级为智能风险预警系统：新增顶部可点击风险概览 KPI 与 8 项筛选胶囊、可配置规则引擎（交通组织/真实桩号特殊区域/跨午夜多时段夜间作业/资料待核实）、两两关联分析（时间冲突/距离过近/交通叠加/夜间集中自动合并并定位卡片）、4 区可折叠卡片（高/中风险默认展开，常规收起）及人工复核与规则变更日志"
+      ]
+    },
     {
       version: "v2.6.113",
       date: "2026-12-30",

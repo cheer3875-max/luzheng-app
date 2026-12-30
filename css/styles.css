@@ -9463,3 +9463,42 @@ body.shd-drawer-open { overflow: hidden; }
 .cre-lane-slot.is-orange { background: rgba(249,115,22,0.22); border-color: #f97316; color: #fdba74; }
 .cre-lane-slot.is-yellow { background: rgba(245,158,11,0.22); border-color: #f59e0b; color: #fde68a; }
 .cre-trans-tag { font-size: 10px; padding: 1px 4px; border-radius: 4px; color: #38bdf8; border: 1px solid rgba(56,189,248,0.4); }
+
+/* ==================== 智能施工风险预警系统 (v2.6.114) ==================== */
+.audit-item-card.is-level-high { border-left: 4px solid #ef4444; }
+.audit-item-card.is-level-medium { border-left: 4px solid #f59e0b; }
+.audit-item-card.is-level-normal { border-left: 4px solid #10b981; }
+.audit-item-card.is-flash { box-shadow: 0 0 0 2px #38bdf8, 0 0 14px rgba(56, 189, 248, 0.45); transition: box-shadow 0.25s ease; }
+.audit-kpi-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
+.audit-kpi-tile { border: 1px solid var(--border-color, rgba(148, 163, 184, 0.28)); border-radius: 10px; padding: 8px 6px; background: rgba(15, 23, 42, 0.35); color: var(--text-main); text-align: center; cursor: pointer; }
+.audit-kpi-tile.is-active { border-color: #38bdf8; box-shadow: inset 0 0 0 1px #38bdf8; }
+.audit-kpi-tile.is-high .audit-kpi-val { color: #ef4444; }
+.audit-kpi-tile.is-med .audit-kpi-val { color: #f59e0b; }
+.audit-kpi-tile.is-warn .audit-kpi-val { color: #eab308; }
+.audit-kpi-tile.is-verify .audit-kpi-val { color: #38bdf8; }
+.audit-kpi-tile.is-review .audit-kpi-val { color: #a78bfa; }
+.audit-kpi-val { font-size: 18px; font-weight: 800; line-height: 1.2; }
+.audit-kpi-lbl { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+.audit-chip-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.audit-filter-chip { padding: 4px 10px; border-radius: 999px; font-size: 12px; border: 1px solid var(--border-color, rgba(148, 163, 184, 0.32)); background: transparent; color: var(--text-main); cursor: pointer; }
+.audit-filter-chip.is-active { background: #0284c7; border-color: #38bdf8; color: #fff; font-weight: 700; }
+.audit-corr-panel { border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 10px; padding: 8px 10px; margin-bottom: 10px; background: rgba(12, 74, 110, 0.14); }
+.audit-corr-head { font-size: 12.5px; font-weight: 700; margin-bottom: 6px; color: #38bdf8; }
+.audit-corr-item { border-top: 1px solid rgba(148, 163, 184, 0.22); padding-top: 6px; margin-top: 6px; font-size: 12px; }
+.audit-corr-item.is-high .audit-corr-title { color: #f87171; font-weight: 700; }
+.audit-corr-item.is-med .audit-corr-title { color: #fbbf24; font-weight: 700; }
+.audit-corr-desc { margin-top: 2px; color: var(--text-main); }
+.audit-corr-jumps { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+.audit-card-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; cursor: pointer; list-style: none; }
+.audit-lvl-pill { padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 800; color: #fff; }
+.audit-lvl-pill.is-high { background: #dc2626; }
+.audit-lvl-pill.is-medium { background: #d97706; }
+.audit-lvl-pill.is-normal { background: #059669; }
+.audit-sum-stake { font-size: 13.5px; }
+.audit-sum-meta { font-size: 12px; color: var(--text-muted); margin-left: auto; }
+.audit-review-box { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(148, 163, 184, 0.2); }
+.audit-review-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.audit-rev-btn { padding: 5px 10px; border-radius: 8px; font-size: 12px; border: 1px solid var(--border-color, rgba(148, 163, 184, 0.35)); background: transparent; color: var(--text-main); cursor: pointer; }
+.audit-rev-btn.is-active { background: #0284c7; border-color: #38bdf8; color: #fff; font-weight: 700; }
+.audit-cfg-rules { display: flex; flex-direction: column; gap: 6px; }
+.audit-cfg-rule-row { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
