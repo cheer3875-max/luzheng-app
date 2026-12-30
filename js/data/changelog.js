@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.99";
+  const APP_VERSION = "v2.6.100";
   const CHANGELOG = [
+    {
+      version: "v2.6.100",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "重构 Excel 施工导入表头识别（detectSheetAndHeader）：在 !merges 横向铺满之前按原始非空列数与合并跨度排除顶部横幅大标题与填报说明行，支持双层合并表头自动拼接与下方数据行桩号/日期前瞻加分，禁止超过 20 字长句模糊误命中表头",
+        "导入预览弹窗新增工作表与表头行切换器、0 条/缺桩号时自动展开列映射与可点选的前 8 行原始预览；将「线路」纳入列映射面板使「已识别 N 列」与下拉框一致；修复「重复项：跳过已存在」文字截断及 0 条时禁用「确认导入」按钮"
+      ]
+    },
     {
       version: "v2.6.99",
       date: "2026-12-30",

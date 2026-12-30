@@ -16,15 +16,15 @@
 
   var GENERIC_HEADER_DICT = {
     lineCode: ["line", "linecode", "线路", "路线", "高速", "路段编号"],
-    stake: ["stake", "桩号", "起止桩号", "施工桩号", "作业桩号", "地点", "位置", "区间"],
     stakeStart: ["startstake", "起始桩号", "起点桩号", "开始桩号", "起桩号"],
     stakeEnd: ["endstake", "结束桩号", "终点桩号", "终止桩号", "止桩号"],
+    stake: ["stake", "桩号", "起止桩号", "施工桩号", "作业桩号", "地点", "位置", "区间"],
     direction: ["direction", "方向", "行车方向", "上下行", "幅别"],
     title: ["title", "content", "施工内容", "作业内容", "施工项目", "项目名称", "工程名称", "内容"],
     laneClosure: ["lanes", "lanec", "占用车道", "封闭车道", "围蔽车道", "交通组织", "占道情况", "车道"],
-    time: ["schedule", "time", "施工时间", "作业时间", "计划时间", "起止时间", "时间"],
-    dateStart: ["startdate", "开始日期", "起始日期", "施工日期", "日期"],
+    dateStart: ["startdate", "开始日期", "起始日期", "施工日期"],
     dateEnd: ["enddate", "结束日期", "终止日期", "完工日期"],
+    time: ["schedule", "time", "施工时间", "作业时间", "计划时间", "起止时间", "时间"],
     unit: ["contractor", "unit", "施工单位", "作业单位", "养护单位", "单位"],
     owner: ["owner", "contact", "负责人", "安全员", "联系人", "联系方式", "电话"],
     status: ["status", "状态", "施工状态", "当前状态", "进度", "阶段"]
@@ -357,13 +357,15 @@
 
   // ==================== 合并单元格展开、Sheet 择优与表头指纹 ====================
 
-  function expandMerges(sheetObj) {
-    var rows = (sheetObj && Array.isArray(sheetObj.rows)) ? sheetObj.rows.map(function (r) { return Array.isArray(r) ? r.slice() : []; }) : [];
-    var merges = (sheetObj && Array.isArray(sheetObj.merges)) ? sheetObj.merges : [];
-    merges.forEach(function (mg) {
+  function expandDataMerges(rawRows, merges, startRowIdx) {
+    var rows = (Array.isArray(rawRows) ? rawRows : []).map(function (r) { return Array.isArray(r) ? r.slice() : []; });
+    var minR = Math.max(0, Number(startRowIdx) || 0);
+    (Array.isArray(merges) ? merges : []).forEach(function (mg) {
       if (!mg || !mg.s || !mg.e) return;
+      // 仅展开数据区纵向/局部合并单元格，绝不将顶部标题横幅铺满全表
+      if (mg.e.r < minR) return;
       var val = (rows[mg.s.r] && rows[mg.s.r][mg.s.c] !== undefined) ? rows[mg.s.r][mg.s.c] : "";
-      for (var r = mg.s.r; r <= mg.e.r; r++) {
+      for (var r = Math.max(minR, mg.s.r); r <= mg.e.r; r++) {
         if (!rows[r]) rows[r] = [];
         for (var c = mg.s.c; c <= mg.e.c; c++) {
           if (rows[r][c] === undefined || rows[r][c] === "") rows[r][c] = val;
@@ -373,23 +375,74 @@
     return rows;
   }
 
-  function scoreHeaderCells(cells, projectConfig) {
-    var cfg = getConfig(projectConfig);
-    var aliasObj = cfg.excelHeaderAliases || {};
-    var allTerms = [];
-    Object.keys(GENERIC_HEADER_DICT).forEach(function (k) {
-      GENERIC_HEADER_DICT[k].forEach(function (t) { allTerms.push(String(t).toLowerCase()); });
-      (aliasObj[k] || []).forEach(function (t) { allTerms.push(String(t).toLowerCase()); });
+  function buildCombinedHeaderRow(rawRows, merges, headerRowIdx) {
+    var base = (rawRows[headerRowIdx] || []).slice();
+    var nextRow = rawRows[headerRowIdx + 1];
+    var usedSubRow = false;
+    var subMerges = (Array.isArray(merges) ? merges : []).filter(function (mg) {
+      return mg && mg.s && mg.e && mg.s.r === headerRowIdx && mg.e.r === headerRowIdx && (mg.e.c - mg.s.c) >= 1 && (mg.e.c - mg.s.c) <= 4;
     });
-    var hits = 0;
-    (Array.isArray(cells) ? cells : []).forEach(function (raw) {
-      var v = sanitizeCellText(raw).replace(/\s+/g, "").toLowerCase();
-      if (!v) return;
-      if (allTerms.some(function (term) { return v === term || v.indexOf(term) !== -1; })) {
-        hits += 1;
+    if (subMerges.length > 0 && Array.isArray(nextRow)) {
+      var hasShortSub = subMerges.some(function (mg) {
+        for (var c = mg.s.c; c <= mg.e.c; c++) {
+          var sv = sanitizeCellText(nextRow[c]);
+          if (sv && sv.length <= 12 && !/K\d+\+\d+/i.test(sv)) return true;
+        }
+        return false;
+      });
+      if (hasShortSub) {
+        usedSubRow = true;
+        var maxLen = Math.max(base.length, nextRow.length);
+        var combined = [];
+        for (var ci = 0; ci < maxLen; ci++) {
+          var pVal = sanitizeCellText(base[ci]);
+          if (!pVal) {
+            var hitMg = subMerges.find(function (mg) { return ci >= mg.s.c && ci <= mg.e.c; });
+            if (hitMg) pVal = sanitizeCellText(base[hitMg.s.c]);
+          }
+          var sVal = sanitizeCellText(nextRow[ci]);
+          if (pVal && sVal && pVal !== sVal) combined[ci] = pVal + "-" + sVal;
+          else combined[ci] = sVal || pVal || "";
+        }
+        return { headerRow: combined, dataStartRowIndex: headerRowIdx + 2, isDoubleHeader: true };
       }
+    }
+    return { headerRow: base.map(sanitizeCellText), dataStartRowIndex: headerRowIdx + 1, isDoubleHeader: usedSubRow };
+  }
+
+  function scoreHeaderCandidate(cells, rawRows, rowIdx, maxColSpan, effectiveCols, projectConfig) {
+    var cleanCells = (Array.isArray(cells) ? cells : []).map(sanitizeCellText);
+    var nonEmpty = cleanCells.filter(Boolean);
+    if (nonEmpty.length === 0) return -100;
+    // 排除大跨度标题/填报说明横幅
+    if (maxColSpan >= Math.max(3, Math.ceil(effectiveCols * 0.5))) return -100;
+    var avgLen = nonEmpty.reduce(function (acc, s) { return acc + s.length; }, 0) / nonEmpty.length;
+    if (avgLen > 16) return -50;
+
+    var mapped = mapColumns(cleanCells, projectConfig, null);
+    var coreFields = { stake: 3, stakeStart: 2.5, title: 3, direction: 2.5, time: 2.5, dateStart: 2, laneClosure: 2.5 };
+    var score = 0;
+    Object.keys(mapped).forEach(function (f) {
+      score += coreFields[f] || 1.5;
     });
-    return hits;
+    if (Object.keys(mapped).length === 0) return -20;
+
+    // 惩罚含超长说明句的单元格
+    var longExplainCnt = nonEmpty.filter(function (s) { return s.length > 24 || (s.length > 16 && /[（(]/.test(s)); }).length;
+    score -= longExplainCnt * 4;
+
+    // 前瞻校验（Lookahead）：下方 1-5 行若出现桩号或日期/时间数据行，大幅加分
+    var lookLimit = Math.min(rawRows.length, rowIdx + 6);
+    var hasDataBelow = false;
+    for (var lr = rowIdx + 1; lr < lookLimit; lr++) {
+      var lineJoined = (rawRows[lr] || []).map(sanitizeCellText).join(" ");
+      if (/K\d+\+\d+/i.test(lineJoined) || /\d{4}[.\-/]\d{1,2}[.\-/]\d{1,2}|\d{1,2}:\d{2}/.test(lineJoined)) {
+        hasDataBelow = true;
+        break;
+      }
+    }
+    if (hasDataBelow) score += 5;
+    return score;
   }
 
   function buildHeaderFingerprint(headerRow) {
@@ -402,32 +455,61 @@
   }
 
   /**
-   * 跳过隐藏表与纯汇总表，优选默认 Sheet、定位前 15 行内真正表头并生成 headerFingerprint。
+   * 在 !merges 横向铺满之前基于原始行与合并跨度评分，跳过横幅/说明行，支持双层表头与人工指定表头行。
    */
-  function detectSheetAndHeader(workbook, projectConfig, preferredSheetName) {
+  function detectSheetAndHeader(workbook, projectConfig, preferredSheetName, forcedHeaderRowIndex) {
     var names = (workbook && Array.isArray(workbook.SheetNames)) ? workbook.SheetNames : [];
     var candidates = [];
     var best = null;
     names.forEach(function (nm) {
       var sh = workbook.Sheets && workbook.Sheets[nm];
       if (!sh || sh.hidden) return;
-      var rows = expandMerges(sh);
+      var rawRows = (Array.isArray(sh.rows) ? sh.rows : []).map(function (r) { return Array.isArray(r) ? r.slice() : []; });
+      var merges = Array.isArray(sh.merges) ? sh.merges : [];
       var isSummary = SUMMARY_SHEET_RE.test(String(nm).trim());
-      var bestRowIdx = 0;
-      var bestScore = -1;
-      var scanLimit = Math.min(15, rows.length);
-      for (var ri = 0; ri < scanLimit; ri++) {
-        var sc = scoreHeaderCells(rows[ri], projectConfig);
-        if (sc > bestScore) { bestScore = sc; bestRowIdx = ri; }
+      var scanLimit = Math.min(15, rawRows.length);
+      var effectiveCols = 0;
+      var hasRichRowAfter = [];
+      for (var r0 = 0; r0 < scanLimit; r0++) {
+        var cnt0 = (rawRows[r0] || []).filter(function (c) { return Boolean(sanitizeCellText(c)); }).length;
+        if (cnt0 > effectiveCols) effectiveCols = cnt0;
+        hasRichRowAfter[r0] = cnt0;
       }
+      var bestRowIdx = 0;
+      var bestScore = -999;
+      if (typeof forcedHeaderRowIndex === "number" && forcedHeaderRowIndex >= 0 && forcedHeaderRowIndex < rawRows.length) {
+        bestRowIdx = forcedHeaderRowIndex;
+        bestScore = 100;
+      } else {
+        for (var ri = 0; ri < scanLimit; ri++) {
+          var rawCnt = hasRichRowAfter[ri] || 0;
+          var laterHas4 = hasRichRowAfter.slice(ri + 1).some(function (n) { return n >= 4; });
+          if (rawCnt <= 2 && laterHas4) continue;
+          var maxSpan = 1;
+          merges.forEach(function (mg) {
+            if (mg && mg.s && mg.e && ri >= mg.s.r && ri <= mg.e.r) {
+              var sp = mg.e.c - mg.s.c + 1;
+              if (sp > maxSpan) maxSpan = sp;
+            }
+          });
+          var comb = buildCombinedHeaderRow(rawRows, merges, ri);
+          var sc = scoreHeaderCandidate(comb.headerRow, rawRows, ri, maxSpan, effectiveCols, projectConfig);
+          if (sc > bestScore) { bestScore = sc; bestRowIdx = ri; }
+        }
+      }
+      var chosenHeader = buildCombinedHeaderRow(rawRows, merges, bestRowIdx);
+      var expandedRows = expandDataMerges(rawRows, merges, chosenHeader.dataStartRowIndex);
       var cand = {
         sheetName: nm,
-        rows: rows,
+        rawRows: rawRows,
+        rows: expandedRows,
         headerRowIndex: bestRowIdx,
-        headerRow: rows[bestRowIdx] || [],
-        score: isSummary ? (bestScore - 10) : bestScore,
+        dataStartRowIndex: chosenHeader.dataStartRowIndex,
+        isDoubleHeader: chosenHeader.isDoubleHeader,
+        headerRow: chosenHeader.headerRow,
+        score: isSummary ? (bestScore - 15) : bestScore,
         isSummary: isSummary,
-        headerFingerprint: buildHeaderFingerprint(rows[bestRowIdx] || [])
+        headerFingerprint: buildHeaderFingerprint(chosenHeader.headerRow)
       };
       candidates.push(cand);
       if (preferredSheetName && nm === preferredSheetName) {
@@ -488,36 +570,38 @@
     }
 
     var fields = Object.keys(GENERIC_HEADER_DICT);
-    function matchHeader(cellText, terms) {
+    function matchHeader(cellText, terms, exactOnly) {
       var clean = sanitizeCellText(cellText).replace(/[\s\n\r]+/g, "").toLowerCase();
-      if (!clean) return false;
+      if (!clean || clean.length > 20) return false;
       if (ignored.some(function (pat) { return pat && clean.indexOf(pat) !== -1; })) return false;
       return terms.some(function (t) {
         var tl = String(t).replace(/\s+/g, "").toLowerCase();
-        return clean === tl || clean.indexOf(tl) !== -1;
+        return exactOnly ? (clean === tl) : (clean === tl || clean.indexOf(tl) !== -1);
       });
     }
 
-    // 2. projectConfig.excelHeaderAliases 优先于内置通用词典
-    fields.forEach(function (field) {
-      if (colMap[field] !== undefined) return;
-      var cfgTerms = Array.isArray(aliasObj[field]) ? aliasObj[field] : [];
-      for (var c = 0; c < (headerRow || []).length; c++) {
-        if (usedCols[c]) continue;
-        if (cfgTerms.length > 0 && matchHeader(headerRow[c], cfgTerms)) {
-          colMap[field] = c; usedCols[c] = true; break;
+    // 2. 先做精确匹配，再做子串匹配（防止「止桩号」误抢「起止桩号」）；projectConfig 优先于内置通用词典
+    [true, false].forEach(function (exactOnly) {
+      fields.forEach(function (field) {
+        if (colMap[field] !== undefined) return;
+        var cfgTerms = Array.isArray(aliasObj[field]) ? aliasObj[field] : [];
+        for (var c = 0; c < (headerRow || []).length; c++) {
+          if (usedCols[c]) continue;
+          if (cfgTerms.length > 0 && matchHeader(headerRow[c], cfgTerms, exactOnly)) {
+            colMap[field] = c; usedCols[c] = true; break;
+          }
         }
-      }
-    });
-    fields.forEach(function (field) {
-      if (colMap[field] !== undefined) return;
-      var genTerms = GENERIC_HEADER_DICT[field] || [];
-      for (var c = 0; c < (headerRow || []).length; c++) {
-        if (usedCols[c]) continue;
-        if (matchHeader(headerRow[c], genTerms)) {
-          colMap[field] = c; usedCols[c] = true; break;
+      });
+      fields.forEach(function (field) {
+        if (colMap[field] !== undefined) return;
+        var genTerms = GENERIC_HEADER_DICT[field] || [];
+        for (var c = 0; c < (headerRow || []).length; c++) {
+          if (usedCols[c]) continue;
+          if (matchHeader(headerRow[c], genTerms, exactOnly)) {
+            colMap[field] = c; usedCols[c] = true; break;
+          }
         }
-      }
+      });
     });
     return colMap;
   }
@@ -920,7 +1004,8 @@
       function rebuildRows() {
         var existing = (App.getData && App.getData().constructionSites) || [];
         parsedRows = [];
-        for (var r = curSheet.headerRowIndex + 1; r < curSheet.rows.length; r++) {
+        var startR = typeof curSheet.dataStartRowIndex === "number" ? curSheet.dataStartRowIndex : (curSheet.headerRowIndex + 1);
+        for (var r = startR; r < curSheet.rows.length; r++) {
           var item = normalizeAndClassifyRow(curSheet.rows[r], colMap, cfg, ctx.activeSquadId, existing, { date1904: wb.date1904 });
           if (item) {
             item._rowKey = String(r);
@@ -939,11 +1024,26 @@
       footer.appendChild(cancelBtn);
       footer.appendChild(confirmBtn);
 
+      function syncConfirmBtn() {
+        var pickedCnt = parsedRows.filter(function (r) { return Boolean(checkedMap[r._rowKey]); }).length;
+        confirmBtn.disabled = pickedCnt === 0;
+        confirmBtn.textContent = "确认导入（" + pickedCnt + " 条）";
+      }
+
       var close = App.UI.openModal({ title: "智能导入施工计划 · " + sanitizeCellText(file.name).slice(0, 22), bodyEl: body, footerEl: footer });
       cancelBtn.addEventListener("click", close);
 
+      function switchSheetOrHeader(sheetName, forcedHeaderIdx) {
+        curSheet = detectSheetAndHeader(wb, cfg, sheetName, forcedHeaderIdx).selected;
+        savedProf = loadHeaderProfile(ctx.projectId, curSheet.headerFingerprint);
+        colMap = mapColumns(curSheet.headerRow, cfg, savedProf);
+        checkedMap = {};
+        renderBody();
+      }
+
       function renderBody() {
         rebuildRows();
+        syncConfirmBtn();
         body.textContent = "";
         if (wb.rowCountWarning) {
           var warn = document.createElement("div");
@@ -951,42 +1051,63 @@
           warn.textContent = "提示：表格超过 " + SOFT_ROW_LIMIT + " 行，解析可能略慢，请耐心等待或筛选导入";
           body.appendChild(warn);
         }
-        // Sheet 切换
-        if (det.candidates.length > 1) {
-          var shSel = document.createElement("select");
-          shSel.className = "form-control";
-          det.candidates.forEach(function (c) {
-            var opt = document.createElement("option");
-            opt.value = c.sheetName;
-            opt.textContent = c.sheetName + "（" + c.rowCount + " 行）";
-            if (c.sheetName === curSheet.sheetName) opt.selected = true;
-            shSel.appendChild(opt);
-          });
-          shSel.addEventListener("change", function () {
-            curSheet = detectSheetAndHeader(wb, cfg, shSel.value).selected;
-            savedProf = loadHeaderProfile(ctx.projectId, curSheet.headerFingerprint);
-            colMap = mapColumns(curSheet.headerRow, cfg, savedProf);
-            checkedMap = {};
-            renderBody();
-          });
-          body.appendChild(App.UI.createFormGroup("选择工作表", shSel));
-        }
 
-        // 折叠式列映射核对条
+        // 工作表 + 表头行切换器
+        var topPickGrid = document.createElement("div");
+        topPickGrid.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:8px;";
+        var shSel = document.createElement("select");
+        shSel.className = "form-control";
+        shSel.style.fontSize = "12.5px";
+        det.candidates.forEach(function (c) {
+          var opt = document.createElement("option");
+          opt.value = c.sheetName;
+          opt.textContent = c.sheetName + "（" + c.rowCount + " 行）";
+          if (c.sheetName === curSheet.sheetName) opt.selected = true;
+          shSel.appendChild(opt);
+        });
+        shSel.addEventListener("change", function () { switchSheetOrHeader(shSel.value, undefined); });
+        topPickGrid.appendChild(App.UI.createFormGroup("工作表", shSel));
+
+        var hdrSel = document.createElement("select");
+        hdrSel.className = "form-control";
+        hdrSel.style.fontSize = "12.5px";
+        var rawPreviewSource = curSheet.rawRows || curSheet.rows || [];
+        var hdrLimit = Math.min(15, rawPreviewSource.length);
+        for (var hi = 0; hi < hdrLimit; hi++) {
+          var opH = document.createElement("option");
+          opH.value = String(hi);
+          var snippet = (rawPreviewSource[hi] || []).map(sanitizeCellText).filter(Boolean).slice(0, 4).join(" | ").slice(0, 26);
+          opH.textContent = "第 " + (hi + 1) + " 行" + (snippet ? ("：" + snippet) : "（空）");
+          if (hi === curSheet.headerRowIndex) opH.selected = true;
+          hdrSel.appendChild(opH);
+        }
+        hdrSel.addEventListener("change", function () {
+          switchSheetOrHeader(curSheet.sheetName, parseInt(hdrSel.value, 10));
+        });
+        topPickGrid.appendChild(App.UI.createFormGroup("表头行", hdrSel));
+        body.appendChild(topPickGrid);
+
+        // 折叠式列映射核对条（含 lineCode，保证「已识别 N 列」与下拉框非忽略数 100% 一致）
+        var mapFields = [
+          ["stake", "桩号"], ["direction", "方向"], ["title", "施工内容"], ["laneClosure", "占用车道"],
+          ["time", "施工时间"], ["unit", "施工单位"], ["owner", "负责人/电话"], ["status", "状态"], ["lineCode", "线路"]
+        ];
+        var recognizedCnt = mapFields.filter(function (pair) { return typeof colMap[pair[0]] === "number" && colMap[pair[0]] >= 0; }).length;
         var mapDet = document.createElement("details");
+        if (parsedRows.length === 0 || colMap.stake === undefined) mapDet.open = true;
         var mapSum = document.createElement("summary");
         mapSum.style.cssText = "cursor:pointer;font-size:12.5px;font-weight:600;color:var(--primary);";
-        mapSum.textContent = "列映射核对（已识别 " + Object.keys(colMap).length + " 列）";
+        mapSum.textContent = "列映射核对（已识别 " + recognizedCnt + " 列" + (curSheet.isDoubleHeader ? " · 双层表头" : "") + "）";
         mapDet.appendChild(mapSum);
         var mapGrid = document.createElement("div");
         mapGrid.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px;";
-        [["stake", "桩号"], ["direction", "方向"], ["title", "施工内容"], ["laneClosure", "占用车道"], ["time", "施工时间"], ["unit", "施工单位"], ["owner", "负责人/电话"], ["status", "状态"]].forEach(function (pair) {
+        mapFields.forEach(function (pair) {
           var wrap = document.createElement("div");
           var lbl = document.createElement("div"); lbl.style.fontSize = "11px"; lbl.textContent = pair[1];
           var sel = document.createElement("select"); sel.className = "form-control"; sel.style.fontSize = "12px";
           var emptyOpt = document.createElement("option"); emptyOpt.value = "-1"; emptyOpt.textContent = "（忽略）"; sel.appendChild(emptyOpt);
           (curSheet.headerRow || []).forEach(function (h, ci) {
-            var op = document.createElement("option"); op.value = String(ci); op.textContent = sanitizeCellText(h) || ("列" + (ci + 1));
+            var op = document.createElement("option"); op.value = String(ci); op.textContent = (sanitizeCellText(h) || ("列" + (ci + 1))).slice(0, 22);
             if (colMap[pair[0]] === ci) op.selected = true;
             sel.appendChild(op);
           });
@@ -1007,6 +1128,32 @@
         mapDet.appendChild(remLbl);
         body.appendChild(mapDet);
 
+        // 0 条或未识别桩号时自动展示前 8 行原始预览（点击任意行可直接设为表头行）
+        if (parsedRows.length === 0 || colMap.stake === undefined) {
+          var rawWarn = document.createElement("div");
+          rawWarn.style.cssText = "font-size:12px;padding:8px;border-radius:8px;border:1px solid rgba(245,158,11,0.45);background:rgba(245,158,11,0.12);display:flex;flex-direction:column;gap:6px;";
+          var rwHead = document.createElement("div");
+          rwHead.style.fontWeight = "600";
+          rwHead.textContent = colMap.stake === undefined
+            ? "未识别到「桩号」列：请点击下方原始行设为表头行，或在上方手动指定列"
+            : "当前表头下识别 0 条施工记录：可点击下方原始行切换表头行";
+          rawWarn.appendChild(rwHead);
+          var rawList = document.createElement("div");
+          rawList.style.cssText = "display:flex;flex-direction:column;gap:4px;max-height:150px;overflow-y:auto;";
+          rawPreviewSource.slice(0, 8).forEach(function (rr, rIdx) {
+            var rb = document.createElement("button");
+            rb.type = "button";
+            rb.className = "btn btn-sm " + (rIdx === curSheet.headerRowIndex ? "btn-primary" : "btn-outline");
+            rb.style.cssText = "text-align:left;justify-content:flex-start;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+            var txtRow = (rr || []).map(sanitizeCellText).filter(Boolean).slice(0, 5).join(" | ") || "（空行）";
+            rb.textContent = "第 " + (rIdx + 1) + " 行：" + txtRow.slice(0, 48);
+            rb.addEventListener("click", function () { switchSheetOrHeader(curSheet.sheetName, rIdx); });
+            rawList.appendChild(rb);
+          });
+          rawWarn.appendChild(rawList);
+          body.appendChild(rawWarn);
+        }
+
         // 动态汇总条
         var counts = { in_current_squad: 0, cross_boundary: 0, other_squad_same_project: 0, pending_scope: 0, out_of_project: 0, dup: 0, fresh: 0 };
         parsedRows.forEach(function (r) {
@@ -1023,10 +1170,10 @@
           "（新增 " + counts.fresh + " / 已存在 " + counts.dup + "）";
         body.appendChild(sumDiv);
 
-        // 重复项策略
+        // 重复项策略（自适应宽度，防文字截断）
         var stratRow = document.createElement("div");
         stratRow.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;";
-        var stSel = document.createElement("select"); stSel.className = "form-control"; stSel.style.maxWidth = "180px";
+        var stSel = document.createElement("select"); stSel.className = "form-control"; stSel.style.cssText = "min-width:210px;width:auto;max-width:100%;";
         [{ v: "skip", t: "重复项：跳过已存在" }, { v: "update", t: "重复项：更新已存在" }].forEach(function (it) {
           var op = document.createElement("option"); op.value = it.v; op.textContent = it.t; if (dupStrategy === it.v) op.selected = true; stSel.appendChild(op);
         });
@@ -1041,7 +1188,7 @@
           var rc = document.createElement("label");
           rc.style.cssText = "display:flex;gap:8px;align-items:flex-start;padding:6px 8px;border-radius:8px;border:1px solid var(--border);font-size:12px;" + (row.ownershipStatus === "out_of_project" ? "opacity:0.55;" : "");
           var cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = Boolean(checkedMap[row._rowKey]);
-          cb.addEventListener("change", function () { checkedMap[row._rowKey] = cb.checked; });
+          cb.addEventListener("change", function () { checkedMap[row._rowKey] = cb.checked; syncConfirmBtn(); });
           var txt = document.createElement("div"); txt.style.cssText = "flex:1;min-width:0;word-break:break-word;";
           var line1 = document.createElement("div");
           line1.style.fontWeight = "600";
