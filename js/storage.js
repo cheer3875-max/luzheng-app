@@ -156,7 +156,7 @@
    * @returns {Array<object>} 清洗后的固定工作条目列表
    */
   function normalizeRoutineItems(rawItems) {
-    const validCycles = { daily: true, weekly: true, monthly: true };
+    const validCycles = { daily: true, weekly: true, monthly: true, special: true };
     return normalizeObjectArray(rawItems)
       .map(function (item, idx) {
         const title = typeof item.title === "string" ? item.title.trim() : "";
@@ -165,7 +165,8 @@
         }
         const cycle = validCycles[item.cycle] ? item.cycle : "daily";
         const orderNum = Number(item.order);
-        return {
+        const dayNum = Number(item.dayOfMonth);
+        const out = {
           id: typeof item.id === "string" && item.id.trim() ? item.id.trim() : "rt_" + (idx + 1),
           order: Number.isFinite(orderNum) && orderNum > 0 ? Math.floor(orderNum) : idx + 1,
           title: title,
@@ -175,6 +176,26 @@
           completedAt: typeof item.completedAt === "string" ? item.completedAt.trim() : "",
           presetKey: typeof item.presetKey === "string" ? item.presetKey.trim() : ""
         };
+        if (item.isPinnedReminder === true) out.isPinnedReminder = true;
+        if (typeof item.source === "string" && item.source.trim()) out.source = item.source.trim();
+        if (typeof item.dueDate === "string" && item.dueDate.trim()) out.dueDate = item.dueDate.trim();
+        if (Number.isFinite(dayNum) && dayNum >= 1 && dayNum <= 31) out.dayOfMonth = Math.floor(dayNum);
+        if (typeof item.completedPeriodKey === "string" && item.completedPeriodKey.trim()) out.completedPeriodKey = item.completedPeriodKey.trim();
+        if (typeof item.archivedAt === "string" && item.archivedAt.trim()) out.archivedAt = item.archivedAt.trim();
+        if (Array.isArray(item.milestones)) {
+          out.milestones = item.milestones
+            .filter(function (m) { return m && typeof m === "object" && m.label && m.dueDate; })
+            .map(function (m, mi) {
+              const nm = {
+                id: typeof m.id === "string" && m.id.trim() ? m.id.trim() : "ms_" + (mi + 1),
+                label: String(m.label).trim(),
+                dueDate: String(m.dueDate).trim()
+              };
+              if (typeof m.completedAt === "string" && m.completedAt.trim()) nm.completedAt = m.completedAt.trim();
+              return nm;
+            });
+        }
+        return out;
       })
       .filter(Boolean);
   }

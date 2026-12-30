@@ -511,6 +511,16 @@
     } else {
       badge.hidden = true;
     }
+    const rBadge = document.getElementById("nav-routine-badge");
+    if (rBadge && App.Modules && App.Modules.routine && typeof App.Modules.routine.getRadarBadgeCount === "function") {
+      const rCnt = Number(App.Modules.routine.getRadarBadgeCount()) || 0;
+      if (rCnt > 0) {
+        rBadge.textContent = rCnt > 99 ? "99+" : String(rCnt);
+        rBadge.hidden = false;
+      } else {
+        rBadge.hidden = true;
+      }
+    }
   }
 
   /**

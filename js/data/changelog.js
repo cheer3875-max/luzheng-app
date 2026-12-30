@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.116";
+  const APP_VERSION = "v2.6.117";
   const CHANGELOG = [
+    {
+      version: "v2.6.117",
+      date: "2026-12-30",
+      type: "minor",
+      major: false,
+      items: [
+        "「固定工作 → 外业清单」升级为「防遗忘与特别交办雷达」：修复 storage.js 缺失 special 导致 #28/#31/#32 误落每日重置的问题；新增多节点专项解析（跨年推断）与独立节点勾选胶囊；日常项默认静默不计红点（支持手动钉选 📌 易忘）；重构顶部雷达胶囊筛选栏、+ 记交办与管理菜单、4 视角切换及卡片 ⋯ 菜单；新增底栏固定工作角标与可配置提前提醒参数"
+      ]
+    },
     {
       version: "v2.6.116",
       date: "2026-12-30",

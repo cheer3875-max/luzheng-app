@@ -30,6 +30,387 @@
   ];
 
   let teamFilterMode = "auto"; // "auto"（有我的班组时默认筛选） | "mine" | "all"
+  let radarView = "radar"; // "radar"（当前必盯） | "special" | "cycle" | "daily"
+  let radarFilter = ""; // "" | "overdue" | "soon" | "special" | "cycle"
+  const RADAR_SETTINGS_KEY = "luzheng_routine_radar_settings_v1";
+  const RADAR_DEFAULT_SETTINGS = {
+    monthlyRemindLeadDays: 5,
+    weeklyRemindStartWeekday: 1,
+    specialRemindLeadDays: 5
+  };
+
+  function loadRadarSettings() {
+    try {
+      const raw = global.localStorage && global.localStorage.getItem(RADAR_SETTINGS_KEY);
+      if (!raw) return Object.assign({}, RADAR_DEFAULT_SETTINGS);
+      const p = JSON.parse(raw) || {};
+      return {
+        monthlyRemindLeadDays: Number.isFinite(Number(p.monthlyRemindLeadDays)) ? Math.max(0, Math.min(20, Math.floor(Number(p.monthlyRemindLeadDays)))) : 5,
+        weeklyRemindStartWeekday: Number.isFinite(Number(p.weeklyRemindStartWeekday)) ? Math.max(1, Math.min(7, Math.floor(Number(p.weeklyRemindStartWeekday)))) : 1,
+        specialRemindLeadDays: Number.isFinite(Number(p.specialRemindLeadDays)) ? Math.max(0, Math.min(30, Math.floor(Number(p.specialRemindLeadDays)))) : 5
+      };
+    } catch (_) {
+      return Object.assign({}, RADAR_DEFAULT_SETTINGS);
+    }
+  }
+
+  function saveRadarSettings(next) {
+    const clean = {
+      monthlyRemindLeadDays: Number.isFinite(Number(next && next.monthlyRemindLeadDays)) ? Math.max(0, Math.min(20, Math.floor(Number(next.monthlyRemindLeadDays)))) : 5,
+      weeklyRemindStartWeekday: Number.isFinite(Number(next && next.weeklyRemindStartWeekday)) ? Math.max(1, Math.min(7, Math.floor(Number(next.weeklyRemindStartWeekday)))) : 1,
+      specialRemindLeadDays: Number.isFinite(Number(next && next.specialRemindLeadDays)) ? Math.max(0, Math.min(30, Math.floor(Number(next.specialRemindLeadDays)))) : 5
+    };
+    try {
+      global.localStorage && global.localStorage.setItem(RADAR_SETTINGS_KEY, JSON.stringify(clean));
+    } catch (_) {}
+    return clean;
+  }
+
+  function asDate(d) {
+    if (d && typeof d.getTime === "function") return d;
+    if (d != null) return new Date(d);
+    return new Date();
+  }
+
+  function startOfDay(d) {
+    const x = asDate(d);
+    return new Date(x.getFullYear(), x.getMonth(), x.getDate());
+  }
+
+  function dayDiff(targetDate, nowDate) {
+    const a = startOfDay(targetDate).getTime();
+    const b = startOfDay(nowDate).getTime();
+    return Math.round((a - b) / 86400000);
+  }
+
+  function formatYmd(d) {
+    const x = startOfDay(d);
+    return x.getFullYear() + "-" + String(x.getMonth() + 1).padStart(2, "0") + "-" + String(x.getDate()).padStart(2, "0");
+  }
+
+  function parseYmd(str) {
+    const m = String(str || "").trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (!m) return null;
+    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  }
+
+  function getIsoWeekKey(nowDate) {
+    const d = startOfDay(nowDate);
+    const day = d.getDay() || 7;
+    d.setDate(d.getDate() + 4 - day);
+    const yearStart = new Date(d.getFullYear(), 0, 1);
+    const weekNo = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+    return d.getFullYear() + "-W" + String(weekNo).padStart(2, "0");
+  }
+
+  function getMonthKey(nowDate) {
+    const d = startOfDay(nowDate);
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
+  }
+
+  function getEffectiveCycle(item) {
+    if (!item) return "daily";
+    if (item.cycle === "special" || item.source || (Array.isArray(item.milestones) && item.milestones.length > 0)) {
+      return "special";
+    }
+    const text = String(item.title || "") + " " + String(item.note || "");
+    if (/元旦.*春运|春运.*前|联动单位检查|\d{1,2}月\d{1,2}日前/.test(text)) {
+      return "special";
+    }
+    return item.cycle || "daily";
+  }
+
+  function parseMilestoneText(note, refDate) {
+    const raw = String(note || "");
+    const parts = raw.split(/[\/／;；]+/);
+    const ref = asDate(refDate);
+    const refYear = ref.getFullYear();
+    const refMonth = ref.getMonth() + 1;
+    const out = [];
+    let prevMonth = null;
+    parts.forEach(function (part) {
+      const m = part.match(/([^\d·\s]{0,6})\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/);
+      if (!m) return;
+      const prefix = String(m[1] || "").trim();
+      const mon = Number(m[2]);
+      const day = Number(m[3]);
+      if (mon < 1 || mon > 12 || day < 1 || day > 31) return;
+      let yr = refYear;
+      if (prevMonth !== null && prevMonth >= 10 && mon <= 3) {
+        yr = refYear + 1;
+      } else if (refMonth >= 11 && mon <= 2) {
+        yr = refYear + 1;
+      } else if (refMonth <= 2 && mon >= 11) {
+        yr = refYear - 1;
+      }
+      prevMonth = mon;
+      const dueDate = yr + "-" + String(mon).padStart(2, "0") + "-" + String(day).padStart(2, "0");
+      const mmdd = String(mon).padStart(2, "0") + "-" + String(day).padStart(2, "0");
+      out.push({
+        id: "ms_" + mmdd.replace("-", ""),
+        label: prefix ? (prefix + mmdd) : mmdd,
+        dueDate: dueDate
+      });
+    });
+    return out;
+  }
+
+  function getItemMilestones(item, refDate) {
+    if (Array.isArray(item && item.milestones) && item.milestones.length > 0) {
+      return item.milestones;
+    }
+    return parseMilestoneText(item && item.note, refDate);
+  }
+
+  function evaluateRadarItem(item, nowDate, settingsOverride) {
+    const now = asDate(nowDate);
+    const cfg = settingsOverride || loadRadarSettings();
+    const effCycle = getEffectiveCycle(item);
+    const msList = effCycle === "special" ? getItemMilestones(item, now) : [];
+    const todayIso = formatYmd(now);
+    const weekday = now.getDay() === 0 ? 7 : now.getDay();
+    const wkKey = getIsoWeekKey(now);
+    const moKey = getMonthKey(now);
+
+    if (effCycle === "daily") {
+      const pinned = Boolean(item.isPinnedReminder);
+      if (item.completed) {
+        return { effectiveCycle: "daily", inRadar: false, status: "done", urgencyRank: 9, badgeText: "今日已办", badgeTone: "success", countInNavBadge: false, milestones: [] };
+      }
+      if (pinned) {
+        return { effectiveCycle: "daily", inRadar: true, status: "pinned", urgencyRank: 5, badgeText: "📌 易忘日常", badgeTone: "warning", countInNavBadge: false, milestones: [] };
+      }
+      return { effectiveCycle: "daily", inRadar: false, status: "silent", urgencyRank: 8, badgeText: "日常静默", badgeTone: "neutral", countInNavBadge: false, milestones: [] };
+    }
+
+    if (effCycle === "weekly") {
+      const doneThisWeek = Boolean(item.completed && (!item.completedPeriodKey || item.completedPeriodKey === wkKey));
+      if (doneThisWeek) {
+        return { effectiveCycle: "weekly", inRadar: false, status: "done", urgencyRank: 9, badgeText: "本周已完成", badgeTone: "success", countInNavBadge: false, milestones: [] };
+      }
+      const inWindow = weekday >= (cfg.weeklyRemindStartWeekday || 1);
+      if (!inWindow) {
+        return { effectiveCycle: "weekly", inRadar: false, status: "silent", urgencyRank: 8, badgeText: "未到周提醒窗", badgeTone: "neutral", countInNavBadge: false, milestones: [] };
+      }
+      const isSoon = weekday === 7;
+      return {
+        effectiveCycle: "weekly",
+        inRadar: true,
+        status: isSoon ? "soon" : "cycle",
+        urgencyRank: isSoon ? 2 : 4,
+        badgeText: isSoon ? "周日截止" : "本周待办",
+        badgeTone: isSoon ? "warning" : "primary",
+        countInNavBadge: true,
+        milestones: []
+      };
+    }
+
+    if (effCycle === "monthly") {
+      const doneThisMonth = Boolean(item.completed && (!item.completedPeriodKey || item.completedPeriodKey === moKey));
+      if (doneThisMonth) {
+        return { effectiveCycle: "monthly", inRadar: false, status: "done", urgencyRank: 9, badgeText: "本月已完成", badgeTone: "success", countInNavBadge: false, milestones: [] };
+      }
+      const targetDay = Number.isFinite(Number(item.dayOfMonth)) && Number(item.dayOfMonth) >= 1 ? Math.floor(Number(item.dayOfMonth)) : 25;
+      const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+      const clampedDay = Math.min(targetDay, lastDay);
+      const due = new Date(now.getFullYear(), now.getMonth(), clampedDay);
+      const diff = dayDiff(due, now);
+      const lead = Number.isFinite(Number(cfg.monthlyRemindLeadDays)) ? Number(cfg.monthlyRemindLeadDays) : 5;
+      if (diff < 0) {
+        return { effectiveCycle: "monthly", inRadar: true, status: "overdue", urgencyRank: 1, daysDelta: diff, badgeText: "已超期 " + Math.abs(diff) + " 天", badgeTone: "danger", countInNavBadge: true, milestones: [] };
+      }
+      if (diff <= lead) {
+        return { effectiveCycle: "monthly", inRadar: true, status: diff === 0 ? "soon" : "cycle", urgencyRank: diff === 0 ? 2 : 4, daysDelta: diff, badgeText: diff === 0 ? "今日截止" : ("剩 " + diff + " 天"), badgeTone: diff <= 1 ? "warning" : "primary", countInNavBadge: true, milestones: [] };
+      }
+      return { effectiveCycle: "monthly", inRadar: false, status: "silent", urgencyRank: 8, daysDelta: diff, badgeText: "剩 " + diff + " 天", badgeTone: "neutral", countInNavBadge: false, milestones: [] };
+    }
+
+    // 专项 / 特别交办（支持多节点 milestones，永不自动按日重置）
+    const activeMs = msList.filter(function (m) { return !m.completedAt; });
+    const allDone = Boolean(item.completed || (msList.length > 0 && activeMs.length === 0));
+    if (allDone) {
+      return { effectiveCycle: "special", inRadar: false, status: "done", urgencyRank: 9, badgeText: "已办归档", badgeTone: "success", countInNavBadge: false, milestones: msList };
+    }
+    let minDiff = null;
+    if (activeMs.length > 0) {
+      activeMs.forEach(function (m) {
+        const pd = parseYmd(m.dueDate);
+        if (!pd) return;
+        const dd = dayDiff(pd, now);
+        if (minDiff === null || dd < minDiff) minDiff = dd;
+      });
+    } else if (item.dueDate) {
+      const pd = parseYmd(item.dueDate);
+      if (pd) minDiff = dayDiff(pd, now);
+    }
+    const leadS = Number.isFinite(Number(cfg.specialRemindLeadDays)) ? Number(cfg.specialRemindLeadDays) : 5;
+    if (minDiff !== null && minDiff < 0) {
+      return { effectiveCycle: "special", inRadar: true, status: "overdue", urgencyRank: 1, daysDelta: minDiff, badgeText: "已超期 " + Math.abs(minDiff) + " 天", badgeTone: "danger", countInNavBadge: true, milestones: msList };
+    }
+    if (minDiff !== null && minDiff <= leadS) {
+      return { effectiveCycle: "special", inRadar: true, status: "soon", urgencyRank: 2, daysDelta: minDiff, badgeText: minDiff === 0 ? "今日截止" : ("剩 " + minDiff + " 天"), badgeTone: "warning", countInNavBadge: true, milestones: msList };
+    }
+    return { effectiveCycle: "special", inRadar: true, status: "special", urgencyRank: 3, daysDelta: minDiff, badgeText: minDiff !== null ? ("剩 " + minDiff + " 天") : (item.source || "特别交办"), badgeTone: "primary", countInNavBadge: true, milestones: msList };
+  }
+
+  function getRadarAlertSummary(nowDate) {
+    const routine = ensureRoutineStore();
+    const myTeam = getMyTeamName();
+    const cfg = loadRadarSettings();
+    let overdueCount = 0;
+    let todayOrSpecialCount = 0;
+    let badgeCount = 0;
+    (routine.items || []).forEach(function (it) {
+      if (!it) return;
+      if (myTeam && !matchesMyTeamOrGeneral(it, myTeam)) return;
+      const ev = evaluateRadarItem(it, nowDate, cfg);
+      if (ev.countInNavBadge) badgeCount += 1;
+      if (ev.status === "overdue") overdueCount += 1;
+      else if (ev.effectiveCycle === "special" && ev.inRadar) todayOrSpecialCount += 1;
+      else if (ev.daysDelta === 0 && ev.inRadar) todayOrSpecialCount += 1;
+    });
+    return { overdueCount: overdueCount, todayOrSpecialCount: todayOrSpecialCount, badgeCount: badgeCount, total: overdueCount + todayOrSpecialCount };
+  }
+
+  function getRadarBadgeCount(nowDate) {
+    return getRadarAlertSummary(nowDate).badgeCount;
+  }
+
+  function openRadarSettingsModal() {
+    const cfg = loadRadarSettings();
+    const body = document.createElement("div");
+    body.className = "section-stack";
+    const mIn = document.createElement("input"); mIn.type = "text"; mIn.className = "form-control"; mIn.value = String(cfg.monthlyRemindLeadDays);
+    const wIn = document.createElement("input"); wIn.type = "text"; wIn.className = "form-control"; wIn.value = String(cfg.weeklyRemindStartWeekday);
+    const sIn = document.createElement("input"); sIn.type = "text"; sIn.className = "form-control"; sIn.value = String(cfg.specialRemindLeadDays);
+    body.appendChild(App.UI.createFormGroup("每月任务提前提醒天数（默认 5 天，如 25 日任务从 20 日浮出）", mIn));
+    body.appendChild(App.UI.createFormGroup("每周任务浮出起始星期（1=周一 … 7=周日）", wIn));
+    body.appendChild(App.UI.createFormGroup("专项/交办临期提前天数（默认 5 天）", sIn));
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button"; saveBtn.className = "btn btn-primary"; saveBtn.textContent = "保存提醒设置";
+    const closeM = App.UI.openModal({ title: "防遗忘雷达提醒设置", bodyEl: body, footerEl: saveBtn });
+    saveBtn.addEventListener("click", function () {
+      saveRadarSettings({
+        monthlyRemindLeadDays: mIn.value,
+        weeklyRemindStartWeekday: wIn.value,
+        specialRemindLeadDays: sIn.value
+      });
+      closeM();
+      App.UI.showToast("已保存雷达提醒规则", "success");
+      App.renderCurrentTab();
+    });
+  }
+
+  function openArchivedSpecialModal() {
+    const routine = ensureRoutineStore();
+    const archived = (routine.items || []).filter(function (it) {
+      if (!it) return false;
+      const ev = evaluateRadarItem(it, new Date());
+      return ev.effectiveCycle === "special" && ev.status === "done";
+    });
+    const body = document.createElement("div");
+    body.className = "section-stack";
+    if (archived.length === 0) {
+      body.appendChild(App.UI.createEmptyState("暂无已办归档的专项/交办", "勾选完成的特别交办或多节点专项将在此留存备查。"));
+    } else {
+      archived.forEach(function (it) {
+        const c = document.createElement("div");
+        c.className = "card";
+        const t = document.createElement("strong"); t.textContent = it.title;
+        const m = document.createElement("div"); m.className = "text-muted"; m.style.fontSize = "12px";
+        m.textContent = [it.source || "专项", it.completedAt ? ("完成：" + it.completedAt) : "", it.note || ""].filter(Boolean).join(" · ");
+        const restore = document.createElement("button");
+        restore.type = "button"; restore.className = "btn btn-xs btn-outline"; restore.textContent = "恢复待办";
+        restore.style.marginTop = "6px";
+        restore.addEventListener("click", function () {
+          it.completed = false;
+          it.completedAt = "";
+          if (Array.isArray(it.milestones)) it.milestones.forEach(function (ms) { delete ms.completedAt; });
+          App.commitData();
+          App.UI.showToast("已恢复为待办", "info");
+          closeA();
+          App.renderCurrentTab();
+        });
+        c.appendChild(t); c.appendChild(m); c.appendChild(restore);
+        body.appendChild(c);
+      });
+    }
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button"; closeBtn.className = "btn btn-secondary"; closeBtn.textContent = "关闭";
+    const closeA = App.UI.openModal({ title: "已办归档（" + archived.length + "）", bodyEl: body, footerEl: closeBtn });
+    closeBtn.addEventListener("click", closeA);
+  }
+
+  function toggleMilestoneNode(item, msId) {
+    const routine = ensureRoutineStore();
+    const target = routine.items.find(function (x) { return x && x.id === item.id; });
+    if (!target) return;
+    if (!Array.isArray(target.milestones) || target.milestones.length === 0) {
+      target.milestones = parseMilestoneText(target.note, new Date());
+    }
+    target.cycle = "special";
+    const nowStr = new Date().toLocaleString("zh-CN", { hour12: false });
+    target.milestones.forEach(function (m) {
+      if (m.id === msId) {
+        if (m.completedAt) delete m.completedAt;
+        else m.completedAt = nowStr;
+      }
+    });
+    const allDone = target.milestones.length > 0 && target.milestones.every(function (m) { return Boolean(m.completedAt); });
+    target.completed = allDone;
+    target.completedAt = allDone ? nowStr : "";
+    App.commitData();
+    App.renderCurrentTab();
+  }
+
+  function openCardMoreMenu(item, anchorBtn) {
+    const body = document.createElement("div");
+    body.className = "section-stack";
+    const eff = getEffectiveCycle(item);
+    const ops = [
+      { label: "编辑条目", fn: function () { openRoutineItemModal(item); } },
+      { label: item.isPinnedReminder ? "取消 📌 易忘提醒" : "钉选 📌 易忘提醒（仅在日常项生效）", fn: function () { item.isPinnedReminder = !item.isPinnedReminder; App.commitData(); App.renderCurrentTab(); } },
+      { label: eff === "special" ? "取消特别交办（转为日常）" : "转入特别交办（永不重置）", fn: function () { item.cycle = eff === "special" ? "daily" : "special"; if (item.cycle === "special" && !item.source) item.source = "交办"; App.commitData(); App.renderCurrentTab(); } },
+      { label: "删除条目", danger: true, fn: function () { confirmDeleteItem(item); } }
+    ];
+    let closeMenu = null;
+    ops.forEach(function (op) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = op.danger ? "btn btn-danger-outline btn-block" : "btn btn-outline btn-block";
+      b.textContent = op.label;
+      b.addEventListener("click", function () {
+        if (closeMenu) closeMenu();
+        op.fn();
+      });
+      body.appendChild(b);
+    });
+    const cBtn = document.createElement("button");
+    cBtn.type = "button"; cBtn.className = "btn btn-secondary"; cBtn.textContent = "取消";
+    closeMenu = App.UI.openModal({ title: "更多操作 · " + (item.title || "").slice(0, 16), bodyEl: body, footerEl: cBtn });
+    cBtn.addEventListener("click", closeMenu);
+  }
+
+  function openManageMenu() {
+    const body = document.createElement("div");
+    body.className = "section-stack";
+    let closeM = null;
+    [
+      { label: "导入图片 / 文字", fn: openPasteSpecialTasksModal },
+      { label: "导入默认清单（26条）", fn: importDefaultFieldWorkList },
+      { label: "查看已办归档", fn: openArchivedSpecialModal },
+      { label: "雷达提醒设置（提前天数/起始星期）", fn: openRadarSettingsModal }
+    ].forEach(function (op) {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "btn btn-outline btn-block"; b.textContent = op.label;
+      b.addEventListener("click", function () { if (closeM) closeM(); op.fn(); });
+      body.appendChild(b);
+    });
+    const cBtn = document.createElement("button");
+    cBtn.type = "button"; cBtn.className = "btn btn-secondary"; cBtn.textContent = "关闭";
+    closeM = App.UI.openModal({ title: "外业清单管理", bodyEl: body, footerEl: cBtn });
+    cBtn.addEventListener("click", closeM);
+  }
 
   /**
    * 读取「中队与路段自定义设置」中的「我的班组」。
@@ -714,8 +1095,17 @@
       routine.resetKeys[item.cycle] = currentKeys[item.cycle];
     }
 
+    const now = new Date();
+    const eff = getEffectiveCycle(item);
     item.completed = !item.completed;
-    item.completedAt = item.completed ? App.Utils.formatDateTime(new Date()) : "";
+    item.completedAt = item.completed ? App.Utils.formatDateTime(now) : "";
+    if (eff === "weekly") {
+      item.completedPeriodKey = item.completed ? getIsoWeekKey(now) : "";
+    } else if (eff === "monthly") {
+      item.completedPeriodKey = item.completed ? getMonthKey(now) : "";
+    } else if (eff === "special") {
+      item.archivedAt = item.completed ? App.Utils.formatDateTime(now) : "";
+    }
     App.commitData();
   }
 
@@ -1069,30 +1459,57 @@
       body.appendChild(metaRow);
     }
 
-    // 右侧紧凑编辑/删除操作按钮（阻止冒泡以免误触勾选）
+    // 右侧紧凑 ⋯ 操作菜单（防误删，收纳编辑/钉选/转交办/删除）
     const actions = document.createElement("div");
     actions.className = "routine-item-actions";
-
-    const editBtn = document.createElement("button");
-    editBtn.type = "button";
-    editBtn.className = "btn btn-sm btn-outline routine-action-btn";
-    editBtn.textContent = "编辑";
-    editBtn.addEventListener("click", function (event) {
+    const moreBtn = document.createElement("button");
+    moreBtn.type = "button";
+    moreBtn.className = "btn btn-sm btn-ghost-subtle routine-more-btn";
+    moreBtn.textContent = "⋯";
+    moreBtn.title = "更多操作";
+    moreBtn.addEventListener("click", function (event) {
       event.stopPropagation();
-      openRoutineItemModal(item);
+      openCardMoreMenu(item, moreBtn);
     });
+    actions.appendChild(moreBtn);
 
-    const delBtn = document.createElement("button");
-    delBtn.type = "button";
-    delBtn.className = "btn btn-sm btn-danger-outline routine-action-btn";
-    delBtn.textContent = "删除";
-    delBtn.addEventListener("click", function (event) {
-      event.stopPropagation();
-      confirmDeleteItem(item);
-    });
+    // 防遗忘雷达状态色条 + 多节点专项胶囊
+    const ev = evaluateRadarItem(item, new Date());
+    if (ev.status === "overdue") card.classList.add("is-radar-overdue");
+    else if (ev.status === "soon") card.classList.add("is-radar-soon");
+    else if (ev.status === "special") card.classList.add("is-radar-special");
+    else if (ev.status === "cycle" || ev.status === "pinned") card.classList.add("is-radar-cycle");
 
-    actions.appendChild(editBtn);
-    actions.appendChild(delBtn);
+    if (ev.badgeText && ev.status !== "silent") {
+      const bWrap = document.createElement("div");
+      bWrap.className = "routine-tag-row";
+      bWrap.appendChild(App.UI.createBadge(ev.badgeText, ev.badgeTone || "neutral"));
+      if (item.source && ev.effectiveCycle === "special") {
+        bWrap.appendChild(App.UI.createBadge(item.source, "neutral"));
+      }
+      body.appendChild(bWrap);
+    }
+
+    if (ev.milestones && ev.milestones.length > 0) {
+      const msRow = document.createElement("div");
+      msRow.className = "routine-ms-row";
+      ev.milestones.forEach(function (ms) {
+        const pd = parseYmd(ms.dueDate);
+        const dd = pd ? dayDiff(pd, new Date()) : null;
+        const done = Boolean(ms.completedAt);
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = "routine-ms-pill" + (done ? " is-done" : (dd !== null && dd < 0 ? " is-overdue" : (dd !== null && dd <= 5 ? " is-soon" : "")));
+        const suffix = done ? "已办" : (dd === null ? "" : (dd < 0 ? ("超期" + Math.abs(dd) + "天") : (dd === 0 ? "今日截止" : ("剩" + dd + "天"))));
+        pill.textContent = (done ? "✓ " : "○ ") + ms.label + (suffix ? (" · " + suffix) : "");
+        pill.addEventListener("click", function (e) {
+          e.stopPropagation();
+          toggleMilestoneNode(item, ms.id);
+        });
+        msRow.appendChild(pill);
+      });
+      body.appendChild(msRow);
+    }
 
     card.appendChild(checkVisual);
     card.appendChild(body);
@@ -1187,259 +1604,155 @@
     heroTop.className = "issue-hero-top";
 
     const mainStat = document.createElement("div");
-    mainStat.className = "issue-hero-main is-static";
-    const mainLabel = document.createElement("span");
-    mainLabel.className = "issue-hero-main-label";
-    mainLabel.textContent = activeCfg.label + "已完成";
-    const mainNum = document.createElement("span");
-    mainNum.className = "issue-hero-main-num";
-    mainNum.textContent = currentStats.done + "/" + currentStats.total;
-    mainStat.appendChild(mainLabel);
-    mainStat.appendChild(mainNum);
+    // 雷达仪表盘（移除 0/12 进度条与常驻全选/导入按钮，改为防遗忘雷达胶囊 + 记交办 + 管理）
+    const radarNow = new Date();
+    const radarCfg = loadRadarSettings();
+    const routineStore = ensureRoutineStore();
+    const allRoutineItems = (routineStore.items || []).slice();
+    const myTeamTop = getMyTeamName();
+    const effTeamMode = myTeamTop ? (teamFilterMode === "auto" ? "mine" : teamFilterMode) : "all";
+    const scopedItems = (myTeamTop && effTeamMode === "mine")
+      ? allRoutineItems.filter(function (it) { return matchesMyTeamOrGeneral(it, myTeamTop); })
+      : allRoutineItems;
 
-    const cyclePills = document.createElement("div");
-    cyclePills.className = "issue-hero-pills";
-    cyclePills.setAttribute("role", "tablist");
-
-    CYCLES.forEach(function (cfg) {
-      const st = getCycleStats(cfg.key);
-      const isSelected = activeCycle === cfg.key;
-      const isMonthlyAlert = cfg.key === "monthly" && warning.active;
-      const pillBtn = document.createElement("button");
-      pillBtn.type = "button";
-      pillBtn.setAttribute("role", "tab");
-      pillBtn.setAttribute("aria-selected", isSelected ? "true" : "false");
-      pillBtn.className =
-        "issue-hero-pill" +
-        (isMonthlyAlert ? " is-overdue" : "") +
-        (isSelected ? " is-active" : "");
-
-      const pLabel = document.createElement("span");
-      pLabel.className = "issue-hero-pill-label";
-      pLabel.textContent = cfg.key === "monthly" ? "每月25日" : cfg.label;
-      const pNum = document.createElement("strong");
-      pNum.className = "issue-hero-pill-num";
-      pNum.textContent = st.done + "/" + st.total;
-
-      pillBtn.appendChild(pLabel);
-      pillBtn.appendChild(pNum);
-      pillBtn.addEventListener("click", function () {
-        if (activeCycle !== cfg.key) {
-          activeCycle = cfg.key;
-          App.renderCurrentTab();
-        }
-      });
-      cyclePills.appendChild(pillBtn);
+    const evaluated = scopedItems.map(function (it) {
+      return { item: it, ev: evaluateRadarItem(it, radarNow, radarCfg) };
     });
+    const radarCnt = {
+      overdue: evaluated.filter(function (x) { return x.ev.status === "overdue"; }).length,
+      soon: evaluated.filter(function (x) { return x.ev.status === "soon"; }).length,
+      special: evaluated.filter(function (x) { return x.ev.effectiveCycle === "special" && x.ev.inRadar; }).length,
+      cycle: evaluated.filter(function (x) { return (x.ev.effectiveCycle === "weekly" || x.ev.effectiveCycle === "monthly") && x.ev.inRadar; }).length
+    };
 
-    heroTop.appendChild(mainStat);
-    heroTop.appendChild(cyclePills);
-    heroCard.appendChild(heroTop);
-
-    // 仪表盘内紧凑进度条与周期重置说明
-    const heroProgressWrap = document.createElement("div");
-    heroProgressWrap.className = "routine-hero-progress-wrap";
-
-    const heroMetaRow = document.createElement("div");
-    heroMetaRow.className = "routine-hero-meta";
-    const capSpan = document.createElement("span");
-    capSpan.textContent = getCycleDateCaption(activeCycle);
-    const pctSpan = document.createElement("strong");
-    pctSpan.textContent = currentStats.percent + "%";
-    heroMetaRow.appendChild(capSpan);
-    heroMetaRow.appendChild(pctSpan);
-
-    const track = document.createElement("div");
-    track.className = "routine-hero-track";
-    const fill = document.createElement("div");
-    fill.className = "routine-hero-fill" + (currentStats.total > 0 && currentStats.done === currentStats.total ? " is-complete" : "");
-    fill.style.width = currentStats.percent + "%";
-    track.appendChild(fill);
-
-    heroProgressWrap.appendChild(heroMetaRow);
-    heroProgressWrap.appendChild(track);
-    heroCard.appendChild(heroProgressWrap);
-
-    // 下半区快捷操作栏：提供一键「全选完成」、重置勾选与导入默认清单
-    const heroActions = document.createElement("div");
-    heroActions.className = "issue-hero-actions";
-
-    if (totalAll > 0) {
-      const allDone = currentStats.total > 0 && currentStats.done === currentStats.total;
-      const selectAllBtn = document.createElement("button");
-      selectAllBtn.type = "button";
-      selectAllBtn.className = "issue-hero-action-btn";
-      selectAllBtn.textContent = allDone ? "本周期已完成 ✓" : "✓ 全选完成";
-      selectAllBtn.addEventListener("click", function () {
-        completeAllInCurrentCycle(activeCycle);
+    const radarCard = document.createElement("div");
+    radarCard.className = "routine-radar-bar";
+    const pillRow = document.createElement("div");
+    pillRow.className = "routine-radar-pills";
+    [
+      { key: "overdue", label: "已超期", val: radarCnt.overdue, cls: "is-red" },
+      { key: "soon", label: "临期/近期", val: radarCnt.soon, cls: "is-orange" },
+      { key: "special", label: "特别交办", val: radarCnt.special, cls: "is-blue" },
+      { key: "cycle", label: "周/月待办", val: radarCnt.cycle, cls: "is-amber" }
+    ].forEach(function (p) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "routine-radar-pill " + p.cls + (radarFilter === p.key ? " is-active" : "") + (p.val === 0 ? " is-zero" : "");
+      b.textContent = p.label + " " + p.val;
+      b.addEventListener("click", function () {
+        radarFilter = radarFilter === p.key ? "" : p.key;
+        radarView = "radar";
+        App.renderCurrentTab();
       });
+      pillRow.appendChild(b);
+    });
+    radarCard.appendChild(pillRow);
 
-      const sep1 = document.createElement("span");
-      sep1.className = "issue-hero-divider";
-      sep1.setAttribute("aria-hidden", "true");
+    const radarOps = document.createElement("div");
+    radarOps.className = "routine-radar-ops";
+    const addSpBtn = document.createElement("button");
+    addSpBtn.type = "button"; addSpBtn.className = "btn btn-sm btn-primary"; addSpBtn.textContent = "+ 记交办";
+    addSpBtn.addEventListener("click", function () { openRoutineItemModal({ cycle: "special", source: "交办" }); });
+    const mngBtn = document.createElement("button");
+    mngBtn.type = "button"; mngBtn.className = "btn btn-sm btn-outline"; mngBtn.textContent = "管理 ▾";
+    mngBtn.addEventListener("click", openManageMenu);
+    radarOps.appendChild(addSpBtn);
+    radarOps.appendChild(mngBtn);
+    radarCard.appendChild(radarOps);
+    wrap.appendChild(radarCard);
 
-      const resetBtn = document.createElement("button");
-      resetBtn.type = "button";
-      resetBtn.className = "issue-hero-action-btn";
-      resetBtn.textContent = currentStats.done > 0 ? "重置勾选" : "+ 新增条目";
-      resetBtn.addEventListener("click", function () {
-        if (currentStats.done > 0) {
-          confirmResetCurrentCycle(activeCycle);
-        } else {
-          openRoutineItemModal(null);
-        }
+    // 视角切换胶囊（默认落位「当前必盯」）
+    const viewBar = document.createElement("div");
+    viewBar.className = "comp-mode-switch comp-mode-switch-4 routine-view-switch";
+    [
+      { key: "radar", label: "当前必盯 (" + evaluated.filter(function (x) { return x.ev.inRadar; }).length + ")" },
+      { key: "special", label: "专项/交办" },
+      { key: "cycle", label: "周/月周期" },
+      { key: "daily", label: "日常参考" }
+    ].forEach(function (v) {
+      const vb = document.createElement("button");
+      vb.type = "button";
+      vb.className = "comp-mode-btn" + (radarView === v.key ? " is-active" : "");
+      vb.textContent = v.label;
+      vb.addEventListener("click", function () {
+        radarView = v.key;
+        radarFilter = "";
+        App.renderCurrentTab();
       });
+      viewBar.appendChild(vb);
+    });
+    wrap.appendChild(viewBar);
 
-      const sep2 = document.createElement("span");
-      sep2.className = "issue-hero-divider";
-      sep2.setAttribute("aria-hidden", "true");
-
-      const importBtn = document.createElement("button");
-      importBtn.type = "button";
-      importBtn.className = "issue-hero-action-btn";
-      importBtn.textContent = "导入默认清单";
-      importBtn.addEventListener("click", importDefaultFieldWorkList);
-
-      const pasteTaskBtn = document.createElement("button");
-      pasteTaskBtn.type = "button";
-      pasteTaskBtn.className = "issue-hero-action-btn";
-      pasteTaskBtn.textContent = "导入图片 / 文字";
-      pasteTaskBtn.addEventListener("click", openPasteSpecialTasksModal);
-
-      const sep3 = document.createElement("span");
-      sep3.className = "issue-hero-divider";
-      sep3.setAttribute("aria-hidden", "true");
-
-      heroActions.appendChild(selectAllBtn);
-      heroActions.appendChild(sep1);
-      heroActions.appendChild(resetBtn);
-      heroActions.appendChild(sep2);
-      heroActions.appendChild(pasteTaskBtn);
-      heroActions.appendChild(sep3);
-      heroActions.appendChild(importBtn);
-    } else {
-      const importBtn = document.createElement("button");
-      importBtn.type = "button";
-      importBtn.className = "issue-hero-action-btn";
-      importBtn.textContent = "一键导入外业清单";
-      importBtn.addEventListener("click", importDefaultFieldWorkList);
-
-      const sep = document.createElement("span");
-      sep.className = "issue-hero-divider";
-      sep.setAttribute("aria-hidden", "true");
-
-      const addBtn = document.createElement("button");
-      addBtn.type = "button";
-      addBtn.className = "issue-hero-action-btn";
-      addBtn.textContent = "+ 新增固定工作";
-      addBtn.addEventListener("click", function () {
-        openRoutineItemModal(null);
-      });
-
-      heroActions.appendChild(importBtn);
-      heroActions.appendChild(sep);
-      heroActions.appendChild(addBtn);
-    }
-    heroCard.appendChild(heroActions);
-
-    wrap.appendChild(heroCard);
-
-    // 2.5 春运 / 专项快捷台账入口（应急物资盘点 + 全线 15 座隧道快查）
+    // 紧凑 1 行快捷工具胶囊（应急/潮汐物资 + 隧道专项快查）
     const quickToolsRow = document.createElement("div");
-    quickToolsRow.className = "form-row-2";
+    quickToolsRow.className = "routine-quick-pills";
     const eaBtn = document.createElement("button");
-    eaBtn.type = "button";
-    eaBtn.className = "btn btn-sm btn-outline";
+    eaBtn.type = "button"; eaBtn.className = "chip-btn";
     const eaList = (App.getData && Array.isArray(App.getData().emergencyAssets) && App.getData().emergencyAssets) || [];
     const eaMiss = eaList.filter(function (x) { return x && x.status === "缺损报补"; }).length;
     eaBtn.textContent = "应急/潮汐物资" + (eaMiss > 0 ? " (缺" + eaMiss + ")" : eaList.length > 0 ? " (" + eaList.length + ")" : "");
     eaBtn.addEventListener("click", function () {
-      if (App.Modules && App.Modules["emergency-assets"]) {
-        App.Modules["emergency-assets"].openEmergencyAssetsModal();
-      }
+      if (App.Modules && App.Modules["emergency-assets"]) App.Modules["emergency-assets"].openEmergencyAssetsModal();
     });
     const tcBtn = document.createElement("button");
-    tcBtn.type = "button";
-    tcBtn.className = "btn btn-sm btn-outline";
+    tcBtn.type = "button"; tcBtn.className = "chip-btn";
     tcBtn.textContent = "隧道专项快查 (15座)";
     tcBtn.addEventListener("click", function () {
-      if (App.Modules && App.Modules["tunnel-check"]) {
-        App.Modules["tunnel-check"].openTunnelCheckModal();
-      }
+      if (App.Modules && App.Modules["tunnel-check"]) App.Modules["tunnel-check"].openTunnelCheckModal();
     });
     quickToolsRow.appendChild(eaBtn);
     quickToolsRow.appendChild(tcBtn);
     wrap.appendChild(quickToolsRow);
 
-    // 4. 空状态或勾选卡片列表
     if (totalAll === 0) {
-      wrap.appendChild(
-        App.UI.createEmptyState(
-          "当前固定工作清单为空",
-          "支持一键导入 26 条标准外业工作清单（每日11项 / 每周4项 / 每月25日前11项），导入后可自由增删改任意条目及备注。",
-          "一键导入外业工作清单",
-          importDefaultFieldWorkList
-        )
-      );
+      wrap.appendChild(App.UI.createEmptyState("当前固定工作清单为空", "点击「管理 ▾ → 导入默认清单」或「+ 记交办」开始。", "+ 记交办", function () { openRoutineItemModal({ cycle: "special" }); }));
       return;
     }
 
-    if (currentItems.length === 0) {
-      wrap.appendChild(
-        App.UI.createEmptyState(
-          "“" + activeCfg.label + "”分组暂无任务",
-          "点击下方按钮新增自定义条目，或点击上方“一键导入外业工作清单”补充默认项。",
-          "+ 新增固定工作",
-          function () {
-            openRoutineItemModal(null);
-          }
-        )
-      );
-      return;
-    }
-
-    const myTeam = getMyTeamName();
-    const effectiveFilterMode = myTeam
-      ? teamFilterMode === "auto"
-        ? "mine"
-        : teamFilterMode
-      : "all";
-    const visibleItems =
-      myTeam && effectiveFilterMode === "mine"
-        ? currentItems.filter(function (it) { return matchesMyTeamOrGeneral(it, myTeam); })
-        : currentItems;
-
-    if (myTeam && currentItems.length > 0) {
+    if (myTeamTop && allRoutineItems.length > 0) {
       const teamFilterRow = document.createElement("div");
       teamFilterRow.className = "chip-scroll-x";
       teamFilterRow.style.marginBottom = "8px";
       [
-        { key: "mine", label: "我的班组 + 通用（" + currentItems.filter(function (it) { return matchesMyTeamOrGeneral(it, myTeam); }).length + "）" },
-        { key: "all", label: "全部（" + currentItems.length + "）" }
+        { key: "mine", label: "我的班组 + 通用" },
+        { key: "all", label: "全部班组（" + allRoutineItems.length + "）" }
       ].forEach(function (opt) {
         const b = document.createElement("button");
         b.type = "button";
-        b.className = "chip-btn" + (effectiveFilterMode === opt.key ? " is-active" : "");
+        b.className = "chip-btn" + (effTeamMode === opt.key ? " is-active" : "");
         b.textContent = opt.label;
-        b.addEventListener("click", function () {
-          teamFilterMode = opt.key;
-          App.renderCurrentTab();
-        });
+        b.addEventListener("click", function () { teamFilterMode = opt.key; App.renderCurrentTab(); });
         teamFilterRow.appendChild(b);
       });
       wrap.appendChild(teamFilterRow);
     }
 
+    let listToShow = evaluated.filter(function (x) {
+      if (radarView === "radar") {
+        if (!x.ev.inRadar) return false;
+        if (radarFilter === "overdue") return x.ev.status === "overdue";
+        if (radarFilter === "soon") return x.ev.status === "soon";
+        if (radarFilter === "special") return x.ev.effectiveCycle === "special";
+        if (radarFilter === "cycle") return x.ev.effectiveCycle === "weekly" || x.ev.effectiveCycle === "monthly";
+        return true;
+      }
+      if (radarView === "special") return x.ev.effectiveCycle === "special" && x.ev.status !== "done";
+      if (radarView === "cycle") return x.ev.effectiveCycle === "weekly" || x.ev.effectiveCycle === "monthly";
+      return x.ev.effectiveCycle === "daily";
+    });
+    listToShow.sort(function (a, b) {
+      if (a.ev.urgencyRank !== b.ev.urgencyRank) return a.ev.urgencyRank - b.ev.urgencyRank;
+      return (Number(a.item.order) || 0) - (Number(b.item.order) || 0);
+    });
+
     const listStack = document.createElement("div");
     listStack.className = "section-stack";
-    if (visibleItems.length === 0) {
-      wrap.appendChild(
-        App.UI.createEmptyState("当前筛选下暂无属于「" + myTeam + "」或通用的任务", "可点击上方「全部」查看其他班组任务。")
-      );
+    if (listToShow.length === 0) {
+      wrap.appendChild(App.UI.createEmptyState(radarView === "radar" ? "当前暂无必盯项" : "当前视角暂无任务", radarView === "radar" ? "例行每日工作已静默收纳在「日常参考」中。" : "可切换其他视角或点击「+ 记交办」新增。"));
       return;
     }
-    visibleItems.forEach(function (item) {
-      listStack.appendChild(buildRoutineCard(item));
+    listToShow.forEach(function (x) {
+      listStack.appendChild(buildRoutineCard(x.item));
     });
     wrap.appendChild(listStack);
   }
@@ -1541,10 +1854,18 @@
     getFabConfig: getFabConfig,
     checkAndResetCycles: checkAndResetCycles,
     getMonthlyDeadlineWarning: getMonthlyDeadlineWarning,
+    getRadarBadgeCount: getRadarBadgeCount,
+    getRadarAlertSummary: getRadarAlertSummary,
+    evaluateRadarItem: evaluateRadarItem,
+    parseMilestoneText: parseMilestoneText,
+    loadRadarSettings: loadRadarSettings,
+    saveRadarSettings: saveRadarSettings,
+    openRadarSettingsModal: openRadarSettingsModal,
     openRoutineItemModal: openRoutineItemModal,
     importDefaultFieldWorkList: importDefaultFieldWorkList,
     completeAllInCurrentCycle: completeAllInCurrentCycle,
     matchesMyTeamOrGeneral: matchesMyTeamOrGeneral,
-    DEFAULT_FIELD_WORK_TEMPLATE: DEFAULT_FIELD_WORK_TEMPLATE
+    DEFAULT_FIELD_WORK_TEMPLATE: DEFAULT_FIELD_WORK_TEMPLATE,
+    RADAR_DEFAULT_SETTINGS: RADAR_DEFAULT_SETTINGS
   };
 })(window);
