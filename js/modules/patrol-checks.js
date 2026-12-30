@@ -816,12 +816,35 @@
     return raw.split(/\s+/)[0] || "";
   }
 
+  function extractConeHeadStake(stakeStr, direction) {
+    const raw = String(stakeStr || "").trim();
+    const ms = raw.match(/[Kk]?\d{3,4}(?:\+\d{1,3})?/g);
+    if (!ms || ms.length === 0) return raw;
+    if (ms.length === 1) return ms[0].toUpperCase();
+    const toM = function (tok) {
+      const m = tok.match(/[Kk]?(\d{3,4})(?:\+(\d{1,3}))?/);
+      return m ? (Number(m[1]) * 1000 + Number(m[2] || 0)) : NaN;
+    };
+    const isDesc = /广西|down/.test(String(direction || ""));
+    let picked = ms[0];
+    let pickedM = toM(ms[0]);
+    for (let i = 1; i < ms.length; i += 1) {
+      const cm = toM(ms[i]);
+      if (!Number.isFinite(cm)) continue;
+      if (!Number.isFinite(pickedM) || (isDesc ? cm > pickedM : cm < pickedM)) {
+        picked = ms[i];
+        pickedM = cm;
+      }
+    }
+    return picked.toUpperCase();
+  }
+
   function buildStageGroupMsg(site, stageKey) {
     const bj = new Date(Date.now() + 8 * 3600 * 1000);
     const timeLabel = String(bj.getUTCHours()).padStart(2, "0") + "时" + String(bj.getUTCMinutes()).padStart(2, "0") + "分";
     const dir = normalizeDirection(site.direction || "");
     const dirTxt = (dir === "广州方向" || dir === "广西方向") ? dir : "";
-    const stake = String(site.stake || "").trim();
+    const stake = extractConeHeadStake(site.stake || "", dir);
     const unit = extractUnitNameOnly(site);
     const lanes = String(site.lanes || "").trim();
     const laneTxt = lanes ? ("封闭" + lanes.replace(/^封闭/, "")) : "";

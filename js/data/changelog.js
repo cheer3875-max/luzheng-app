@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.124";
+  const APP_VERSION = "v2.6.125";
   const CHANGELOG = [
+    {
+      version: "v2.6.125",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "施工「布设中 / 正在撤场 / 已撤场」发群话术自动提取锥头桩号（往广州取较小端、往广西取较大端，不再输出整段起止区间）"
+      ]
+    },
     {
       version: "v2.6.124",
       date: "2026-12-31",

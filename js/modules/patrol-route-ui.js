@@ -780,7 +780,26 @@
     var timeLabel = o.timeLabel || formatCNTime(o.timeIso || Date.now());
     var dirRaw = dirToLabel(cs.direction || "");
     var dirLabel = (dirRaw === "广州方向" || dirRaw === "广西方向") ? dirRaw : "";
-    var stake = String(cs.stake || "").trim();
+    var stakeRaw = String(cs.stake || "").trim();
+    var stakeMs = stakeRaw.match(/[Kk]?\d{3,4}(?:\+\d{1,3})?/g);
+    var stake = stakeRaw;
+    if (stakeMs && stakeMs.length >= 2) {
+      var toM = function (tok) {
+        var m = tok.match(/[Kk]?(\d{3,4})(?:\+(\d{1,3}))?/);
+        return m ? (Number(m[1]) * 1000 + Number(m[2] || 0)) : NaN;
+      };
+      var isDesc = /广西|down/.test(dirLabel);
+      var picked = stakeMs[0], pickedM = toM(stakeMs[0]);
+      for (var si = 1; si < stakeMs.length; si += 1) {
+        var cm = toM(stakeMs[si]);
+        if (isFinite(cm) && (!isFinite(pickedM) || (isDesc ? cm > pickedM : cm < pickedM))) {
+          picked = stakeMs[si]; pickedM = cm;
+        }
+      }
+      stake = picked.toUpperCase();
+    } else if (stakeMs && stakeMs.length === 1) {
+      stake = stakeMs[0].toUpperCase();
+    }
     var titleRaw = String(cs.title || cs.content || cs.project || "").trim();
     var titlePart = titleRaw ? titleRaw : "";
     var loc = [dirLabel, stake, titlePart].filter(Boolean).join("");
