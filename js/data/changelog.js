@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.90";
+  const APP_VERSION = "v2.6.91";
   const CHANGELOG = [
+    {
+      version: "v2.6.91",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "保留服务区卡片「掉头」按钮：点选后幂等切换至反方向并写入「，掉头往{新方向}继续巡查。」描述，同步更新实时预览（调整时间或点「此刻」不再丢失），取消掉头时自动恢复驶入方向与原描述",
+        "优化当班巡查「交接班备注」保存机制：改为 IME 安全的 800 ms 静默防抖写入，并在失焦 / 切后台 / pagehide 时兜底落盘，避免打字过程中弹出「数据已暂存」提示抢焦点或收起键盘"
+      ]
+    },
     {
       version: "v2.6.90",
       date: "2026-12-30",

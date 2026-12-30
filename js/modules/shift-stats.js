@@ -50,6 +50,8 @@
   let draft = null;
   let draftLoadedFromStorage = false;
   let draftToastTimer = null;
+  let activeHandoverFlush = null;
+  let handoverLifecycleBound = false;
   // 集中可恢复开关：默认隐藏旧顶部「施工检查」视图（已升级为「当班巡查情况 | 施工 (X)」并列双页签）
   const SHOW_CONSTRUCTION_CHECK_TAB = false;
   const DUAL_TAB_SESSION_KEY = "luzheng_shift_dual_tab_v1";
@@ -5781,10 +5783,56 @@
     handoverInput.className = "form-control";
     handoverInput.placeholder = "记录需下一班重点跟进的隐患、未闭环施工或特殊情况...";
     handoverInput.value = current.handoverNote || "";
-    handoverInput.addEventListener("input", function () {
+    let handoverSaveTimer = null;
+    let handoverComposing = false;
+    function flushHandoverNoteSilent() {
+      if (handoverSaveTimer) {
+        global.clearTimeout(handoverSaveTimer);
+        handoverSaveTimer = null;
+      }
+      if (current.handoverNote !== handoverInput.value) {
+        current.handoverNote = handoverInput.value;
+      }
+      persistDraft({ silent: true });
+    }
+    function scheduleHandoverNoteSave() {
+      if (handoverComposing) return;
       current.handoverNote = handoverInput.value;
-      persistDraft();
+      if (handoverSaveTimer) global.clearTimeout(handoverSaveTimer);
+      handoverSaveTimer = global.setTimeout(function () {
+        handoverSaveTimer = null;
+        persistDraft({ silent: true });
+      }, 800);
+    }
+    activeHandoverFlush = function () {
+      if (handoverSaveTimer) flushHandoverNoteSilent();
+    };
+    handoverInput.addEventListener("compositionstart", function () {
+      handoverComposing = true;
     });
+    handoverInput.addEventListener("compositionend", function () {
+      handoverComposing = false;
+      scheduleHandoverNoteSave();
+    });
+    handoverInput.addEventListener("input", scheduleHandoverNoteSave);
+    handoverInput.addEventListener("focusout", flushHandoverNoteSilent);
+    if (!handoverLifecycleBound) {
+      handoverLifecycleBound = true;
+      if (typeof document !== "undefined") {
+        document.addEventListener("visibilitychange", function () {
+          if (document.visibilityState === "hidden" && typeof activeHandoverFlush === "function") {
+            activeHandoverFlush();
+          }
+        });
+      }
+      if (typeof global.addEventListener === "function") {
+        global.addEventListener("pagehide", function () {
+          if (typeof activeHandoverFlush === "function") {
+            activeHandoverFlush();
+          }
+        });
+      }
+    }
 
     handoverHead.appendChild(handoverLabel);
     handoverGroup.appendChild(handoverHead);

@@ -3242,7 +3242,11 @@
             var foundM = TOLL_GATE_MODES.find(function (m) { return m.key === e.actionMode; });
             if (foundM) return foundM.tpl;
           }
-          if (e.entryType === "service_area") return SERVICE_AREA_TPL;
+          if (e.entryType === "service_area") {
+            return e.didUturn
+              ? (SERVICE_AREA_TPL.replace(/。$/, "") + "，掉头往{方向}继续巡查。")
+              : SERVICE_AREA_TPL;
+          }
           return e.note || "{开始时间}到达{节点}，沿途路况正常。";
         };
         function syncTextareaFromTime() {
@@ -3359,13 +3363,15 @@
           var saModeRow = document.createElement("div"); saModeRow.className = "chip-scroll-x";
           var saUturnBtn = document.createElement("button"); saUturnBtn.type = "button";
           saUturnBtn.className = "chip-btn" + (e.didUturn ? " is-active" : "");
-          saUturnBtn.textContent = e.didUturn ? ("掉头→" + shortDirLabel(dir)) : "掉头";
+          saUturnBtn.textContent = e.didUturn ? ("掉头→" + shortDirLabel(e.direction || dir)) : "掉头";
           saUturnBtn.addEventListener("click", function () {
             var nextUturn = !Boolean(e.didUturn);
+            var prevEntry = entries.slice(0, idx).reverse().find(function (x) { return x && !x.skipped; });
+            var incomingDir = prevEntry ? dirToLabel(prevEntry.direction || dir) : dirToLabel(dir);
             e.didUturn = nextUturn;
-            e.direction = oppositeDir(dir);
+            e.direction = nextUturn ? oppositeDir(incomingDir) : incomingDir;
             var activeDirNow = dirToLabel(e.direction);
-            var baseNote = renderNodeNoteTemplate(SERVICE_AREA_TPL, Object.assign({}, e, { direction: activeDirNow, serviceAreaFlags: saFlags }));
+            var baseNote = renderNodeNoteTemplate(SERVICE_AREA_TPL, Object.assign({}, e, { direction: activeDirNow, newDirection: activeDirNow, serviceAreaFlags: saFlags }));
             if (nextUturn) {
               e.note = baseNote.replace(/。$/, "") + "，掉头往" + activeDirNow + "继续巡查。";
             } else {
