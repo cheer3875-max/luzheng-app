@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.49";
+  const APP_VERSION = "v2.6.50";
   const CHANGELOG = [
+    {
+      version: "v2.6.50",
+      date: "2026-12-30",
+      type: "minor",
+      major: false,
+      items: [
+        "新增「司机涉赔跟进（防漏回访与跨班接力）」：数据独立存储于 customDb.driverClaims 并随云端墓碑增量合并，零污染 issues / getSummaryStats() / 实时看板 KPI",
+        "「事件跟踪」顶部新增「道路事件 | 司机索赔 (X)」分段条（带逾期红点）；「当班巡查」仅在有逾期或 2 小时内到期索赔单时展示条件预警条",
+        "支持跨午夜绝对时间戳倒计时、高投诉倾向置顶排序、快捷回访时间预设、材料布尔标签、脱敏手机号/车牌及一键「复制交班待回访」清单"
+      ]
+    },
     {
       version: "v2.6.49",
       date: "2026-12-30",

@@ -108,6 +108,7 @@
   }
 
   // 默认聚焦“未闭环”，避免历史已闭环记录与当前在办事项混排
+  let activeIssuesSubTab = "events"; // "events" | "driverClaims"
   let filterStatus = "未闭环";
   let filterSource = "全部";
   let filterTag = "全部";
@@ -1993,6 +1994,49 @@
     const wrap = document.createElement("div");
     wrap.className = "section-stack";
 
+    // 顶部暗底分段条：道路事件 | 司机索赔 (X)
+    const dcUI = App.DriverClaimsUI || null;
+    const dcSummary = dcUI && typeof dcUI.getAlertSummary === "function"
+      ? dcUI.getAlertSummary()
+      : { openCount: 0, overdueCount: 0, soonCount: 0, urgentCount: 0 };
+
+    const segBar = document.createElement("div");
+    segBar.className = "comp-mode-switch dc-issues-switch";
+    segBar.setAttribute("role", "tablist");
+    [
+      { key: "events", label: "道路事件" },
+      { key: "driverClaims", label: "司机索赔 (" + dcSummary.openCount + ")", dot: dcSummary.overdueCount > 0 }
+    ].forEach(function (tab) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "comp-mode-btn" + (activeIssuesSubTab === tab.key ? " is-active" : "");
+      b.setAttribute("role", "tab");
+      b.setAttribute("aria-selected", activeIssuesSubTab === tab.key ? "true" : "false");
+      b.textContent = tab.label;
+      if (tab.dot) {
+        const dot = document.createElement("span");
+        dot.className = "dc-tab-overdue-dot";
+        dot.setAttribute("aria-hidden", "true");
+        b.appendChild(dot);
+      }
+      b.addEventListener("click", function () {
+        if (activeIssuesSubTab !== tab.key) {
+          activeIssuesSubTab = tab.key;
+          App.renderCurrentTab();
+        }
+      });
+      segBar.appendChild(b);
+    });
+    wrap.appendChild(segBar);
+
+    if (activeIssuesSubTab === "driverClaims" && dcUI && typeof dcUI.render === "function") {
+      dcUI.render(wrap, {
+        onMutated: function () { App.renderCurrentTab(); }
+      });
+      container.appendChild(wrap);
+      return;
+    }
+
     if (filterKeyStake) {
       const ksBanner = document.createElement("div");
       ksBanner.className = "alert-banner is-warning";
@@ -3022,8 +3066,21 @@
     searchKeyword = "";
   }
 
+  function openDriverClaimsTab(filterKey) {
+    activeIssuesSubTab = "driverClaims";
+    if (filterKey && App.DriverClaimsUI && typeof App.DriverClaimsUI.setFilter === "function") {
+      App.DriverClaimsUI.setFilter(filterKey);
+    }
+    if (typeof App.switchTab === "function") {
+      App.switchTab("issues");
+    } else if (typeof App.renderCurrentTab === "function") {
+      App.renderCurrentTab();
+    }
+  }
+
   App.Modules = App.Modules || {};
   App.Modules.issues = {
+    openDriverClaimsTab: openDriverClaimsTab,
     normalizeProgressLogs: normalizeProgressLogs,
     getShortTimestamp: getShortTimestamp,
     getShiftEndReminderDate: getShiftEndReminderDate,

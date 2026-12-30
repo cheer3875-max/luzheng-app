@@ -3772,6 +3772,33 @@
       wrap.appendChild(hmBanner);
     }
 
+    // 司机涉赔待回访条件预警条（仅在存在已逾期或2小时内到期未闭环单时显示，平时零空间占用）
+    if (App.DriverClaimsUI && typeof App.DriverClaimsUI.getAlertSummary === "function") {
+      const dcAlert = App.DriverClaimsUI.getAlertSummary();
+      if (dcAlert && dcAlert.urgentCount > 0) {
+        const dcBanner = document.createElement("button");
+        dcBanner.type = "button";
+        dcBanner.className = "dc-duty-alert-banner" + (dcAlert.overdueCount > 0 ? " is-overdue" : "");
+        const dcTxt = document.createElement("span");
+        dcTxt.textContent = "司机索赔待回访 " + dcAlert.urgentCount + " 单" +
+          (dcAlert.overdueCount > 0 ? "（" + dcAlert.overdueCount + " 单已逾期）" : "（2小时内到期）");
+        const dcArrow = document.createElement("span");
+        dcArrow.className = "dc-duty-alert-arrow";
+        dcArrow.textContent = "›";
+        dcBanner.appendChild(dcTxt);
+        dcBanner.appendChild(dcArrow);
+        dcBanner.addEventListener("click", function () {
+          const issMod = App.Modules && App.Modules.issues;
+          if (issMod && typeof issMod.openDriverClaimsTab === "function") {
+            issMod.openDriverClaimsTab("urgent");
+          } else if (typeof App.switchTab === "function") {
+            App.switchTab("issues");
+          }
+        });
+        wrap.appendChild(dcBanner);
+      }
+    }
+
     // ==================== 1. 三班次大号切换区、日期（星期几）与内置固定日提醒 ====================
     const shiftCard = document.createElement("section");
     shiftCard.className = "card";

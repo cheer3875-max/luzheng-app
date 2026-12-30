@@ -457,6 +457,9 @@
     var anchors = Array.isArray(base.stakeAnchors)
       ? (geo ? base.stakeAnchors.map(geo.normalizeStakeAnchor).filter(Boolean) : base.stakeAnchors)
       : [];
+    var dClaims = Array.isArray(base.driverClaims)
+      ? base.driverClaims.map(normalizeDriverClaimBasic).filter(Boolean)
+      : [];
     return {
       version: 1,
       updatedAt: Number(base.updatedAt) || 0,
@@ -465,7 +468,8 @@
       reportTemplates: migratedTpls,
       roadTagDefs: tagDefs,
       roadFeatureZones: zones,
-      stakeAnchors: anchors
+      stakeAnchors: anchors,
+      driverClaims: dClaims
     };
   }
 
@@ -484,6 +488,9 @@
         : [],
       stakeAnchors: Array.isArray(store && store.stakeAnchors)
         ? (geo ? store.stakeAnchors.map(geo.normalizeStakeAnchor).filter(Boolean) : store.stakeAnchors)
+        : [],
+      driverClaims: Array.isArray(store && store.driverClaims)
+        ? store.driverClaims.map(normalizeDriverClaimBasic).filter(Boolean)
         : []
     };
     var srcLists = (store && store.lists) || {};
@@ -687,7 +694,8 @@
       reportTemplates: store.reportTemplates,
       roadTagDefs: store.roadTagDefs || [],
       roadFeatureZones: store.roadFeatureZones || [],
-      stakeAnchors: store.stakeAnchors || []
+      stakeAnchors: store.stakeAnchors || [],
+      driverClaims: store.driverClaims || []
     };
   }
 
@@ -700,7 +708,8 @@
         reportTemplates: incoming.reportTemplates || [],
         roadTagDefs: incoming.roadTagDefs || [],
         roadFeatureZones: incoming.roadFeatureZones || [],
-        stakeAnchors: incoming.stakeAnchors || []
+        stakeAnchors: incoming.stakeAnchors || [],
+        driverClaims: incoming.driverClaims || []
       }, { silent: true });
     }
     var local = loadRawStore();
@@ -807,6 +816,22 @@
           aMap[incA.id] = incA;
         } else if ((Number(incA.updatedAt) || 0) > (Number(exA.updatedAt) || 0)) {
           aMap[incA.id] = Object.assign(exA, incA);
+        }
+      });
+    }
+    // 增量合并司机涉赔跟进（id + updatedAt + deleted 墓碑合并，不计入 getSummaryStats）
+    if (Array.isArray(incoming.driverClaims)) {
+      var dcMap = {};
+      (local.driverClaims || []).forEach(function (c) { if (c && c.id) dcMap[c.id] = c; });
+      incoming.driverClaims.forEach(function (rawC) {
+        var incC = normalizeDriverClaimBasic(rawC);
+        if (!incC || !incC.id) return;
+        var exC = dcMap[incC.id];
+        if (!exC) {
+          local.driverClaims.push(incC);
+          dcMap[incC.id] = incC;
+        } else if ((Number(incC.updatedAt) || 0) > (Number(exC.updatedAt) || 0)) {
+          dcMap[incC.id] = Object.assign(exC, incC);
         }
       });
     }
@@ -1798,9 +1823,83 @@
     });
   }
 
+  function normalizeDriverClaimBasic(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    var id = String(raw.id || "").trim();
+    if (!id) return null;
+    var ALLOWED_STATUS = {
+      pending_verify: true,
+      waiting_driver: true,
+      waiting_internal: true,
+      pending_reply: true,
+      escalated: true,
+      closed: true
+    };
+    var ALLOWED_CHANNEL = {
+      wechat: true,
+      phone: true,
+      sms: true,
+      hotline_12328: true,
+      onsite: true
+    };
+    var status = ALLOWED_STATUS[raw.status] ? raw.status : "pending_verify";
+    var channel = ALLOWED_CHANNEL[raw.channel] ? raw.channel : "phone";
+    var logs = Array.isArray(raw.logs)
+      ? raw.logs
+          .filter(function (l) { return l && typeof l === "object" && String(l.summary || "").trim(); })
+          .map(function (l) {
+            return {
+              at: String(l.at || ""),
+              by: String(l.by || "").trim().slice(0, 40),
+              channel: ALLOWED_CHANNEL[l.channel] ? l.channel : "phone",
+              summary: String(l.summary || "").trim().slice(0, 500),
+              nextAt: String(l.nextAt || "")
+            };
+          })
+          .slice(0, 200)
+      : [];
+    var evidenceFlags = Array.isArray(raw.evidenceFlags)
+      ? raw.evidenceFlags.map(function (x) { return String(x || "").trim(); }).filter(Boolean).slice(0, 20)
+      : [];
+    var stakeVal = String(raw.stake || "").trim().slice(0, 80);
+    var stakeMVal = typeof raw.stakeM === "number" && isFinite(raw.stakeM)
+      ? raw.stakeM
+      : (raw.stakeM === null || raw.stakeM === undefined || raw.stakeM === "" ? null : Number(raw.stakeM));
+    if (typeof stakeMVal !== "number" || !isFinite(stakeMVal)) stakeMVal = null;
+    // 严格剔除任何潜在图片 Base64 / 身份证 / 银行卡敏感字段
+    return {
+      id: id,
+      squadId: String(raw.squadId || "squad_3").trim().slice(0, 32),
+      incidentAt: String(raw.incidentAt || "").trim().slice(0, 40),
+      stake: stakeVal,
+      stakeM: stakeMVal,
+      direction: String(raw.direction || "").trim().slice(0, 40),
+      obstacleType: String(raw.obstacleType || "").trim().slice(0, 60),
+      plateNo: String(raw.plateNo || "").trim().slice(0, 30),
+      driverName: String(raw.driverName || "").trim().slice(0, 40),
+      driverPhone: String(raw.driverPhone || "").trim().slice(0, 30),
+      channel: channel,
+      claimedAmount: raw.claimedAmount === "" || raw.claimedAmount === null || raw.claimedAmount === undefined
+        ? ""
+        : String(raw.claimedAmount).trim().slice(0, 24),
+      evidenceFlags: evidenceFlags,
+      linkedIssueId: String(raw.linkedIssueId || "").trim().slice(0, 64),
+      status: status,
+      highRisk: Boolean(raw.highRisk),
+      nextFollowupAt: String(raw.nextFollowupAt || "").trim().slice(0, 40),
+      lastContactAt: String(raw.lastContactAt || "").trim().slice(0, 40),
+      lastContactBy: String(raw.lastContactBy || "").trim().slice(0, 40),
+      currentBlocker: String(raw.currentBlocker || "").trim().slice(0, 200),
+      logs: logs,
+      updatedAt: Number(raw.updatedAt) || Date.now(),
+      deleted: Boolean(raw.deleted)
+    };
+  }
+
   function getRoadTagDefs() { return loadRawStore().roadTagDefs || []; }
   function getRoadFeatureZones() { return loadRawStore().roadFeatureZones || []; }
   function getStakeAnchors() { return loadRawStore().stakeAnchors || []; }
+  function getDriverClaims() { return loadRawStore().driverClaims || []; }
   function saveRoadTagDefs(list) {
     var s = loadRawStore();
     s.roadTagDefs = list;
@@ -1816,15 +1915,53 @@
     s.stakeAnchors = list;
     return saveRawStore(s).stakeAnchors;
   }
+  function saveDriverClaims(list) {
+    var s = loadRawStore();
+    s.driverClaims = Array.isArray(list) ? list : [];
+    return saveRawStore(s).driverClaims;
+  }
+  function saveDriverClaim(claim) {
+    var norm = normalizeDriverClaimBasic(claim);
+    if (!norm) return null;
+    norm.updatedAt = Number(norm.updatedAt) || Date.now();
+    var s = loadRawStore();
+    var list = Array.isArray(s.driverClaims) ? s.driverClaims.slice() : [];
+    var idx = list.findIndex(function (x) { return x && x.id === norm.id; });
+    if (idx >= 0) {
+      list[idx] = norm;
+    } else {
+      list.unshift(norm);
+    }
+    s.driverClaims = list;
+    saveRawStore(s);
+    return norm;
+  }
+  function deleteDriverClaim(id) {
+    var cleanId = String(id || "").trim();
+    if (!cleanId) return false;
+    var s = loadRawStore();
+    var list = Array.isArray(s.driverClaims) ? s.driverClaims.slice() : [];
+    var idx = list.findIndex(function (x) { return x && x.id === cleanId; });
+    if (idx < 0) return false;
+    list[idx] = Object.assign({}, list[idx], { deleted: true, updatedAt: Date.now() });
+    s.driverClaims = list;
+    saveRawStore(s);
+    return true;
+  }
 
   App.CustomDB = {
     STORAGE_KEY: STORAGE_KEY,
     getRoadTagDefs: getRoadTagDefs,
     getRoadFeatureZones: getRoadFeatureZones,
     getStakeAnchors: getStakeAnchors,
+    getDriverClaims: getDriverClaims,
     saveRoadTagDefs: saveRoadTagDefs,
     saveRoadFeatureZones: saveRoadFeatureZones,
     saveStakeAnchors: saveStakeAnchors,
+    saveDriverClaims: saveDriverClaims,
+    saveDriverClaim: saveDriverClaim,
+    deleteDriverClaim: deleteDriverClaim,
+    normalizeDriverClaim: normalizeDriverClaimBasic,
     GROUPS: GROUPS,
     SCHEMA: SCHEMA,
     BUILTIN_REPORT_TEMPLATES: BUILTIN_REPORT_TEMPLATES,
