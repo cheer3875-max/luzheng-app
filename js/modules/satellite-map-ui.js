@@ -490,12 +490,20 @@
     host.appendChild(wrap);
   }
 
+  function formatTimeHMS(ts) {
+    var d = new Date(ts || Date.now());
+    return String(d.getHours()).padStart(2, "0") + ":" +
+      String(d.getMinutes()).padStart(2, "0") + ":" +
+      String(d.getSeconds()).padStart(2, "0");
+  }
+
   /**
-   * 锚点快速新增/编辑弹窗（BD-09 反算 WGS-84 落库）。
+   * 锚点快速新增/编辑弹窗（BD-09 反算 WGS-84 落库；含实时精度/时间戳、重复与里程失真防呆、保存后清空防复用）。
    */
   function openAnchorFormModal(prefill, onSaved) {
     var rf = _rf();
     var geo = _geo();
+    var formWatchId = null;
     var form = document.createElement("div");
     form.className = "section-stack";
     var stakeIn = document.createElement("input");
@@ -504,11 +512,92 @@
     if (rf && typeof rf.bindStakeAutoFormat === "function") rf.bindStakeAutoFormat(stakeIn, { mode: "single" });
     var rowLL = document.createElement("div"); rowLL.className = "form-row-2";
     var latIn = document.createElement("input"); latIn.type = "number"; latIn.step = "0.000001"; latIn.className = "form-control";
-    latIn.value = prefill && prefill.lat !== undefined ? String(Math.round(prefill.lat * 1e6) / 1e6) : "";
+    latIn.value = prefill && Number.isFinite(Number(prefill.lat)) ? Number(prefill.lat).toFixed(6) : "";
     var lngIn = document.createElement("input"); lngIn.type = "number"; lngIn.step = "0.000001"; lngIn.className = "form-control";
-    lngIn.value = prefill && prefill.lng !== undefined ? String(Math.round(prefill.lng * 1e6) / 1e6) : "";
+    lngIn.value = prefill && Number.isFinite(Number(prefill.lng)) ? Number(prefill.lng).toFixed(6) : "";
     rowLL.appendChild(App.UI.createFormGroup("纬度 lat (WGS-84)", latIn));
     rowLL.appendChild(App.UI.createFormGroup("经度 lng (WGS-84)", lngIn));
+
+    // 可观测 GPS 状态条（精度 ±XX m + 秒级更新时间戳）
+    var gpsStatus = document.createElement("div");
+    gpsStatus.className = "text-muted";
+    gpsStatus.style.cssText = "font-size:12px;line-height:1.45;font-variant-numeric:tabular-nums;";
+    function setGpsStatus(acc, ts, note) {
+      var parts = [];
+      if (Number.isFinite(Number(acc))) parts.push("精度 ±" + Math.round(Number(acc)) + " m" + (Number(acc) > 50 ? "（偏大，建议到开阔处重试）" : ""));
+      if (ts) parts.push(formatTimeHMS(ts) + " 更新");
+      if (note) parts.push(note);
+      gpsStatus.textContent = parts.join(" · ") || "尚未获取实时 GPS 时间戳";
+    }
+    if (prefill && prefill.lat !== undefined) {
+      setGpsStatus(prefill.accuracy, prefill.ts || Date.now(), prefill.source === "gps" ? "来自单次 GPS" : "来自地图拾取");
+    } else {
+      setGpsStatus(null, 0, "请先获取 GPS 或在地图拾取坐标");
+    }
+
+    // 弹窗内 GPS 刷新按钮 + 仅本弹窗生效的「实时刷新 GPS」开关
+    var gpsToolRow = document.createElement("div");
+    gpsToolRow.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;";
+    var refreshGpsBtn = document.createElement("button");
+    refreshGpsBtn.type = "button";
+    refreshGpsBtn.className = "btn btn-sm btn-outline";
+    refreshGpsBtn.textContent = "重新获取 GPS";
+    var liveToggleBtn = document.createElement("button");
+    liveToggleBtn.type = "button";
+    liveToggleBtn.className = "btn btn-sm btn-ghost-subtle";
+    liveToggleBtn.textContent = "实时刷新 GPS：关";
+
+    function stopFormWatch() {
+      if (formWatchId !== null && global.navigator && global.navigator.geolocation) {
+        try { global.navigator.geolocation.clearWatch(formWatchId); } catch (_) {}
+      }
+      formWatchId = null;
+      liveToggleBtn.textContent = "实时刷新 GPS：关";
+      liveToggleBtn.className = "btn btn-sm btn-ghost-subtle";
+    }
+
+    function applyPosToInputs(pos) {
+      latIn.value = Number(pos.coords.latitude).toFixed(6);
+      lngIn.value = Number(pos.coords.longitude).toFixed(6);
+      setGpsStatus(pos.coords.accuracy, pos.timestamp || Date.now(), "");
+    }
+
+    refreshGpsBtn.addEventListener("click", function () {
+      if (!global.isSecureContext) { errEl.textContent = "当前非 HTTPS 安全环境，浏览器禁止调用 GPS"; errEl.hidden = false; return; }
+      if (!global.navigator || !global.navigator.geolocation) { errEl.textContent = "当前设备不支持定位功能"; errEl.hidden = false; return; }
+      errEl.hidden = true;
+      gpsStatus.textContent = "正在获取最新高精度 GPS…";
+      global.navigator.geolocation.getCurrentPosition(
+        function (pos) { applyPosToInputs(pos); },
+        function (err) {
+          var code = err && err.code;
+          errEl.textContent = code === 1 ? "定位权限被拒绝" : (code === 2 ? "无法获取当前位置" : "定位超时，请到开阔处重试");
+          errEl.hidden = false;
+        },
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+      );
+    });
+
+    liveToggleBtn.addEventListener("click", function () {
+      if (formWatchId !== null) { stopFormWatch(); return; }
+      if (!global.isSecureContext) { errEl.textContent = "当前非 HTTPS 安全环境，浏览器禁止调用 GPS"; errEl.hidden = false; return; }
+      if (!global.navigator || !global.navigator.geolocation) { errEl.textContent = "当前设备不支持定位功能"; errEl.hidden = false; return; }
+      errEl.hidden = true;
+      liveToggleBtn.textContent = "实时刷新 GPS：开";
+      liveToggleBtn.className = "btn btn-sm btn-secondary";
+      formWatchId = global.navigator.geolocation.watchPosition(
+        function (pos) { applyPosToInputs(pos); },
+        function (err) {
+          var code = err && err.code;
+          if (code === 1) { stopFormWatch(); errEl.textContent = "定位权限被拒绝"; errEl.hidden = false; }
+          else { setGpsStatus(null, 0, code === 2 ? "GPS 信号弱" : "定位超时等待重试"); }
+        },
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+      );
+    });
+    gpsToolRow.appendChild(refreshGpsBtn);
+    gpsToolRow.appendChild(liveToggleBtn);
+
     var lblIn = document.createElement("input"); lblIn.type = "text"; lblIn.className = "form-control";
     lblIn.placeholder = "如：龙甫服务区 / 黄田互通";
     lblIn.value = (prefill && prefill.label) || "";
@@ -516,25 +605,25 @@
 
     form.appendChild(App.UI.createFormGroup("桩号 *", stakeIn));
     form.appendChild(rowLL);
+    form.appendChild(gpsStatus);
+    form.appendChild(gpsToolRow);
     form.appendChild(App.UI.createFormGroup("地标备注（选填）", lblIn));
     form.appendChild(errEl);
 
     var footer = document.createElement("div"); footer.style.cssText = "display:flex;gap:8px;width:100%;";
-    var cancelBtn = document.createElement("button"); cancelBtn.type = "button"; cancelBtn.className = "btn btn-outline"; cancelBtn.textContent = "取消";
+    var cancelBtn = document.createElement("button"); cancelBtn.type = "button"; cancelBtn.className = "btn btn-outline"; cancelBtn.textContent = "关闭";
     var saveBtn = document.createElement("button"); saveBtn.type = "button"; saveBtn.className = "btn btn-primary"; saveBtn.textContent = "保存锚点";
     footer.appendChild(cancelBtn); footer.appendChild(saveBtn);
-    var close = App.UI.openModal({ title: "新增桩号锚点", bodyEl: form, footerEl: footer, closeOnBackdrop: false });
-    cancelBtn.addEventListener("click", close);
-    saveBtn.addEventListener("click", function () {
-      var formattedStake = (rf && typeof rf.formatStakeInput === "function")
-        ? rf.formatStakeInput(stakeIn.value, { mode: "single", stage: "blur" })
-        : stakeIn.value.trim();
-      if (formattedStake) stakeIn.value = formattedStake;
-      var sm = rf ? rf.parseStakeToMeters(formattedStake) : null;
-      var lat = Number(latIn.value), lng = Number(lngIn.value);
-      if (sm === null) { errEl.textContent = "桩号格式无效（如 K2658+639）"; errEl.hidden = false; return; }
-      if (!geo || !geo.isValidLatLng(lat, lng)) { errEl.textContent = "经纬度无效"; errEl.hidden = false; return; }
-      var all = readAnchorsAll();
+    var close = App.UI.openModal({
+      title: "新增桩号锚点",
+      bodyEl: form,
+      footerEl: footer,
+      closeOnBackdrop: false,
+      onClose: stopFormWatch
+    });
+    cancelBtn.addEventListener("click", function () { stopFormWatch(); close(); });
+
+    function doPersistAnchor(formattedStake, sm, lat, lng, all) {
       all.push(geo.normalizeStakeAnchor({
         id: "anc_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6),
         squadId: getCurrentSquadId(),
@@ -548,9 +637,40 @@
         deleted: false
       }, all.length));
       saveAnchorsAll(all);
-      close();
-      App.UI.showToast("已保存桩号锚点 " + formattedStake, "success");
+      // 立即清空旧坐标/精度/时间戳，严防连点复用旧 GPS 坐标
+      latIn.value = "";
+      lngIn.value = "";
+      stakeIn.value = "";
+      lblIn.value = "";
+      setGpsStatus(null, 0, "已保存，请重新获取 GPS 或在地图拾取下一个点");
+      App.UI.showToast("已保存 " + formattedStake + "，请重新获取 GPS 或在地图拾取下一个点", "success");
       if (typeof onSaved === "function") onSaved();
+    }
+
+    saveBtn.addEventListener("click", function () {
+      errEl.hidden = true;
+      var formattedStake = (rf && typeof rf.formatStakeInput === "function")
+        ? rf.formatStakeInput(stakeIn.value, { mode: "single", stage: "blur" })
+        : stakeIn.value.trim();
+      if (formattedStake) stakeIn.value = formattedStake;
+      var sm = rf ? rf.parseStakeToMeters(formattedStake) : null;
+      var lat = Number(latIn.value), lng = Number(lngIn.value);
+      if (sm === null) { errEl.textContent = "桩号格式无效（如 K2658+639）"; errEl.hidden = false; return; }
+      if (!geo || !geo.isValidLatLng(lat, lng) || !latIn.value.trim() || !lngIn.value.trim()) {
+        errEl.textContent = "经纬度无效，请先获取最新 GPS 或在地图拾取";
+        errEl.hidden = false;
+        return;
+      }
+      var all = readAnchorsAll();
+      var anomaly = geo.checkAnchorAnomalies ? geo.checkAnchorAnomalies({ stakeM: sm, lat: lat, lng: lng, squadId: getCurrentSquadId() }, all, getCurrentSquadId()) : { warnings: [] };
+      if (anomaly.warnings.length > 0 && App.UI && typeof App.UI.confirmDialog === "function") {
+        var warnText = anomaly.warnings.map(function (w) { return "• " + w.message; }).join("\n");
+        App.UI.confirmDialog("坐标异常核对", warnText, { confirmText: "确认仍要保存", danger: true }).then(function (ok) {
+          if (ok) doPersistAnchor(formattedStake, sm, lat, lng, all);
+        });
+        return;
+      }
+      doPersistAnchor(formattedStake, sm, lat, lng, all);
     });
   }
 
@@ -1102,7 +1222,13 @@
         }
         global.navigator.geolocation.getCurrentPosition(
           function (pos) {
-            openAnchorFormModal({ lat: pos.coords.latitude, lng: pos.coords.longitude, source: "gps" }, function () {
+            openAnchorFormModal({
+              lat: pos.coords.latitude,
+              lng: pos.coords.longitude,
+              accuracy: pos.coords.accuracy,
+              ts: pos.timestamp || Date.now(),
+              source: "gps"
+            }, function () {
               renderAnchorDrawer(); renderOverlaysAndHeat();
             });
           },
@@ -1111,7 +1237,7 @@
             var msg = code === 1 ? "定位权限被拒绝" : (code === 2 ? "无法获取当前位置" : "定位超时，请到开阔处重试");
             App.UI.showToast(msg, "warning");
           },
-          { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+          { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
         );
       });
       var expCsvBtn = document.createElement("button"); expCsvBtn.type = "button"; expCsvBtn.className = "btn btn-sm btn-ghost-subtle";

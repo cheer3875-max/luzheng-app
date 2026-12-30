@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.44";
+  const APP_VERSION = "v2.6.45";
   const CHANGELOG = [
+    {
+      version: "v2.6.45",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "加固锚点 GPS 采集防重复与防漂移：getCurrentPosition 超时提升至 15s（保持 maximumAge: 0），表单新增 ±XX m 精度与秒级更新时间展示（精度 >50m 提示）及可选「实时刷新 GPS」开关（关弹窗自动 clearWatch）",
+        "保存后立即清空旧经纬度防连点复用；新增 checkAnchorAnomalies() 检测疑似重复坐标（<15m 且桩号差 >=50m）与里程严重失真（如 200m 跳变 4.55km / 6.21km 仅 2.33km），弹窗确认核对后方可保存"
+      ]
+    },
     {
       version: "v2.6.44",
       date: "2026-12-30",

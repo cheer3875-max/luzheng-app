@@ -495,8 +495,79 @@
     return hits;
   }
 
+  /**
+   * 校验待保存锚点是否存在「疑似重复坐标」或「里程严重失真」（纯函数）。
+   * - 疑似重复：桩号差 >= 50m 且直线距离 < 15m
+   * - 里程失真：与相邻前/后锚点相比，dist > stakeDiff * 1.5 + 300m，或 stakeDiff >= 1000m 且 dist < stakeDiff * 0.4
+   */
+  function checkAnchorAnomalies(candidate, anchors, squadId) {
+    var warnings = [];
+    if (!candidate || !isValidLatLng(candidate.lat, candidate.lng) || !Number.isFinite(Number(candidate.stakeM))) {
+      return { warnings: warnings };
+    }
+    var sm = Math.round(Number(candidate.stakeM));
+    var sorted = getSortedActiveAnchors(anchors, squadId || candidate.squadId);
+
+    // 1. 重复坐标检测
+    for (var i = 0; i < sorted.length; i++) {
+      var a = sorted[i];
+      if (candidate.id && a.id === candidate.id) continue;
+      var sDiff = Math.abs(sm - a.stakeM);
+      if (sDiff >= 50) {
+        var d = haversineMeters(candidate.lat, candidate.lng, a.lat, a.lng);
+        if (d < 15) {
+          warnings.push({
+            type: "duplicate",
+            anchor: a,
+            stakeDiff: sDiff,
+            distM: Math.round(d * 10) / 10,
+            message: "当前坐标与已有锚点 " + a.stake + " 几乎完全重合（相距 " + Math.round(d) + " m），疑似未刷新 GPS，仍要保存吗？"
+          });
+          break;
+        }
+      }
+    }
+
+    // 2. 与按桩号相邻的前/后最近锚点比较里程失真
+    var prev = null, next = null;
+    for (var j = 0; j < sorted.length; j++) {
+      var item = sorted[j];
+      if (candidate.id && item.id === candidate.id) continue;
+      if (item.stakeM < sm) prev = item;
+      else if (item.stakeM > sm && !next) { next = item; break; }
+    }
+    [prev, next].forEach(function (nb) {
+      if (!nb) return;
+      var sDiffNb = Math.abs(sm - nb.stakeM);
+      if (sDiffNb <= 0) return;
+      var dNb = haversineMeters(candidate.lat, candidate.lng, nb.lat, nb.lng);
+      if (dNb > sDiffNb * 1.5 + 300) {
+        warnings.push({
+          type: "jump_far",
+          anchor: nb,
+          stakeDiff: sDiffNb,
+          distM: Math.round(dNb),
+          message: "与相邻锚点 " + nb.stake + " 桩号差 " + (sDiffNb >= 1000 ? (sDiffNb / 1000).toFixed(2) + " km" : sDiffNb + " m") +
+            "，但直线距离达 " + (dNb >= 1000 ? (dNb / 1000).toFixed(2) + " km" : Math.round(dNb) + " m") + "，疑似 GPS 漂移或桩号输错。"
+        });
+      } else if (sDiffNb >= 1000 && dNb < sDiffNb * 0.4) {
+        warnings.push({
+          type: "too_short",
+          anchor: nb,
+          stakeDiff: sDiffNb,
+          distM: Math.round(dNb),
+          message: "与相邻锚点 " + nb.stake + " 桩号差 " + (sDiffNb / 1000).toFixed(2) +
+            " km，但直线距离仅 " + (dNb >= 1000 ? (dNb / 1000).toFixed(2) + " km" : Math.round(dNb) + " m") + "，疑似未刷新 GPS。"
+        });
+      }
+    });
+
+    return { warnings: warnings };
+  }
+
   App.GeoUtils = {
     isValidLatLng: isValidLatLng,
+    checkAnchorAnomalies: checkAnchorAnomalies,
     wgs84ToGcj02: wgs84ToGcj02,
     gcj02ToWgs84: gcj02ToWgs84,
     gcj02ToBd09: gcj02ToBd09,
