@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.77";
+  const APP_VERSION = "v2.6.78";
   const CHANGELOG = [
+    {
+      version: "v2.6.78",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "修复展开站卡修改时间或点击「此刻」后下方描述文案不实时更新的问题：引入 syncTextareaFromTime()，实时将所选 HH:mm 渲染为中文「HH时mm分」填入预览文本框（含初始展开即显示真实时间）"
+      ]
+    },
     {
       version: "v2.6.77",
       date: "2026-12-30",

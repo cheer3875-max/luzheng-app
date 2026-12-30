@@ -2643,9 +2643,46 @@
         } else {
           timeInput.value = nowHHMM;
         }
+        function hhmmToCN(hhmm) {
+          var m = String(hhmm || "").trim().match(/^(\d{1,2}):(\d{2})$/);
+          return m ? (String(m[1]).padStart(2, "0") + "时" + m[2] + "分") : "--时--分";
+        }
+        var taRef = null;
+        var baseTplForCard = function () {
+          if (e.entryType === "toll_gate") {
+            var foundM = TOLL_GATE_MODES.find(function (m) { return m.key === e.actionMode; });
+            if (foundM) return foundM.tpl;
+          }
+          if (e.entryType === "service_area") return SERVICE_AREA_TPL;
+          return e.note || "{开始时间}到达{节点}，沿途路况正常。";
+        };
+        function syncTextareaFromTime() {
+          if (!taRef) return;
+          var stCN = hhmmToCN(timeInput.value);
+          var edCN = e.leftAt ? formatCNTime(e.leftAt) : stCN;
+          var activeDir = dirToLabel(e.direction || dir);
+          var saF = defaultServiceAreaFlags(e.name, e.serviceAreaFlags);
+          var rendered = renderNodeNoteTemplate(baseTplForCard(), Object.assign({}, e, {
+            direction: activeDir,
+            newDirection: activeDir,
+            serviceAreaFlags: saF,
+            startTime: stCN,
+            endTime: edCN,
+            subEndTime: e.subLeftAt ? formatCNTime(e.subLeftAt) : edCN,
+            reportTime: e.reportAt ? formatCNTime(e.reportAt) : stCN
+          }));
+          taRef.value = sanitizeNoteForDisplay(rendered);
+          autoSizeTextarea(taRef);
+        }
         timeInput.addEventListener("input", function () {
           sharedTimeDirtyMap[e.entryId] = true;
           sharedTimeDraftMap[e.entryId] = timeInput.value;
+          syncTextareaFromTime();
+        });
+        timeInput.addEventListener("change", function () {
+          sharedTimeDirtyMap[e.entryId] = true;
+          sharedTimeDraftMap[e.entryId] = timeInput.value;
+          syncTextareaFromTime();
         });
         var nowQuickBtn = document.createElement("button");
         nowQuickBtn.type = "button"; nowQuickBtn.className = "btn btn-sm btn-outline pr-mini-btn"; nowQuickBtn.textContent = "此刻";
@@ -2654,6 +2691,7 @@
           timeInput.value = String(bjN.getUTCHours()).padStart(2, "0") + ":" + String(bjN.getUTCMinutes()).padStart(2, "0");
           sharedTimeDirtyMap[e.entryId] = false;
           sharedTimeDraftMap[e.entryId] = "";
+          syncTextareaFromTime();
         });
         function resolveCardCheckinIso() {
           if (sharedTimeDirtyMap[e.entryId] && timeInput.value) {
@@ -2756,8 +2794,13 @@
         }
 
         var ta = document.createElement("textarea");
+        taRef = ta;
         ta.className = "form-control pr-inline-ta"; ta.rows = 2;
-        ta.value = e.arrivedAt ? (e.note || "") : previewEntryNote(e, dir);
+        if (e.arrivedAt) {
+          ta.value = sanitizeNoteForDisplay(e.note || "");
+        } else {
+          syncTextareaFromTime();
+        }
         ta.addEventListener("input", function () { autoSizeTextarea(ta); });
         ta.addEventListener("change", function () {
           e.note = ta.value;
