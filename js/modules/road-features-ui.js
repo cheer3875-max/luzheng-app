@@ -504,8 +504,16 @@
 
     saveBtn.addEventListener("click", function () {
       errEl.hidden = true;
-      var sStartRaw = startIn.value.trim();
-      var sEndRaw = shapeMode === "point" ? sStartRaw : endIn.value.trim();
+      var sStartRaw = (rf && typeof rf.formatStakeInput === "function")
+        ? rf.formatStakeInput(startIn.value, { mode: "single", stage: "blur" })
+        : startIn.value.trim();
+      var sEndRaw = shapeMode === "point"
+        ? sStartRaw
+        : ((rf && typeof rf.formatStakeInput === "function")
+          ? rf.formatStakeInput(endIn.value, { mode: "single", stage: "blur" })
+          : endIn.value.trim());
+      if (sStartRaw) startIn.value = sStartRaw;
+      if (shapeMode === "range" && sEndRaw) endIn.value = sEndRaw;
       var startM = rf ? rf.parseStakeToMeters(sStartRaw) : null;
       var endM = shapeMode === "point" ? startM : (rf ? rf.parseStakeToMeters(sEndRaw) : null);
       if (startM === null) {

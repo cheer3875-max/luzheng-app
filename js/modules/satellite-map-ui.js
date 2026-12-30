@@ -526,7 +526,11 @@
     var close = App.UI.openModal({ title: "新增桩号锚点", bodyEl: form, footerEl: footer, closeOnBackdrop: false });
     cancelBtn.addEventListener("click", close);
     saveBtn.addEventListener("click", function () {
-      var sm = rf ? rf.parseStakeToMeters(stakeIn.value) : null;
+      var formattedStake = (rf && typeof rf.formatStakeInput === "function")
+        ? rf.formatStakeInput(stakeIn.value, { mode: "single", stage: "blur" })
+        : stakeIn.value.trim();
+      if (formattedStake) stakeIn.value = formattedStake;
+      var sm = rf ? rf.parseStakeToMeters(formattedStake) : null;
       var lat = Number(latIn.value), lng = Number(lngIn.value);
       if (sm === null) { errEl.textContent = "桩号格式无效（如 K2658+639）"; errEl.hidden = false; return; }
       if (!geo || !geo.isValidLatLng(lat, lng)) { errEl.textContent = "经纬度无效"; errEl.hidden = false; return; }
@@ -534,7 +538,7 @@
       all.push(geo.normalizeStakeAnchor({
         id: "anc_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6),
         squadId: getCurrentSquadId(),
-        stake: stakeIn.value.trim(),
+        stake: formattedStake,
         stakeM: sm,
         lat: lat,
         lng: lng,
@@ -545,7 +549,7 @@
       }, all.length));
       saveAnchorsAll(all);
       close();
-      App.UI.showToast("已保存桩号锚点 " + stakeIn.value.trim(), "success");
+      App.UI.showToast("已保存桩号锚点 " + formattedStake, "success");
       if (typeof onSaved === "function") onSaved();
     });
   }
@@ -787,7 +791,11 @@
       var closeS = App.UI.openModal({ title: "模拟接近提醒测试（内存）", bodyEl: simBody, footerEl: goBtn });
       goBtn.addEventListener("click", function () {
         var z = c.zones.find(function (x) { return x.id === targetSel.value; }) || null;
-        var targetM = stakeIn.value.trim() ? (rf ? rf.parseStakeToMeters(stakeIn.value.trim()) : null) : (z ? z.startM : null);
+        var formattedSimStake = (rf && typeof rf.formatStakeInput === "function" && stakeIn.value.trim())
+          ? rf.formatStakeInput(stakeIn.value, { mode: "single", stage: "blur" })
+          : stakeIn.value.trim();
+        if (formattedSimStake) stakeIn.value = formattedSimStake;
+        var targetM = formattedSimStake ? (rf ? rf.parseStakeToMeters(formattedSimStake) : null) : (z ? z.startM : null);
         if (targetM === null) { App.UI.showToast("请先选择区间或输入有效桩号", "warning"); return; }
         var simStakeM = Math.max(0, targetM - 450);
         var rCfg = loadRadarCfg();

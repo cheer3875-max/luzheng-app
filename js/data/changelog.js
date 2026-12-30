@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.41";
+  const APP_VERSION = "v2.6.42";
   const CHANGELOG = [
+    {
+      version: "v2.6.42",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "修复「卫星热力图」及「路段特征库」弹窗内桩号输入框不失焦直接保存时跳过补 +000 / 左补零的问题（提交前强制执行 formatStakeInput(..., { mode: 'single', stage: 'blur' }) 并回写）",
+        "road-features.js 中 bindStakeAutoFormat 由 blur 升级为可冒泡的 focusout，并加固 getDefaultKmDigits() 异常值兜底为 4"
+      ]
+    },
     {
       version: "v2.6.41",
       date: "2026-12-30",

@@ -498,7 +498,8 @@
           var sm = parseStakeToMeters(cfg.jurisdictionStart);
           if (sm !== null) {
             var km = Math.floor(sm / 1000);
-            return km < 1000 ? 3 : String(km).length;
+            var d = km < 1000 ? 3 : String(km).length;
+            return (Number.isFinite(d) && d >= 3 && d <= 5) ? d : 4;
           }
         }
       }
@@ -659,7 +660,7 @@
       var isBs = ev && ev.inputType === "deleteContentBackward";
       applyFormat("input", isBs);
     });
-    inputEl.addEventListener("blur", function () {
+    inputEl.addEventListener("focusout", function () {
       if (isComposing) return;
       applyFormat("blur", false);
     });
