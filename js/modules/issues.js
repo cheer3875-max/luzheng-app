@@ -2132,7 +2132,8 @@
     const copySummaryBtn = document.createElement("button");
     copySummaryBtn.type = "button";
     copySummaryBtn.className = "issue-hero-action-btn";
-    copySummaryBtn.textContent = "复制未闭环汇总";
+    copySummaryBtn.textContent = "复制汇总";
+    copySummaryBtn.title = "复制未闭环事件汇总";
     copySummaryBtn.addEventListener("click", function () {
       const text = buildOpenIssuesReport(teamScopedIssues);
       if (!text) {
@@ -2151,27 +2152,14 @@
     const pasteImportBtn = document.createElement("button");
     pasteImportBtn.type = "button";
     pasteImportBtn.className = "issue-hero-action-btn";
-    pasteImportBtn.textContent = "粘贴速录/导入";
+    pasteImportBtn.textContent = "粘贴导入";
+    pasteImportBtn.title = "粘贴速录/导入交接班事件";
     pasteImportBtn.addEventListener("click", function () {
       if (App.HandoverSync && typeof App.HandoverSync.openImportModal === "function") {
         App.HandoverSync.openImportModal();
       }
     });
 
-    const addIssueHeroBtn = document.createElement("button");
-    addIssueHeroBtn.type = "button";
-    addIssueHeroBtn.className = "issue-hero-action-btn";
-    addIssueHeroBtn.style.fontWeight = "700";
-    addIssueHeroBtn.textContent = "+ 新增";
-    addIssueHeroBtn.addEventListener("click", function () {
-      openIssueModal(null);
-    });
-    const heroSep0 = document.createElement("span");
-    heroSep0.className = "issue-hero-divider";
-    heroSep0.setAttribute("aria-hidden", "true");
-
-    heroActions.appendChild(addIssueHeroBtn);
-    heroActions.appendChild(heroSep0);
     heroActions.appendChild(copySummaryBtn);
     heroActions.appendChild(heroSep);
     heroActions.appendChild(pasteImportBtn);
@@ -2181,28 +2169,32 @@
     const exportRepairBtn = App.UI.el("button", {
       type: "button",
       className: "issue-hero-action-btn",
+      title: "导出报修表 CSV",
       onclick: function () {
         exportRepairTableCsv(data.issues);
       }
-    }, "导出报修表");
+    }, "导出报修");
     heroActions.appendChild(heroSep2);
     heroActions.appendChild(exportRepairBtn);
 
-    if (App.SatelliteMapUI && typeof App.SatelliteMapUI.openMapModal === "function") {
-      const heroSep3 = document.createElement("span");
-      heroSep3.className = "issue-hero-divider";
-      heroSep3.setAttribute("aria-hidden", "true");
-      const heatmapBtn = document.createElement("button");
-      heatmapBtn.type = "button";
-      heatmapBtn.className = "issue-hero-action-btn";
-      heatmapBtn.textContent = "热力图";
-      heatmapBtn.title = "打开卫星热力图与离线线性桩号热力条";
-      heatmapBtn.addEventListener("click", function () {
+    const heroSepMap = document.createElement("span");
+    heroSepMap.className = "issue-hero-divider";
+    heroSepMap.setAttribute("aria-hidden", "true");
+    const heatmapBtn = document.createElement("button");
+    heatmapBtn.type = "button";
+    heatmapBtn.className = "issue-hero-action-btn";
+    heatmapBtn.textContent = "热力图";
+    heatmapBtn.title = "打开卫星热力图与离线线性桩号热力条";
+    heatmapBtn.addEventListener("click", function () {
+      if (App.SatelliteMapUI && typeof App.SatelliteMapUI.openMapModal === "function") {
         App.SatelliteMapUI.openMapModal();
-      });
-      heroActions.appendChild(heroSep3);
-      heroActions.appendChild(heatmapBtn);
-    }
+      } else {
+        App.UI.showToast("卫星热力图模块尚未加载，请刷新页面重试", "warning");
+      }
+    });
+    heroActions.appendChild(heroSepMap);
+    heroActions.appendChild(heatmapBtn);
+
     const heroSep3 = document.createElement("span");
     heroSep3.className = "issue-hero-divider";
     heroSep3.setAttribute("aria-hidden", "true");
@@ -3078,8 +3070,26 @@
     }
   }
 
+  function getFabConfig() {
+    if (activeIssuesSubTab === "driverClaims" && App.DriverClaimsUI && typeof App.DriverClaimsUI.openClaimModal === "function") {
+      return {
+        label: "新增司机涉赔跟进",
+        action: function () {
+          App.DriverClaimsUI.openClaimModal(null);
+        }
+      };
+    }
+    return {
+      label: "新增事件",
+      action: function () {
+        openIssueModal(null);
+      }
+    };
+  }
+
   App.Modules = App.Modules || {};
   App.Modules.issues = {
+    getFabConfig: getFabConfig,
     openDriverClaimsTab: openDriverClaimsTab,
     normalizeProgressLogs: normalizeProgressLogs,
     getShortTimestamp: getShortTimestamp,

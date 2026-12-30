@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.51";
+  const APP_VERSION = "v2.6.52";
   const CHANGELOG = [
+    {
+      version: "v2.6.52",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "恢复「事件跟踪」页面右下角悬浮新增「+」按钮（自动适配「道路事件 / 司机索赔」两个子页签）",
+        "优化「事件跟踪」顶部深蓝操作条：移除冗余「+ 新增」，将文案精简为单行「复制汇总 | 粘贴导入 | 导出报修 | 热力图 | 路产汇总」并保证热力图入口始终可见"
+      ]
+    },
     {
       version: "v2.6.51",
       date: "2026-12-30",

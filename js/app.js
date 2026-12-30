@@ -541,9 +541,17 @@
     if (!fab) {
       return;
     }
-    // 全站移除右下角悬浮「+」按钮（各页面均已内置常驻新增入口），避免遮挡底部内容
-    fab.hidden = true;
-    fab.style.display = "none";
+    // 仅在「事件跟踪」页面显示右下角悬浮「+」按钮，其他页面保持隐藏避免遮挡
+    if (state.activeTab === "issues") {
+      const cfg = getActiveFabConfig();
+      fab.hidden = false;
+      fab.style.display = "flex";
+      fab.setAttribute("aria-label", (cfg && cfg.label) || "新增事件");
+      fab.title = (cfg && cfg.label) || "新增事件";
+    } else {
+      fab.hidden = true;
+      fab.style.display = "none";
+    }
   };
 
   /**

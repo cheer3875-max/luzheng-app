@@ -3546,12 +3546,14 @@ textarea.form-control {
 
 .issue-hero-action-btn {
   flex: 1;
+  min-width: 0;
   min-height: 40px;
-  padding: 0 12px;
+  padding: 0 4px;
   border: 0;
   background: transparent;
   color: rgba(255, 255, 255, 0.95);
-  font-size: 13px;
+  font-size: 12.5px;
+  white-space: nowrap;
   font-weight: 700;
   cursor: pointer;
   transition: background-color 0.15s ease;
