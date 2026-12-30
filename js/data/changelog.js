@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.46";
+  const APP_VERSION = "v2.6.47";
   const CHANGELOG = [
+    {
+      version: "v2.6.47",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "将「勘验笔录模板」从「中队与路段自定义设置」收起迁入「描述库」顶部折叠区（直接读写同一套 squadSettings 唯一数据源，零数据丢失，中队设置界面更紧凑）"
+      ]
+    },
     {
       version: "v2.6.46",
       date: "2026-12-30",

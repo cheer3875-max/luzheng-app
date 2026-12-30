@@ -900,7 +900,7 @@
       const descLibBtn = document.createElement("button");
       descLibBtn.type = "button";
       descLibBtn.className = "btn btn-sm btn-secondary btn-block";
-      descLibBtn.textContent = "描述库（事件/群发模板）";
+      descLibBtn.textContent = "描述库（发群/笔录模板）";
       descLibBtn.addEventListener("click", function () {
         App.CustomDB.openManagerModal({ initialGroup: "templates" });
       });
@@ -915,8 +915,8 @@
       resGrid.appendChild(customDbQuickBtn);
     }
     resCard.appendChild(resGrid);
-    // 将原独立的「勘验笔录模板」统一收口至「中队作业资源管理」（唯一数据源，零数据丢失）
-    tplCard.style.marginTop = "10px";
+    // 勘验笔录模板已统一收起至「描述库」，此处不再展开占屏（保留 DOM/引用以便保存中队设置时不丢既有模板）
+    tplCard.style.display = "none";
     resCard.appendChild(tplCard);
     resCard.appendChild(baseDetails);
     body.appendChild(resCard);

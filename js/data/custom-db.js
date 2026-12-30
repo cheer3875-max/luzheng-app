@@ -1475,6 +1475,76 @@
       }
 
     function renderReportTemplatesSection() {
+      // 勘验笔录模板（默认折叠收起，直接读写 App.Storage.loadSquadSettings 唯一数据源）
+      if (App.Storage && typeof App.Storage.loadSquadSettings === "function") {
+        var sqCfg = App.Storage.loadSquadSettings() || {};
+        var defRec = App.Storage.DEFAULT_RECORD_TEMPLATES || {
+          onSite: "当事人{姓名}于{事发时间}驾驶{车牌}{车型}行至{高速名称}{方向}{桩号}，因{事故原因}发生交通事故导致损坏公路路产，事故发生后车辆{车辆位置}，{伤亡车损}，经与当事人现场勘查，损坏路产如下：{损坏清单}。",
+          offSite: "当事人{姓名}于{事发时间}驾驶{车牌}{车型}行至{高速名称}{方向}{桩号}，因{事故原因}发生交通事故导致损坏公路路产，事故发生后车辆自行离开现场，{伤亡车损}，经现场勘查，损坏路产如下：{损坏清单}。",
+          defaultDamageDesc: "现场无人员伤亡，车辆一般损坏"
+        };
+        var curRec = sqCfg.recordTemplates || defRec;
+        var recDet = document.createElement("details");
+        recDet.className = "card";
+        var recSum = document.createElement("summary");
+        recSum.style.cssText = "cursor:pointer;font-size:14px;font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:8px;";
+        recSum.textContent = "勘验笔录模板 · " + (sqCfg.highwayName || "二广高速公路(G55)") + "（2套）";
+        recDet.appendChild(recSum);
+
+        var recBody = document.createElement("div");
+        recBody.className = "section-stack";
+        recBody.style.marginTop = "10px";
+
+        var hwIn = document.createElement("input");
+        hwIn.type = "text"; hwIn.className = "form-control";
+        hwIn.value = sqCfg.highwayName || "二广高速公路(G55)";
+        var dmgIn = document.createElement("input");
+        dmgIn.type = "text"; dmgIn.className = "form-control";
+        dmgIn.value = curRec.defaultDamageDesc || defRec.defaultDamageDesc;
+        var onTa = document.createElement("textarea");
+        onTa.className = "form-control"; onTa.rows = 3;
+        onTa.value = curRec.onSite || defRec.onSite;
+        var offTa = document.createElement("textarea");
+        offTa.className = "form-control"; offTa.rows = 3;
+        offTa.value = curRec.offSite || defRec.offSite;
+
+        var recOps = document.createElement("div");
+        recOps.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;";
+        var saveRecBtn = document.createElement("button");
+        saveRecBtn.type = "button"; saveRecBtn.className = "btn btn-sm btn-primary"; saveRecBtn.textContent = "保存笔录模板";
+        saveRecBtn.addEventListener("click", function () {
+          var latest = App.Storage.loadSquadSettings() || {};
+          latest.highwayName = hwIn.value.trim() || "二广高速公路(G55)";
+          latest.recordTemplates = {
+            onSite: onTa.value.trim() || defRec.onSite,
+            offSite: offTa.value.trim() || defRec.offSite,
+            defaultDamageDesc: dmgIn.value.trim() || defRec.defaultDamageDesc
+          };
+          App.Storage.saveSquadSettings(latest);
+          recSum.textContent = "勘验笔录模板 · " + latest.highwayName + "（2套）";
+          App.UI.showToast("已保存勘验笔录模板", "success");
+        });
+        var resetRecBtn = document.createElement("button");
+        resetRecBtn.type = "button"; resetRecBtn.className = "btn btn-sm btn-outline"; resetRecBtn.textContent = "恢复默认模板";
+        resetRecBtn.addEventListener("click", function () {
+          hwIn.value = "二广高速公路(G55)";
+          dmgIn.value = defRec.defaultDamageDesc;
+          onTa.value = defRec.onSite;
+          offTa.value = defRec.offSite;
+          App.UI.showToast("已重置为默认模板（点击保存生效）", "info");
+        });
+        recOps.appendChild(saveRecBtn);
+        recOps.appendChild(resetRecBtn);
+
+        recBody.appendChild(App.UI.createFormGroup("高速名称（{高速名称}）", hwIn));
+        recBody.appendChild(App.UI.createFormGroup("默认伤亡车损（{伤亡车损}）", dmgIn));
+        recBody.appendChild(App.UI.createFormGroup("车辆在现场模板", onTa));
+        recBody.appendChild(App.UI.createFormGroup("车辆不在现场模板", offTa));
+        recBody.appendChild(recOps);
+        recDet.appendChild(recBody);
+        contentWrap.appendChild(recDet);
+      }
+
       var editingId = "";
       var editorCard = document.createElement("div");
       editorCard.className = "card";
