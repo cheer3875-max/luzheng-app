@@ -409,6 +409,14 @@
         });
         return {
           id: typeof item.id === "string" && item.id.trim() ? item.id.trim() : "csite_" + (idx + 1),
+          orgId: typeof item.orgId === "string" ? item.orgId.trim() : "",
+          projectId: typeof item.projectId === "string" ? item.projectId.trim() : "",
+          squadId: typeof item.squadId === "string" ? item.squadId.trim() : "",
+          ownerSquadName: typeof item.ownerSquadName === "string" ? item.ownerSquadName.trim() : "",
+          lineCode: typeof item.lineCode === "string" ? item.lineCode.trim() : "",
+          ownershipStatus: typeof item.ownershipStatus === "string" ? item.ownershipStatus.trim() : "",
+          directionCode: typeof item.directionCode === "string" ? item.directionCode.trim() : "",
+          importBatchId: typeof item.importBatchId === "string" ? item.importBatchId.trim() : "",
           stake: stake,
           direction: typeof item.direction === "string" && item.direction.trim() ? (item.direction.trim() === "两侧" ? "双向" : item.direction.trim()) : "广州方向",
           title: title || "涉路施工作业",

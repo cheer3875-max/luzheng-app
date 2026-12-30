@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.95";
+  const APP_VERSION = "v2.6.96";
   const CHANGELOG = [
+    {
+      version: "v2.6.96",
+      date: "2026-12-30",
+      type: "minor",
+      major: false,
+      items: [
+        "新增配置层 js/config/project-config.js（DEFAULT_PROJECT_CONFIG，一/二中队 segments 保持 [] 留空）与零硬编码通用离线解析引擎 js/modules/construction-excel-import.js（支持 .xlsx / .xls / .csv 自动 UTF-8/GBK 编码检测、Sheet 择优、合并单元格展开、列映射记忆、5 态管段归属判定、作用域内去重与批次一键回滚）",
+        "施工子页签新增「上传 Excel」与「导入记录」入口（含预览弹窗、XSS/公式注入防护、重复项跳过或覆盖策略）"
+      ]
+    },
     {
       version: "v2.6.95",
       date: "2026-12-30",

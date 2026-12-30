@@ -2373,8 +2373,53 @@
     pasteBtn.textContent = "粘贴施工报备计划";
     pasteBtn.addEventListener("click", openPasteConstructionModal);
 
+    const excelFileInput = document.createElement("input");
+    excelFileInput.type = "file";
+    excelFileInput.accept = ".xlsx,.xls,.csv";
+    excelFileInput.style.display = "none";
+    excelFileInput.addEventListener("change", function () {
+      const f = excelFileInput.files && excelFileInput.files[0];
+      excelFileInput.value = "";
+      if (!f) return;
+      if (App.ConstructionExcelImport && typeof App.ConstructionExcelImport.openExcelImportModal === "function") {
+        App.ConstructionExcelImport.openExcelImportModal(f, {
+          onImported: function () {
+            if (typeof App.renderCurrentTab === "function") App.renderCurrentTab();
+          }
+        });
+      } else {
+        App.UI.showToast("Excel 导入模块未就绪", "warning");
+      }
+    });
+
+    const excelBtn = document.createElement("button");
+    excelBtn.type = "button";
+    excelBtn.className = "btn btn-sm btn-outline pc-top-btn";
+    excelBtn.textContent = "上传 Excel";
+    excelBtn.addEventListener("click", function () {
+      excelFileInput.click();
+    });
+
+    const histBtn = document.createElement("button");
+    histBtn.type = "button";
+    histBtn.className = "btn btn-sm btn-ghost-subtle pc-top-btn";
+    histBtn.textContent = "导入记录";
+    histBtn.addEventListener("click", function () {
+      if (App.ConstructionExcelImport && typeof App.ConstructionExcelImport.openImportHistoryModal === "function") {
+        App.ConstructionExcelImport.openImportHistoryModal({
+          onRolledBack: function () {
+            if (typeof App.renderCurrentTab === "function") App.renderCurrentTab();
+          }
+        });
+      }
+    });
+
+    topBtnRow.style.flexWrap = "wrap";
     topBtnRow.appendChild(addBtn);
     topBtnRow.appendChild(pasteBtn);
+    topBtnRow.appendChild(excelBtn);
+    topBtnRow.appendChild(histBtn);
+    topBtnRow.appendChild(excelFileInput);
     ctrlCard.appendChild(topBtnRow);
 
     const summaryRow = document.createElement("div");
