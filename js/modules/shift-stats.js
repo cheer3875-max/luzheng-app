@@ -2888,6 +2888,34 @@
    * @param {object} rec - 统计记录（草稿或已保存历史记录）
    * @returns {string} 规整纯文本
    */
+  function isIssueClosedForHandover(ev) {
+    if (!ev) return true;
+    const st = String(ev.status || "").trim();
+    return st === "已闭环" || st === "已销号" || st === "已办结" || st === "已完成" || st === "已归档" || Boolean(ev.archived);
+  }
+
+  function getHandoverEvents(events) {
+    return (Array.isArray(events) ? events : []).filter(function (ev) {
+      return ev && !ev.deleted && !ev.deletedAt && !isIssueClosedForHandover(ev) && ev.needShiftHandover === true;
+    });
+  }
+
+  function getNonHandoverActiveEventsCount(events) {
+    return (Array.isArray(events) ? events : []).filter(function (ev) {
+      return ev && !ev.deleted && !ev.deletedAt && !isIssueClosedForHandover(ev) && ev.needShiftHandover !== true;
+    }).length;
+  }
+
+  function formatIssueHandoverLineDedup(ev) {
+    const desc = String((ev && ev.description) || "").trim();
+    const stake = String((ev && ev.stake) || "").trim();
+    const dir = String((ev && ev.direction) || "").trim();
+    const prefix = [dir, stake].filter(Boolean).join("");
+    if (prefix && desc.indexOf(prefix) === 0) return desc;
+    if (stake && desc.indexOf(stake) === 0) return desc;
+    return [prefix || stake, desc].filter(Boolean).join(" · ");
+  }
+
   /**
    * 采集本班归档结构化明细快照（单一数据源；新增字段均为 optional，100% 兼容历史旧归档与云同步）。
    */
@@ -2917,15 +2945,15 @@
       };
     });
     const issuesAll = Array.isArray(dAll.issues) ? dAll.issues : [];
-    const pendingIssues = issuesAll.filter(function (ev) {
-      return ev && !ev.deleted && ev.status !== "已闭环" && ev.status !== "已销号";
-    }).map(function (ev) {
+    const pendingIssues = getHandoverEvents(issuesAll).map(function (ev) {
       return {
         id: ev.id, description: ev.description || "", stake: ev.stake || "",
         direction: ev.direction || "", status: ev.status || "待处理",
+        needShiftHandover: true,
         source: ev.source || "", foundAt: ev.foundAt || ev.date || "", note: ev.note || ""
       };
     });
+    const nonHandoverOpenCount = getNonHandoverActiveEventsCount(issuesAll);
     const repairs = issuesAll.filter(function (ev) {
       if (!ev || ev.deleted) return false;
       const isRep = Boolean(ev.countAsDefectReport || ev.repairNo);
@@ -2976,6 +3004,7 @@
       pendingConstructions: pendingConstructions,
       checkedConstructions: checkedConstructions,
       pendingIssues: pendingIssues,
+      nonHandoverOpenCount: nonHandoverOpenCount,
       repairs: repairs,
       compensations: comps,
       serviceAreaLogs: saLogs,
@@ -3024,9 +3053,11 @@
 
     const anchorRow = document.createElement("div");
     anchorRow.className = "shd-anchor-row";
+    const drawerHandoverIssues = snap ? getHandoverEvents(snap.pendingIssues) : [];
+    const drawerNonHandoverCnt = snap ? (typeof snap.nonHandoverOpenCount === "number" ? snap.nonHandoverOpenCount : getNonHandoverActiveEventsCount(snap.pendingIssues)) : 0;
     const sectionCounts = snap ? {
       overview: 0,
-      handover: (snap.pendingConstructions || []).length + (snap.pendingIssues || []).length + (snap.handovers || []).length,
+      handover: (snap.pendingConstructions || []).length + drawerHandoverIssues.length + (snap.handovers || []).length,
       construction: (snap.checkedConstructions || []).length,
       repair: (snap.repairs || []).length,
       case: (snap.compensations || []).length,
@@ -3104,11 +3135,16 @@
           c.textContent = "[施工] " + [s.direction, s.stake, s.title, s.contractor, s.schedule].filter(Boolean).join(" · ");
           sec.appendChild(c);
         });
-        (snap.pendingIssues || []).forEach(function (ev) {
+        drawerHandoverIssues.forEach(function (ev) {
           const c = document.createElement("div"); c.className = "shd-item-card is-highlight";
-          c.textContent = "[事件·" + (ev.status || "待处理") + "] " + [ev.stake, ev.description].filter(Boolean).join(" · ");
+          c.textContent = "[事件·" + (ev.status || "待处理") + "] " + formatIssueHandoverLineDedup(ev);
           sec.appendChild(c);
         });
+        if (drawerHandoverIssues.length === 0 && drawerNonHandoverCnt > 0) {
+          const hint = document.createElement("div"); hint.className = "shd-sub-line";
+          hint.textContent = "另有 " + drawerNonHandoverCnt + " 条未闭环事件在「事件跟踪」台账中查看";
+          sec.appendChild(hint);
+        }
       });
       makeSection("construction", "本班施工检查", sectionCounts.construction, function (sec) {
         (snap.checkedConstructions || []).forEach(function (s) {
@@ -3736,9 +3772,8 @@
       const activeSitesCount = (Array.isArray(data.constructionSites) ? data.constructionSites : []).filter(function (s) {
         return s && s.status !== "已结束" && s.entryStatus !== "不进场";
       }).length;
-      const openIssuesCount = (Array.isArray(data.issues) ? data.issues : []).filter(function (it) {
-        return it && it.status !== "已闭环" && it.status !== "已销号";
-      }).length;
+      const handoverEventsCount = getHandoverEvents(data.issues).length;
+      const nonHandoverOpenCount = getNonHandoverActiveEventsCount(data.issues);
 
       const statusText = document.createElement("p");
       statusText.className = "duty-idle-status";
@@ -3758,12 +3793,24 @@
       todayPill.textContent = todayStr + " · " + weekdayStr;
       idleStage.appendChild(todayPill);
 
-      if (activeSitesCount > 0 || openIssuesCount > 0) {
-        const handoverHint = document.createElement("div");
-        handoverHint.className = "duty-idle-handover-pill";
-        handoverHint.textContent =
-          "待移交跟进：施工 " + activeSitesCount + " 处 · 事件 " + openIssuesCount + " 条";
-        idleStage.appendChild(handoverHint);
+      const handoverHint = document.createElement("div");
+      handoverHint.className = "duty-idle-handover-pill";
+      if (handoverEventsCount > 0) {
+        handoverHint.textContent = "待移交跟进：施工 " + activeSitesCount + " 处 · 事件 " + handoverEventsCount + " 条";
+      } else if (activeSitesCount > 0) {
+        handoverHint.textContent = "待移交跟进：施工 " + activeSitesCount + " 处";
+      } else {
+        handoverHint.textContent = "待移交：无";
+      }
+      idleStage.appendChild(handoverHint);
+      if (nonHandoverOpenCount > 0 && typeof App.switchTab === "function") {
+        const trackLink = document.createElement("button");
+        trackLink.type = "button";
+        trackLink.className = "btn btn-sm btn-ghost-subtle";
+        trackLink.style.cssText = "font-size:12px;margin-top:2px;padding:2px 8px;";
+        trackLink.textContent = "事件跟踪待办 " + nonHandoverOpenCount + " 条 ›";
+        trackLink.addEventListener("click", function () { App.switchTab("issues"); });
+        idleStage.appendChild(trackLink);
       }
 
       // 上一班交接摘要卡（蓝白/深色双主题适配，完整展示上一班核心数据、车辆里程、其他非零项、备注与未修故障）
@@ -7054,6 +7101,9 @@
       draft = null;
     },
     render: render,
+    getHandoverEvents: getHandoverEvents,
+    getNonHandoverActiveEventsCount: getNonHandoverActiveEventsCount,
+    formatIssueHandoverLineDedup: formatIssueHandoverLineDedup,
     buildHandoverReport: buildHandoverReport,
     aggregateShiftLogs: aggregateShiftLogs,
     buildRangeSummaryText: buildRangeSummaryText,

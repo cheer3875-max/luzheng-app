@@ -1313,6 +1313,19 @@
       }
     });
     form.appendChild(defectCheckRow);
+    const handoverCheckRow = document.createElement("label");
+    handoverCheckRow.className = "inline-check-row";
+    handoverCheckRow.style.marginBottom = "10px";
+    const needHandoverCb = document.createElement("input");
+    needHandoverCb.type = "checkbox";
+    needHandoverCb.className = "routine-checkbox";
+    needHandoverCb.style.marginTop = "0";
+    needHandoverCb.checked = isEdit ? existingIssue.needShiftHandover === true : false;
+    const handoverCheckText = document.createElement("span");
+    handoverCheckText.textContent = "需移交下班（勾选后才进入「待移交跟进」与交接班报告）";
+    handoverCheckRow.appendChild(needHandoverCb);
+    handoverCheckRow.appendChild(handoverCheckText);
+    form.appendChild(handoverCheckRow);
     form.appendChild(repairMetaBox);
 
     // 4. 预计修复 / 跟进截止时间预设与自定义时间
@@ -1721,6 +1734,7 @@
               responsibleDept: respDeptSelect.value,
               progressLogs: normalizeProgressLogs(item.progressLogs),
               countAsDefectReport: wantDefectReport,
+              needShiftHandover: Boolean(needHandoverCb.checked),
               repairDate: repairDateVal,
               repairNo: repairNoVal,
               repairReporter: repairReporterVal,
@@ -1769,6 +1783,7 @@
           responsibleDept: respDeptSelect.value || (wantDefectReport ? "日常养护" : ""),
           progressLogs: [],
           countAsDefectReport: wantDefectReport,
+          needShiftHandover: Boolean(needHandoverCb.checked),
           repairDate: repairDateVal,
           repairNo: repairNoVal,
           repairReporter: repairReporterVal,
@@ -2560,6 +2575,9 @@
     badges.className = "badge-row";
     badges.style.flexShrink = "0";
     badges.appendChild(App.UI.createBadge(displayStatus, getStatusTone(displayStatus)));
+    if (!closed && item.needShiftHandover === true) {
+      badges.appendChild(App.UI.createBadge("移交下班", "warning"));
+    }
 
     head.appendChild(title);
     head.appendChild(badges);

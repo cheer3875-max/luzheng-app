@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.108";
+  const APP_VERSION = "v2.6.109";
   const CHANGELOG = [
+    {
+      version: "v2.6.109",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "将「事件跟踪」记录从「待移交跟进」默认解耦：新增可选字段 needShiftHandover（默认关闭），仅显式勾选且未闭环事件进入待移交汇总与「查看全文 ›」待移交清单；其余未闭环事件统一保留在「事件跟踪」并在待接班页提供「事件跟踪待办 N 条 ›」直达入口",
+        "事件新增/编辑弹窗补充「需移交下班」开关，开启且未闭环时卡片显示「移交下班」徽章；[事件·状态] 展示层去重重复的方向/桩号前缀"
+      ]
+    },
     {
       version: "v2.6.108",
       date: "2026-12-30",
