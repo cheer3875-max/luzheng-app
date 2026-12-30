@@ -2916,6 +2916,46 @@
     return [prefix || stake, desc].filter(Boolean).join(" · ");
   }
 
+  function isRepairTerminalStatus(status) {
+    const s = String(status || "").trim();
+    return s === "已闭环" || s === "已销号" || s === "已办结" || s === "已完成" || s === "已修复" || s === "已取消";
+  }
+
+  function extractBusinessDateFromRepair(ev) {
+    if (!ev) return "";
+    const direct = String(ev.reportedShiftDate || ev.repairDate || ev.reportedAt || ev.foundAt || ev.date || "").trim();
+    const dm = direct.match(/(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})/);
+    if (dm) return dm[1] + "-" + String(dm[2]).padStart(2, "0") + "-" + String(dm[3]).padStart(2, "0");
+    // 兜底：从单号解析业务日期（通用 8 位 YYYYMMDD，不硬编码前缀）
+    const no = String(ev.repairNo || "");
+    const nm = no.match(/(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])/);
+    if (nm) return nm[1] + "-" + nm[2] + "-" + nm[3];
+    return "";
+  }
+
+  /**
+   * 统一「本班新增未闭环报修」纯过滤函数（写入快照与读取旧快照共用，严禁使用 importedAt/syncedAt/updatedAt）。
+   */
+  function getShiftNewOpenRepairs(repairs, shiftMeta) {
+    const m = shiftMeta || {};
+    const targetShiftId = String(m.shiftId || "").trim();
+    const targetDate = String(m.date || "").slice(0, 10);
+    const targetShiftKey = String(m.shiftKey || "").trim();
+    return (Array.isArray(repairs) ? repairs : []).filter(function (ev) {
+      if (!ev || ev.deleted || ev.deletedAt) return false;
+      if (isRepairTerminalStatus(ev.status)) return false;
+      // 1. 优先按 shiftId 精确匹配
+      if (targetShiftId && ev.shiftId) {
+        return String(ev.shiftId) === targetShiftId;
+      }
+      // 2. 缺失 shiftId 时按业务报修日期/单号日期匹配，绝不放行缺日期全量历史
+      const bizDate = extractBusinessDateFromRepair(ev);
+      if (!bizDate || !targetDate || bizDate !== targetDate) return false;
+      if (ev.reportedShiftKey && targetShiftKey && String(ev.reportedShiftKey) !== targetShiftKey) return false;
+      return true;
+    });
+  }
+
   /**
    * 采集本班归档结构化明细快照（单一数据源；新增字段均为 optional，100% 兼容历史旧归档与云同步）。
    */
@@ -2954,16 +2994,15 @@
       };
     });
     const nonHandoverOpenCount = getNonHandoverActiveEventsCount(issuesAll);
-    const repairs = issuesAll.filter(function (ev) {
-      if (!ev || ev.deleted) return false;
-      const isRep = Boolean(ev.countAsDefectReport || ev.repairNo);
-      if (!isRep) return false;
-      return !dStr || !ev.reportedShiftDate || (ev.reportedShiftDate === dStr && (!ev.reportedShiftKey || ev.reportedShiftKey === sKey));
-    }).map(function (ev) {
+    const repairs = getShiftNewOpenRepairs(
+      issuesAll.filter(function (ev) { return ev && !ev.deleted && Boolean(ev.countAsDefectReport || ev.repairNo); }),
+      { shiftId: rec && rec.shiftId, date: dStr, shiftKey: sKey }
+    ).map(function (ev) {
       return {
-        id: ev.id, repairNo: ev.repairNo || "", stake: ev.stake || "",
+        id: ev.id, shiftId: ev.shiftId || "", repairNo: ev.repairNo || "", stake: ev.stake || "",
         description: ev.description || "", status: ev.status || "待处理",
-        responsibleDept: ev.responsibleDept || "", repairDate: ev.repairDate || ""
+        responsibleDept: ev.responsibleDept || "", repairDate: ev.repairDate || "",
+        reportedShiftDate: ev.reportedShiftDate || "", reportedShiftKey: ev.reportedShiftKey || ""
       };
     });
     const comps = (Array.isArray(dAll.compensations) ? dAll.compensations : []).filter(function (c) {
@@ -3055,11 +3094,12 @@
     anchorRow.className = "shd-anchor-row";
     const drawerHandoverIssues = snap ? getHandoverEvents(snap.pendingIssues) : [];
     const drawerNonHandoverCnt = snap ? (typeof snap.nonHandoverOpenCount === "number" ? snap.nonHandoverOpenCount : getNonHandoverActiveEventsCount(snap.pendingIssues)) : 0;
+    const drawerRepairs = snap ? getShiftNewOpenRepairs(snap.repairs, { shiftId: hist.shiftId, date: hist.date, shiftKey: hist.shiftKey }) : [];
     const sectionCounts = snap ? {
       overview: 0,
       handover: (snap.pendingConstructions || []).length + drawerHandoverIssues.length + (snap.handovers || []).length,
       construction: (snap.checkedConstructions || []).length,
-      repair: (snap.repairs || []).length,
+      repair: drawerRepairs.length,
       case: (snap.compensations || []).length,
       doc: Number(snap.legalDocsCount || 0),
       sa: (snap.serviceAreaLogs || []).length,
@@ -3155,7 +3195,7 @@
         });
       });
       makeSection("repair", "本班新增报修", sectionCounts.repair, function (sec) {
-        (snap.repairs || []).forEach(function (r) {
+        drawerRepairs.forEach(function (r) {
           const c = document.createElement("div"); c.className = "shd-item-card";
           c.textContent = [r.repairNo || "无单号", r.stake, r.description, r.responsibleDept, r.status].filter(Boolean).join(" · ");
           sec.appendChild(c);
@@ -7117,6 +7157,7 @@
     render: render,
     getHandoverEvents: getHandoverEvents,
     getNonHandoverActiveEventsCount: getNonHandoverActiveEventsCount,
+    getShiftNewOpenRepairs: getShiftNewOpenRepairs,
     formatIssueHandoverLineDedup: formatIssueHandoverLineDedup,
     buildHandoverReport: buildHandoverReport,
     aggregateShiftLogs: aggregateShiftLogs,

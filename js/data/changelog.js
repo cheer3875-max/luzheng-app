@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.110";
+  const APP_VERSION = "v2.6.111";
   const CHANGELOG = [
+    {
+      version: "v2.6.111",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "修复「查看全文 ›」本班新增报修混入历史 9 月单号与已闭环记录（如 83 条）：抽离 getShiftNewOpenRepairs() 并在写入快照与读取旧快照时双重过滤，严禁放行缺 reportedShiftDate 的历史全量及已闭环终态，支持从单号 YYYYMMDD 兜底解析业务日期"
+      ]
+    },
     {
       version: "v2.6.110",
       date: "2026-12-30",
