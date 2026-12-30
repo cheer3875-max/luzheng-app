@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.89";
+  const APP_VERSION = "v2.6.90";
   const CHANGELOG = [
+    {
+      version: "v2.6.90",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "扩展 custom-db.js 支持按 slotKey 逐槽 LWW 合并的 squadLiveStatuses 映射（兼容旧单值 squadLiveStatus）；realtime-sync.js 推送遇 HTTP 409/412 并发冲突自动执行 1 次 pull → 合并 → push",
+        "patrol-route-ui.js 抽离并导出纯函数 groupConstructionsInto3Legs() 与 deriveSquadLiveStatus()，同时修复未结束服务区预览提前将开始时间误填为结束时间（改为 --时--分）"
+      ]
+    },
     {
       version: "v2.6.89",
       date: "2026-12-30",

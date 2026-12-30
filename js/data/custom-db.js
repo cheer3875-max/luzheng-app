@@ -474,6 +474,7 @@
       ? base.patrolRouteRuns.map(normalizePatrolRouteRun).filter(Boolean)
       : [];
     var liveSt = normalizeSquadLiveStatus(base.squadLiveStatus);
+    var liveMap = normalizeSquadLiveStatusesMap(base.squadLiveStatuses, liveSt);
     var tgRules = ensureBuiltinTollGateRules(base.tollGateRules);
     return {
       version: 1,
@@ -488,6 +489,7 @@
       patrolRouteTemplates: prTemplates,
       patrolRouteRuns: prRuns,
       squadLiveStatus: liveSt,
+      squadLiveStatuses: liveMap,
       tollGateRules: tgRules
     };
   }
@@ -518,6 +520,7 @@
         ? store.patrolRouteRuns.map(normalizePatrolRouteRun).filter(Boolean)
         : [],
       squadLiveStatus: normalizeSquadLiveStatus(store && store.squadLiveStatus),
+      squadLiveStatuses: normalizeSquadLiveStatusesMap(store && store.squadLiveStatuses, store && store.squadLiveStatus),
       tollGateRules: ensureBuiltinTollGateRules(store && store.tollGateRules)
     };
     var srcLists = (store && store.lists) || {};
@@ -726,6 +729,7 @@
       patrolRouteTemplates: store.patrolRouteTemplates || [],
       patrolRouteRuns: store.patrolRouteRuns || [],
       squadLiveStatus: store.squadLiveStatus || null,
+      squadLiveStatuses: store.squadLiveStatuses || {},
       tollGateRules: store.tollGateRules || []
     };
   }
@@ -744,6 +748,7 @@
         patrolRouteTemplates: incoming.patrolRouteTemplates || [],
         patrolRouteRuns: incoming.patrolRouteRuns || [],
         squadLiveStatus: incoming.squadLiveStatus || null,
+        squadLiveStatuses: incoming.squadLiveStatuses || {},
         tollGateRules: incoming.tollGateRules || []
       }, { silent: true });
     }
@@ -902,7 +907,8 @@
         }
       });
     }
-    // 增量合并班组最新节点状态（仅保留最新 1 条，绝不累积历史轨迹，严禁含经纬度）
+    // 增量合并班组最新节点状态（支持按 slotKey 的 squadLiveStatuses 逐槽 LWW 合并 + 兼容旧单值 squadLiveStatus）
+    local.squadLiveStatuses = mergeSquadLiveStatusesMap(local.squadLiveStatuses, incoming.squadLiveStatuses, incoming.squadLiveStatus);
     if (incoming.squadLiveStatus) {
       var incLive = normalizeSquadLiveStatus(incoming.squadLiveStatus);
       var exLive = normalizeSquadLiveStatus(local.squadLiveStatus);
@@ -2331,12 +2337,47 @@
     };
   }
 
+  function normalizeSquadLiveStatusesMap(rawMap, legacySingle) {
+    var out = {};
+    if (rawMap && typeof rawMap === "object" && !Array.isArray(rawMap)) {
+      Object.keys(rawMap).forEach(function (k) {
+        var norm = normalizeSquadLiveStatus(rawMap[k]);
+        if (norm) out[norm.slotKey || k] = norm;
+      });
+    }
+    var singleNorm = normalizeSquadLiveStatus(legacySingle);
+    if (singleNorm) {
+      var sk = singleNorm.slotKey || ((singleNorm.squadId || "squad_3") + "_main");
+      if (!out[sk] || (Date.parse(singleNorm.updatedAt) || 0) > (Date.parse(out[sk].updatedAt) || 0)) {
+        out[sk] = singleNorm;
+      }
+    }
+    return out;
+  }
+
+  function mergeSquadLiveStatusesMap(localMap, incomingMap, incomingLegacySingle) {
+    var merged = normalizeSquadLiveStatusesMap(localMap, null);
+    var inc = normalizeSquadLiveStatusesMap(incomingMap, incomingLegacySingle);
+    Object.keys(inc).forEach(function (sk) {
+      var incItem = inc[sk];
+      var exItem = merged[sk];
+      if (!exItem || (Date.parse(incItem.updatedAt) || 0) > (Date.parse(exItem.updatedAt) || 0)) {
+        merged[sk] = incItem;
+      }
+    });
+    return merged;
+  }
+
   function getSquadLiveStatus() { return loadRawStore().squadLiveStatus || null; }
+  function getSquadLiveStatuses() { return loadRawStore().squadLiveStatuses || {}; }
   function setSquadLiveStatus(raw) {
     var norm = normalizeSquadLiveStatus(raw);
     if (!norm) return null;
     var s = loadRawStore();
     s.squadLiveStatus = norm;
+    var map = normalizeSquadLiveStatusesMap(s.squadLiveStatuses, null);
+    map[norm.slotKey] = norm;
+    s.squadLiveStatuses = map;
     saveRawStore(s);
     return norm;
   }
@@ -2527,8 +2568,10 @@
     getPatrolRouteTemplates: getPatrolRouteTemplates,
     getPatrolRouteRuns: getPatrolRouteRuns,
     getSquadLiveStatus: getSquadLiveStatus,
+    getSquadLiveStatuses: getSquadLiveStatuses,
     setSquadLiveStatus: setSquadLiveStatus,
     normalizeSquadLiveStatus: normalizeSquadLiveStatus,
+    mergeSquadLiveStatusesMap: mergeSquadLiveStatusesMap,
     normalizeNodesSummary: normalizeNodesSummary,
     saveRoadTagDefs: saveRoadTagDefs,
     saveRoadFeatureZones: saveRoadFeatureZones,

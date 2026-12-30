@@ -585,7 +585,11 @@
         },
         body: JSON.stringify({ files: filesObj })
       }, SYNC_FETCH_TIMEOUT_MS).then(function (resp) {
-        if (!resp.ok) throw new Error("云端推送失败（HTTP " + resp.status + "）");
+        if (!resp.ok) {
+          var e = new Error("云端推送失败（HTTP " + resp.status + "）");
+          e.status = resp.status;
+          throw e;
+        }
         return true;
       });
     }
@@ -597,7 +601,11 @@
       headers: headers,
       body: bodyStr
     }, SYNC_FETCH_TIMEOUT_MS).then(function (resp) {
-      if (!resp.ok) throw new Error("接口推送失败（HTTP " + resp.status + "）");
+      if (!resp.ok) {
+        var e2 = new Error("接口推送失败（HTTP " + resp.status + "）");
+        e2.status = resp.status;
+        throw e2;
+      }
       return true;
     });
   }
@@ -652,7 +660,19 @@
           return false;
         }
         var freshSnap = buildLocalSyncSnapshot();
-        return pushRemoteSnapshot(cfg, freshSnap);
+        return pushRemoteSnapshot(cfg, freshSnap).catch(function (pushErr) {
+          var st = pushErr && Number(pushErr.status);
+          // 遇 409 / 412 / SHA 并发冲突时，自动执行 1 次 pull -> 按 slotKey LWW 合并 -> push
+          if (st === 409 || st === 412) {
+            return fetchRemoteSnapshot(cfg).then(function (retrySnap) {
+              if (retrySnap && typeof retrySnap === "object") {
+                mergeStats = applyIncomingSyncSnapshot(retrySnap);
+              }
+              return pushRemoteSnapshot(cfg, buildLocalSyncSnapshot());
+            });
+          }
+          throw pushErr;
+        });
       })
       .then(function (pushed) {
         isSyncingNow = false;

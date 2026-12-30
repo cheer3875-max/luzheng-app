@@ -1714,6 +1714,94 @@
     standby: "待命"
   };
 
+  /**
+   * 3 段施工分组纯函数（以龙甫服务区 K2677+790 为中界，按出发方向动态排序，无日常/专项分类）。
+   */
+  function groupConstructionsInto3Legs(sites, tripKind, bounds) {
+    var MID_STAKE_M = 2677790;
+    var isGzStart = tripKind !== "gx_first";
+    var legs3 = isGzStart
+      ? [
+          { key: "l1", title: "第 1 段 · 广州↑（龙甫 → 云东海）", dir: "广州方向", asc: true, items: [] },
+          { key: "l2", title: "第 2 段 · 广西↓（云东海 → 黄田）", dir: "广西方向", asc: false, items: [] },
+          { key: "l3", title: "第 3 段 · 广州↑（黄田 → 龙甫）", dir: "广州方向", asc: true, items: [] }
+        ]
+      : [
+          { key: "l1", title: "第 1 段 · 广西↓（龙甫 → 黄田）", dir: "广西方向", asc: false, items: [] },
+          { key: "l2", title: "第 2 段 · 广州↑（黄田 → 云东海）", dir: "广州方向", asc: true, items: [] },
+          { key: "l3", title: "第 3 段 · 广西↓（云东海 → 龙甫）", dir: "广西方向", asc: false, items: [] }
+        ];
+    var unknownBucket = [];
+    (Array.isArray(sites) ? sites : []).forEach(function (cs) {
+      if (!cs) return;
+      var parsedS = parseStakeFirstAndAll(cs.stake || "");
+      var dLbl = dirToLabel(cs.direction || "");
+      if (parsedS.all.length === 0 || (dLbl !== "广州方向" && dLbl !== "广西方向")) {
+        unknownBucket.push(cs);
+        return;
+      }
+      var sFirst = parsedS.all[0];
+      var sLo = Math.min.apply(null, parsedS.all);
+      var sHi = Math.max.apply(null, parsedS.all);
+      var isCrossMid = sLo < MID_STAKE_M && sHi > MID_STAKE_M;
+      var targetLeg = 0;
+      if (isGzStart) {
+        if (dLbl === "广西方向") targetLeg = 1;
+        else targetLeg = sFirst >= MID_STAKE_M ? 0 : 2;
+      } else {
+        if (dLbl === "广州方向") targetLeg = 1;
+        else targetLeg = sFirst <= MID_STAKE_M ? 0 : 2;
+      }
+      var oor = bounds ? detectOutOfRangeStakeTag(cs.stake, bounds.minM, bounds.maxM) : "";
+      legs3[targetLeg].items.push({ cs: cs, startM: sFirst, crossMid: isCrossMid, outOfRangeTag: oor });
+    });
+    legs3.forEach(function (lg) {
+      lg.items.sort(function (a, b) {
+        return lg.asc ? (a.startM - b.startM) : (b.startM - a.startM);
+      });
+    });
+    return { legs: legs3, unknown: unknownBucket };
+  }
+
+  /**
+   * 从活跃巡查趟次推导只读轻量实时状态（严格无 lat/lng、手机号、note 原文或密钥）。
+   */
+  function deriveSquadLiveStatus(run) {
+    if (!run || !Array.isArray(run.entries)) return null;
+    var entries = run.entries;
+    var lastIdx = -1;
+    for (var i = entries.length - 1; i >= 0; i--) {
+      if (entries[i] && !entries[i].skipped && entries[i].arrivedAt) { lastIdx = i; break; }
+    }
+    if (lastIdx < 0) return null;
+    var lastE = entries[lastIdx];
+    var nextE = entries.slice(lastIdx + 1).find(function (x) { return x && !x.skipped && !x.arrivedAt; }) || null;
+    var st = run.status === "finished" ? "standby"
+      : ((lastE.entryType === "service_area" && !lastE.leftAt) ? "checking" : "passed");
+    var sqId = run.squadId || "squad_3";
+    var lastNm = lastE.name || "巡查节点";
+    var nextNm = nextE ? (nextE.name || "") : "";
+    var legLabel = st === "checking"
+      ? ("停留检查：" + lastNm)
+      : st === "standby"
+        ? ("归队待命：" + lastNm)
+        : (nextNm ? (lastNm + " → " + nextNm) : (lastNm + "（接近本趟终点）"));
+    return {
+      slotKey: sqId + "_main",
+      squadId: sqId,
+      squadName: sqId === "squad_1" ? "一中队" : (sqId === "squad_2" ? "二中队" : "三中队"),
+      shiftType: run.shiftType || "08-16",
+      state: st,
+      legLabel: legLabel,
+      nodeName: lastNm,
+      lastNodeName: lastNm,
+      nextNodeName: nextNm,
+      direction: dirToLabel(lastE.direction || ""),
+      updatedAt: lastE.leftAt || lastE.arrivedAt || formatIsoWithOffset(Date.now()),
+      nodesSummary: buildNodesSummary(run, lastE, st)
+    };
+  }
+
   function buildNodesSummary(run, activeEntry, activeState) {
     var entries = (run && Array.isArray(run.entries)) ? run.entries : [];
     var order = 0;
@@ -3160,7 +3248,7 @@
         function syncTextareaFromTime() {
           if (!taRef) return;
           var stCN = hhmmToCN(timeInput.value);
-          var edCN = e.leftAt ? formatCNTime(e.leftAt) : stCN;
+          var edCN = e.leftAt ? formatCNTime(e.leftAt) : "--时--分";
           var activeDir = dirToLabel(e.direction || dir);
           var saF = defaultServiceAreaFlags(e.name, e.serviceAreaFlags);
           var rendered = renderNodeNoteTemplate(baseTplForCard(), Object.assign({}, e, {
@@ -3814,6 +3902,8 @@
     buildShiftTimeIso: buildShiftTimeIso,
     parseMonitorAlertText: parseMonitorAlertText,
     buildPatrolTimelineItems: buildPatrolTimelineItems,
+    groupConstructionsInto3Legs: groupConstructionsInto3Legs,
+    deriveSquadLiveStatus: deriveSquadLiveStatus,
     buildConstructionGroupMessage: buildConstructionGroupMessage,
     openConstructionStatusCopyDialog: openConstructionStatusCopyDialog,
     assignConstructionsToLegs: assignConstructionsToLegs,
