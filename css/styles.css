@@ -9571,3 +9571,122 @@ body.shd-drawer-open { overflow: hidden; }
 .routine-ms-pill.is-overdue { border-color: rgba(239, 68, 68, 0.65); background: rgba(185, 28, 28, 0.22); color: #fca5a5; font-weight: 700; }
 .routine-ms-pill.is-soon { border-color: rgba(249, 115, 22, 0.65); background: rgba(194, 65, 12, 0.22); color: #fdba74; font-weight: 700; }
 .routine-ms-pill.is-done { opacity: 0.55; text-decoration: line-through; }
+
+/* ==================== 「当前待接班」单屏紧凑适配 (v2.6.119) ==================== */
+.brand-subtitle {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 195px;
+}
+
+.duty-idle-stage {
+  gap: 8px;
+  padding: 14px 12px 12px;
+  margin-bottom: 8px;
+  border-radius: 18px;
+}
+
+.duty-idle-status {
+  font-size: 16px;
+  line-height: 1.25;
+}
+
+.duty-idle-date,
+.duty-idle-stage .text-muted {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.duty-idle-handover-pill {
+  padding: 4px 12px;
+  font-size: 12px;
+}
+
+.duty-last-card {
+  padding: 10px 10px 9px !important;
+  gap: 6px !important;
+  border-radius: 14px !important;
+}
+
+.duty-last-head {
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.duty-last-meta {
+  font-size: 11.5px;
+  line-height: 1.3;
+  margin: 0;
+}
+
+.duty-last-grid {
+  gap: 5px !important;
+}
+
+.duty-last-kpi,
+.duty-last-cell {
+  padding: 5px 4px !important;
+  border-radius: 9px !important;
+}
+
+.duty-last-kpi-val,
+.duty-last-cell strong {
+  font-size: 13.5px !important;
+  line-height: 1.15;
+}
+
+.duty-last-kpi-lbl,
+.duty-last-cell span {
+  font-size: 10.5px !important;
+}
+
+.duty-last-tags {
+  gap: 4px !important;
+  margin-top: 2px !important;
+}
+
+.duty-idle-crew-wrap {
+  gap: 5px;
+  margin: 2px 0 0;
+}
+
+.duty-idle-crew-label {
+  font-size: 11.5px;
+  line-height: 1.2;
+}
+
+.duty-idle-crew-chips {
+  gap: 6px;
+}
+
+.duty-idle-crew-chip {
+  min-height: 36px;
+  padding: 6px 6px;
+  font-size: 12.5px;
+  border-radius: 10px;
+}
+
+.duty-idle-shift-chips .duty-idle-crew-chip {
+  font-size: 11.5px;
+  padding: 6px 4px;
+  white-space: nowrap;
+}
+
+.duty-idle-start-btn {
+  height: 44px;
+  margin-top: 4px;
+  font-size: 15.5px;
+  max-width: 100%;
+}
+
+.duty-idle-links {
+  padding: 3px 8px;
+  margin-top: 0;
+}
+
+.duty-idle-link-btn {
+  padding: 3px 6px;
+  font-size: 11.5px;
+}

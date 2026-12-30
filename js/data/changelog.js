@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.118";
+  const APP_VERSION = "v2.6.119";
   const CHANGELOG = [
+    {
+      version: "v2.6.119",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "优化「当前待接班 · 上一班已归档」首页为单屏紧凑布局：压缩标题/日期/待移交间距、收紧上一班摘要卡与班组/班次按钮高度，防止顶栏副标题换行，确保「开始巡查」按钮完整呈现在手机一屏内"
+      ]
+    },
     {
       version: "v2.6.118",
       date: "2026-12-30",
