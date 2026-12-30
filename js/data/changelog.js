@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.42";
+  const APP_VERSION = "v2.6.43";
   const CHANGELOG = [
+    {
+      version: "v2.6.43",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "「处理路面障碍物」与「检查桥涵」右侧按钮文案由「统计(N) / 统计」统一精简为「导入」（去除括号数字，避免挤压减号按钮）"
+      ]
+    },
     {
       version: "v2.6.42",
       date: "2026-12-30",

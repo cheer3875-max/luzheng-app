@@ -5130,7 +5130,7 @@
         statBtn.type = "button";
         statBtn.className = "btn btn-sm btn-outline";
         statBtn.style.cssText = "padding:3px 9px;font-size:12px;white-space:nowrap;flex-shrink:0;margin-left:auto;";
-        statBtn.textContent = cnt > 0 ? "统计(" + cnt + ")" : "统计";
+        statBtn.textContent = "导入";
         statBtn.addEventListener("click", function () {
           openObstacleClearModal(current, isBr ? "bridge" : "obstacle");
         });
