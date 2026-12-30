@@ -1,5 +1,5 @@
 // 每次更新静态文件或标准数据时递增版本号，触发客户端平滑清理旧缓存
-const CACHE_NAME = "luzheng-workbench-cache-v2.6.107";
+const CACHE_NAME = "luzheng-workbench-cache-v2.6.108";
 const LAYOUT_IMG_CACHE = "luzheng-layout-images-v1";
 const NAV_TIMEOUT_MS = 2000;
 const INSTALL_FETCH_TIMEOUT_MS = 6000;
@@ -92,6 +92,7 @@ const CORE_ASSETS = [
   "./js/modules/patrol-route-ui.js",
   "./js/config/project-config.js",
   "./js/modules/construction-excel-import.js",
+  "./js/modules/construction-risk-engine.js",
   "./js/modules/handover.js",
   "./js/modules/realtime-sync.js",
   "./js/modules/realtime-dashboard.js",

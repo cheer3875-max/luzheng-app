@@ -9450,3 +9450,16 @@ body.shd-drawer-open { overflow: hidden; }
   flex-shrink: 0; display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap;
   padding: 10px 12px; border-top: 1px solid var(--border); background: var(--surface, #0f172a);
 }
+
+/* ==================== 施工审核：微型车道槽位图与风险徽章（v2.6.108） ==================== */
+.cre-lane-strip { display: inline-flex; align-items: center; gap: 2px; vertical-align: middle; flex-wrap: wrap; }
+.cre-lane-slot {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 18px; height: 18px; padding: 0 3px; border-radius: 3px;
+  font-size: 10px; font-weight: 700; border: 1px solid rgba(148,163,184,0.35);
+  color: var(--text-muted); background: rgba(148,163,184,0.08);
+}
+.cre-lane-slot.is-red { background: rgba(239,68,68,0.22); border-color: #ef4444; color: #fca5a5; }
+.cre-lane-slot.is-orange { background: rgba(249,115,22,0.22); border-color: #f97316; color: #fdba74; }
+.cre-lane-slot.is-yellow { background: rgba(245,158,11,0.22); border-color: #f59e0b; color: #fde68a; }
+.cre-trans-tag { font-size: 10px; padding: 1px 4px; border-radius: 4px; color: #38bdf8; border: 1px solid rgba(56,189,248,0.4); }

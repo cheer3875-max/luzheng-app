@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.107";
+  const APP_VERSION = "v2.6.108";
   const CHANGELOG = [
+    {
+      version: "v2.6.108",
+      date: "2026-12-30",
+      type: "minor",
+      major: false,
+      items: [
+        "新增施工审核纯函数引擎 js/modules/construction-risk-engine.js（App.ConstructionRiskEngine）：字段归一化（车道/时间/过夜/桩号反向）、可扩展 3/4 车道区段（laneCountZones，唐家收费站 K2705+942 后配置为 4 车道）、四维视觉风险评分（P1–P4 可解释明细）、时空冲突检测及批量体检分析（预留 riskTagIds[]）"
+      ]
+    },
     {
       version: "v2.6.107",
       date: "2026-12-30",
