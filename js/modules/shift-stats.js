@@ -3952,20 +3952,6 @@
       const headOps = document.createElement("div");
       headOps.className = "shift-head-ops";
 
-      if (App.PatrolRouteUI && typeof App.PatrolRouteUI.openPatrolRouteModal === "function") {
-        const prBadge = typeof App.PatrolRouteUI.getActiveRunBadge === "function" ? App.PatrolRouteUI.getActiveRunBadge() : null;
-        const routeBtn = document.createElement("button");
-        routeBtn.type = "button";
-        routeBtn.className = "btn btn-sm " + (prBadge ? "btn-primary" : "btn-outline");
-        routeBtn.style.cssText = "padding:4px 8px;white-space:nowrap;";
-        routeBtn.textContent = prBadge ? prBadge.label : "巡查路线";
-        routeBtn.title = "打开巡查路线打卡与记录表导出";
-        routeBtn.addEventListener("click", function () {
-          App.PatrolRouteUI.openPatrolRouteModal();
-        });
-        headOps.appendChild(routeBtn);
-      }
-
       const pasteShiftBtn = document.createElement("button");
       pasteShiftBtn.type = "button";
       pasteShiftBtn.className = "btn btn-sm btn-secondary";

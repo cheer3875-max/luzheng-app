@@ -8725,3 +8725,17 @@ body.sat-body-lock {
   font-weight: 500;
   opacity: 0.85;
 }
+
+/* ===== 巡查路线选择器 v2.6.59 ===== */
+.pr-route-selector-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pr-route-select {
+  min-height: 32px;
+  height: 32px;
+  padding: 2px 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+}

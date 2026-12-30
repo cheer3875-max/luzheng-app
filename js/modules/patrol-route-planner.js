@@ -1930,11 +1930,7 @@
       });
       resultBox.appendChild(quickDemoBtn);
     } else {
-      const psaMod = App.Modules && App.Modules["patrol-service-areas"];
-      if (psaMod && typeof psaMod.createCompactServiceAreaRow === "function") {
-        resultBox.appendChild(psaMod.createCompactServiceAreaRow());
-      }
-
+      // 底部服务区打卡栏 UI 已移至巡查路线节点中（底层 serviceAreaLogs 历史数据与同步字段完整保留）
       const modSwitch = document.createElement("div");
       modSwitch.className = "comp-mode-switch";
       [
@@ -2258,6 +2254,20 @@
     savePresetRoutes: savePresetRoutes,
     getActiveRouteId: getActiveRouteId,
     setActiveRouteId: setActiveRouteId,
+    setActiveRouteByKind: function (kind) {
+      var list = loadPresetRoutes();
+      var hit = list.find(function (r) {
+        var nm = String((r && r.name) || "");
+        if (kind === "gz_first") return /先云东海|先往广州|云东海.*黄田/.test(nm);
+        if (kind === "gx_first") return /先黄田|先往广西|黄田.*云东海/.test(nm);
+        return false;
+      });
+      if (hit && hit.id) {
+        setActiveRouteId(hit.id);
+        return hit;
+      }
+      return null;
+    },
     buildRouteBriefText: buildRouteBriefText,
     openPresetRoutesModal: openPresetRoutesModal,
     planRouteLegs: planRouteLegs,
