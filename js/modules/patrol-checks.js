@@ -6,6 +6,8 @@
   const DIRECTIONS = ["广州方向", "广西方向", "双向"];
   let activeView = "construction";
   let siteFilter = "active"; // "active"（在施+待整改） | "planned"（待进场/计划） | "rectify"（待整改） | "ended"（已结束）
+  let siteDirFilter = "all"; // "all" | "up"（往广州） | "down"（往广西）
+  let siteKeyword = "";
   let onlyMySquad = true; // 默认仅看本中队辖区桩号范围内的施工点
   let nonLaneExpanded = false; // 「不占道 / 移动作业（备查）」默认折叠
   let nonLaneKeyword = "";
@@ -2516,20 +2518,70 @@
 
     subCtrlRow.appendChild(toggleGroup);
     ctrlCard.appendChild(subCtrlRow);
+
+    // 第 4 层：方向筛选（全部 / 往广州 / 往广西）+ 桩号/单位关键词搜索
+    const filterRow = document.createElement("div");
+    filterRow.className = "pc-filter-row";
+    const dirSeg = document.createElement("div");
+    dirSeg.className = "pc-sort-group";
+    [
+      { key: "all", label: "全部" },
+      { key: "up", label: "往广州" },
+      { key: "down", label: "往广西" }
+    ].forEach(function (d) {
+      const db = document.createElement("button");
+      db.type = "button";
+      db.className = "pc-mini-pill" + (siteDirFilter === d.key ? " is-selected" : "");
+      db.textContent = d.label;
+      db.addEventListener("click", function () {
+        siteDirFilter = d.key;
+        rerenderActiveHost();
+      });
+      dirSeg.appendChild(db);
+    });
+    const kwInput = document.createElement("input");
+    kwInput.type = "search";
+    kwInput.className = "form-control pc-search-input";
+    kwInput.placeholder = "搜桩号 / 施工单位 / 内容…";
+    kwInput.setAttribute("aria-label", "搜索施工桩号或单位");
+    kwInput.value = siteKeyword;
+    kwInput.addEventListener("input", function () {
+      siteKeyword = kwInput.value || "";
+      const pos = kwInput.selectionStart;
+      rerenderActiveHost();
+      const refreshed = wrap.querySelector(".pc-search-input");
+      if (refreshed && typeof refreshed.focus === "function") {
+        refreshed.focus();
+        try { if (typeof pos === "number") refreshed.setSelectionRange(pos, pos); } catch (_) {}
+      }
+    });
+    filterRow.appendChild(dirSeg);
+    filterRow.appendChild(kwInput);
+    ctrlCard.appendChild(filterRow);
     wrap.appendChild(ctrlCard);
 
+    const kwNorm = siteKeyword.trim().toLowerCase();
     const filtered = allSites
       .filter(function (s) {
         if (siteFilter === "planned") {
-          return s.status !== "已结束" && getEntryStatus(s) !== "已进场";
+          if (!(s.status !== "已结束" && getEntryStatus(s) !== "已进场")) return false;
+        } else if (siteFilter === "rectify") {
+          if (s.status !== "待整改") return false;
+        } else if (siteFilter === "ended") {
+          if (s.status !== "已结束") return false;
+        } else {
+          if (!(s.status !== "已结束" && getEntryStatus(s) === "已进场")) return false;
         }
-        if (siteFilter === "rectify") {
-          return s.status === "待整改";
+        if (siteDirFilter !== "all") {
+          const dirTxt = normalizeDirection(s.direction);
+          if (siteDirFilter === "up" && !/广州|双向/.test(dirTxt)) return false;
+          if (siteDirFilter === "down" && !/广西|双向/.test(dirTxt)) return false;
         }
-        if (siteFilter === "ended") {
-          return s.status === "已结束";
+        if (kwNorm) {
+          const hay = [s.stake, s.title, s.content, s.unit, s.company, s.contractor, s.safetyOfficer].filter(Boolean).join(" ").toLowerCase();
+          if (hay.indexOf(kwNorm) === -1) return false;
         }
-        return s.status !== "已结束" && getEntryStatus(s) === "已进场";
+        return true;
       })
       .sort(function (a, b) {
         if (siteSort === "stake_asc" || siteSort === "stake_desc") {

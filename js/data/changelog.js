@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.69";
+  const APP_VERSION = "v2.6.70";
   const CHANGELOG = [
+    {
+      version: "v2.6.70",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "「当班巡查」页顶部新增并列等宽双页签「当班巡查情况 | 施工 (X)」（复用 .comp-mode-switch，含 ARIA tablist/tabpanel 与键盘左右键切换，待整改时显示红点提示）",
+        "「施工」tab 复用既有施工管理面板并补齐方向筛选（全部/往广州/往广西）与桩号/单位关键词搜索；班次卡「全部施工 X」改为直达「施工」tab",
+        "双面板通过 hidden 显隐切换（不销毁 DOM），切前静默暂存「交接班备注」不弹 Toast，切回保留备注、展开节点与滚动位置并双向同步站间内嵌施工卡状态；补足底部避让留白"
+      ]
+    },
     {
       version: "v2.6.69",
       date: "2026-12-30",

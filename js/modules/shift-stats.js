@@ -50,9 +50,24 @@
   let draft = null;
   let draftLoadedFromStorage = false;
   let draftToastTimer = null;
-  // 集中可恢复开关：默认隐藏顶部「施工检查」独立 Tab（业务代码与施工数据完整保留，改 true 即可恢复）
+  // 集中可恢复开关：默认隐藏旧顶部「施工检查」视图（已升级为「当班巡查情况 | 施工 (X)」并列双页签）
   const SHOW_CONSTRUCTION_CHECK_TAB = false;
+  const DUAL_TAB_SESSION_KEY = "luzheng_shift_dual_tab_v1";
   let activeSubTab = "shift";
+  let dualTabScrollY = { patrol: 0, construction: 0 };
+  function loadDualTab() {
+    try {
+      const v = global.sessionStorage && global.sessionStorage.getItem(DUAL_TAB_SESSION_KEY);
+      return v === "construction" ? "construction" : "patrol";
+    } catch (_) {
+      return "patrol";
+    }
+  }
+  function saveDualTab(val) {
+    try {
+      if (global.sessionStorage) global.sessionStorage.setItem(DUAL_TAB_SESSION_KEY, val === "construction" ? "construction" : "patrol");
+    } catch (_) {}
+  }
   let showNewsIdeas = false;
   // 已移除「附带未闭环事件清单 / 在施待查施工点」两个勾选项，交班报告保持清爽简洁
   let moreStatsExpanded = false;
@@ -3763,6 +3778,169 @@
     }
 
     // ==================== 0. 重大节假日 / 保通模式横幅（默认关闭不占空间） ====================
+    // 并列双页签容器（使用 hidden 显隐切换，严禁销毁重绘丢失「交接班备注」/ 展开节点 / 滚动位置）
+    const dualRoot = document.createElement("div");
+    dualRoot.className = "section-stack shift-dual-root";
+
+    const dualTabBar = document.createElement("div");
+    dualTabBar.className = "comp-mode-switch shift-dual-tabs";
+    dualTabBar.setAttribute("role", "tablist");
+    dualTabBar.setAttribute("aria-label", "当班巡查与施工切换");
+
+    const dualBtnPatrol = document.createElement("button");
+    dualBtnPatrol.type = "button";
+    dualBtnPatrol.id = "shift-tab-patrol";
+    dualBtnPatrol.className = "comp-mode-btn";
+    dualBtnPatrol.setAttribute("role", "tab");
+    dualBtnPatrol.setAttribute("aria-controls", "shift-panel-patrol");
+    dualBtnPatrol.textContent = "当班巡查情况";
+
+    const dualBtnConst = document.createElement("button");
+    dualBtnConst.type = "button";
+    dualBtnConst.id = "shift-tab-construction";
+    dualBtnConst.className = "comp-mode-btn";
+    dualBtnConst.setAttribute("role", "tab");
+    dualBtnConst.setAttribute("aria-controls", "shift-panel-construction");
+
+    const dualConstText = document.createElement("span");
+    const dualConstDot = document.createElement("span");
+    dualConstDot.className = "shift-dual-dot";
+    dualConstDot.setAttribute("aria-hidden", "true");
+    dualBtnConst.appendChild(dualConstText);
+    dualBtnConst.appendChild(dualConstDot);
+
+    dualTabBar.appendChild(dualBtnPatrol);
+    dualTabBar.appendChild(dualBtnConst);
+    dualRoot.appendChild(dualTabBar);
+
+    const patrolPanel = document.createElement("div");
+    patrolPanel.id = "shift-panel-patrol";
+    patrolPanel.className = "section-stack shift-dual-tabpanel";
+    patrolPanel.setAttribute("role", "tabpanel");
+    patrolPanel.setAttribute("aria-labelledby", "shift-tab-patrol");
+    patrolPanel.appendChild(wrap);
+    dualRoot.appendChild(patrolPanel);
+
+    const constPanel = document.createElement("div");
+    constPanel.id = "shift-panel-construction";
+    constPanel.className = "section-stack shift-dual-tabpanel";
+    constPanel.setAttribute("role", "tabpanel");
+    constPanel.setAttribute("aria-labelledby", "shift-tab-construction");
+    const constHost = document.createElement("div");
+    constHost.className = "section-stack";
+    constPanel.appendChild(constHost);
+    dualRoot.appendChild(constPanel);
+
+    let currentDualTab = loadDualTab();
+    let constRenderedOnce = false;
+    let constructionDirty = false;
+    let shiftConstPillRef = null;
+
+    function computeDualTabConstructionCounts() {
+      const pcM = App.Modules && App.Modules["patrol-checks"];
+      const list = pcM && typeof pcM.getConstructionSites === "function"
+        ? pcM.getConstructionSites()
+        : ((App.getData ? App.getData().constructionSites : []) || []);
+      let activeCnt = 0;
+      let rectifyCnt = 0;
+      list.forEach(function (s) {
+        if (!s || s.status === "已结束" || s.entryStatus === "不进场") return;
+        if (pcM && typeof pcM.isNonLaneWork === "function" && pcM.isNonLaneWork(s)) return;
+        if (s.category === "不占道备查" || s.isNonLane === true || s.jobCategory === "nonLane") return;
+        if (pcM && typeof pcM.isPastConstructionSite === "function" && pcM.isPastConstructionSite(s)) return;
+        activeCnt += 1;
+        if (s.status === "待整改") rectifyCnt += 1;
+      });
+      return { activeCnt: activeCnt, rectifyCnt: rectifyCnt };
+    }
+
+    function refreshDualTabBadges() {
+      const c = computeDualTabConstructionCounts();
+      dualConstText.textContent = "施工 (" + c.activeCnt + ")";
+      dualConstDot.hidden = c.rectifyCnt <= 0;
+      if (shiftConstPillRef) {
+        shiftConstPillRef.textContent = "全部施工 " + c.activeCnt;
+      }
+    }
+
+    function renderConstPanel() {
+      const pcM = App.Modules && App.Modules["patrol-checks"];
+      if (!pcM || typeof pcM.render !== "function") {
+        constHost.textContent = "";
+        constHost.appendChild(App.UI.createEmptyState("施工模块暂不可用", "请刷新页面后重试"));
+        return;
+      }
+      constHost.textContent = "";
+      pcM.render(constHost, {
+        hideServiceArea: true,
+        onRerender: function () {
+          constructionDirty = true;
+          refreshDualTabBadges();
+          renderConstPanel();
+        }
+      });
+      constRenderedOnce = true;
+    }
+
+    function switchDualTab(nextTab, opts) {
+      const target = nextTab === "construction" ? "construction" : "patrol";
+      if (currentDualTab === "patrol" && target === "construction") {
+        dualTabScrollY.patrol = global.scrollY || 0;
+        const noteEl = global.document && global.document.getElementById("shift-handover-note");
+        if (noteEl && draft) {
+          draft.handoverNote = noteEl.value;
+          persistDraft({ silent: true });
+        }
+      } else if (currentDualTab === "construction" && target === "patrol") {
+        dualTabScrollY.construction = global.scrollY || 0;
+      }
+      currentDualTab = target;
+      saveDualTab(target);
+      const isConst = target === "construction";
+      dualBtnPatrol.classList.toggle("is-active", !isConst);
+      dualBtnPatrol.setAttribute("aria-selected", isConst ? "false" : "true");
+      dualBtnConst.classList.toggle("is-active", isConst);
+      dualBtnConst.setAttribute("aria-selected", isConst ? "true" : "false");
+      patrolPanel.hidden = isConst;
+      constPanel.hidden = !isConst;
+      if (isConst && (!constRenderedOnce || constructionDirty)) {
+        renderConstPanel();
+      }
+      if (!isConst && constructionDirty) {
+        constructionDirty = false;
+        const embHost = patrolPanel.querySelector("#shift-route-embedded-host");
+        if (embHost && App.PatrolRouteUI && typeof App.PatrolRouteUI.renderInlineTimeline === "function") {
+          embHost.textContent = "";
+          App.PatrolRouteUI.renderInlineTimeline(embHost);
+        }
+      }
+      refreshDualTabBadges();
+      if (!(opts && opts.skipFocus)) {
+        const targetScroll = isConst ? dualTabScrollY.construction : dualTabScrollY.patrol;
+        if (typeof global.requestAnimationFrame === "function") {
+          global.requestAnimationFrame(function () {
+            if (typeof global.scrollTo === "function") global.scrollTo(0, targetScroll || 0);
+          });
+        }
+      }
+    }
+
+    dualBtnPatrol.addEventListener("click", function () { switchDualTab("patrol"); });
+    dualBtnConst.addEventListener("click", function () { switchDualTab("construction"); });
+    dualTabBar.addEventListener("keydown", function (ev) {
+      if (ev.key === "ArrowRight") {
+        ev.preventDefault();
+        switchDualTab("construction");
+        dualBtnConst.focus();
+      } else if (ev.key === "ArrowLeft") {
+        ev.preventDefault();
+        switchDualTab("patrol");
+        dualBtnPatrol.focus();
+      }
+    });
+    refreshDualTabBadges();
+    switchDualTab(currentDualTab, { skipFocus: true });
+
     const sqCfgHoliday =
       App.Storage && typeof App.Storage.loadSquadSettings === "function"
         ? App.Storage.loadSquadSettings()
@@ -4086,14 +4264,17 @@
             }
           });
         }
-        // 「施工 X」角标对齐全量有效施工数（含其他时段/路线未撤场点位），点击直接打开「总体施工详情」全屏视图（解耦顶栏 Tab 隐藏开关）
+        // 「全部施工 X」胶囊对齐全量有效施工数，点击直接切换到并列「施工」tab
         const sBtn = document.createElement("button");
         sBtn.type = "button";
         sBtn.className = "btn btn-sm " + (activeConstructionCount > 0 ? "btn-secondary" : "btn-ghost-subtle");
         sBtn.style.cssText = chipPillCss;
-        sBtn.textContent = "全部施工" + activeConstructionCount;
-        sBtn.title = "点击查看全部有效施工（含其他班次未到时段点位）";
-        sBtn.addEventListener("click", openAllConstructionDetailsModal);
+        sBtn.textContent = "全部施工 " + activeConstructionCount;
+        sBtn.title = "点击切换到「施工」tab 查看全部施工";
+        shiftConstPillRef = sBtn;
+        sBtn.addEventListener("click", function () {
+          switchDualTab("construction");
+        });
         rightWrap.appendChild(sBtn);
 
         const eBtn = document.createElement("button");
@@ -4434,7 +4615,7 @@
 
     // 开班配置阶段（dutyStatus === 'setup'）：仅展示上方开班设定卡片，点击「开始巡查」后再展开执勤模块
     if (dutyStatus === "setup") {
-      container.appendChild(wrap);
+      container.appendChild(dualRoot);
       return;
     }
 
@@ -6436,7 +6617,7 @@
     ledgerCard.appendChild(ledgerBody);
     wrap.appendChild(ledgerCard);
 
-    container.appendChild(wrap);
+    container.appendChild(dualRoot);
   }
 
   // 区间/月度汇总与 CSV 导出已独立拆至 js/modules/shift-range-summary.js

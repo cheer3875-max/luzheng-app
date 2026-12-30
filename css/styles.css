@@ -8828,3 +8828,54 @@ body.sat-body-lock {
   bottom: calc(var(--bottom-nav-height, 64px) + env(safe-area-inset-bottom, 0px) + 16px) !important;
   z-index: 920 !important;
 }
+
+/* ==================== 当班巡查并列双页签（当班巡查情况 | 施工 (X)） ==================== */
+.shift-dual-root {
+  gap: 10px;
+}
+.shift-dual-tabs {
+  margin-bottom: 0;
+}
+.shift-dual-tabs .comp-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 36px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.shift-dual-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger, #ef4444);
+  flex-shrink: 0;
+}
+.shift-dual-tabpanel[hidden] {
+  display: none !important;
+}
+.shift-dual-tabpanel {
+  padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+}
+.pc-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.pc-search-input {
+  flex: 1 1 150px;
+  min-width: 120px;
+  min-height: 34px;
+  height: 34px;
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+@media (max-width: 400px) {
+  .shift-dual-tabs .comp-mode-btn {
+    font-size: 12.5px;
+    padding: 4px 6px;
+  }
+}
