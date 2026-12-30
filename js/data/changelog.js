@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.121";
+  const APP_VERSION = "v2.6.122";
   const CHANGELOG = [
+    {
+      version: "v2.6.122",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "修复施工统计自动生成数据偶尔丢失：补齐 storage.js normalizeData() 与 realtime-sync.js 对 constructionActionLogs 的持久化与同步支持，并在无本班动作流水时防止 recomputeShiftConstructionStat() 误将既有统计覆盖清零"
+      ]
+    },
     {
       version: "v2.6.121",
       date: "2026-12-31",

@@ -728,14 +728,20 @@
     return d.constructionActionLogs;
   }
 
-  function recomputeShiftConstructionStat(dateStr, shiftKey) {
+  function recomputeShiftConstructionStat(dateStr, shiftKey, options) {
+    const opts = options || {};
     const csr = App.ConstructionStatRules;
     const sm = App.Modules && App.Modules["shift-stats"];
     if (!csr || !sm || typeof sm.setConstructionCheckedCount !== "function") return 0;
     const shiftId = dateStr + "_" + shiftKey;
     const rule = csr.getActiveRule();
     const allLogs = getConstructionActionLogs();
-    const shiftLogs = allLogs.filter(function (l) { return l && l.shiftId === shiftId && !l.revoked; });
+    const allShiftLogs = allLogs.filter(function (l) { return l && l.shiftId === shiftId; });
+    const shiftLogs = allShiftLogs.filter(function (l) { return !l.revoked; });
+    // 防误清零：若本班完全没有任何动作流水（如旧版迁移/同步未携带），除非明确要求强制清零，否则保留既有统计数
+    if (allShiftLogs.length === 0 && !opts.allowZeroWhenNoLogs) {
+      return 0;
+    }
     const evalRes = csr.evaluateConstructionCount(shiftLogs, rule);
     const countedSet = {};
     evalRes.countedIds.forEach(function (id) { countedSet[id] = true; });

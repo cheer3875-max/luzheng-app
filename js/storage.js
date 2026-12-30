@@ -564,6 +564,7 @@
       newsIdeas: normalizeObjectArray(raw.newsIdeas),
       studyDocs: normalizeStudyDocs(raw.studyDocs),
       constructionSites: normalizeConstructionSites(raw.constructionSites),
+      constructionActionLogs: normalizeObjectArray(raw.constructionActionLogs),
       serviceAreaLogs: normalizeServiceAreaLogs(raw.serviceAreaLogs),
       underBridgeSites: normalizeUnderBridgeSites(raw.underBridgeSites),
       emergencyAssets: normalizeObjectArray(raw.emergencyAssets),

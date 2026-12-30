@@ -218,6 +218,9 @@
     dataObj.shiftHistory = filterArr(dataObj.shiftHistory);
     dataObj.shiftLogs = filterArr(dataObj.shiftLogs);
     dataObj.constructionSites = filterArr(dataObj.constructionSites);
+    if (Array.isArray(dataObj.constructionActionLogs)) {
+      dataObj.constructionActionLogs = filterArr(dataObj.constructionActionLogs);
+    }
     dataObj.serviceAreaLogs = filterArr(dataObj.serviceAreaLogs);
     dataObj.underBridgeSites = filterArr(dataObj.underBridgeSites);
     dataObj.contacts = filterArr(dataObj.contacts);
@@ -261,6 +264,7 @@
         shiftHistory: recentOnly(payload.data.shiftHistory),
         shiftLogs: recentOnly(payload.data.shiftLogs),
         constructionSites: recentOnly(payload.data.constructionSites),
+        constructionActionLogs: recentOnly(payload.data.constructionActionLogs),
         serviceAreaLogs: recentOnly(payload.data.serviceAreaLogs),
         underBridgeSites: recentOnly(payload.data.underBridgeSites),
         newsIdeas: recentOnly(payload.data.newsIdeas),
