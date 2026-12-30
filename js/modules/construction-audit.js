@@ -1057,7 +1057,7 @@
     tip.className = "text-muted";
     tip.style.margin = "0";
     tip.textContent =
-      "直接从 Excel / WPS 全选复制《广贺高速占道施工情况统计表》的数据行粘贴至下方。系统自动聚焦【安全员 · 桩号 · 施工单位 · 占用车道 · 施工内容】，并自动校验同方向间距（常规≥5km、抢修≥3km）及高风险标签。";
+      "支持本地上传 Excel / WPS（.xlsx / .xls / .csv，纯离线解析）或直接粘贴《广贺高速占道施工情况统计表》数据行。系统自动聚焦【安全员 · 桩号 · 施工单位 · 占用车道 · 施工内容】，并自动校验同方向间距（常规≥5km、抢修≥3km）及高风险标签。";
     body.appendChild(tip);
 
     // 快捷工具栏：把「核对布设桩号 / 规范图」和「粘贴施工报备识别」收纳进审核助手弹窗内
@@ -1075,7 +1075,7 @@
     const pasteTextBtn = document.createElement("button");
     pasteTextBtn.type = "button";
     pasteTextBtn.className = "btn btn-sm btn-secondary btn-block";
-    pasteTextBtn.textContent = "粘贴施工报备识别";
+    pasteTextBtn.textContent = "上传 / 粘贴施工报备";
     pasteTextBtn.addEventListener("click", function () {
       if (App.Modules && App.Modules["patrol-checks"] && App.Modules["patrol-checks"].openPasteConstructionModal) {
         App.Modules["patrol-checks"].openPasteConstructionModal();
@@ -1101,6 +1101,229 @@
     jRow.appendChild(App.UI.createFormGroup("本中队终点桩号", jMaxInput));
     body.appendChild(jRow);
 
+    // 本地 Excel / WPS / CSV 上传审核区（复用 App.ConstructionExcelImport，纯前端离线解析）
+    let uploadedWorkbook = null;
+    let uploadedFileName = "";
+    let uploadedUnrecognized = 0;
+
+    function tsvCell(val) {
+      return String(val == null ? "" : val).replace(/\r?\n/g, " ").replace(/\t/g, " ").trim();
+    }
+
+    function normalizedRowsToTsv(normRows) {
+      const lines = [];
+      let seq = 1;
+      for (let i = 0; i < normRows.length; i += 1) {
+        const r = normRows[i];
+        if (!r || (!r.stake && !r.title)) continue;
+        const officer = [r.ownerName, r.ownerPhone].filter(Boolean).join(" ");
+        const sched = String(r.schedule || "").trim();
+        let datePart = "";
+        let timePart = sched;
+        const dm = sched.match(/^(\d{4}[/\-年]\d{1,2}[/\-月]\d{1,2}日?(?:\s*[-–~至]\s*\d{4}[/\-年]\d{1,2}[/\-月]\d{1,2}日?)?)\s+(.+)$/);
+        if (dm) {
+          datePart = dm[1];
+          timePart = dm[2];
+        }
+        const cols = new Array(19).fill("");
+        cols[0] = String(seq);
+        cols[1] = tsvCell(datePart);
+        cols[2] = tsvCell(timePart);
+        cols[4] = tsvCell(r.unit);
+        cols[9] = tsvCell(r.stake);
+        cols[10] = tsvCell(r.direction);
+        cols[11] = tsvCell(r.lanes);
+        cols[13] = tsvCell(officer);
+        cols[16] = tsvCell(r.title);
+        lines.push(cols.join("\t"));
+        seq += 1;
+      }
+      return lines.join("\n");
+    }
+
+    const uploadWrap = document.createElement("div");
+    uploadWrap.style.cssText =
+      "border:1.5px dashed var(--border-color, #94a3b8);border-radius:10px;padding:10px 12px;margin:8px 0;background:var(--surface-soft, rgba(148,163,184,0.08));";
+
+    const fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = ".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv";
+    fileInput.style.display = "none";
+
+    const dropRow = document.createElement("div");
+    dropRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;cursor:pointer;";
+    const dropLabel = document.createElement("div");
+    dropLabel.style.cssText = "font-size:13px;color:var(--text-secondary, #475569);";
+    dropLabel.textContent = "点击或拖拽上传 Excel / WPS / CSV（纯离线本地解析）";
+    const pickBtn = document.createElement("button");
+    pickBtn.type = "button";
+    pickBtn.className = "btn btn-sm btn-primary";
+    pickBtn.textContent = "选择文件";
+    pickBtn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      fileInput.click();
+    });
+    dropRow.addEventListener("click", function () {
+      fileInput.click();
+    });
+    dropRow.appendChild(dropLabel);
+    dropRow.appendChild(pickBtn);
+
+    const statusBar = document.createElement("div");
+    statusBar.style.cssText = "display:none;margin-top:8px;padding-top:8px;border-top:1px solid var(--border-color, #cbd5e1);";
+
+    uploadWrap.appendChild(fileInput);
+    uploadWrap.appendChild(dropRow);
+    uploadWrap.appendChild(statusBar);
+    body.appendChild(uploadWrap);
+
+    function clearUploadedFile() {
+      uploadedWorkbook = null;
+      uploadedFileName = "";
+      uploadedUnrecognized = 0;
+      statusBar.style.display = "none";
+      statusBar.textContent = "";
+      textarea.value = "";
+      renderResults();
+    }
+
+    function applySheetFromWorkbook(sheetName) {
+      const EI = App.ConstructionExcelImport;
+      if (!EI || !uploadedWorkbook) return;
+      const cfg = (App.ProjectConfig && App.ProjectConfig.getCurrentProjectConfig)
+        ? App.ProjectConfig.getCurrentProjectConfig()
+        : {};
+      const activeSquadId = (App.ProjectConfig && App.ProjectConfig.getActiveSquadId)
+        ? App.ProjectConfig.getActiveSquadId()
+        : "";
+      const det = EI.detectSheetAndHeader(uploadedWorkbook, cfg, sheetName || undefined);
+      const sel = det && det.selected;
+      if (!sel || !Array.isArray(sel.rows)) {
+        uploadedUnrecognized = 0;
+        textarea.value = "";
+        renderResults();
+        return;
+      }
+      const colMap = EI.mapColumns(sel.headerRow, cfg, null);
+      const validRows = [];
+      let unrecognized = 0;
+      for (let i = 0; i < sel.rows.length; i += 1) {
+        const raw = sel.rows[i];
+        if (!Array.isArray(raw) || raw.every(function (c) { return String(c == null ? "" : c).trim() === ""; })) {
+          continue;
+        }
+        const norm = EI.normalizeAndClassifyRow(raw, colMap, cfg, activeSquadId, [], {
+          date1904: Boolean(uploadedWorkbook.date1904)
+        });
+        if (norm && (norm.stake || norm.stakeMinM !== null || (norm.title && norm.title !== "涉路施工作业"))) {
+          validRows.push(norm);
+        } else {
+          unrecognized += 1;
+        }
+      }
+      uploadedUnrecognized = unrecognized;
+      textarea.value = normalizedRowsToTsv(validRows);
+      renderUploadStatusBar(sel.sheetName, validRows.length);
+      renderResults();
+    }
+
+    function renderUploadStatusBar(activeSheetName, validCount) {
+      statusBar.textContent = "";
+      if (!uploadedWorkbook) {
+        statusBar.style.display = "none";
+        return;
+      }
+      statusBar.style.display = "block";
+      const topLine = document.createElement("div");
+      topLine.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
+      const nameSpan = document.createElement("strong");
+      nameSpan.style.cssText = "font-size:12px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+      nameSpan.textContent = uploadedFileName;
+      topLine.appendChild(nameSpan);
+
+      const sheets = uploadedWorkbook.SheetNames || [];
+      if (sheets.length > 0) {
+        const sheetSel = document.createElement("select");
+        sheetSel.className = "form-control";
+        sheetSel.style.cssText = "width:auto;min-width:100px;padding:2px 6px;font-size:12px;height:auto;";
+        sheets.forEach(function (sn) {
+          const opt = document.createElement("option");
+          opt.value = sn;
+          opt.textContent = sn;
+          if (sn === activeSheetName) opt.selected = true;
+          sheetSel.appendChild(opt);
+        });
+        sheetSel.addEventListener("change", function () {
+          applySheetFromWorkbook(sheetSel.value);
+        });
+        topLine.appendChild(sheetSel);
+      }
+
+      const clrBtn = document.createElement("button");
+      clrBtn.type = "button";
+      clrBtn.className = "btn btn-xs btn-outline";
+      clrBtn.textContent = "清空";
+      clrBtn.style.marginLeft = "auto";
+      clrBtn.addEventListener("click", clearUploadedFile);
+      topLine.appendChild(clrBtn);
+      statusBar.appendChild(topLine);
+
+      const meta = document.createElement("div");
+      meta.style.cssText = "font-size:12px;color:var(--text-secondary, #475569);margin-top:4px;";
+      const inJurCount = latestResults.filter(function (x) { return x.inJurisdiction; }).length;
+      const outJurCount = Math.max(0, latestResults.length - inJurCount);
+      meta.textContent =
+        "已解析 " + validCount + " 条 · 辖区内 " + inJurCount + " 条 · 辖区外 " + outJurCount + " 条 · 未识别 " + uploadedUnrecognized + " 行";
+      meta.className = "audit-upload-meta";
+      statusBar.appendChild(meta);
+    }
+
+    function handleUploadFile(file) {
+      if (!file) return;
+      const EI = App.ConstructionExcelImport;
+      if (!EI || typeof EI.readWorkbookSafely !== "function") {
+        App.UI.showToast("Excel 解析模块尚未就绪", "error");
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = function (ev) {
+        try {
+          const buf = ev.target && ev.target.result;
+          uploadedWorkbook = EI.readWorkbookSafely(buf, file.name);
+          uploadedFileName = file.name || "施工报备表";
+          applySheetFromWorkbook(null);
+        } catch (err) {
+          uploadedWorkbook = null;
+          uploadedFileName = "";
+          statusBar.style.display = "none";
+          App.UI.showToast("文件解析失败：" + ((err && err.message) || "格式不支持"), "error");
+        }
+      };
+      reader.onerror = function () {
+        App.UI.showToast("读取本地文件失败", "error");
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    fileInput.addEventListener("change", function () {
+      const f = fileInput.files && fileInput.files[0];
+      fileInput.value = "";
+      if (f) handleUploadFile(f);
+    });
+    uploadWrap.addEventListener("dragover", function (ev) {
+      ev.preventDefault();
+      uploadWrap.style.borderColor = "var(--primary, #2563eb)";
+    });
+    uploadWrap.addEventListener("dragleave", function () {
+      uploadWrap.style.borderColor = "var(--border-color, #94a3b8)";
+    });
+    uploadWrap.addEventListener("drop", function (ev) {
+      ev.preventDefault();
+      uploadWrap.style.borderColor = "var(--border-color, #94a3b8)";
+      const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+      if (f) handleUploadFile(f);
+    });
+
     const textarea = document.createElement("textarea");
     textarea.className = "form-control";
     textarea.rows = 4;
@@ -1117,7 +1340,7 @@
       const parsed = parseExcelRows(textarea.value);
       if (parsed.length === 0) {
         latestResults = [];
-        resultWrap.appendChild(App.UI.createEmptyState("暂未解析到有效施工行", "请确认粘贴的是《广贺高速占道施工情况统计表》的数据行（至少包含桩号与内容）。"));
+        resultWrap.appendChild(App.UI.createEmptyState("暂未解析到有效施工行", "请上传 .xlsx / .xls / .csv 文件，或粘贴《广贺高速占道施工情况统计表》数据行（至少包含桩号与内容）。"));
         return;
       }
 
@@ -1127,7 +1350,13 @@
       });
 
       const inJur = latestResults.filter(function (x) { return x.inJurisdiction; });
+      const outJur = latestResults.filter(function (x) { return !x.inJurisdiction; });
       const errItems = inJur.filter(function (x) { return x.errors.length > 0; });
+      const metaEl = statusBar.querySelector(".audit-upload-meta");
+      if (metaEl && uploadedWorkbook) {
+        metaEl.textContent =
+          "已解析 " + latestResults.length + " 条 · 辖区内 " + inJur.length + " 条 · 辖区外 " + outJur.length + " 条 · 未识别 " + uploadedUnrecognized + " 行";
+      }
       const sumBar = document.createElement("div");
       sumBar.className = errItems.length > 0 ? "alert-banner" : "backup-status-ok";
       sumBar.textContent =
@@ -1135,10 +1364,30 @@
         latestResults.length +
         " 条（本辖区 " +
         inJur.length +
-        " 条）：发现问题 " +
+        " 条" +
+        (outJur.length > 0 ? " · 辖区外已跳过间距校验 " + outJur.length + " 条" : "") +
+        "）：发现问题 " +
         errItems.length +
         " 条";
       resultWrap.appendChild(sumBar);
+
+      if (outJur.length > 0) {
+        const outDet = document.createElement("details");
+        outDet.style.cssText = "font-size:12px;color:var(--text-secondary, #475569);margin:4px 0 8px;";
+        const outSum = document.createElement("summary");
+        outSum.style.cssText = "cursor:pointer;padding:2px 0;";
+        outSum.textContent = "查看辖区外施工（" + outJur.length + " 条，不参与间距校验）";
+        outDet.appendChild(outSum);
+        const outList = document.createElement("div");
+        outList.style.cssText = "padding:4px 8px;margin-top:4px;border-left:2px solid var(--border-color, #cbd5e1);";
+        outJur.forEach(function (item) {
+          const line = document.createElement("div");
+          line.textContent = (item.stakeArea || "无桩号") + " · " + (item.direction || "待选方向") + " · " + (item.content || "未填内容");
+          outList.appendChild(line);
+        });
+        outDet.appendChild(outList);
+        resultWrap.appendChild(outDet);
+      }
 
       latestResults.forEach(function (item) {
         const card = document.createElement("div");

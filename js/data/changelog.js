@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.111";
+  const APP_VERSION = "v2.6.112";
   const CHANGELOG = [
+    {
+      version: "v2.6.112",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "施工计划审核助手新增本地 Excel / WPS / CSV 上传审核（纯离线复用 App.ConstructionExcelImport）：支持点击与拖拽上传、Sheet 切换、同文件重选解析、辖区外统计折叠与清空，归一化结果汇入同一 TSV 审核管线"
+      ]
+    },
     {
       version: "v2.6.111",
       date: "2026-12-30",
