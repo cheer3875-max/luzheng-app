@@ -9157,3 +9157,23 @@ body.sat-body-lock {
   background: rgba(20, 184, 166, 0.12);
   border-color: rgba(20, 184, 166, 0.4);
 }
+
+/* ==================== 彩色事件点形状区分（v2.6.89） ==================== */
+.patrol-dot-btn.is-ev-construction .patrol-dot-circle {
+  background: #f59e0b; border-radius: 3px;
+}
+.patrol-dot-btn.is-ev-clearing .patrol-dot-circle {
+  background: #06b6d4; border-radius: 2px; transform: rotate(45deg);
+}
+.patrol-dot-btn.is-ev-accident .patrol-dot-circle {
+  background: #ef4444; clip-path: polygon(50% 0%, 0% 100%, 100% 100%); border-radius: 0;
+}
+.patrol-dot-btn.is-ev-breakdown .patrol-dot-circle {
+  background: #8b5cf6; border-radius: 3px;
+}
+.patrol-dot-btn.is-ev-emergency .patrol-dot-circle {
+  background: #ec4899; border-radius: 2px; transform: rotate(45deg);
+}
+.patrol-dot-btn.is-ev-overload .patrol-dot-circle {
+  background: #3b82f6; border-radius: 3px;
+}

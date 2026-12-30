@@ -2167,10 +2167,13 @@
             }
             var dBtn = document.createElement("button");
             dBtn.type = "button";
+            var kd = nd.kind || "station";
+            var kdCls = kd !== "station" ? (" is-ev-" + kd) : "";
             var stCls = nd.state === "checking" ? " is-checking" : (nd.state === "skipped" ? " is-skipped" : (nd.state === "pending" ? " is-pending" : ""));
-            dBtn.className = "patrol-dot-btn" + stCls + (nd.isUturn ? " is-uturn" : "");
+            dBtn.className = "patrol-dot-btn" + kdCls + stCls + (nd.isUturn ? " is-uturn" : "");
             var stZh = nd.state === "done" ? "已通过" : (nd.state === "checking" ? "检查中" : (nd.state === "skipped" ? "已跳过" : "待通过"));
-            dBtn.setAttribute("aria-label", (nd.order ? ("（" + nd.order + "）") : "") + nd.name + " " + (nd.dir || "") + " " + (nd.timeLabel || "") + " " + stZh);
+            var labelShow = nd.label || nd.name || "";
+            dBtn.setAttribute("aria-label", (nd.order ? ("（" + nd.order + "）") : "") + labelShow + " " + (nd.dir || "") + " " + (nd.timeLabel || "") + " " + stZh);
             var dc = document.createElement("span"); dc.className = "patrol-dot-circle";
             var dl = document.createElement("span"); dl.className = "patrol-dot-lbl"; dl.textContent = nd.short || nd.name.slice(0, 1);
             dBtn.appendChild(dc); dBtn.appendChild(dl);

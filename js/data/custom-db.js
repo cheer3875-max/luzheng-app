@@ -2273,6 +2273,7 @@
       startedAt: String(raw.startedAt || "").trim(),
       finishedAt: String(raw.finishedAt || "").trim(),
       entries: entries,
+      collapsedConstructionIds: Array.isArray(raw.collapsedConstructionIds) ? raw.collapsedConstructionIds.map(String) : [],
       handoverItems: handoverItems,
       equipment: eq,
       updatedAt: Number(raw.updatedAt) || Date.now(),
@@ -2282,19 +2283,25 @@
 
   function normalizeNodesSummary(rawList) {
     if (!Array.isArray(rawList)) return [];
-    var allowed = { done: true, checking: true, skipped: true, pending: true };
-    return rawList.slice(0, 24).filter(function (x) { return x && typeof x === "object"; }).map(function (x, idx) {
+    var allowedState = { done: true, checking: true, skipped: true, pending: true };
+    var allowedKind = { station: true, construction: true, clearing: true, accident: true, breakdown: true, emergency: true, overload: true };
+    return rawList.slice(0, 36).filter(function (x) { return x && typeof x === "object"; }).map(function (x, idx) {
       var st = String(x.state || "pending").trim();
-      if (!allowed[st]) st = "pending";
-      // 严格只保留轻量节点摘要字段，严禁夹带 lat/lng、手机号、note 正文或密钥
+      if (!allowedState[st]) st = "pending";
+      var kd = String(x.kind || "station").trim();
+      if (!allowedKind[kd]) kd = "station";
+      // 严格白名单：严禁夹带 lat/lng、手机号、负责人姓名、note 正文或密钥
       return {
+        kind: kd,
         order: isFinite(Number(x.order)) ? Number(x.order) : (idx + 1),
         short: String(x.short || "").trim().slice(0, 4),
         name: String(x.name || "").trim().slice(0, 40),
+        label: String(x.label || x.name || "").trim().slice(0, 40),
         dir: String(x.dir || "").trim().slice(0, 16),
         isUturn: Boolean(x.isUturn),
         state: st,
-        timeLabel: String(x.timeLabel || "").trim().slice(0, 16)
+        timeLabel: String(x.timeLabel || "").trim().slice(0, 16),
+        stakeText: String(x.stakeText || "").trim().slice(0, 32)
       };
     });
   }

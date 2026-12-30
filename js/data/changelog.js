@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.88";
+  const APP_VERSION = "v2.6.89";
   const CHANGELOG = [
+    {
+      version: "v2.6.89",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "抽离统一施工状态话术确认弹窗（openConstructionStatusCopyDialog）与话术生成纯函数（buildConstructionGroupMessage），覆盖 布设中 / 检查 / 撤场中 / 已撤场 / 整改 全部 5 种状态（先落盘再询复制，支持 ±1/±5 微调与整改说明实时预览）",
+        "新增 buildPatrolTimelineItems() 与彩色事件点样式（施/障/故/车/急/超，颜色+形状+单字标三重区分）；关闭施工状态弹窗自动写入 collapsedConstructionIds 收起入轨（零重复）",
+        "扩展 squadLiveStatuses.nodesSummary[] 轻量 kind/label/stakeText 字段（严格隐私白名单），同步适配实时看板「车辆巡查路段」只读彩色点"
+      ]
+    },
     {
       version: "v2.6.88",
       date: "2026-12-30",
