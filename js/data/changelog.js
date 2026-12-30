@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.76";
+  const APP_VERSION = "v2.6.77";
   const CHANGELOG = [
+    {
+      version: "v2.6.77",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "修复动态生成的「下一站」（如（12）黄田站）默认折叠为单行的 Bug：将 sharedExpandedEntryId 默认展开逻辑移至 predictNextNode() 追加节点之后，并自动跳过已打卡/已跳过节点"
+      ]
+    },
     {
       version: "v2.6.76",
       date: "2026-12-30",

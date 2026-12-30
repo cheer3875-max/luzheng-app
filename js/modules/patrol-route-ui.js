@@ -2078,12 +2078,6 @@
         ? assignConstructionsToLegs(entries, effDirs, openIssues)
         : { legMap: {}, unassigned: [] };
 
-      // 默认展开首个未打卡节点（同时仅展开 1 张）
-      if (!sharedExpandedEntryId || !entries.some(function (e) { return e && e.entryId === sharedExpandedEntryId; })) {
-        var firstTodo = entries.find(function (e) { return e && !e.skipped && !e.arrivedAt; });
-        sharedExpandedEntryId = firstTodo ? firstTodo.entryId : "";
-      }
-
       // 4. 紧凑手风琴时间线
       // 默认动态单下一站模式：不堆砌掉头后可能作废的后续站点，仅根据上一打卡站+方向推出下一张卡片
       var showAllMode = loadShowAllNodes();
@@ -2100,6 +2094,7 @@
               var newNext = {
                 entryId: "e_dyn_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1000),
                 nodeId: "", entryType: pred.nodeType, name: pred.name,
+                origOrder: entries.length,
                 stake: pred.stake, stakeM: pred.stakeM,
                 arrivedAt: "", leftAt: "", subLeftAt: "",
                 direction: pred.direction, didUturn: Boolean(pred.didUturn),
@@ -2110,9 +2105,20 @@
               };
               entries.push(newNext);
               currentRun.entries = entries;
+              effDirs = computeEffectiveDirections(entries);
+              activeEntryIdx = entries.length - 1;
+              legAssign = assignConstructionsToLegs(entries, effDirs, allSites);
+              if (trackIssuesOn) issueAssign = assignConstructionsToLegs(entries, effDirs, openIssues);
             }
           }
         }
+      }
+
+      // 必须在动态生成「下一站」之后再决定默认展开项，确保「下一站」始终默认展开为完整操作卡！
+      var firstTodoAfterDyn = entries.find(function (e) { return e && !e.skipped && !e.arrivedAt; });
+      var curExpEntry = entries.find(function (e) { return e && e.entryId === sharedExpandedEntryId; });
+      if (!curExpEntry || curExpEntry.skipped || curExpEntry.arrivedAt) {
+        sharedExpandedEntryId = firstTodoAfterDyn ? firstTodoAfterDyn.entryId : "";
       }
 
       // 4. 紧凑手风琴时间线（连续已完成/已跳过站压缩为 patrol-dot-chain 圆点串联轨）
