@@ -2450,6 +2450,67 @@
   /**
    * 统一获取当前 active 趟次（主页与弹窗共用唯一数据源，绝不各自维护分叉状态）。
    */
+  function archiveActiveRunsForShift(shiftId) {
+    var runs = loadRuns();
+    var nowIso = formatIsoWithOffset(Date.now());
+    var sealed = [];
+    runs.forEach(function (r) {
+      if (!r || r.deleted || r.status !== "active") return;
+      if (shiftId && r.shiftId && String(r.shiftId) !== String(shiftId)) return;
+      r.status = "finished";
+      r.finishedAt = r.finishedAt || nowIso;
+      r.updatedAt = Date.now();
+      if (App.CustomDB && typeof App.CustomDB.savePatrolRouteRun === "function") {
+        App.CustomDB.savePatrolRouteRun(r);
+      }
+      sealed.push(r);
+    });
+    sharedSelectedRunId = "";
+    sharedExpandedEntryId = "";
+    sharedDotDetailKey = "";
+    return sealed;
+  }
+
+  function startFreshRunForShift(shiftMeta) {
+    var m = shiftMeta || {};
+    var newShiftId = String(m.shiftId || ("sh_" + Date.now().toString(36)));
+    var runs = loadRuns();
+    var nowIso = formatIsoWithOffset(Date.now());
+    // 若同一 shiftId 下已有进行中路线（续巡），保留不重置
+    var existingSame = runs.find(function (r) { return r && !r.deleted && r.status === "active" && r.shiftId && String(r.shiftId) === newShiftId; });
+    if (existingSame) {
+      sharedSelectedRunId = existingSame.id;
+      return existingSame;
+    }
+    // 封存所有残留旧班次进行中路线（严禁丢弃历史记录）
+    runs.forEach(function (r) {
+      if (!r || r.deleted || r.status !== "active") return;
+      if (!r.shiftId || String(r.shiftId) !== newShiftId) {
+        r.status = "finished";
+        r.finishedAt = r.finishedAt || nowIso;
+        r.updatedAt = Date.now();
+        if (App.CustomDB && typeof App.CustomDB.savePatrolRouteRun === "function") {
+          App.CustomDB.savePatrolRouteRun(r);
+        }
+      }
+    });
+    var tpls = loadTemplates();
+    var tpl = findOrBuildTemplateForShift(tpls);
+    var fresh = createRunFromTemplate(tpl, {
+      shiftId: newShiftId,
+      shiftDate: m.shiftDate || nowIso.slice(0, 10),
+      shiftType: m.shiftType || "",
+      plateNo: m.plateNo || ""
+    });
+    if (App.CustomDB && typeof App.CustomDB.savePatrolRouteRun === "function") {
+      App.CustomDB.savePatrolRouteRun(fresh);
+    }
+    sharedSelectedRunId = fresh.id;
+    sharedExpandedEntryId = (fresh.entries && fresh.entries[0] && fresh.entries[0].entryId) || "";
+    sharedDotDetailKey = "";
+    return fresh;
+  }
+
   function getActiveRun(runsArg) {
     var runs = Array.isArray(runsArg) ? runsArg : loadRuns();
     if (sharedSelectedRunId) {
@@ -2505,6 +2566,7 @@
     });
     return {
       id: "prr_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 10000),
+      shiftId: o.shiftId ? String(o.shiftId) : "",
       squadId: getCurrentSquadId(),
       templateId: tpl.id || "",
       templateName: cleanTemplateDisplayName(tpl.name || "巡查路线"),
@@ -4907,6 +4969,8 @@
     buildNodesSummary: buildNodesSummary,
     buildLeaderLiveSnapshot: buildLeaderLiveSnapshot,
     createRunFromTemplate: createRunFromTemplate,
+    archiveActiveRunsForShift: archiveActiveRunsForShift,
+    startFreshRunForShift: startFreshRunForShift,
     renderInlineTimeline: renderInlineTimeline,
     renderAccordionTimeline: renderAccordionTimeline,
     openPatrolRouteModal: openPatrolRouteModal

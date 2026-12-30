@@ -4955,13 +4955,24 @@
         }
         current.vehicles[0].name = chosenVeh;
         current.vehicles[0].startKm = startKmRaw;
+        if (!dutySetupFromActive) {
+          current.shiftId = "sh_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1000);
+          if (App.PatrolRouteUI && typeof App.PatrolRouteUI.startFreshRunForShift === "function") {
+            App.PatrolRouteUI.startFreshRunForShift({
+              shiftId: current.shiftId,
+              shiftDate: current.date || App.Utils.formatDateOnly(new Date()),
+              shiftType: current.shiftKey || "",
+              plateNo: chosenVeh
+            });
+          }
+        }
         dutySetupFromActive = false;
         current.shiftLocked = true;
         lockedRouteExpanded = true;
         saveDutyStatus("active");
         persistDraft();
         App.renderCurrentTab();
-        App.UI.showToast("已开始巡查，已展开沿线施工 / 事件跟踪", "success");
+        App.UI.showToast("已开始巡查，已展开新巡查路线与沿线施工 / 事件", "success");
       });
 
       setupBtnRow.appendChild(backBtn);
@@ -6669,6 +6680,9 @@
               updatedAt: now
             };
 
+            if (App.PatrolRouteUI && typeof App.PatrolRouteUI.archiveActiveRunsForShift === "function") {
+              App.PatrolRouteUI.archiveActiveRunsForShift(current.shiftId || "");
+            }
             if (!Array.isArray(data.shiftHistory)) {
               data.shiftHistory = [];
             }

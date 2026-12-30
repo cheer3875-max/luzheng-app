@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.109";
+  const APP_VERSION = "v2.6.110";
   const CHANGELOG = [
+    {
+      version: "v2.6.110",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "修复归档后重新开班巡查路线未重置 Bug：为 patrolRouteRuns 增加可选 shiftId 绑定，归档时封存当前活跃路线（archiveActiveRunsForShift），新开班创建绑定新 shiftId 的全新 0 站路线（startFreshRunForShift），同 shiftId 刷新续巡完整保留进度"
+      ]
+    },
     {
       version: "v2.6.109",
       date: "2026-12-30",
