@@ -713,6 +713,13 @@
       lines.push(formatCompensationItemExport(item, { includePrice: true }));
     });
     lines.push("");
+    const adjVal = Number(record.adjustAmount) || 0;
+    if (adjVal !== 0) {
+      const rawTot = record.rawTotal !== undefined ? Number(record.rawTotal) : exactAdd([record.totalAmount, -adjVal]);
+      const adjSign = adjVal > 0 ? "+" : "-";
+      lines.push("原明细合计：¥" + formatExactDecimal(rawTot, 6));
+      lines.push("金额微调：" + adjSign + "¥" + formatExactDecimal(Math.abs(adjVal), 6) + (record.adjustNote ? ("（" + String(record.adjustNote).trim() + "）") : ""));
+    }
     lines.push("合计赔偿金额：¥" + formatExactDecimal(record.totalAmount, 6));
     return lines.join("\n");
   }
@@ -872,10 +879,31 @@
 
     const totalValueEl = document.createElement("span");
     totalValueEl.className = "total-bar-value";
+    const totalAdjustHintEl = document.createElement("span");
+    totalAdjustHintEl.className = "comp-adjust-hint";
 
+    function computeAdjustedTotal(rawTotal) {
+      const adj = Number(draft.adjustAmount) || 0;
+      const finalVal = exactAdd([rawTotal, adj]);
+      return finalVal < 0 ? 0 : finalVal;
+    }
+
+    let refreshStickyBar = null;
     function updateTotalDisplay() {
       const calc = calculateTotals(draft.items);
-      totalValueEl.textContent = "¥ " + App.Utils.formatMoney(calc.total);
+      const adj = Number(draft.adjustAmount) || 0;
+      const finalTotal = computeAdjustedTotal(calc.total);
+      totalValueEl.textContent = "¥ " + formatExactDecimal(finalTotal, 6);
+      if (adj !== 0) {
+        totalAdjustHintEl.textContent = "原 ¥" + formatExactDecimal(calc.total, 6) + " · 微调 " + (adj > 0 ? "+" : "-") + "¥" + formatExactDecimal(Math.abs(adj), 6);
+        totalAdjustHintEl.hidden = false;
+      } else {
+        totalAdjustHintEl.textContent = "";
+        totalAdjustHintEl.hidden = true;
+      }
+      if (typeof refreshStickyBar === "function") {
+        refreshStickyBar();
+      }
     }
 
     if (draft.items.length === 0) {
@@ -2214,13 +2242,117 @@
     // 总赔偿金额高亮区
     const totalBar = document.createElement("div");
     totalBar.className = "total-bar";
+    const totalLabelWrap = document.createElement("div");
+    totalLabelWrap.style.cssText = "display:flex;flex-direction:column;gap:2px;";
     const totalLabel = document.createElement("span");
     totalLabel.className = "total-bar-label";
     totalLabel.textContent = "总赔偿金额";
-    totalBar.appendChild(totalLabel);
+    totalLabelWrap.appendChild(totalLabel);
+    totalLabelWrap.appendChild(totalAdjustHintEl);
+    totalBar.appendChild(totalLabelWrap);
     totalBar.appendChild(totalValueEl);
     updateTotalDisplay();
     calcCard.appendChild(totalBar);
+
+    // 金额微调区（可选，支持快捷步进/去零/自定义精确正负小数与微调说明，严禁篡改原明细且不进位）
+    const adjDet = document.createElement("details");
+    adjDet.className = "comp-adjust-box";
+    if (Number(draft.adjustAmount) || draft.adjustNote) {
+      adjDet.open = true;
+    }
+    const adjSum = document.createElement("summary");
+    adjSum.className = "comp-adjust-summary";
+    adjSum.textContent = "金额微调（可选 · 步进 / 去零 / 协商核减）";
+    adjDet.appendChild(adjSum);
+
+    const adjBody = document.createElement("div");
+    adjBody.className = "comp-adjust-body";
+
+    const adjInputRow = document.createElement("div");
+    adjInputRow.className = "comp-adjust-input-row";
+    const adjInput = document.createElement("input");
+    adjInput.type = "text";
+    adjInput.setAttribute("inputmode", "decimal");
+    adjInput.className = "form-control";
+    adjInput.style.flex = "1";
+    adjInput.placeholder = "输入微调金额（如 -50 或 +20.5）";
+    adjInput.value = Number(draft.adjustAmount) ? String(draft.adjustAmount) : "";
+    adjInput.addEventListener("input", function () {
+      const cleaned = adjInput.value.replace(/[^\d.+\-]/g, "");
+      const num = parseFloat(cleaned);
+      draft.adjustAmount = Number.isFinite(num) ? num : 0;
+      updateTotalDisplay();
+    });
+
+    const adjNoteInput = document.createElement("input");
+    adjNoteInput.type = "text";
+    adjNoteInput.className = "form-control";
+    adjNoteInput.style.flex = "1.2";
+    adjNoteInput.placeholder = "微调说明（选填，如协商减免/去零头）";
+    adjNoteInput.value = String(draft.adjustNote || "");
+    adjNoteInput.addEventListener("input", function () {
+      draft.adjustNote = adjNoteInput.value;
+    });
+    adjInputRow.appendChild(adjInput);
+    adjInputRow.appendChild(adjNoteInput);
+    adjBody.appendChild(adjInputRow);
+
+    const adjBtnRow = document.createElement("div");
+    adjBtnRow.className = "comp-adjust-chips";
+    [
+      { label: "-100", delta: -100 },
+      { label: "-10", delta: -10 },
+      { label: "-1", delta: -1 },
+      { label: "+1", delta: 1 },
+      { label: "+10", delta: 10 },
+      { label: "+100", delta: 100 }
+    ].forEach(function (step) {
+      const sb = document.createElement("button");
+      sb.type = "button";
+      sb.className = "comp-adjust-chip";
+      sb.textContent = step.label;
+      sb.addEventListener("click", function () {
+        draft.adjustAmount = exactAdd([Number(draft.adjustAmount) || 0, step.delta]);
+        adjInput.value = draft.adjustAmount === 0 ? "" : formatExactDecimal(draft.adjustAmount, 6);
+        updateTotalDisplay();
+      });
+      adjBtnRow.appendChild(sb);
+    });
+
+    const dropFracBtn = document.createElement("button");
+    dropFracBtn.type = "button";
+    dropFracBtn.className = "comp-adjust-chip is-accent";
+    dropFracBtn.textContent = "去零(抹角分)";
+    dropFracBtn.addEventListener("click", function () {
+      const rawT = calculateTotals(draft.items).total;
+      const floored = Math.floor(rawT);
+      const diff = exactAdd([floored, -rawT]);
+      draft.adjustAmount = diff;
+      adjInput.value = diff === 0 ? "" : formatExactDecimal(diff, 6);
+      if (!draft.adjustNote && diff !== 0) {
+        draft.adjustNote = "抹去零头";
+        adjNoteInput.value = draft.adjustNote;
+      }
+      updateTotalDisplay();
+    });
+    adjBtnRow.appendChild(dropFracBtn);
+
+    const resetAdjBtn = document.createElement("button");
+    resetAdjBtn.type = "button";
+    resetAdjBtn.className = "comp-adjust-chip is-reset";
+    resetAdjBtn.textContent = "重置微调";
+    resetAdjBtn.addEventListener("click", function () {
+      draft.adjustAmount = 0;
+      draft.adjustNote = "";
+      adjInput.value = "";
+      adjNoteInput.value = "";
+      updateTotalDisplay();
+    });
+    adjBtnRow.appendChild(resetAdjBtn);
+    adjBody.appendChild(adjBtnRow);
+
+    adjDet.appendChild(adjBody);
+    calcCard.appendChild(adjDet);
 
     const actionRow = document.createElement("div");
     actionRow.className = "form-row-2";
@@ -2268,7 +2400,10 @@
         vehicleScenePos: draft.vehicleScenePos,
         damageDesc: draft.damageDesc,
         items: validItems,
-        totalAmount: calc.total
+        rawTotal: calc.total,
+        adjustAmount: Number(draft.adjustAmount) || 0,
+        adjustNote: String(draft.adjustNote || "").trim(),
+        totalAmount: computeAdjustedTotal(calc.total)
       });
     });
 
@@ -2344,7 +2479,10 @@
         vehicleScenePos: String(draft.vehicleScenePos || "").trim(),
         damageDesc: String(draft.damageDesc || "").trim(),
         items: validItems,
-        totalAmount: calc.total,
+        rawTotal: calc.total,
+        adjustAmount: Number(draft.adjustAmount) || 0,
+        adjustNote: String(draft.adjustNote || "").trim(),
+        totalAmount: computeAdjustedTotal(calc.total),
         createdAt: now,
         updatedAt: now
       };
@@ -2440,12 +2578,13 @@
       stickyBar.appendChild(stickyText);
       stickyBar.appendChild(topBtn);
 
-      function refreshStickyBar() {
+      refreshStickyBar = function () {
         const count = draft.items.length;
         stickyBar.hidden = count === 0;
         if (count > 0) {
           const calcNow = calculateTotals(draft.items);
-          stickyText.textContent = "已选 " + count + " 项 · 合计 ¥" + App.Utils.formatMoney(calcNow.total);
+          const finalNow = computeAdjustedTotal(calcNow.total);
+          stickyText.textContent = "已选 " + count + " 项 · 合计 ¥" + formatExactDecimal(finalNow, 6);
         }
       }
       refreshStickyBar();

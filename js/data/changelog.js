@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.126";
+  const APP_VERSION = "v2.6.127";
   const CHANGELOG = [
+    {
+      version: "v2.6.127",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "赔补偿计算器新增「金额微调（可选）」功能：支持 ±1/±10/±100 快捷步进、去零（抹角分）、自定义精确正负小数与微调说明；采用 BigInt exactAdd 严防浮点误差且绝不进位，同步呈现在合计条、悬浮条、保存记录与复制汇总中"
+      ]
+    },
     {
       version: "v2.6.126",
       date: "2026-12-31",
