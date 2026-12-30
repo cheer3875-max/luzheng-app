@@ -1617,7 +1617,7 @@
     var nameIn = document.createElement("input");
     nameIn.type = "text"; nameIn.className = "form-control";
     nameIn.placeholder = "名称（如：大旺站 / 机动班组 / 蕉园分离桥）";
-    var tempActionKey = "refuse_overload";
+    var tempActionKey = "uturn";
     var tollQuickWrap = document.createElement("div");
     tollQuickWrap.className = "section-stack";
     var stationChips = document.createElement("div");
@@ -1665,6 +1665,8 @@
     typeSel.addEventListener("change", function () {
       spWrap.style.display = typeSel.value === "special_check" ? "block" : "none";
       tollQuickWrap.style.display = typeSel.value === "toll_gate" ? "flex" : "none";
+      tempActionKey = typeSel.value === "toll_gate" ? "uturn" : "pass";
+      renderActionChips();
     });
     body.appendChild(App.UI.createFormGroup("插入类型", typeSel));
     body.appendChild(tollQuickWrap);
@@ -1687,6 +1689,9 @@
           nameIn.value = label;
           typeSel.value = /桥|隧道|控制区|广播/.test(label) ? "special_check" : (/拒超/.test(label) ? "toll_gate" : "custom");
           spWrap.style.display = typeSel.value === "special_check" ? "block" : "none";
+          tollQuickWrap.style.display = typeSel.value === "toll_gate" ? "flex" : "none";
+          tempActionKey = typeSel.value === "toll_gate" ? "uturn" : "pass";
+          renderActionChips();
         });
         chipWrap.appendChild(cBtn);
       });

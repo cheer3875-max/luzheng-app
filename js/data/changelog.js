@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.80";
+  const APP_VERSION = "v2.6.81";
   const CHANGELOG = [
+    {
+      version: "v2.6.81",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "「在此前插一条」弹窗：收费站默认动作改为「掉头」（uturn），专项检查默认「直行」（pass）且点选常用工作词条时正确隐藏收费站选项区"
+      ]
+    },
     {
       version: "v2.6.80",
       date: "2026-12-30",
