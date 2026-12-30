@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.81";
+  const APP_VERSION = "v2.6.82";
   const CHANGELOG = [
+    {
+      version: "v2.6.82",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "精简「更多 ▾」菜单：移除「交班装备（选填）」与「重开本趟 / 结束本趟」两项",
+        "将「改方向」改为「掉头」，新增「掉头 / 监控接报」弹窗：粘贴监控群故障车/事故/障碍物等消息自动识别类型、方向、桩号、车牌，支持「识别并置顶提醒」（顶部高亮条提供「复制发巡查」与「已到场/已清理」，点击完成自动移除提醒、插入巡查记录并联动记账统计），同时保留「仅掉头往对向」"
+      ]
+    },
     {
       version: "v2.6.81",
       date: "2026-12-30",

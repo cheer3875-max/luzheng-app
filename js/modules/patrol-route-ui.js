@@ -470,6 +470,126 @@
     closeRef = App.UI.openModal({ title: "选择巡查方向", bodyEl: body });
   }
 
+  var PENDING_ALERTS_KEY = "luzheng_pr_pending_alerts_v1";
+  function loadPendingAlerts() {
+    try {
+      var raw = global.localStorage && global.localStorage.getItem(PENDING_ALERTS_KEY);
+      var arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch (_) { return []; }
+  }
+  function savePendingAlerts(list) {
+    try { if (global.localStorage) global.localStorage.setItem(PENDING_ALERTS_KEY, JSON.stringify(Array.isArray(list) ? list : [])); } catch (_) {}
+  }
+
+  function parseMonitorAlertText(rawText) {
+    var s = String(rawText || "").replace(/\s+/g, " ").trim();
+    var kind = "突发事件";
+    var category = "none";
+    if (/故障车|抛锚|停在/.test(s)) { kind = "故障车"; category = "brokenVehicleHelped"; }
+    else if (/事故|撞|追尾|侧翻/.test(s)) { kind = "事故"; category = "accident"; }
+    else if (/障碍物|散落物|轮胎皮|铁块|木方|纸箱|石块|树枝/.test(s)) { kind = "障碍物"; category = "roadObstacles"; }
+    else if (/行人/.test(s)) { kind = "行人"; category = "pedestriansRemoved"; }
+    else if (/违停/.test(s)) { kind = "违停"; category = "illegalParkingRemoved"; }
+
+    var dir = "";
+    if (/广州方向|北行|上行/.test(s)) dir = "广州方向";
+    else if (/广西方向|怀集|南行|下行/.test(s)) dir = "广西方向";
+
+    var stakeM = s.match(/K\s*\d{3,4}(?:\s*\+\s*\d{1,3})?/i);
+    var stake = stakeM ? stakeM[0].replace(/\s+/g, "").toUpperCase() : "";
+    var plateM = s.match(/[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-Z][A-Z0-9]{4,6}/i);
+    var plate = plateM ? plateM[0].toUpperCase() : "";
+
+    return {
+      raw: s,
+      kind: kind,
+      category: category,
+      direction: dir,
+      stake: stake,
+      plate: plate,
+      summary: [kind, dir, stake, plate].filter(Boolean).join(" · ")
+    };
+  }
+
+  function openUturnOrAlertModal(currentRun, tpls, onDone) {
+    var body = document.createElement("div");
+    body.className = "section-stack";
+    var ta = document.createElement("textarea");
+    ta.className = "form-control";
+    ta.rows = 4;
+    ta.placeholder = "粘贴监控群发来的故障车、事故或障碍物信息（自动识别类型、方向、桩号、车牌）…";
+    body.appendChild(App.UI.createFormGroup("粘贴监控接报信息（选填）", ta));
+
+    var preview = document.createElement("div");
+    preview.className = "text-muted";
+    preview.style.cssText = "font-size:12px;min-height:20px;line-height:1.4;";
+    preview.textContent = "未粘贴信息时，可直接点下方「仅掉头往对向」。";
+    body.appendChild(preview);
+
+    ta.addEventListener("input", function () {
+      var p = parseMonitorAlertText(ta.value);
+      preview.textContent = ta.value.trim() ? ("识别结果：" + p.summary) : "未粘贴信息时，可直接点下方「仅掉头往对向」。";
+    });
+
+    var footer = document.createElement("div");
+    footer.style.cssText = "display:flex;gap:8px;width:100%;";
+    var onlyTurnBtn = document.createElement("button");
+    onlyTurnBtn.type = "button"; onlyTurnBtn.className = "btn btn-sm btn-outline"; onlyTurnBtn.style.flex = "1";
+    onlyTurnBtn.textContent = "仅掉头往对向";
+    var pinBtn = document.createElement("button");
+    pinBtn.type = "button"; pinBtn.className = "btn btn-sm btn-primary"; pinBtn.style.flex = "1.4";
+    pinBtn.textContent = "识别并置顶提醒";
+    footer.appendChild(onlyTurnBtn);
+    footer.appendChild(pinBtn);
+
+    var close = App.UI.openModal({ title: "掉头 / 监控接报", bodyEl: body, footerEl: footer });
+
+    onlyTurnBtn.addEventListener("click", function () {
+      close();
+      openDirectionPickerModal(function (kind, customTpl) {
+        var nextTpl = customTpl || (tpls.find(function (t) { return detectRouteKindFromName(t.name) === kind; }) || buildExampleTemplate(kind));
+        if (!customTpl) {
+          var prp = App.Modules && App.Modules["patrol-route-planner"];
+          if (prp && typeof prp.setActiveRouteByKind === "function") prp.setActiveRouteByKind(kind);
+        }
+        var nextRun = createRunFromTemplate(nextTpl);
+        currentRun.status = "finished";
+        currentRun.updatedAt = Date.now();
+        App.CustomDB.savePatrolRouteRun(currentRun);
+        App.CustomDB.savePatrolRouteRun(nextRun);
+        sharedSelectedRunId = nextRun.id;
+        sharedExpandedEntryId = (nextRun.entries[0] && nextRun.entries[0].entryId) || "";
+        if (typeof onDone === "function") onDone();
+      }, tpls);
+    });
+
+    pinBtn.addEventListener("click", function () {
+      var rawTxt = ta.value.trim();
+      if (!rawTxt) {
+        App.UI.showToast("请先粘贴监控接报信息", "warning");
+        ta.focus();
+        return;
+      }
+      var parsed = parseMonitorAlertText(rawTxt);
+      var list = loadPendingAlerts();
+      list.unshift({
+        id: "pa_" + Date.now().toString(36),
+        kind: parsed.kind,
+        category: parsed.category,
+        direction: parsed.direction || (currentRun && currentRun.entries && currentRun.entries[0] ? currentRun.entries[0].direction : "广州方向"),
+        stake: parsed.stake,
+        plate: parsed.plate,
+        raw: parsed.raw,
+        reportAt: formatIsoWithOffset(Date.now())
+      });
+      savePendingAlerts(list);
+      close();
+      App.UI.showToast("已识别并置顶提醒，到场/清理后点「已到场/已清理」记录", "success");
+      if (typeof onDone === "function") onDone();
+    });
+  }
+
   var sharedTimeDirtyMap = {};
   var sharedTimeDraftMap = {};
 
@@ -1966,19 +2086,6 @@
             App.UI.showToast(ok ? "已复制整班合并记录" : "复制失败", ok ? "success" : "warning");
           });
         });
-        addMoreAction("交班装备（选填）", function () { openEquipmentModal(currentRun, runs, rerender); });
-        addMoreAction(currentRun.status === "finished" ? "重开本趟" : "结束本趟", function () {
-          currentRun.status = currentRun.status === "finished" ? "active" : "finished";
-          currentRun.finishedAt = currentRun.status === "finished" ? formatIsoWithOffset(Date.now()) : "";
-          currentRun.updatedAt = Date.now();
-          App.CustomDB.savePatrolRouteRun(currentRun);
-          if (currentRun.status === "finished") {
-            var lastEntry = (currentRun.entries || [])[(currentRun.entries || []).length - 1] || { name: "四会中心站", direction: "" };
-            updateSquadLiveStatusFromEntry(currentRun, lastEntry, "standby", lastEntry.direction);
-          }
-          if (onChanged) onChanged();
-          rerender();
-        });
       }
       addMoreAction(loadShowAllNodes() ? "切换：仅显示下一站（推荐）" : "显示全部预设站点", function () {
         saveShowAllNodes(!loadShowAllNodes());
@@ -2047,7 +2154,80 @@
         root.appendChild(mismatch);
       }
 
-      // 1.5 极简单行方向栏（移除重复的路线大下拉框与「线路抬头」多行编辑框，保留「改方向」入口；旧 headerRouteLines 字段静默兼容）
+      // 置顶监控接报提醒条（故障车 / 事故 / 障碍物，到场或清理后自动移除并记录数据）
+      var pendingAlerts = loadPendingAlerts();
+      if (pendingAlerts.length > 0) {
+        pendingAlerts.forEach(function (al) {
+          var bar = document.createElement("div");
+          bar.style.cssText = "padding:8px 10px;border-radius:10px;border:1px solid rgba(245,158,11,0.55);background:rgba(245,158,11,0.14);display:flex;flex-direction:column;gap:6px;";
+          var top = document.createElement("div");
+          top.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;";
+          var lbl = document.createElement("strong");
+          lbl.style.cssText = "font-size:12.5px;color:#fbbf24;";
+          lbl.textContent = "置顶提醒 · " + [al.kind, al.direction, al.stake, al.plate].filter(Boolean).join(" ");
+          var tm = document.createElement("span");
+          tm.className = "text-muted"; tm.style.fontSize = "11px";
+          tm.textContent = al.reportAt ? (formatCNTime(al.reportAt) + " 接报") : "";
+          top.appendChild(lbl); top.appendChild(tm);
+          var rawLine = document.createElement("div");
+          rawLine.style.cssText = "font-size:12px;line-height:1.4;word-break:break-word;color:var(--text);";
+          rawLine.textContent = al.raw || "";
+          var opsBar = document.createElement("div");
+          opsBar.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;";
+          var copyAlBtn = document.createElement("button");
+          copyAlBtn.type = "button"; copyAlBtn.className = "btn btn-sm btn-outline pr-mini-btn"; copyAlBtn.textContent = "复制发巡查";
+          copyAlBtn.addEventListener("click", function () {
+            var txt = (al.reportAt ? (formatCNTime(al.reportAt) + "接监控中心来电，") : "") + (al.direction || "") + (al.stake || "") + (al.plate ? (" " + al.plate) : "") + " " + (al.kind || "突发情况") + "，接报后立即前往现场处置。";
+            App.Utils.copyText(txt).then(function (ok) {
+              App.UI.showToast(ok ? "已复制，可粘贴进巡查 App" : "复制失败", ok ? "success" : "warning");
+            });
+          });
+          var doneAlBtn = document.createElement("button");
+          doneAlBtn.type = "button"; doneAlBtn.className = "btn btn-sm btn-primary pr-mini-btn"; doneAlBtn.textContent = "已到场/已清理";
+          doneAlBtn.addEventListener("click", function () {
+            var nowIso = formatIsoWithOffset(Date.now());
+            var recTxt = (al.reportAt ? (formatCNTime(al.reportAt) + "接监控中心来电，") : "") +
+              formatCNTime(nowIso) + "已到达" + (al.direction || "") + (al.stake || "") +
+              (al.plate ? (" " + al.plate) : "") + "（" + (al.kind || "突发情况") + "）现场并处置完毕。";
+            if (currentRun) {
+              var insEntry = {
+                entryId: "e_al_" + Date.now().toString(36),
+                nodeId: "", origOrder: (currentRun.entries || []).length,
+                entryType: "custom",
+                name: [al.kind, al.stake].filter(Boolean).join(" "),
+                arrivedAt: nowIso, leftAt: nowIso, subLeftAt: "",
+                direction: al.direction || "广州方向", didUturn: false,
+                actionMode: "custom",
+                serviceAreaFlags: { hygieneScope: "", parkPrefix: "", lngConstructionEnclosed: false },
+                skipped: false, note: recTxt,
+                geo: null, autoMatchedIssueIds: [], linkedIssueIds: [], linkedConstructionIds: [], excludedIds: []
+              };
+              currentRun.entries.push(insEntry);
+              currentRun.updatedAt = Date.now();
+              App.CustomDB.savePatrolRouteRun(currentRun);
+              updateSquadLiveStatusFromEntry(currentRun, insEntry, "passed", insEntry.direction);
+            }
+            var ss = App.Modules && App.Modules["shift-stats"];
+            if (ss && typeof ss.recordPatrolQuickAction === "function" && al.category && al.category !== "none") {
+              try { ss.recordPatrolQuickAction({ category: al.category, qty: 1, label: al.kind }); } catch (_) {}
+            }
+            savePendingAlerts(loadPendingAlerts().filter(function (x) { return x && x.id !== al.id; }));
+            App.Utils.copyText(recTxt).then(function (ok) {
+              App.UI.showToast(ok ? "已移除提醒、记录数据并复制" : "已移除提醒并记录数据", "success");
+            });
+            if (onChanged) onChanged();
+            rerender();
+          });
+          opsBar.appendChild(copyAlBtn);
+          opsBar.appendChild(doneAlBtn);
+          bar.appendChild(top);
+          bar.appendChild(rawLine);
+          bar.appendChild(opsBar);
+          root.appendChild(bar);
+        });
+      }
+
+      // 1.5 极简单行方向栏（原「改方向」升级为「掉头」：支持粘贴监控接报置顶提醒或仅掉头）
       var dirBar = document.createElement("div");
       dirBar.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 2px;";
       var dirTxtEl = document.createElement("span");
@@ -2057,25 +2237,13 @@
       dirTxtEl.textContent = curKindSel === "gx_first" ? "先往广西（黄田→云东海）" : "先往广州（云东海→黄田）";
       var changeDirBtn = document.createElement("button");
       changeDirBtn.type = "button";
-      changeDirBtn.className = "btn btn-sm btn-ghost-subtle pr-mini-btn";
-      changeDirBtn.textContent = "改方向";
+      changeDirBtn.className = "btn btn-sm btn-outline pr-mini-btn";
+      changeDirBtn.textContent = "掉头";
       changeDirBtn.addEventListener("click", function () {
-        openDirectionPickerModal(function (kind, customTpl) {
-          var nextTpl = customTpl || (tpls.find(function (t) { return detectRouteKindFromName(t.name) === kind; }) || buildExampleTemplate(kind));
-          if (!customTpl) {
-            var prp = App.Modules && App.Modules["patrol-route-planner"];
-            if (prp && typeof prp.setActiveRouteByKind === "function") prp.setActiveRouteByKind(kind);
-          }
-          var nextRun = createRunFromTemplate(nextTpl);
-          currentRun.status = "finished";
-          currentRun.updatedAt = Date.now();
-          App.CustomDB.savePatrolRouteRun(currentRun);
-          App.CustomDB.savePatrolRouteRun(nextRun);
-          sharedSelectedRunId = nextRun.id;
-          sharedExpandedEntryId = (nextRun.entries[0] && nextRun.entries[0].entryId) || "";
+        openUturnOrAlertModal(currentRun, tpls, function () {
           if (typeof App.renderCurrentTab === "function") App.renderCurrentTab();
           else rerender();
-        }, tpls);
+        });
       });
       dirBar.appendChild(dirTxtEl);
       dirBar.appendChild(changeDirBtn);
@@ -3118,6 +3286,7 @@
     getShortStationLabel: getShortStationLabel,
     sanitizeNoteForDisplay: sanitizeNoteForDisplay,
     buildShiftTimeIso: buildShiftTimeIso,
+    parseMonitorAlertText: parseMonitorAlertText,
     assignConstructionsToLegs: assignConstructionsToLegs,
     validatePatrolCheckinGuard: validatePatrolCheckinGuard,
     validateEndTimeGuard: validateEndTimeGuard,
