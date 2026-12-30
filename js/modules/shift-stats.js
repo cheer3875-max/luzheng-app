@@ -4411,15 +4411,16 @@
       const routeHost = document.createElement("div");
       routeHost.id = "shift-route-embedded-host";
       routeHost.className = "shift-route-expanded-body";
-      // 巡查路线打卡（过站自动隐藏、期间施工直显于节点之间）直接内嵌于班组详情内
+      // 仅保留统一「巡查路线 + 站间施工/闭环事件跟踪」，移除下方重复的施工/事件双 tab 模块
       if (App.PatrolRouteUI && typeof App.PatrolRouteUI.renderInlineTimeline === "function") {
         App.PatrolRouteUI.renderInlineTimeline(routeHost);
+      } else {
+        App.Modules["patrol-checks"].renderShiftRoutePlanner(routeHost, {
+          locked: true,
+          embedded: true,
+          hideSummary: true
+        });
       }
-      App.Modules["patrol-checks"].renderShiftRoutePlanner(routeHost, {
-        locked: true,
-        embedded: true,
-        hideSummary: true
-      });
       shiftCard.appendChild(routeHost);
     }
 

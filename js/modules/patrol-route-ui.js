@@ -231,6 +231,13 @@
   // 模块级统一 UI 状态（主页内嵌与弹窗共享同一份 active 趟次，杜绝状态分叉）
   var sharedSelectedRunId = "";
   var sharedExpandedEntryId = "";
+  var TRACK_ISSUES_KEY = "luzheng_pr_track_issues_v1";
+  function loadTrackIssuesOn() {
+    try { return global.localStorage && global.localStorage.getItem(TRACK_ISSUES_KEY) === "1"; } catch (_) { return false; }
+  }
+  function saveTrackIssuesOn(val) {
+    try { if (global.localStorage) global.localStorage.setItem(TRACK_ISSUES_KEY, val ? "1" : "0"); } catch (_) {}
+  }
 
   // ==================== 正式路线模板（无示例①/②前缀，未知桩号留空） ====================
 
@@ -1032,7 +1039,21 @@
       var statusBadge = document.createElement("span");
       statusBadge.className = "pr-status-tag " + (currentRun && currentRun.status === "active" ? "is-active" : "is-idle");
       statusBadge.textContent = currentRun ? (currentRun.status === "active" ? "进行中" : "已结束") : "未开趟";
-      topBar.appendChild(statusBadge);
+      var topLeft = document.createElement("div");
+      topLeft.className = "pr-inline-ops";
+      topLeft.appendChild(statusBadge);
+      var trackIssuesOn = loadTrackIssuesOn();
+      var trackBtn = document.createElement("button");
+      trackBtn.type = "button";
+      trackBtn.className = "btn btn-sm " + (trackIssuesOn ? "btn-primary" : "btn-outline") + " pr-mini-btn";
+      trackBtn.textContent = trackIssuesOn ? "闭环跟踪：开" : "闭环跟踪";
+      trackBtn.setAttribute("aria-pressed", trackIssuesOn ? "true" : "false");
+      trackBtn.addEventListener("click", function () {
+        saveTrackIssuesOn(!trackIssuesOn);
+        rerender();
+      });
+      topLeft.appendChild(trackBtn);
+      topBar.appendChild(topLeft);
 
       var topOps = document.createElement("div");
       topOps.className = "pr-inline-ops";
@@ -1242,28 +1263,9 @@
       var bounds = getSquadStakeBounds();
 
       var legAssign = assignConstructionsToLegs(entries, effDirs, allSites);
-      if (openIssues.length > 0) {
-        var issDet = document.createElement("details");
-        issDet.className = "pr-rel-bar";
-        var issSum = document.createElement("summary");
-        issSum.textContent = "当班事件 (" + openIssues.length + ") · 点此展开/插入记录";
-        issDet.appendChild(issSum);
-        var issBody = document.createElement("div");
-        issBody.className = "pr-rel-body";
-        openIssues.slice(0, 10).forEach(function (ev) {
-          var row = document.createElement("div"); row.className = "pr-inline-cons-row is-issue";
-          var txt = document.createElement("span"); txt.className = "pr-inline-cons-txt";
-          txt.textContent = "事件 · " + (ev.stake ? (ev.stake + " ") : "") + String(ev.description || "").slice(0, 28);
-          var ops = document.createElement("div"); ops.className = "pr-inline-ops";
-          var insB = document.createElement("button"); insB.type = "button"; insB.className = "btn btn-sm btn-outline pr-mini-btn"; insB.textContent = "插入事件";
-          insB.addEventListener("click", function () { insertIssueEntry(currentRun, ev, activeEntryIdx, rerender); });
-          ops.appendChild(insB);
-          row.appendChild(txt); row.appendChild(ops);
-          issBody.appendChild(row);
-        });
-        issDet.appendChild(issBody);
-        root.appendChild(issDet);
-      }
+      var issueAssign = trackIssuesOn
+        ? assignConstructionsToLegs(entries, effDirs, openIssues)
+        : { legMap: {}, unassigned: [] };
 
       // 默认展开首个未打卡节点（同时仅展开 1 张）
       if (!sharedExpandedEntryId || !entries.some(function (e) { return e && e.entryId === sharedExpandedEntryId; })) {
@@ -1338,6 +1340,39 @@
             legCardBox.appendChild(cardEl);
           });
           root.appendChild(legCardBox);
+        }
+        if (trackIssuesOn && issueAssign.legMap[idx] && issueAssign.legMap[idx].length > 0) {
+          var legIssBox = document.createElement("div");
+          legIssBox.className = "pr-inline-leg-cons is-issue-leg";
+          issueAssign.legMap[idx].forEach(function (ev) {
+            var eCard = document.createElement("div");
+            eCard.className = "pr-leg-cons-card is-issue";
+            var eh = document.createElement("div"); eh.className = "pr-leg-cons-head";
+            var el = document.createElement("div"); el.className = "badge-row";
+            el.appendChild(App.UI.createBadge("事件", "danger"));
+            if (ev.stake) el.appendChild(App.UI.createBadge(ev.stake, "neutral"));
+            eh.appendChild(el);
+            eh.appendChild(App.UI.createBadge(ev.status || "待处理", "warning"));
+            eCard.appendChild(eh);
+            var ed = document.createElement("div");
+            ed.style.cssText = "font-size:12px;color:var(--text);word-break:break-word;";
+            ed.textContent = String(ev.description || "道路事件").slice(0, 80);
+            eCard.appendChild(ed);
+            var eOps = document.createElement("div"); eOps.className = "pr-inline-ops";
+            var openB = document.createElement("button"); openB.type = "button";
+            openB.className = "btn btn-sm btn-outline pr-mini-btn"; openB.textContent = "查看/闭环";
+            openB.addEventListener("click", function () {
+              var issM = App.Modules && App.Modules.issues;
+              if (issM && typeof issM.openIssueModal === "function") issM.openIssueModal(ev);
+            });
+            var insEB = document.createElement("button"); insEB.type = "button";
+            insEB.className = "btn btn-sm btn-primary pr-mini-btn"; insEB.textContent = "插入记录";
+            insEB.addEventListener("click", function () { insertIssueEntry(currentRun, ev, Math.max(0, idx - 1), rerender); });
+            eOps.appendChild(openB); eOps.appendChild(insEB);
+            eCard.appendChild(eOps);
+            legIssBox.appendChild(eCard);
+          });
+          root.appendChild(legIssBox);
         }
         if (!e.skipped) seq += 1;
         var dir = dirToLabel(e.direction || effDirs[idx] || "广州方向");
@@ -1534,6 +1569,28 @@
         root.appendChild(card);
       });
 
+      if (trackIssuesOn && issueAssign.unassigned.length > 0) {
+        var unIssDet = document.createElement("details");
+        unIssDet.className = "pr-rel-bar";
+        var unIssSum = document.createElement("summary");
+        unIssSum.textContent = "待定位事件（" + issueAssign.unassigned.length + "）· 点此查看/插入";
+        unIssDet.appendChild(unIssSum);
+        var unIssBody = document.createElement("div");
+        unIssBody.className = "pr-rel-body";
+        issueAssign.unassigned.slice(0, 12).forEach(function (ev) {
+          var row = document.createElement("div"); row.className = "pr-inline-cons-row is-issue";
+          var txt = document.createElement("span"); txt.className = "pr-inline-cons-txt";
+          txt.textContent = (ev.stake ? (ev.stake + " · ") : "") + String(ev.description || "").slice(0, 32);
+          var ops = document.createElement("div"); ops.className = "pr-inline-ops";
+          var insB = document.createElement("button"); insB.type = "button"; insB.className = "btn btn-sm btn-outline pr-mini-btn"; insB.textContent = "插入记录";
+          insB.addEventListener("click", function () { insertIssueEntry(currentRun, ev, activeEntryIdx, rerender); });
+          ops.appendChild(insB);
+          row.appendChild(txt); row.appendChild(ops);
+          unIssBody.appendChild(row);
+        });
+        unIssDet.appendChild(unIssBody);
+        root.appendChild(unIssDet);
+      }
       if (legAssign.unassigned.length > 0) {
         var unDet = document.createElement("details");
         unDet.className = "pr-rel-bar";

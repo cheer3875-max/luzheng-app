@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.60";
+  const APP_VERSION = "v2.6.61";
   const CHANGELOG = [
+    {
+      version: "v2.6.61",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "移除班组详情下方重复的「施工 (X) | 事件跟踪 (Y)」双 tab 模块，施工卡片统一直接展示在巡查路线站点之间",
+        "巡查路线顶部「进行中」旁新增「闭环跟踪」开关按钮（本地记忆状态）：开启后将未闭环事件按桩号区间与行驶方向直接放在相邻两站之间，支持一键「查看/闭环」与「插入记录」"
+      ]
+    },
     {
       version: "v2.6.60",
       date: "2026-12-30",
