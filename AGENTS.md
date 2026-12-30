@@ -110,3 +110,15 @@ div.Section0{page:Section0;}</style>
 ## Git 同步规范
 
 - 每次修改并经我确认后，先同步将 `sw.js` 里的缓存版本号加 1，再执行 `git add .`、`git commit -m "简短中文说明"`、`git push origin main` 推送到 GitHub。
+
+## 6. 数字与时间输入规范（长期门禁）
+
+后续所有页面新增或修改**时间、桩号、里程、赔补偿高精度小数、当班统计计数**输入时，必须遵守以下规范并优先复用 `js/modules/numeric-inputs.js`（`App.NumericInputs`）：
+
+- **禁用裸 `<input type="number">`**：一律使用 `type="text"` 配合 `inputmode="numeric"`（或 `decimal`）并禁用滚轮改值，避免手机端步进失真与误滚动改数。
+- **统一时间控件（`bindTimeField`）**：显示层输出 `HH:mm` / `HH时mm分`，底层统一存储带 `+08:00` 偏移 ISO；支持 4 位直输（`905` → `09:05`）、`±1 / ±5` 跨零点自动进退日期及 `timeDirty` 防覆盖锁。
+- **统一桩号控件（`bindStakeField`）**：复用 `App.RoadFeatures.bindStakeAutoFormat` 与 `App.PatrolRouteUI.bindInlineStakeLegGuard`，行内 `<span>` 更新提示，不抢焦点。
+- **统一里程控件（`bindOdometerField`）**：禁小数点，负差值或单班 `> 400 km` 经 `App.UI.confirmDialog()` 二次确认。
+- **统一赔补偿小数（`bindDecimalField`）**：无 `step` 属性限制，保留 `"1."` / `"1.0"` / `"0.478125"` 中间态；算量与汇总统一使用 `exactMul` / `exactAdd`（`BigInt`），**严禁 `Math.ceil` 与中间 `.toFixed(2)`**。
+- **统一计数步进器（`bindCounterField`）**：`>= 0` 防负数、`300 ms` 连击节流、支持直点输入。
+- **输入稳定性**：监听 `compositionstart` / `compositionend` 避开中文 IME 组合态；输入期间严禁回写焦点 `value`、严禁 `innerHTML` 重绘父容器、严禁弹「已暂存」Toast；停止输入 `800 ms` 静默落盘并在 `focusout` / `visibilitychange: hidden` / `pagehide` 兜底刷盘。

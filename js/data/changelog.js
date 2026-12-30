@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.84";
+  const APP_VERSION = "v2.6.85";
   const CHANGELOG = [
+    {
+      version: "v2.6.85",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "完成全库数字/时间输入审计（31 处 type=number、13 处 type=time、12 处 type=datetime-local），新增公共输入模块 js/modules/numeric-inputs.js（App.NumericInputs）统一封装 5 类标准输入绑定器",
+        "在根目录 AGENTS.md 沉淀《数字与时间输入规范》长期门禁；同步注册 index.html 与 sw.js（共 63 脚本）并新增专项单元测试 test-numeric-inputs.cjs"
+      ]
+    },
     {
       version: "v2.6.84",
       date: "2026-12-30",
