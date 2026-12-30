@@ -872,6 +872,93 @@
     App.UI.showToast(rec.feedback || "已确认进场", rec.counted ? "success" : "info");
   }
 
+  function openWithdrawConfirmDialog(site, onDone) {
+    const msg = buildStageGroupMsg(site, "已撤场");
+    const body = document.createElement("div");
+    body.className = "section-stack";
+
+    const msgBox = document.createElement("div");
+    msgBox.style.cssText = "padding:8px 10px;border-radius:8px;border:1px solid var(--border-color,rgba(148,163,184,0.35));background:rgba(15,23,42,0.3);font-size:13px;line-height:1.5;";
+    msgBox.textContent = msg;
+    body.appendChild(msgBox);
+
+    const countRow = document.createElement("label");
+    countRow.className = "inline-check-row";
+    countRow.style.marginTop = "6px";
+    const countCb = document.createElement("input");
+    countCb.type = "checkbox";
+    countCb.className = "routine-checkbox";
+    countCb.style.marginTop = "0";
+    countCb.checked = loadExitCountsAsCheck();
+    const countTxt = document.createElement("span");
+    countTxt.style.fontSize = "13px";
+    countTxt.textContent = "计入当班检查次数（可在「设置」修改默认）";
+    countRow.appendChild(countCb);
+    countRow.appendChild(countTxt);
+    body.appendChild(countRow);
+
+    const footer = document.createElement("div");
+    footer.style.cssText = "display:flex;gap:8px;width:100%;flex-wrap:wrap;";
+    let closeFn = null;
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-sm btn-ghost-subtle";
+    cancelBtn.textContent = "取消";
+    cancelBtn.addEventListener("click", function () { if (closeFn) closeFn(); });
+
+    const onlyBtn = document.createElement("button");
+    onlyBtn.type = "button";
+    onlyBtn.className = "btn btn-sm btn-outline";
+    onlyBtn.style.flex = "1";
+    onlyBtn.textContent = "仅确认撤场";
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "btn btn-sm btn-primary";
+    copyBtn.style.flex = "1.3";
+    copyBtn.textContent = "撤场并复制发群";
+
+    function applyWithdraw(shouldCopy) {
+      const shouldCount = Boolean(countCb.checked);
+      if (closeFn) closeFn();
+      const nowText = shortNow();
+      site.exitStatus = "已撤场";
+      site.exitedAt = nowText;
+      site.status = "已结束";
+      const ctx = getShiftCtx();
+      const shiftId = ctx.date + "_" + ctx.shiftKey;
+      if (shouldCount) {
+        recordConstructionAction(site, "withdraw");
+      } else {
+        getConstructionActionLogs().forEach(function (l) {
+          if (l && l.siteId === site.id && l.shiftId === shiftId && l.action === "withdraw" && !l.revoked) {
+            l.revoked = true;
+          }
+        });
+        recomputeShiftConstructionStat(ctx.date, ctx.shiftKey, { allowZeroWhenNoLogs: true });
+      }
+      site.updatedAt = Date.now();
+      App.commitData();
+      if (shouldCopy) {
+        App.Utils.copyText(msg).then(function (copied) {
+          App.UI.showToast(copied ? "已撤场并复制发群文案" : "已撤场（复制失败）", copied ? "success" : "warning");
+        });
+      } else {
+        App.UI.showToast(shouldCount ? "已标记「已撤场」（已计入检查次数）" : "已标记「已撤场」（未计入检查次数）", "info");
+      }
+      if (typeof onDone === "function") onDone();
+    }
+
+    onlyBtn.addEventListener("click", function () { applyWithdraw(false); });
+    copyBtn.addEventListener("click", function () { applyWithdraw(true); });
+
+    footer.appendChild(cancelBtn);
+    footer.appendChild(onlyBtn);
+    footer.appendChild(copyBtn);
+    closeFn = App.UI.openModal({ title: "确认已撤场", bodyEl: body, footerEl: footer });
+  }
+
   function setConstructionExitStatus(site, nextExit) {
     site.exitStatus = nextExit;
     const nowText = shortNow();
@@ -892,14 +979,7 @@
       return;
     }
     if (nextExit === "已撤场") {
-      site.exitedAt = nowText;
-      site.status = "已结束";
-      if (loadExitCountsAsCheck()) {
-        recordConstructionAction(site, "withdraw");
-      }
-      site.updatedAt = Date.now();
-      App.commitData();
-      promptCopyStageGroupMsg(site, "已撤场");
+      openWithdrawConfirmDialog(site);
       return;
     }
     // 撤销撤场恢复为在施
@@ -3818,6 +3898,7 @@
     saveExitCountsAsCheck: saveExitCountsAsCheck,
     buildStageGroupMsg: buildStageGroupMsg,
     promptCopyStageGroupMsg: promptCopyStageGroupMsg,
+    openWithdrawConfirmDialog: openWithdrawConfirmDialog,
     buildActiveConstructionHandoverBlock: buildActiveConstructionHandoverBlock
   };
 })(window);

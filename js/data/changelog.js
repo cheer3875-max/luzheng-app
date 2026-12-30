@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.123";
+  const APP_VERSION = "v2.6.124";
   const CHANGELOG = [
+    {
+      version: "v2.6.124",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "点击施工「已撤场」时新增确认弹窗：提供「计入当班检查次数」勾选框（默认读取「设置」开关，可单次临时调整）、发群话术预览及「仅确认撤场 / 撤场并复制发群」双按钮"
+      ]
+    },
     {
       version: "v2.6.123",
       date: "2026-12-31",

@@ -4038,11 +4038,14 @@
                     return;
                   }
                   if (stCfg.k === "已撤场") {
+                    if (pcMod && typeof pcMod.openWithdrawConfirmDialog === "function") {
+                      pcMod.openWithdrawConfirmDialog(cs, rerender);
+                      return;
+                    }
                     cs.exitStatus = "已撤场";
                     cs.status = "已结束";
                     persistSite();
-                    if (pcMod && typeof pcMod.promptCopyStageGroupMsg === "function") pcMod.promptCopyStageGroupMsg(cs, "已撤场");
-                    else openConstructionStatusCopyDialog(cs, "已撤场", { onDone: rerender });
+                    openConstructionStatusCopyDialog(cs, "已撤场", { onDone: rerender });
                     return;
                   }
                   if (stCfg.k === "撤场中" || stCfg.k === "正在撤场") {
