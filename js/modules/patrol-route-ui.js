@@ -2096,6 +2096,19 @@
         rerender();
       });
       topLeft.appendChild(trackBtn);
+      if (currentRun) {
+        var topUturnBtn = document.createElement("button");
+        topUturnBtn.type = "button";
+        topUturnBtn.className = "btn btn-sm btn-outline pr-mini-btn";
+        topUturnBtn.textContent = "掉头";
+        topUturnBtn.addEventListener("click", function () {
+          openUturnOrAlertModal(currentRun, tpls, function () {
+            if (typeof App.renderCurrentTab === "function") App.renderCurrentTab();
+            else rerender();
+          });
+        });
+        topLeft.appendChild(topUturnBtn);
+      }
       topBar.appendChild(topLeft);
 
       var topOps = document.createElement("div");
@@ -2330,27 +2343,7 @@
         });
       }
 
-      // 1.5 极简单行方向栏（原「改方向」升级为「掉头」：支持粘贴监控接报置顶提醒或仅掉头）
-      var dirBar = document.createElement("div");
-      dirBar.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 2px;";
-      var dirTxtEl = document.createElement("span");
-      dirTxtEl.className = "text-muted";
-      dirTxtEl.style.fontSize = "12.5px";
-      var curKindSel = detectRouteKindFromName(currentRun.templateName) || detectShiftRouteKind() || "gz_first";
-      dirTxtEl.textContent = curKindSel === "gx_first" ? "出发方向：往广西" : "出发方向：往广州";
-      var changeDirBtn = document.createElement("button");
-      changeDirBtn.type = "button";
-      changeDirBtn.className = "btn btn-sm btn-outline pr-mini-btn";
-      changeDirBtn.textContent = "掉头";
-      changeDirBtn.addEventListener("click", function () {
-        openUturnOrAlertModal(currentRun, tpls, function () {
-          if (typeof App.renderCurrentTab === "function") App.renderCurrentTab();
-          else rerender();
-        });
-      });
-      dirBar.appendChild(dirTxtEl);
-      dirBar.appendChild(changeDirBtn);
-      root.appendChild(dirBar);
+      // 已移除重复的「出发方向：XX」整行（始发方向统一由顶卡方向胶囊展示，「掉头」按钮已迁至「进行中 | 闭环跟踪」行）
 
       // 3. 在施施工 (X) · 当班事件 (Y) 顶部紧凑折叠条（不再全堆在 (1) 四会中心站下面！）
       var entries = Array.isArray(currentRun.entries) ? currentRun.entries : [];

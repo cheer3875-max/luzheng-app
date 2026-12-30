@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.87";
+  const APP_VERSION = "v2.6.88";
   const CHANGELOG = [
+    {
+      version: "v2.6.88",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "班组顶卡第一行升级为紧凑语义方向胶囊（「往广州 ↑」蓝 / 「往广西 ↓」青绿，支持点击弹窗一键切换本趟出发方向，适配深浅双主题与 360px 窄屏）",
+        "移除「详情」内重复的「出发方向：XX」整行；原「掉头」按钮紧凑迁至「进行中 | 闭环跟踪」行内，保留完整接报置顶与掉头功能"
+      ]
+    },
     {
       version: "v2.6.87",
       date: "2026-12-30",

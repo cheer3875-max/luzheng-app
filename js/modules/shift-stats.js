@@ -4224,9 +4224,52 @@
         if (/路线二|先黄田|先往广西|往广西|南往北/.test(s)) return "往广西";
         return s || "暂未选方向";
       }
-      routeSpan.textContent = " · " + (activeRouteInfo ? formatRouteDirectionLabel(activeRouteInfo.name) : "暂未选方向");
+      const curDirLbl = activeRouteInfo ? formatRouteDirectionLabel(activeRouteInfo.name) : "";
+      infoSpan.style.cssText = "display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;";
       infoSpan.appendChild(mainStrong);
-      infoSpan.appendChild(routeSpan);
+      if (curDirLbl === "往广州" || curDirLbl === "往广西") {
+        const dirPill = document.createElement("span");
+        dirPill.className = "shift-dir-pill " + (curDirLbl === "往广州" ? "is-gz" : "is-gx");
+        dirPill.setAttribute("role", "button");
+        dirPill.setAttribute("tabindex", "0");
+        dirPill.setAttribute("aria-label", "切换本趟出发方向，当前：" + curDirLbl);
+        dirPill.textContent = curDirLbl === "往广州" ? "往广州 ↑" : "往广西 ↓";
+        function openTopDirSwitch(ev) {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          const prp = App.Modules && App.Modules["patrol-route-planner"];
+          if (!App.UI || typeof App.UI.openModal !== "function") return;
+          const b = document.createElement("div");
+          b.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:10px;";
+          let closeRef = null;
+          [
+            { k: "gz_first", lbl: "往广州 ↑" },
+            { k: "gx_first", lbl: "往广西 ↓" }
+          ].forEach(function (it) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn " + ((it.k === "gz_first" && curDirLbl === "往广州") || (it.k === "gx_first" && curDirLbl === "往广西") ? "btn-primary" : "btn-outline");
+            btn.style.minHeight = "48px";
+            btn.textContent = it.lbl;
+            btn.addEventListener("click", function () {
+              if (prp && typeof prp.setActiveRouteByKind === "function") prp.setActiveRouteByKind(it.k);
+              if (closeRef) closeRef();
+              App.renderCurrentTab();
+            });
+            b.appendChild(btn);
+          });
+          closeRef = App.UI.openModal({ title: "切换本趟出发方向", bodyEl: b });
+        }
+        dirPill.addEventListener("click", openTopDirSwitch);
+        dirPill.addEventListener("keydown", function (ev) {
+          if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openTopDirSwitch(ev); }
+        });
+        infoSpan.appendChild(dirPill);
+      } else {
+        const routeSpan = document.createElement("span");
+        routeSpan.className = "text-muted";
+        routeSpan.textContent = " · 暂未选方向";
+        infoSpan.appendChild(routeSpan);
+      }
 
       // 中间空白处动态提示文字（桌面端完整文案，手机窄屏自动精简）
       const hintSpan = document.createElement("span");
