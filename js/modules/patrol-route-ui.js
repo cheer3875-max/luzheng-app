@@ -267,6 +267,87 @@
   var sharedSelectedRunId = "";
   var sharedExpandedEntryId = "";
   var TRACK_ISSUES_KEY = "luzheng_pr_track_issues_v1";
+  var lastConstructionInsertTs = {};
+  var SAME_LOCATION_PAIRS = {
+    "四会中心站|龙甫服务区南区": true,
+    "龙甫服务区南区|四会中心站": true,
+    "四会中心站|龙甫服务区北区": true,
+    "龙甫服务区北区|四会中心站": true
+  };
+
+  /**
+   * 80 km/h 站间防误点双重校验纯函数：
+   * 1) 顺序防跳点：前方仍有未打卡且未跳过站点 -> kind: "order"
+   * 2) 物理最小耗时（基于完整秒级 ISO 时间戳）：
+   *    - 同址节点豁免 (0s)
+   *    - 时间倒流 (<0s) -> kind: "time_backward"
+   *    - 已知桩号/距离 (distanceKm > 0): minSeconds = distanceKm * 45 (80 km/h) -> 超速 kind: "speed"
+   *    - 无桩号异址站点: 30s 最小冷却 -> kind: "cooldown"
+   */
+  function validatePatrolCheckinGuard(prevEntry, targetEntry, targetTimeIso, options) {
+    var o = options || {};
+    if (o.hasPriorUnchecked) {
+      return {
+        ok: false,
+        kind: "order",
+        message: "前面还有「" + (o.priorUncheckedName || "前一站") + "」尚未打卡，确定跳过直接打卡「" + ((targetEntry && targetEntry.name) || "此站") + "」吗？"
+      };
+    }
+    if (!prevEntry || !prevEntry.arrivedAt) return { ok: true };
+    var pName = String(prevEntry.name || "").trim();
+    var tName = String((targetEntry && targetEntry.name) || "").trim();
+    if (pName === tName || SAME_LOCATION_PAIRS[pName + "|" + tName]) {
+      return { ok: true };
+    }
+    var prevMs = parseTimeMs(prevEntry.arrivedAt);
+    var currMs = parseTimeMs(targetTimeIso);
+    if (!prevMs || !currMs) return { ok: true };
+    var elapsedSec = Math.round((currMs - prevMs) / 1000);
+    if (elapsedSec < 0) {
+      return {
+        ok: false,
+        kind: "time_backward",
+        elapsedSec: elapsedSec,
+        message: "打卡时间早于上一站「" + pName + "」（" + formatCNTime(prevMs) + "），疑似时间倒流，仍要继续吗？"
+      };
+    }
+    var distanceKm = Number(o.distanceKm) > 0 ? Number(o.distanceKm) : 0;
+    if (!distanceKm) {
+      var s1 = resolveEntryStakeM(prevEntry);
+      var s2 = resolveEntryStakeM(targetEntry);
+      if (s1 !== null && s2 !== null && s1 !== s2) {
+        distanceKm = Math.abs(s2 - s1) / 1000;
+      }
+    }
+    if (distanceKm > 0) {
+      var minSeconds = distanceKm * 45; // 80 km/h => 45 sec/km
+      if (elapsedSec < minSeconds) {
+        var mins = Math.floor(elapsedSec / 60);
+        var secs = elapsedSec % 60;
+        var speedKmh = elapsedSec > 0 ? (distanceKm / (elapsedSec / 3600)) : 999;
+        return {
+          ok: false,
+          kind: "speed",
+          distanceKm: Math.round(distanceKm * 100) / 100,
+          elapsedSec: elapsedSec,
+          minSeconds: Math.round(minSeconds),
+          speedKmh: Math.round(speedKmh * 10) / 10,
+          message: "相距 " + (Math.round(distanceKm * 100) / 100) + " km，仅间隔 " + mins + " 分 " + secs + " 秒（均速约 " + (Math.round(speedKmh * 10) / 10) + " km/h，超过 80 km/h 上限）"
+        };
+      }
+      return { ok: true, distanceKm: distanceKm, elapsedSec: elapsedSec };
+    }
+    if (elapsedSec < 30) {
+      return {
+        ok: false,
+        kind: "cooldown",
+        elapsedSec: elapsedSec,
+        minSeconds: 30,
+        message: "距上一站「" + pName + "」仅间隔 " + elapsedSec + " 秒（低于 30 秒冷却），确认不是误点吗？"
+      };
+    }
+    return { ok: true, elapsedSec: elapsedSec };
+  }
   function loadTrackIssuesOn() {
     try { return global.localStorage && global.localStorage.getItem(TRACK_ISSUES_KEY) === "1"; } catch (_) { return false; }
   }
@@ -960,7 +1041,7 @@
         entryId: "e_ins_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1000),
         nodeId: "", entryType: entryType, name: nm,
         arrivedAt: nowIso, leftAt: "", subLeftAt: "", direction: curDir, didUturn: false,
-        actionMode: t === "toll_gate" ? "assist_refuse_uturn" : "custom",
+        actionMode: t === "toll_gate" ? "refuse_overload" : "custom",
         serviceAreaFlags: { hygieneScope: "", parkPrefix: "", lngConstructionEnclosed: false },
         skipped: false,
         note: renderNodeNoteTemplate(tpl, { name: nm, arrivedAt: nowIso, direction: curDir }),
@@ -976,8 +1057,50 @@
     });
   }
 
-  function insertConstructionCheckEntry(run, site, afterIdx, onDone) {
-    var nowIso = formatIsoWithOffset(Date.now());
+  function insertConstructionCheckEntry(run, site, afterIdx, onDone, opts) {
+    var forceNew = Boolean(opts && opts.addNewRecheck);
+    var siteIdStr = String((site && site.id) || "");
+    var lockKey = String((run && run.id) || "") + "|" + siteIdStr;
+    var nowMs = Date.now();
+    // 800ms 点击防抖锁，杜绝连点重复写入 3 条
+    if (lastConstructionInsertTs[lockKey] && (nowMs - lastConstructionInsertTs[lockKey]) < 800) {
+      return;
+    }
+    lastConstructionInsertTs[lockKey] = nowMs;
+    var nowIso = formatIsoWithOffset(nowMs);
+    var prevChecked = (run.entries || []).slice(0, Math.max(0, afterIdx + 1)).reverse().find(function (x) { return x && !x.skipped && x.arrivedAt; });
+    if (prevChecked && parseTimeMs(nowIso) < parseTimeMs(prevChecked.arrivedAt)) {
+      if (App.UI && typeof App.UI.showToast === "function") {
+        App.UI.showToast("注意：当前时间早于上一站「" + prevChecked.name + "」，请核对时序", "warning");
+      }
+    }
+    // 同施工 ID 默认更新原关联条目，避免重复插入
+    if (!forceNew && siteIdStr) {
+      var existingIdx = (run.entries || []).findIndex(function (x) {
+        return x && x.entryType === "construction_check" && Array.isArray(x.linkedConstructionIds) && x.linkedConstructionIds.indexOf(siteIdStr) !== -1;
+      });
+      if (existingIdx >= 0) {
+        var dirEx = dirToLabel(site.direction || run.entries[existingIdx].direction || "广西方向");
+        var projEx = String(site.content || site.title || site.project || site.name || "涉路施工").trim();
+        var txtEx = EXTRA_TEMPLATES.construction_check
+          .replace("{开始时间}", formatCNTime(nowIso))
+          .replace("{结束时间}", formatCNTime(nowIso))
+          .replace("{方向}", dirEx)
+          .replace("{桩号}", String(site.stake || ""))
+          .replace("{施工单位}", String(site.unit || site.company || ""))
+          .replace("{施工项目}", projEx)
+          .replace("{封闭车道}", String(site.closedLane || site.lanes || "施工车道"))
+          .replace("{通行车道}", String(site.passableLane || "其余车道"));
+        run.entries[existingIdx].arrivedAt = nowIso;
+        run.entries[existingIdx].leftAt = nowIso;
+        run.entries[existingIdx].note = txtEx;
+        run.updatedAt = nowMs;
+        App.CustomDB.savePatrolRouteRun(run);
+        if (App.UI && typeof App.UI.showToast === "function") App.UI.showToast("已更新该施工检查记录（未重复新增）", "success");
+        if (typeof onDone === "function") onDone();
+        return;
+      }
+    }
     var dir = dirToLabel(site.direction || (run.entries[afterIdx] && run.entries[afterIdx].direction) || "广西方向");
     var projName = String(site.name || site.content || site.project || "涉路施工").trim();
     var text = EXTRA_TEMPLATES.construction_check
@@ -1537,7 +1660,8 @@
         var dir = dirToLabel(e.direction || effDirs[idx] || "广州方向");
         var isExpanded = sharedExpandedEntryId === e.entryId;
         // 修正掉头方向文案：节点本身存储的就是掉头后的驶离方向（黄田->往广州，云东海->往广西）
-        var uturnText = e.didUturn ? ("掉头→" + shortDirLabel(dir)) : shortDirLabel(dir);
+        var isTrueUturn = Boolean(e.didUturn) && e.actionMode !== "pass" && e.actionMode !== "refuse_overload" && e.actionMode !== "plaza_and_refuse";
+        var uturnText = isTrueUturn ? ("掉头→" + shortDirLabel(dir)) : shortDirLabel(dir);
         var badgeSuffix = e.recheckBadge ? (" · " + e.recheckBadge) : "";
 
         if (!isExpanded) {
@@ -1553,32 +1677,56 @@
           });
           row.appendChild(left);
 
+          var isNextTodo = !e.skipped && !e.arrivedAt && idx === activeEntryIdx;
           var rightBtn = document.createElement("button");
           rightBtn.type = "button";
-          rightBtn.className = e.arrivedAt ? "pr-time-pill" : "btn btn-sm btn-primary pr-mini-btn";
+          rightBtn.className = e.arrivedAt ? "pr-time-pill" : ("btn btn-sm " + (isNextTodo ? "btn-primary" : "btn-outline") + " pr-mini-btn");
           rightBtn.textContent = e.skipped ? "恢复" : (e.arrivedAt ? formatCNTime(e.arrivedAt) : "打卡");
           rightBtn.addEventListener("click", function (ev) {
             if (ev && ev.stopPropagation) ev.stopPropagation();
             if (e.skipped) {
               e.skipped = false;
-            } else if (!e.arrivedAt) {
-              e.arrivedAt = formatIsoWithOffset(Date.now());
-              e.note = renderNodeNoteTemplate(e.note || "{开始时间}到达{节点}，沿途路况正常。", Object.assign({}, e, { direction: dir }));
-              var nextTodo = entries.slice(idx + 1).find(function (x) { return x && !x.skipped && !x.arrivedAt; });
-              sharedExpandedEntryId = nextTodo ? nextTodo.entryId : "";
-              updateSquadLiveStatusFromEntry(currentRun, e, e.entryType === "service_area" ? "checking" : "passed", dir);
-              App.Utils.copyText(e.note).then(function (ok) {
-                App.UI.showToast(ok ? ("已打卡「" + e.name + "」并复制") : ("已打卡「" + e.name + "」"), "success");
-              });
-            } else {
+              currentRun.updatedAt = Date.now();
+              App.CustomDB.savePatrolRouteRun(currentRun);
+              if (onChanged) onChanged();
+              rerender();
+              return;
+            }
+            if (e.arrivedAt) {
               sharedExpandedEntryId = e.entryId;
               rerender();
               return;
             }
-            currentRun.updatedAt = Date.now();
-            App.CustomDB.savePatrolRouteRun(currentRun);
-            if (onChanged) onChanged();
-            rerender();
+            var nowIso = formatIsoWithOffset(Date.now());
+            var priorUnchecked = entries.slice(0, idx).find(function (x) { return x && !x.skipped && !x.arrivedAt; });
+            var prevChecked = entries.slice(0, idx).reverse().find(function (x) { return x && !x.skipped && x.arrivedAt; });
+            var guard = validatePatrolCheckinGuard(prevChecked, e, nowIso, {
+              hasPriorUnchecked: Boolean(priorUnchecked),
+              priorUncheckedName: priorUnchecked ? priorUnchecked.name : ""
+            });
+            var doCheckin = function () {
+              e.arrivedAt = nowIso;
+              e.note = renderNodeNoteTemplate(e.note || "{开始时间}到达{节点}，沿途路况正常。", Object.assign({}, e, { direction: dir }));
+              var nextTodo = entries.slice(idx + 1).find(function (x) { return x && !x.skipped && !x.arrivedAt; });
+              sharedExpandedEntryId = nextTodo ? nextTodo.entryId : "";
+              updateSquadLiveStatusFromEntry(currentRun, e, e.entryType === "service_area" ? "checking" : "passed", dir);
+              currentRun.updatedAt = Date.now();
+              App.CustomDB.savePatrolRouteRun(currentRun);
+              App.Utils.copyText(e.note).then(function (ok) {
+                App.UI.showToast(ok ? ("已打卡「" + e.name + "」并复制") : ("已打卡「" + e.name + "」"), "success");
+              });
+              if (onChanged) onChanged();
+              rerender();
+            };
+            if (!guard.ok && App.UI && typeof App.UI.confirmDialog === "function") {
+              App.UI.confirmDialog(
+                guard.kind === "order" ? "顺序提醒" : "行程时序提醒",
+                guard.message,
+                { confirmText: guard.kind === "order" ? "跳过并打卡" : "确认补录", cancelText: "取消（误点了）" }
+              ).then(function (ok) { if (ok) doCheckin(); });
+              return;
+            }
+            doCheckin();
           });
           row.appendChild(rightBtn);
           root.appendChild(row);
@@ -1906,6 +2054,7 @@
     relocateSkippedEntry: relocateSkippedEntry,
     undoRelocatedEntry: undoRelocatedEntry,
     assignConstructionsToLegs: assignConstructionsToLegs,
+    validatePatrolCheckinGuard: validatePatrolCheckinGuard,
     formatSquadLiveStatusInfo: formatSquadLiveStatusInfo,
     updateSquadLiveStatusFromEntry: updateSquadLiveStatusFromEntry,
     buildLeaderLiveSnapshot: buildLeaderLiveSnapshot,

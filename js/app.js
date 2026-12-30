@@ -541,13 +541,13 @@
     if (!fab) {
       return;
     }
-    // 仅在「事件跟踪」页面显示右下角悬浮「+」按钮，其他页面保持隐藏避免遮挡
-    if (state.activeTab === "issues") {
+    // 在「事件跟踪」与「当班巡查」页面显示右下角悬浮「+」按钮（分别承接新增事件/索赔与监控发群快报器）
+    if (state.activeTab === "issues" || state.activeTab === "shift") {
       const cfg = getActiveFabConfig();
       fab.hidden = false;
       fab.style.display = "flex";
-      fab.setAttribute("aria-label", (cfg && cfg.label) || "新增事件");
-      fab.title = (cfg && cfg.label) || "新增事件";
+      fab.setAttribute("aria-label", (cfg && cfg.label) || "快捷操作");
+      fab.title = (cfg && cfg.label) || "快捷操作";
     } else {
       fab.hidden = true;
       fab.style.display = "none";

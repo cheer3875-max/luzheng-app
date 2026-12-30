@@ -2414,8 +2414,14 @@
       };
     }
     return {
-      label: "新建当班巡查",
-      action: openNewShiftModal
+      label: "监控发群快报（记账）",
+      action: function () {
+        if (App.Modules && App.Modules["quick-report"] && typeof App.Modules["quick-report"].openQuickReportModal === "function") {
+          App.Modules["quick-report"].openQuickReportModal({ mode: "monitor" });
+        } else {
+          openNewShiftModal();
+        }
+      }
     };
   }
 
@@ -4928,29 +4934,23 @@
     counterHead.appendChild(copyChecklistBtn);
     counterCard.appendChild(counterHead);
 
-    // 独立快捷栏：监控发群（清障/故障车/事故/行人/违停/桥涵） + 粘贴统计（微信记录清洗与路段统计）
+    // 独立快捷栏：监控发群已统一上移至右下角悬浮「+」快报器，此处保留「粘贴统计（清洗）」与轻量提示
     const quickBar = document.createElement("div");
-    quickBar.style.cssText = "display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px;";
-    const monitorSendBtn = document.createElement("button");
-    monitorSendBtn.type = "button";
-    monitorSendBtn.className = "btn btn-sm btn-primary";
-    monitorSendBtn.style.cssText = "width:100%;font-weight:700;padding:8px 10px;white-space:nowrap;";
-    monitorSendBtn.textContent = "监控发群（记账）";
-    monitorSendBtn.addEventListener("click", function () {
-      if (App.Modules && App.Modules["quick-report"]) {
-        App.Modules["quick-report"].openQuickReportModal({ mode: "monitor" });
-      }
-    });
+    quickBar.style.cssText = "display:flex;align-items:center;gap:8px;margin-bottom:10px;";
     const pasteStatBtn = document.createElement("button");
     pasteStatBtn.type = "button";
     pasteStatBtn.className = "btn btn-sm btn-outline";
-    pasteStatBtn.style.cssText = "width:100%;font-weight:700;padding:8px 10px;white-space:nowrap;";
+    pasteStatBtn.style.cssText = "flex:1;font-weight:700;padding:8px 10px;white-space:nowrap;";
     pasteStatBtn.textContent = "粘贴统计（清洗）";
     pasteStatBtn.addEventListener("click", function () {
       openObstacleClearModal(current, "input");
     });
-    quickBar.appendChild(monitorSendBtn);
+    const fabHint = document.createElement("span");
+    fabHint.className = "text-muted";
+    fabHint.style.cssText = "font-size:11.5px;white-space:nowrap;";
+    fabHint.textContent = "监控发群请点右下角「+」";
     quickBar.appendChild(pasteStatBtn);
+    quickBar.appendChild(fabHint);
     counterCard.appendChild(quickBar);
 
     // 4.0 顶部核心/自动联动汇总区（展示路产赔补偿、事故、检查服务区及各类通知书）

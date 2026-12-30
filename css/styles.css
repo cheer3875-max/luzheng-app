@@ -8819,3 +8819,12 @@ body.sat-body-lock {
   border-radius: 8px !important;
   white-space: nowrap;
 }
+
+/* ===== 底部悬浮圆钮防遮挡留白 v2.6.66 ===== */
+.pr-acc-root {
+  padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important;
+}
+.fab-btn, #global-fab {
+  bottom: calc(var(--bottom-nav-height, 64px) + env(safe-area-inset-bottom, 0px) + 16px) !important;
+  z-index: 920 !important;
+}

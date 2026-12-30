@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.65";
+  const APP_VERSION = "v2.6.66";
   const CHANGELOG = [
+    {
+      version: "v2.6.66",
+      date: "2026-12-30",
+      type: "patch",
+      major: false,
+      items: [
+        "新增「80 km/h 站间防误点双重校验」（validatePatrolCheckinGuard）：顺序防跳站提醒 + 基于秒级 ISO 时间戳的物理最小耗时校验（45s/km，同址豁免 0s，无桩号异址 30s 冷却，时间倒流拦截）",
+        "修复施工检查连点重复写入 3 条（增加 800ms 防抖与同施工 ID 原位更新）及大旺站误显「掉头→往广州」徽章，并增加底部防悬浮圆钮遮挡留白",
+        "「当班巡查」右下角启用悬浮「+」监控发群快报器（复用既有 8 类模板与记账映射，替代原冗余「监控发群（记账）」大按钮）"
+      ]
+    },
     {
       version: "v2.6.65",
       date: "2026-12-30",
