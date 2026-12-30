@@ -460,6 +460,12 @@
     var dClaims = Array.isArray(base.driverClaims)
       ? base.driverClaims.map(normalizeDriverClaimBasic).filter(Boolean)
       : [];
+    var prTemplates = Array.isArray(base.patrolRouteTemplates)
+      ? base.patrolRouteTemplates.map(normalizePatrolRouteTemplate).filter(Boolean)
+      : [];
+    var prRuns = Array.isArray(base.patrolRouteRuns)
+      ? base.patrolRouteRuns.map(normalizePatrolRouteRun).filter(Boolean)
+      : [];
     return {
       version: 1,
       updatedAt: Number(base.updatedAt) || 0,
@@ -469,7 +475,9 @@
       roadTagDefs: tagDefs,
       roadFeatureZones: zones,
       stakeAnchors: anchors,
-      driverClaims: dClaims
+      driverClaims: dClaims,
+      patrolRouteTemplates: prTemplates,
+      patrolRouteRuns: prRuns
     };
   }
 
@@ -491,6 +499,12 @@
         : [],
       driverClaims: Array.isArray(store && store.driverClaims)
         ? store.driverClaims.map(normalizeDriverClaimBasic).filter(Boolean)
+        : [],
+      patrolRouteTemplates: Array.isArray(store && store.patrolRouteTemplates)
+        ? store.patrolRouteTemplates.map(normalizePatrolRouteTemplate).filter(Boolean)
+        : [],
+      patrolRouteRuns: Array.isArray(store && store.patrolRouteRuns)
+        ? store.patrolRouteRuns.map(normalizePatrolRouteRun).filter(Boolean)
         : []
     };
     var srcLists = (store && store.lists) || {};
@@ -695,7 +709,9 @@
       roadTagDefs: store.roadTagDefs || [],
       roadFeatureZones: store.roadFeatureZones || [],
       stakeAnchors: store.stakeAnchors || [],
-      driverClaims: store.driverClaims || []
+      driverClaims: store.driverClaims || [],
+      patrolRouteTemplates: store.patrolRouteTemplates || [],
+      patrolRouteRuns: store.patrolRouteRuns || []
     };
   }
 
@@ -709,7 +725,9 @@
         roadTagDefs: incoming.roadTagDefs || [],
         roadFeatureZones: incoming.roadFeatureZones || [],
         stakeAnchors: incoming.stakeAnchors || [],
-        driverClaims: incoming.driverClaims || []
+        driverClaims: incoming.driverClaims || [],
+        patrolRouteTemplates: incoming.patrolRouteTemplates || [],
+        patrolRouteRuns: incoming.patrolRouteRuns || []
       }, { silent: true });
     }
     var local = loadRawStore();
@@ -832,6 +850,38 @@
           dcMap[incC.id] = incC;
         } else if ((Number(incC.updatedAt) || 0) > (Number(exC.updatedAt) || 0)) {
           dcMap[incC.id] = Object.assign(exC, incC);
+        }
+      });
+    }
+    // 增量合并巡查路线模板（id + updatedAt + deleted 墓碑合并，不计入 getSummaryStats）
+    if (Array.isArray(incoming.patrolRouteTemplates)) {
+      var prtMap = {};
+      (local.patrolRouteTemplates || []).forEach(function (t) { if (t && t.id) prtMap[t.id] = t; });
+      incoming.patrolRouteTemplates.forEach(function (rawT) {
+        var incT = normalizePatrolRouteTemplate(rawT);
+        if (!incT || !incT.id) return;
+        var exT = prtMap[incT.id];
+        if (!exT) {
+          local.patrolRouteTemplates.push(incT);
+          prtMap[incT.id] = incT;
+        } else if ((Number(incT.updatedAt) || 0) > (Number(exT.updatedAt) || 0)) {
+          prtMap[incT.id] = Object.assign(exT, incT);
+        }
+      });
+    }
+    // 增量合并巡查趟次记录（id + updatedAt + deleted 墓碑合并，不计入 getSummaryStats）
+    if (Array.isArray(incoming.patrolRouteRuns)) {
+      var prrMap = {};
+      (local.patrolRouteRuns || []).forEach(function (r) { if (r && r.id) prrMap[r.id] = r; });
+      incoming.patrolRouteRuns.forEach(function (rawR) {
+        var incR = normalizePatrolRouteRun(rawR);
+        if (!incR || !incR.id) return;
+        var exR = prrMap[incR.id];
+        if (!exR) {
+          local.patrolRouteRuns.push(incR);
+          prrMap[incR.id] = incR;
+        } else if ((Number(incR.updatedAt) || 0) > (Number(exR.updatedAt) || 0)) {
+          prrMap[incR.id] = Object.assign(exR, incR);
         }
       });
     }
@@ -1949,18 +1999,185 @@
     return true;
   }
 
+  function normalizePatrolRouteTemplate(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    var id = String(raw.id || "").trim();
+    if (!id) return null;
+    var headerLines = Array.isArray(raw.headerRouteLines)
+      ? raw.headerRouteLines.map(function (x) { return String(x || ""); })
+      : (typeof raw.headerRouteLines === "string" ? raw.headerRouteLines.split(/\r?\n/) : []);
+    var nodes = Array.isArray(raw.nodes)
+      ? raw.nodes.filter(function (n) { return n && typeof n === "object"; }).map(function (n, idx) {
+          return {
+            nodeId: String(n.nodeId || ("n_" + idx)).trim(),
+            name: String(n.name || "").trim(),
+            nodeType: String(n.nodeType || "toll_gate").trim(),
+            allowUturn: Boolean(n.allowUturn),
+            defaultUturn: Boolean(n.defaultUturn),
+            outDirection: String(n.outDirection || "both").trim(),
+            stake: String(n.stake || "").trim(),
+            stakeM: (n.stakeM !== null && n.stakeM !== undefined && n.stakeM !== "" && isFinite(Number(n.stakeM))) ? Math.round(Number(n.stakeM)) : null,
+            defaultAction: String(n.defaultAction || "pass").trim(),
+            mergeWithPrevOpt: Boolean(n.mergeWithPrevOpt),
+            noteTemplate: typeof n.noteTemplate === "string" ? n.noteTemplate : ""
+          };
+        })
+      : [];
+    return {
+      id: id,
+      squadId: String(raw.squadId || "squad_3").trim(),
+      name: String(raw.name || "未命名路线").trim(),
+      headerRouteLines: headerLines,
+      nodes: nodes,
+      updatedAt: Number(raw.updatedAt) || Date.now(),
+      deleted: Boolean(raw.deleted)
+    };
+  }
+
+  function normalizePatrolRouteRun(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    var id = String(raw.id || "").trim();
+    if (!id) return null;
+    var headerLines = Array.isArray(raw.headerRouteLines)
+      ? raw.headerRouteLines.map(function (x) { return String(x || ""); })
+      : (typeof raw.headerRouteLines === "string" ? raw.headerRouteLines.split(/\r?\n/) : []);
+    var entries = Array.isArray(raw.entries)
+      ? raw.entries.filter(function (e) { return e && typeof e === "object"; }).map(function (e, idx) {
+          return {
+            entryId: String(e.entryId || ("e_" + idx)).trim(),
+            nodeId: String(e.nodeId || "").trim(),
+            entryType: String(e.entryType || "toll_gate").trim(),
+            name: String(e.name || "").trim(),
+            arrivedAt: String(e.arrivedAt || "").trim(),
+            leftAt: String(e.leftAt || "").trim(),
+            subLeftAt: String(e.subLeftAt || "").trim(),
+            direction: String(e.direction || "").trim(),
+            didUturn: Boolean(e.didUturn),
+            actionMode: String(e.actionMode || "pass").trim(),
+            serviceAreaFlags: (e.serviceAreaFlags && typeof e.serviceAreaFlags === "object")
+              ? {
+                  hygieneScope: typeof e.serviceAreaFlags.hygieneScope === "string" ? e.serviceAreaFlags.hygieneScope : "",
+                  parkPrefix: typeof e.serviceAreaFlags.parkPrefix === "string" ? e.serviceAreaFlags.parkPrefix : "",
+                  lngConstructionEnclosed: Boolean(e.serviceAreaFlags.lngConstructionEnclosed)
+                }
+              : { hygieneScope: "", parkPrefix: "", lngConstructionEnclosed: false },
+            skipped: Boolean(e.skipped),
+            note: typeof e.note === "string" ? e.note : "",
+            geo: (e.geo && typeof e.geo === "object" && isFinite(Number(e.geo.lat)) && isFinite(Number(e.geo.lng)))
+              ? { lat: Number(e.geo.lat), lng: Number(e.geo.lng) }
+              : null,
+            autoMatchedIssueIds: Array.isArray(e.autoMatchedIssueIds) ? e.autoMatchedIssueIds.map(String) : [],
+            linkedIssueIds: Array.isArray(e.linkedIssueIds) ? e.linkedIssueIds.map(String) : [],
+            linkedConstructionIds: Array.isArray(e.linkedConstructionIds) ? e.linkedConstructionIds.map(String) : [],
+            excludedIds: Array.isArray(e.excludedIds) ? e.excludedIds.map(String) : []
+          };
+        })
+      : [];
+    var handoverItems = Array.isArray(raw.handoverItems)
+      ? raw.handoverItems.filter(function (h) { return h && typeof h === "object"; }).map(function (h) {
+          return { text: String(h.text || ""), time: String(h.time || "") };
+        })
+      : [];
+    var eq = (raw.equipment && typeof raw.equipment === "object" && !Array.isArray(raw.equipment))
+      ? Object.assign({}, raw.equipment)
+      : {};
+    return {
+      id: id,
+      squadId: String(raw.squadId || "squad_3").trim(),
+      templateId: String(raw.templateId || "").trim(),
+      templateName: String(raw.templateName || "").trim(),
+      headerRouteLines: headerLines,
+      shiftDate: String(raw.shiftDate || "").trim(),
+      shiftType: String(raw.shiftType || "08-16").trim(),
+      weather: String(raw.weather || "").trim(),
+      plateNo: String(raw.plateNo || "").trim(),
+      inspectors: String(raw.inspectors || "").trim(),
+      personTimes: String(raw.personTimes || "").trim(),
+      mileageStart: raw.mileageStart === undefined || raw.mileageStart === null ? "" : String(raw.mileageStart),
+      mileageEnd: raw.mileageEnd === undefined || raw.mileageEnd === null ? "" : String(raw.mileageEnd),
+      mileageTotal: raw.mileageTotal === undefined || raw.mileageTotal === null ? "" : String(raw.mileageTotal),
+      status: raw.status === "finished" ? "finished" : "active",
+      startedAt: String(raw.startedAt || "").trim(),
+      finishedAt: String(raw.finishedAt || "").trim(),
+      entries: entries,
+      handoverItems: handoverItems,
+      equipment: eq,
+      updatedAt: Number(raw.updatedAt) || Date.now(),
+      deleted: Boolean(raw.deleted)
+    };
+  }
+
+  function getPatrolRouteTemplates() { return loadRawStore().patrolRouteTemplates || []; }
+  function getPatrolRouteRuns() { return loadRawStore().patrolRouteRuns || []; }
+  function savePatrolRouteTemplate(tpl) {
+    var norm = normalizePatrolRouteTemplate(tpl);
+    if (!norm) return null;
+    norm.updatedAt = Number(norm.updatedAt) || Date.now();
+    var s = loadRawStore();
+    var list = Array.isArray(s.patrolRouteTemplates) ? s.patrolRouteTemplates.slice() : [];
+    var idx = list.findIndex(function (x) { return x && x.id === norm.id; });
+    if (idx >= 0) list[idx] = norm;
+    else list.unshift(norm);
+    s.patrolRouteTemplates = list;
+    saveRawStore(s);
+    return norm;
+  }
+  function deletePatrolRouteTemplate(id) {
+    var cleanId = String(id || "").trim();
+    if (!cleanId) return false;
+    var s = loadRawStore();
+    var list = Array.isArray(s.patrolRouteTemplates) ? s.patrolRouteTemplates.slice() : [];
+    var idx = list.findIndex(function (x) { return x && x.id === cleanId; });
+    if (idx < 0) return false;
+    list[idx] = Object.assign({}, list[idx], { deleted: true, updatedAt: Date.now() });
+    s.patrolRouteTemplates = list;
+    saveRawStore(s);
+    return true;
+  }
+  function savePatrolRouteRun(run) {
+    var norm = normalizePatrolRouteRun(run);
+    if (!norm) return null;
+    norm.updatedAt = Number(norm.updatedAt) || Date.now();
+    var s = loadRawStore();
+    var list = Array.isArray(s.patrolRouteRuns) ? s.patrolRouteRuns.slice() : [];
+    var idx = list.findIndex(function (x) { return x && x.id === norm.id; });
+    if (idx >= 0) list[idx] = norm;
+    else list.unshift(norm);
+    s.patrolRouteRuns = list;
+    saveRawStore(s);
+    return norm;
+  }
+  function deletePatrolRouteRun(id) {
+    var cleanId = String(id || "").trim();
+    if (!cleanId) return false;
+    var s = loadRawStore();
+    var list = Array.isArray(s.patrolRouteRuns) ? s.patrolRouteRuns.slice() : [];
+    var idx = list.findIndex(function (x) { return x && x.id === cleanId; });
+    if (idx < 0) return false;
+    list[idx] = Object.assign({}, list[idx], { deleted: true, updatedAt: Date.now() });
+    s.patrolRouteRuns = list;
+    saveRawStore(s);
+    return true;
+  }
+
   App.CustomDB = {
     STORAGE_KEY: STORAGE_KEY,
     getRoadTagDefs: getRoadTagDefs,
     getRoadFeatureZones: getRoadFeatureZones,
     getStakeAnchors: getStakeAnchors,
     getDriverClaims: getDriverClaims,
+    getPatrolRouteTemplates: getPatrolRouteTemplates,
+    getPatrolRouteRuns: getPatrolRouteRuns,
     saveRoadTagDefs: saveRoadTagDefs,
     saveRoadFeatureZones: saveRoadFeatureZones,
     saveStakeAnchors: saveStakeAnchors,
     saveDriverClaims: saveDriverClaims,
     saveDriverClaim: saveDriverClaim,
     deleteDriverClaim: deleteDriverClaim,
+    savePatrolRouteTemplate: savePatrolRouteTemplate,
+    deletePatrolRouteTemplate: deletePatrolRouteTemplate,
+    savePatrolRouteRun: savePatrolRouteRun,
+    deletePatrolRouteRun: deletePatrolRouteRun,
     normalizeDriverClaim: normalizeDriverClaimBasic,
     GROUPS: GROUPS,
     SCHEMA: SCHEMA,

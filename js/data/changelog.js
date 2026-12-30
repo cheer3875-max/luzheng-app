@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.52";
+  const APP_VERSION = "v2.6.53";
   const CHANGELOG = [
+    {
+      version: "v2.6.53",
+      date: "2026-12-30",
+      type: "minor",
+      major: false,
+      items: [
+        "新增「巡查路线打卡与记录」（js/modules/patrol-route-ui.js）：数据独立存放在 customDb.patrolRouteTemplates / patrolRouteRuns 并支持墓碑增量合并，零污染业务统计与交班报告",
+        "支持按需导入「先往广州 / 先往广西」示例路线框架、收费站 5 种句式切换、服务区 LNG 施工围蔽开关、三类专项检查点、任意位置插入「机动班组补记」与跨午夜路段施工/事件去重吸附",
+        "支持按《广东省公路路政巡查记录表》内部口径一键导出单条/整趟/整班合并记录（连续全角序号、HH时mm分、保留抬头巡查线路、可选交班装备附表手动复制上一班）"
+      ]
+    },
     {
       version: "v2.6.52",
       date: "2026-12-30",
