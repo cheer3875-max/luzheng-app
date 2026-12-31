@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.129";
+  const APP_VERSION = "v2.6.130";
   const CHANGELOG = [
+    {
+      version: "v2.6.130",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "巡查路线「在此后插一条」按钮精简为「插入」，并改为插入在当前待办站之前（先处理临时插入点，再继续原下一站）"
+      ]
+    },
     {
       version: "v2.6.129",
       date: "2026-12-31",

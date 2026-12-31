@@ -2844,7 +2844,7 @@
 
     var okBtn = document.createElement("button");
     okBtn.type = "button"; okBtn.className = "btn btn-primary btn-block"; okBtn.textContent = "插入并重编序号";
-    var close = App.UI.openModal({ title: "在此后插一条", bodyEl: body, footerEl: okBtn });
+    var close = App.UI.openModal({ title: "插入（在当前待办站前）", bodyEl: body, footerEl: okBtn });
     okBtn.addEventListener("click", function () {
       var t = typeSel.value;
       var tpl = "";
@@ -2872,7 +2872,7 @@
       var newEntry = {
         entryId: "e_ins_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1000),
         nodeId: "", entryType: entryType, name: nm,
-        origOrder: afterIdx + 0.5,
+        origOrder: Math.max(0, afterIdx - 0.5),
         isTempStop: t === "toll_gate",
         arrivedAt: "", leftAt: "", subLeftAt: "", direction: curDir, didUturn: isUturnAdd,
         actionMode: chosenAction,
@@ -2881,7 +2881,7 @@
         note: renderNodeNoteTemplate(tpl, { name: nm, direction: curDir, newDirection: curDir }),
         geo: null, autoMatchedIssueIds: [], linkedIssueIds: [], linkedConstructionIds: [], excludedIds: []
       };
-      var insertPos = Math.min(run.entries.length, Math.max(0, afterIdx + 1));
+      var insertPos = Math.min(run.entries.length, Math.max(0, afterIdx));
       run.entries.splice(insertPos, 0, newEntry);
       // 若插入障碍物/清障/事故等非站点项，同步写入/关联 issues 记录并记录 afterNodeId
       if (t === "obstacle_acc") {
@@ -2908,7 +2908,7 @@
               imageIds: [],
               afterImageIds: [],
               shiftTeam: "",
-              progressLogs: [{ id: "pl_" + nowIns.toString(36), time: formatCNTime(nowIns), text: "从巡查路线「在此后插一条」新增" }],
+              progressLogs: [{ id: "pl_" + nowIns.toString(36), time: formatCNTime(nowIns), text: "从巡查路线「插入」新增" }],
               closedAt: "",
               createdAt: nowIns,
               updatedAt: nowIns
@@ -4531,7 +4531,7 @@
           });
         });
         var insBtn = document.createElement("button"); insBtn.type = "button";
-        insBtn.className = "btn btn-sm btn-outline pr-mini-btn"; insBtn.textContent = "在此后插一条";
+        insBtn.className = "btn btn-sm btn-outline pr-mini-btn"; insBtn.textContent = "插入";
         insBtn.addEventListener("click", function () { openInsertEntryModal(idx, currentRun, rerender); });
         var skipBtn = document.createElement("button"); skipBtn.type = "button";
         skipBtn.className = "btn btn-sm btn-ghost-subtle pr-mini-btn"; skipBtn.textContent = "跳过";
