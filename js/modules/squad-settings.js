@@ -939,6 +939,11 @@
       holidayCb,
       App.UI.el("span", {}, "开启节假日保通顶部提醒条（平时关闭自动隐藏）")
     );
+    const holidayEndDateInput = App.UI.el("input", {
+      type: "date",
+      className: "form-control",
+      value: curHoliday.endDate || ""
+    });
     const holidayLabelInput = App.UI.el("input", {
       type: "text",
       className: "form-control",
@@ -953,10 +958,11 @@
     });
     const holidayRow = App.UI.el("div", { className: "form-row-2" },
       App.UI.createFormGroup("保通名称", holidayLabelInput),
-      App.UI.createFormGroup("重点提示（选填）", holidayNoteInput)
+      App.UI.createFormGroup("自动结束日期（选填，次日自动恢复常规）", holidayEndDateInput)
     );
     holidayCard.appendChild(holidayToggleRow);
     holidayCard.appendChild(holidayRow);
+    holidayCard.appendChild(App.UI.createFormGroup("重点提示（选填）", holidayNoteInput));
     body.appendChild(holidayCard);
 
     // 1.6 特殊事件描述模板（统一平铺在一页，支持新增、编辑、删除、复制与恢复默认）
@@ -1420,6 +1426,7 @@
         constructionStatRule: collectStatRule(),
         holidayMode: {
           enabled: Boolean(holidayCb.checked),
+          endDate: holidayEndDateInput.value.trim(),
           label: holidayLabelInput.value.trim(),
           note: holidayNoteInput.value.trim()
         },

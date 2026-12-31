@@ -126,6 +126,19 @@
    * @param {string} rawText - 粘贴文本
    * @returns {object}
    */
+  /**
+   * 识别机动班粘贴文本是否属于「路警联巡（含交警共同出勤）」。
+   * 不使用后行断言以兼容旧版 iOS Safari：先剔除否定/协助/通知类词组，再匹配联巡正例。
+   * @param {string} rawText
+   * @returns {boolean}
+   */
+  function detectJointPoliceFromText(rawText) {
+    const text = String(rawText || "");
+    if (!text) return false;
+    const cleaned = text.replace(/(?:无|未|不含|非|协助|配合|通知|移交|联系|等待|报)\s*交警/g, "");
+    return /(?:[（(][^）)\n]*交警[^）)\n]*[)）]|(?:含|有|带|配|同|与|和|[、+＋&])\s*交警|交警[^\n，,。；;]{0,6}(?:\d+\s*人|驻点|巡查|执勤|带队|同行|一起|联合|上岗|值班|出勤)|路警联巡|路警联合|联合巡查)/.test(cleaned);
+  }
+
   function parseMobileTeamReport(rawText) {
     const text = String(rawText || "").replace(/\s+/g, " ").trim();
     const out = {
@@ -134,6 +147,7 @@
       peopleCount: 0,
       trips: 1,
       mileage: "",
+      jointPolice: false,
       brokenVehicleHelped: 0,
       roadObstacles: 0,
       pedestriansRemoved: 0,
@@ -143,25 +157,55 @@
       timeRange: ""
     };
     if (!text) return out;
+    out.jointPolice = detectJointPoliceFromText(text);
 
     const plateMatch = text.match(/[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-Z][A-Z0-9·.\-]{4,7}/i);
     if (plateMatch) {
       out.plate = plateMatch[0].replace(/[·.\-]/g, "").toUpperCase();
     }
 
-    const peopleMatch = text.match(/机动班组?([^\d驾驶从,，。;；]{2,20})驾驶/);
-    if (peopleMatch) {
-      const names = peopleMatch[1]
-        .split(/[、,，\s与和及]+/)
-        .map(function (n) { return n.trim(); })
-        .filter(function (n) { return n.length >= 2 && n.length <= 4; });
-      out.peopleNames = names;
-      out.peopleCount = names.length;
+    // 出动人次识别（只计路政本方，排除交警/民警/辅警/协警；仅内存解析绝不落盘真实姓名）：
+    // 优先级 1：显式路政人数，或移除「交警 N 人」后的显式人数
+    const explicitLuzhengMatch = text.match(/(?:路政|机动(?:班|组)?)\s*(\d{1,2})\s*(?:人次|人)/);
+    if (explicitLuzhengMatch) {
+      out.peopleCount = Number(explicitLuzhengMatch[1]) || 0;
+    } else {
+      const noPolicePeopleText = text.replace(/(?:交警|民警|辅警|协警)\s*\d{1,2}\s*(?:人次|人)/g, "");
+      const explicitAnyMatch = noPolicePeopleText.match(/(?:出动|共|合计)?\s*(\d{1,2})\s*(?:人次|人)/);
+      if (explicitAnyMatch) {
+        out.peopleCount = Number(explicitAnyMatch[1]) || 0;
+      }
+    }
+    // 优先级 2：并列人员名单计数（过滤交警/民警/辅警/协警条目）
+    if (out.peopleCount <= 0) {
+      const subj = text
+        .replace(/^.*?(?:机动班组?|值班)/, "")
+        .split(/(?:驾驶|驻点|巡查|执勤|值班|上岗|协助|处理|通知|开展|出发|归队|[，,。；;])/)[0] || "";
+      const names = subj
+        .split(/[、,，+＋&和与]+/)
+        .map(function (n) { return n.replace(/[（(][^）)]*[)）]/g, "").trim(); })
+        .filter(function (n) {
+          return n.length >= 2 && n.length <= 6 && !/(?:交警|民警|辅警|协警)/.test(n);
+        });
+      if (names.length > 0) {
+        out.peopleNames = names;
+        out.peopleCount = names.length;
+      }
+    }
+    // 优先级 3：有效机动班文本统一兜底 1 人次（不因含交警加到 2）
+    if (out.peopleCount <= 0) {
+      out.peopleCount = 1;
     }
 
-    const kmMatch = text.match(/(?:巡查里程|行驶里程|里程|共行驶|共巡查)[：:\s为约]*([0-9]+(?:\.[0-9]+)?)\s*(?:公里|km|KM)/);
+    // 巡查里程识别（无后行断言，兼容旧版 iOS Safari）
+    const kmMatch = text.match(/(?:巡查里程|行驶里程|巡查|行驶|巡逻|里程|共计?|跑了?)\s*[:：约共]?\s*(\d+(?:\.\d+)?)\s*(?:公里|千米|km)/i);
     if (kmMatch) {
       out.mileage = kmMatch[1];
+    } else {
+      const fallbackKm = text.match(/(?:^|[^\dA-Za-z])(\d+(?:\.\d+)?)\s*(?:公里|千米|km)(?!\s*(?:拥堵|缓行|长))/i);
+      if (fallbackKm) {
+        out.mileage = fallbackKm[1];
+      }
     }
 
     const times = text.match(/\d{1,2}\s*[时点:]\s*\d{1,2}\s*分?/g) || [];
@@ -193,117 +237,7 @@
    * @returns {void}
    */
   function openPasteMobileReportModal(targetDraft) {
-    const form = document.createElement("div");
-    form.className = "section-stack";
-
-    const pasteInput = document.createElement("textarea");
-    pasteInput.className = "form-control";
-    pasteInput.rows = 4;
-    pasteInput.placeholder = "粘贴机动班发来的信息，例如：\n15时40分机动班组黎炳劲、温家诚驾驶粤HDB7966从四会中心站出发，对龙甫至黄田路段开展巡查，期间处理故障车1处，21时00分归队，巡查里程45公里。";
-    form.appendChild(App.UI.createFormGroup("粘贴机动班巡查信息", pasteInput));
-
-    const previewCard = document.createElement("div");
-    previewCard.className = "card";
-    previewCard.style.cssText = "padding:10px 12px;font-size:13px;line-height:1.65;";
-    form.appendChild(previewCard);
-
-    let parsed = parseMobileTeamReport("");
-    function refreshPreview() {
-      parsed = parseMobileTeamReport(pasteInput.value);
-      if (!pasteInput.value.trim()) {
-        previewCard.textContent = "粘贴后将自动识别：车牌、人员（人次）、趟次(+1)、巡查里程、期间处置数量。";
-        return;
-      }
-      const lines = [];
-      lines.push("车辆：" + (parsed.plate || "未识别（可在添加后手填）"));
-      lines.push(
-        "人数/趟次：+" +
-          (parsed.peopleCount || 0) +
-          " 人次" +
-          (parsed.peopleNames.length ? "（" + parsed.peopleNames.join("、") + "）" : "") +
-          " / +1 趟次"
-      );
-      lines.push("巡查里程：" + (parsed.mileage ? parsed.mileage + " km" : "未识别"));
-      if (parsed.timeRange) lines.push("出勤时段：" + parsed.timeRange);
-      const events = [];
-      if (parsed.brokenVehicleHelped > 0) events.push("故障车 +" + parsed.brokenVehicleHelped);
-      if (parsed.roadObstacles > 0) events.push("障碍物 +" + parsed.roadObstacles);
-      if (parsed.pedestriansRemoved > 0) events.push("劝离行人 +" + parsed.pedestriansRemoved);
-      if (parsed.illegalParkingRemoved > 0) events.push("违停劝离 +" + parsed.illegalParkingRemoved);
-      if (parsed.medianBarrierRestored > 0) events.push("恢复栏杆 +" + parsed.medianBarrierRestored);
-      if (parsed.diversionCount > 0) events.push("分流 +" + parsed.diversionCount);
-      if (events.length > 0) lines.push("自动联动统计：" + events.join(" · "));
-      previewCard.style.whiteSpace = "pre-line";
-      previewCard.textContent = lines.join("\n");
-    }
-    pasteInput.addEventListener("input", refreshPreview);
-    if (typeof prefillText === "string" && prefillText.trim()) {
-      pasteInput.value = prefillText;
-    }
-    refreshPreview();
-
-    const footer = document.createElement("div");
-    footer.className = "modal-footer-actions";
-    const cancelBtn = document.createElement("button");
-    cancelBtn.type = "button";
-    cancelBtn.className = "btn btn-outline";
-    cancelBtn.textContent = "取消";
-    const okBtn = document.createElement("button");
-    okBtn.type = "button";
-    okBtn.className = "btn btn-primary";
-    okBtn.textContent = "确认添加机动班";
-    footer.appendChild(cancelBtn);
-    footer.appendChild(okBtn);
-
-    const close = App.UI.openModal({
-      title: "粘贴机动班信息",
-      bodyEl: form,
-      footerEl: footer
-    });
-
-    cancelBtn.addEventListener("click", close);
-    okBtn.addEventListener("click", function () {
-      if (!pasteInput.value.trim()) {
-        App.UI.showToast("请先粘贴机动班信息", "warning");
-        return;
-      }
-      if (!Array.isArray(targetDraft.vehicles)) targetDraft.vehicles = [];
-      const entry = createVehicleEntry(parsed.plate || "", "mobile");
-      entry.directKm = parsed.mileage ? String(parsed.mileage) : "";
-      targetDraft.vehicles.push(entry);
-
-      targetDraft.mobilePeople = sanitizeCount(targetDraft.mobilePeople, false) + (parsed.peopleCount || 0);
-      targetDraft.mobileTrips = sanitizeCount(targetDraft.mobileTrips, false) + 1;
-
-      targetDraft.dailySummary = normalizeDailySummary(targetDraft);
-      if (parsed.brokenVehicleHelped > 0) {
-        targetDraft.dailySummary.brokenVehicleHelped = sanitizeCount(targetDraft.dailySummary.brokenVehicleHelped, false) + parsed.brokenVehicleHelped;
-      }
-      if (parsed.roadObstacles > 0) {
-        targetDraft.dailySummary.roadObstacles = sanitizeCount(targetDraft.dailySummary.roadObstacles, false) + parsed.roadObstacles;
-      }
-      if (parsed.pedestriansRemoved > 0) {
-        targetDraft.dailySummary.pedestriansRemoved = sanitizeCount(targetDraft.dailySummary.pedestriansRemoved, false) + parsed.pedestriansRemoved;
-      }
-      if (parsed.illegalParkingRemoved > 0) {
-        targetDraft.dailySummary.illegalParkingRemoved = sanitizeCount(targetDraft.dailySummary.illegalParkingRemoved, false) + parsed.illegalParkingRemoved;
-      }
-      if (parsed.medianBarrierRestored > 0) {
-        targetDraft.dailySummary.medianBarrierRestored = sanitizeCount(targetDraft.dailySummary.medianBarrierRestored, false) + parsed.medianBarrierRestored;
-      }
-      if (parsed.diversionCount > 0) {
-        targetDraft.dailySummary.diversionCount = sanitizeCount(targetDraft.dailySummary.diversionCount, false) + parsed.diversionCount;
-      }
-
-      kmManualOverride = true;
-      persistDraft({ silent: true });
-      close();
-      App.renderCurrentTab();
-      App.UI.showToast(
-        "已添加机动班" + (parsed.plate ? " " + parsed.plate : "") + (parsed.mileage ? "（" + parsed.mileage + " km）" : ""),
-        "success"
-      );
-    });
+    openAddMobileEntryModal(targetDraft);
   }
 
   // ==================== 统一巡查话语粘贴识别与统计（障碍物 / 桥涵 / 常见处置） ====================
@@ -1346,18 +1280,62 @@
     previewCard.style.cssText = "padding:10px 12px;font-size:13px;line-height:1.65;white-space:pre-line;";
     pasteWrap.appendChild(previewCard);
 
+    // 预览区直接可微调的「巡查里程（公里）」与「出动人次」输入框（识别时自动回填，提交以当前输入为准）
+    const pasteKmInput = document.createElement("input");
+    pasteKmInput.type = "text";
+    pasteKmInput.inputMode = "decimal";
+    pasteKmInput.className = "form-control";
+    pasteKmInput.placeholder = "如：52";
+    pasteKmInput.style.fontSize = "16px";
+    const pastePeopleInput = document.createElement("input");
+    pastePeopleInput.type = "text";
+    pastePeopleInput.inputMode = "numeric";
+    pastePeopleInput.className = "form-control";
+    pastePeopleInput.placeholder = "如：2";
+    pastePeopleInput.style.fontSize = "16px";
+    let pasteKmManual = false;
+    let pastePeopleManual = false;
+    pasteKmInput.addEventListener("input", function () { pasteKmManual = true; });
+    pastePeopleInput.addEventListener("input", function () { pastePeopleManual = true; });
+    const pasteAdjustRow = document.createElement("div");
+    pasteAdjustRow.className = "form-row-2";
+    pasteAdjustRow.appendChild(App.UI.createFormGroup("巡查里程（公里）", pasteKmInput));
+    pasteAdjustRow.appendChild(App.UI.createFormGroup("出动人次（仅路政，可改）", pastePeopleInput));
+    pasteWrap.appendChild(pasteAdjustRow);
+
     let parsed = parseMobileTeamReport("");
+    let jointManualTouched = false;
+    const jointCheckRow = document.createElement("label");
+    jointCheckRow.style.cssText = "display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid var(--border);border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;";
+    const jointCb = document.createElement("input");
+    jointCb.type = "checkbox";
+    jointCb.addEventListener("change", function () { jointManualTouched = true; });
+    const jointTxt = document.createElement("span");
+    jointTxt.textContent = "路警联巡（含交警）";
+    jointCheckRow.appendChild(jointCb);
+    jointCheckRow.appendChild(jointTxt);
+
     function refreshPreview() {
       parsed = parseMobileTeamReport(pasteInput.value);
+      if (!jointManualTouched) {
+        jointCb.checked = Boolean(parsed.jointPolice);
+      }
+      if (!pasteKmManual) {
+        pasteKmInput.value = parsed.mileage ? String(parsed.mileage) : "";
+      }
+      if (!pastePeopleManual) {
+        pastePeopleInput.value = pasteInput.value.trim() ? String(parsed.peopleCount || 1) : "";
+      }
       if (!pasteInput.value.trim()) {
-        previewCard.textContent = "粘贴后自动识别：车牌、人员（人次）、趟次(+1)、巡查里程与处置事件。";
+        previewCard.textContent = "粘贴后自动识别：车牌、人员（人次）、趟次(+1)、巡查里程、路警联巡与处置事件。下方里程与人次可直接微调。";
         return;
       }
       const lines = [
         "车辆：" + (parsed.plate || "未识别（可在添加后手填）"),
-        "人数/趟次：+" + (parsed.peopleCount || 0) + " 人次" + (parsed.peopleNames.length ? "（" + parsed.peopleNames.join("、") + "）" : "") + " / +1 趟次",
-        "巡查里程：" + (parsed.mileage ? parsed.mileage + " km" : "未识别")
+        "人数/趟次：+" + (parsed.peopleCount || 1) + " 人次" + (parsed.peopleNames.length ? "（识别 " + parsed.peopleNames.length + " 名，仅统计不落盘姓名）" : "") + " / +1 趟次",
+        "巡查里程：" + (parsed.mileage ? parsed.mileage + " km" : "未识别（请在下方手填）")
       ];
+      if (parsed.jointPolice) lines.push("★ 路警联巡：已自动识别");
       if (parsed.timeRange) lines.push("出勤时段：" + parsed.timeRange);
       const events = [];
       if (parsed.brokenVehicleHelped > 0) events.push("故障车 +" + parsed.brokenVehicleHelped);
@@ -1420,17 +1398,13 @@
     }
 
     const kmInput = document.createElement("input");
-    kmInput.type = "number";
+    kmInput.type = "text";
     kmInput.inputMode = "decimal";
-    kmInput.min = "0";
-    kmInput.step = "0.1";
     kmInput.className = "form-control";
     kmInput.placeholder = "如：45";
     const peopleInput = document.createElement("input");
-    peopleInput.type = "number";
+    peopleInput.type = "text";
     peopleInput.inputMode = "numeric";
-    peopleInput.min = "0";
-    peopleInput.step = "1";
     peopleInput.className = "form-control";
     peopleInput.value = "2";
     const row2 = document.createElement("div");
@@ -1441,6 +1415,7 @@
 
     body.appendChild(pasteWrap);
     body.appendChild(manualWrap);
+    body.appendChild(jointCheckRow);
 
     function syncMode(nextMode) {
       mode = nextMode;
@@ -1473,16 +1448,31 @@
 
     cancelBtn.addEventListener("click", close);
     okBtn.addEventListener("click", function () {
-      if (!Array.isArray(targetDraft.vehicles)) targetDraft.vehicles = [];
+      const previous = {
+        vehicles: targetDraft.vehicles,
+        mobilePeople: targetDraft.mobilePeople,
+        mobileTrips: targetDraft.mobileTrips,
+        dailySummary: targetDraft.dailySummary
+      };
+      function saveMobileDraft(entry) {
+        targetDraft.vehicles = (Array.isArray(previous.vehicles) ? previous.vehicles : []).concat(entry);
+        if (persistDraft({ silent: true })) return true;
+        Object.assign(targetDraft, previous);
+        App.UI.showToast("机动班保存失败，请重试", "error");
+        return false;
+      }
       if (mode === "paste") {
         if (!pasteInput.value.trim()) {
           App.UI.showToast("请先粘贴机动班信息", "warning");
           return;
         }
+        const finalKm = String(pasteKmInput.value || "").trim().replace(/[^0-9.]/g, "");
+        const finalPeopleRaw = String(pastePeopleInput.value || "").trim();
+        const finalPeople = finalPeopleRaw !== "" ? sanitizeCount(finalPeopleRaw, false) : (parsed.peopleCount || 1);
         const entry = createVehicleEntry(parsed.plate || "", "mobile");
-        entry.directKm = parsed.mileage ? String(parsed.mileage) : "";
-        targetDraft.vehicles.push(entry);
-        targetDraft.mobilePeople = sanitizeCount(targetDraft.mobilePeople, false) + (parsed.peopleCount || 0);
+        entry.directKm = finalKm;
+        entry.jointPolice = Boolean(jointCb.checked);
+        targetDraft.mobilePeople = sanitizeCount(targetDraft.mobilePeople, false) + finalPeople;
         targetDraft.mobileTrips = sanitizeCount(targetDraft.mobileTrips, false) + 1;
         targetDraft.dailySummary = normalizeDailySummary(targetDraft);
         if (parsed.brokenVehicleHelped > 0) targetDraft.dailySummary.brokenVehicleHelped = sanitizeCount(targetDraft.dailySummary.brokenVehicleHelped, false) + parsed.brokenVehicleHelped;
@@ -1491,10 +1481,10 @@
         if (parsed.illegalParkingRemoved > 0) targetDraft.dailySummary.illegalParkingRemoved = sanitizeCount(targetDraft.dailySummary.illegalParkingRemoved, false) + parsed.illegalParkingRemoved;
         if (parsed.medianBarrierRestored > 0) targetDraft.dailySummary.medianBarrierRestored = sanitizeCount(targetDraft.dailySummary.medianBarrierRestored, false) + parsed.medianBarrierRestored;
         if (parsed.diversionCount > 0) targetDraft.dailySummary.diversionCount = sanitizeCount(targetDraft.dailySummary.diversionCount, false) + parsed.diversionCount;
-        persistDraft({ silent: true });
+        if (!saveMobileDraft(entry)) return;
         close();
         App.renderCurrentTab();
-        App.UI.showToast("已添加机动班" + (parsed.plate ? " " + parsed.plate : "") + (parsed.mileage ? "（" + parsed.mileage + " km）" : ""), "success");
+        App.UI.showToast("已添加机动班" + (parsed.plate ? " " + parsed.plate : "") + (finalKm ? "（" + finalKm + " km）" : ""), "success");
       } else {
         const plate =
           managedVehicles.length > 0 && vehSelect.value !== "__custom__"
@@ -1504,10 +1494,10 @@
         const pCnt = sanitizeCount(peopleInput.value, false);
         const entry = createVehicleEntry(plate, "mobile");
         entry.directKm = kmStr;
-        targetDraft.vehicles.push(entry);
+        entry.jointPolice = Boolean(jointCb.checked);
         targetDraft.mobilePeople = sanitizeCount(targetDraft.mobilePeople, false) + pCnt;
         targetDraft.mobileTrips = sanitizeCount(targetDraft.mobileTrips, false) + 1;
-        persistDraft({ silent: true });
+        if (!saveMobileDraft(entry)) return;
         close();
         App.renderCurrentTab();
         App.UI.showToast("已添加机动班" + (plate ? " " + plate : "") + (kmStr ? "（" + kmStr + " km）" : ""), "success");
@@ -2712,6 +2702,7 @@
       mobilePeople: 0,
       mobileTrips: 0,
       patrolHeadcount: 2,
+      hasJointPolice: false,
       jointPolicePatrolCount: 0,
       congestionLogs: [],
       dailySummary: createEmptyDailySummary(),
@@ -2802,6 +2793,14 @@
    * - 每日事件固定为 0（界面隐藏）
    * - 检查服务区由 getAutoServiceAreaChecks() 自动计算（界面隐藏）
    */
+  function getJointPoliceSummary(rec) {
+    const report = App.HolidayDailyReport;
+    if (report && typeof report.computeShiftJointPoliceCounts === "function") return report.computeShiftJointPoliceCounts(rec);
+    const mainCount = rec && rec.hasJointPolice ? 1 : 0;
+    const mobileCount = normalizeVehicles(rec).filter(function (v) { return v.teamType === "mobile" && v.jointPolice; }).length;
+    return { mainCount, mobileCount, total: mainCount + mobileCount || sanitizeCount(rec && rec.jointPolicePatrolCount, false) };
+  }
+
   function buildNewSystemChecklistText(rec) {
     const dateStr = (rec && rec.date) || App.Utils.formatDateOnly(new Date());
     const shiftKey = (rec && rec.shiftKey) || "morning";
@@ -2845,6 +2844,8 @@
       });
       lines.push(chunk.join(" | "));
     }
+    const joint = getJointPoliceSummary(rec).total;
+    if (joint > 0) lines.push("路警联合巡查：" + joint + " 次");
     return lines.join("\n");
   }
 
@@ -2892,6 +2893,8 @@
     Object.keys(st).forEach(function (k) {
       lines.push(k + "：" + st[k]);
     });
+    const joint = getJointPoliceSummary(h).total;
+    if (joint > 0) lines.push("路警联合巡查：" + joint + " 次");
     return lines.join("\n");
   }
 
@@ -2974,11 +2977,20 @@
       editingId: typeof raw.editingId === "string" && raw.editingId ? raw.editingId : null,
       date: typeof raw.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.date) ? raw.date : base.date,
       shiftId: typeof raw.shiftId === "string" ? raw.shiftId.trim() : "",
+      orgId: raw.orgId,
+      projectId: raw.projectId,
+      squadId: raw.squadId,
       shiftKey: SHIFT_MAP[raw.shiftKey] ? raw.shiftKey : base.shiftKey,
+      crewName: typeof raw.crewName === "string" ? raw.crewName : base.crewName,
       shiftLocked: Boolean(raw.shiftLocked),
       vehicles: vehicles,
       mobilePeople: sanitizeCount(raw.mobilePeople, false),
-      mobileTrips: sanitizeCount(raw.mobileTrips, false),
+      mobileTrips: raw.mobileTrips == null ? vehicles.filter(function (v) { return v.teamType === "mobile"; }).length
+        : sanitizeCount(raw.mobileTrips, false),
+      totalDistance: sanitizeCount(raw.totalDistance, true),
+      patrolHeadcount: sanitizeCount(raw.patrolHeadcount, false) || base.patrolHeadcount,
+      hasJointPolice: typeof raw.hasJointPolice === "boolean" ? raw.hasJointPolice : undefined,
+      jointPolicePatrolCount: sanitizeCount(raw.jointPolicePatrolCount, false),
       dailySummary: normalizeDailySummary(raw),
       obstacleHits: normalizeObstacleHits(raw.obstacleHits),
       rushGateLogs: normalizeRushGateLogs(raw.rushGateLogs),
@@ -3566,6 +3578,8 @@
 
     // 仅输出非零的当班统计项（核心 4 项 + 收缩栏 10 项扩展统计）；全为 0 时不输出标题行
     const statLines = [];
+    const joint = getJointPoliceSummary(rec).total;
+    if (joint > 0) statLines.push("路警联合巡查：" + joint + " 次");
     if (ds.facilityDefects > 0) {
       statLines.push("发现报送道路、交安设施缺陷：" + ds.facilityDefects + " 处");
     }
@@ -4494,10 +4508,23 @@
       return { activeCnt: activeCnt, rectifyCnt: rectifyCnt };
     }
 
+    let lastDualTabCounts = { activeCnt: 0, rectifyCnt: 0 };
     function refreshDualTabBadges() {
       const c = computeDualTabConstructionCounts();
+      lastDualTabCounts = c;
       dualConstText.textContent = "施工 (" + c.activeCnt + ")";
       dualConstDot.hidden = c.rectifyCnt <= 0;
+      const hmActiveDual = App.Storage && typeof App.Storage.isHolidayModeActive === "function"
+        ? App.Storage.isHolidayModeActive()
+        : false;
+      const curDsDual = current && current.dailySummary ? current.dailySummary : {};
+      const hasEmergDual = c.activeCnt > 0 ||
+        sanitizeCount(curDsDual.constructionChecked, false) > 0 ||
+        sanitizeCount(curDsDual.constructionCorrected, false) > 0 ||
+        sanitizeCount(curDsDual.stopWorkNotices, false) > 0;
+      if (dualBtnConst && dualBtnConst.classList) {
+        dualBtnConst.classList.toggle("is-holiday-muted", Boolean(hmActiveDual && !hasEmergDual));
+      }
       if (shiftConstPillRef) {
         shiftConstPillRef.textContent = "全部施工 " + c.activeCnt;
       }
@@ -5862,6 +5889,80 @@
       });
       morePanel.appendChild(b);
     }
+    const sqCfgView = App.Storage && typeof App.Storage.loadSquadSettings === "function"
+      ? App.Storage.loadSquadSettings()
+      : null;
+    const holidayActiveView = App.Storage && typeof App.Storage.isHolidayModeActive === "function"
+      ? App.Storage.isHolidayModeActive(sqCfgView)
+      : false;
+    function openHolidayModeQuickModal() {
+      const cfgNow = App.Storage && typeof App.Storage.loadSquadSettings === "function"
+        ? App.Storage.loadSquadSettings()
+        : {};
+      const hmNow = (cfgNow && cfgNow.holidayMode) || { enabled: false, endDate: "", label: "", note: "" };
+      const mBody = document.createElement("div");
+      mBody.className = "section-stack";
+      mBody.style.gap = "10px";
+      const cbLbl = document.createElement("label");
+      cbLbl.style.cssText = "display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700;cursor:pointer;";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = Boolean(hmNow.enabled);
+      cbLbl.appendChild(cb);
+      const cbSp = document.createElement("span");
+      cbSp.textContent = "启用节假日模式（收纳施工、前置机动班/联巡/疏导/日报）";
+      cbLbl.appendChild(cbSp);
+      const endIn = document.createElement("input");
+      endIn.type = "date";
+      endIn.className = "form-control";
+      endIn.value = hmNow.endDate || "";
+      const lblIn = document.createElement("input");
+      lblIn.type = "text";
+      lblIn.className = "form-control";
+      lblIn.placeholder = "如：春节保畅 / 国庆保通（选填）";
+      lblIn.value = hmNow.label || "";
+      mBody.appendChild(cbLbl);
+      mBody.appendChild(App.UI.createFormGroup("自动结束日期（选填，次日自动恢复常规）", endIn));
+      mBody.appendChild(App.UI.createFormGroup("节假日名称（选填）", lblIn));
+      const saveB = document.createElement("button");
+      saveB.type = "button";
+      saveB.className = "btn btn-primary";
+      saveB.textContent = "保存设置";
+      const closeHm = App.UI.openModal({ title: "节假日模式设置", bodyEl: mBody, footerEl: saveB });
+      saveB.addEventListener("click", function () {
+        if (App.Storage && typeof App.Storage.saveSquadSettings === "function") {
+          cfgNow.holidayMode = {
+            enabled: Boolean(cb.checked),
+            endDate: endIn.value.trim(),
+            label: lblIn.value.trim(),
+            note: hmNow.note || ""
+          };
+          App.Storage.saveSquadSettings(cfgNow);
+        }
+        closeHm();
+        App.UI.showToast(cb.checked ? "已开启节假日模式" : "已恢复常规模式", "success");
+        App.renderCurrentTab();
+      });
+    }
+
+    const linkedCorrectedPre = computeLinkedConstructionCorrected(current.date, current.shiftKey);
+    const displayCorrectedPre = Math.max(sanitizeCount(current.dailySummary.constructionCorrected, false), linkedCorrectedPre);
+    const stopWorkCountPre = sanitizeCount(current.dailySummary.stopWorkNotices, false);
+    const activeConstCntPre = lastDualTabCounts ? lastDualTabCounts.activeCnt : 0;
+    const hasEmergencyConstruction = activeConstCntPre > 0 ||
+      sanitizeCount(current.dailySummary.constructionChecked, false) > 0 ||
+      displayCorrectedPre > 0 ||
+      stopWorkCountPre > 0;
+    const hideConstructionInHoliday = Boolean(holidayActiveView && !hasEmergencyConstruction);
+
+    addStatMoreAction(holidayActiveView ? "节假日模式（已开启 · 点击配置）" : "开启节假日模式", openHolidayModeQuickModal);
+    if (hideConstructionInHoliday) {
+      addStatMoreAction("施工检查 / 整改（节假日已收纳）", function () {
+        activeSubTab = "patrolChecks";
+        App.renderCurrentTab();
+        global.scrollTo(0, 0);
+      });
+    }
     addStatMoreAction("粘贴统计（清洗）", function () {
       openObstacleClearModal(current, "input");
     });
@@ -5925,23 +6026,21 @@
     const curHeadcount = Number.isFinite(Number(current.patrolHeadcount)) && Number(current.patrolHeadcount) > 0
       ? Math.round(Number(current.patrolHeadcount))
       : 2;
-    const curJoint = sanitizeCount(current.jointPolicePatrolCount, false);
     if (!Array.isArray(current.congestionLogs)) current.congestionLogs = [];
 
-    holidayQuickRow.appendChild(makeInlineStepper("出动人数", curHeadcount, function (n) {
-      current.patrolHeadcount = Math.max(1, n);
-      persistDraft();
-    }));
-    holidayQuickRow.appendChild(makeInlineStepper("联合巡查", curJoint, function (n) {
-      current.jointPolicePatrolCount = n;
-      persistDraft();
-    }));
-    const congBtn = document.createElement("button");
-    congBtn.type = "button";
-    congBtn.className = "btn btn-sm btn-outline";
-    congBtn.style.cssText = "font-size:12px;padding:4px 8px;min-height:34px;white-space:nowrap;";
-    congBtn.textContent = "+ 疏导拥堵" + (current.congestionLogs.length > 0 ? " (" + current.congestionLogs.length + ")" : "");
-    congBtn.addEventListener("click", function () {
+    const curJointSum = getJointPoliceSummary(current);
+    function toggleMainJointPolice() {
+      const prior = current.hasJointPolice;
+      current.hasJointPolice = !prior;
+      if (!persistDraft({ silent: true })) {
+        current.hasJointPolice = prior;
+        App.UI.showToast("联巡标记保存失败，请重试", "error");
+        return;
+      }
+      App.renderCurrentTab();
+    }
+
+    function openCongestionEntryModal() {
       const mBody = document.createElement("div");
       mBody.className = "section-stack";
       mBody.style.gap = "8px";
@@ -5999,8 +6098,95 @@
         App.UI.showToast("已记录疏导拥堵 " + dur + " 分钟", "success");
         App.renderCurrentTab();
       });
-    });
-    holidayQuickRow.appendChild(congBtn);
+    }
+
+    // 主班次卡片轻量勾选「含交警（路警联巡）」+ 节假日模式常驻状态胶囊与高频快捷条
+    if (holidayActiveView) {
+      const hmBarWrap = document.createElement("div");
+      hmBarWrap.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:8px;";
+      const hmPill = document.createElement("button");
+      hmPill.type = "button";
+      hmPill.className = "holiday-mode-banner-pill";
+      const hmLblPrefix = (sqCfgView && sqCfgView.holidayMode && sqCfgView.holidayMode.label) ? sqCfgView.holidayMode.label : "节假日模式";
+      hmPill.textContent = hmLblPrefix + " · " + (hasEmergencyConstruction ? "应急施工已展开 ×" : "施工已收纳 ×");
+      hmPill.addEventListener("click", openHolidayModeQuickModal);
+      hmBarWrap.appendChild(hmPill);
+      counterCard.appendChild(hmBarWrap);
+
+      const totalCongMin = current.congestionLogs.reduce(function (acc, c) { return acc + (Number(c && c.durationMinutes) || 0); }, 0);
+      const hmStrip = document.createElement("div");
+      hmStrip.className = "holiday-quick-strip";
+
+      const hmMobBtn = document.createElement("button");
+      hmMobBtn.type = "button";
+      hmMobBtn.className = "holiday-quick-btn";
+      hmMobBtn.textContent = "+ 机动班粘贴/录入";
+      hmMobBtn.addEventListener("click", function () { openAddMobileEntryModal(current); });
+
+      const hmJointBtn = document.createElement("button");
+      hmJointBtn.type = "button";
+      hmJointBtn.className = "holiday-quick-btn" + (current.hasJointPolice ? " is-active" : "");
+      hmJointBtn.textContent = (current.hasJointPolice ? "✓ " : "") + "路警联巡（" + curJointSum.total + "）";
+      hmJointBtn.addEventListener("click", toggleMainJointPolice);
+
+      const hmCongBtn = document.createElement("button");
+      hmCongBtn.type = "button";
+      hmCongBtn.className = "holiday-quick-btn";
+      hmCongBtn.textContent = "疏导拥堵（" + current.congestionLogs.length + "次/" + totalCongMin + "分）";
+      hmCongBtn.addEventListener("click", openCongestionEntryModal);
+
+      const hmRepBtn = document.createElement("button");
+      hmRepBtn.type = "button";
+      hmRepBtn.className = "holiday-quick-btn is-active";
+      hmRepBtn.textContent = "22:30 节假日日报 ›";
+      hmRepBtn.addEventListener("click", function () {
+        if (App.HolidayDailyReport && typeof App.HolidayDailyReport.openDailyReportModal === "function") {
+          App.HolidayDailyReport.openDailyReportModal(current.date);
+        }
+      });
+
+      hmStrip.appendChild(hmMobBtn);
+      hmStrip.appendChild(hmJointBtn);
+      hmStrip.appendChild(hmCongBtn);
+      hmStrip.appendChild(hmRepBtn);
+      counterCard.appendChild(hmStrip);
+    } else {
+      // 常规模式下在统计区顶部提供轻量「含交警（路警联巡）」勾选胶囊
+      const regJointRow = document.createElement("div");
+      regJointRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap;";
+      const regJointBtn = document.createElement("button");
+      regJointBtn.type = "button";
+      regJointBtn.className = "holiday-joint-toggle" + (current.hasJointPolice ? " is-on" : "");
+      regJointBtn.textContent = (current.hasJointPolice ? "✓ " : "") + "含交警（路警联巡 · 主班" + curJointSum.mainCount + "+机动" + curJointSum.mobileCount + "）";
+      regJointBtn.addEventListener("click", toggleMainJointPolice);
+      regJointRow.appendChild(regJointBtn);
+      counterCard.appendChild(regJointRow);
+    }
+
+    // 折叠区内懒构建「出动人数 + 路警联巡单一汇总摘要（无冲突旧步进器） + 疏导拥堵」，首屏折叠态零提前建 DOM
+    let holidayQuickRowBuilt = false;
+    function populateHolidayQuickRow() {
+      if (holidayQuickRowBuilt) return;
+      holidayQuickRowBuilt = true;
+      holidayQuickRow.appendChild(makeInlineStepper("出动人数", curHeadcount, function (n) {
+        current.patrolHeadcount = Math.max(1, n);
+        persistDraft();
+      }));
+      const jointReadonlyChip = document.createElement("button");
+      jointReadonlyChip.type = "button";
+      jointReadonlyChip.className = "holiday-joint-toggle" + (current.hasJointPolice ? " is-on" : "");
+      jointReadonlyChip.textContent = "路警联巡：主班" + curJointSum.mainCount + " + 机动" + curJointSum.mobileCount;
+      jointReadonlyChip.title = "点击切换主班次是否含交警；机动班联巡在添加机动班时自动识别或勾选";
+      jointReadonlyChip.addEventListener("click", toggleMainJointPolice);
+      holidayQuickRow.appendChild(jointReadonlyChip);
+      const congBtn = document.createElement("button");
+      congBtn.type = "button";
+      congBtn.className = "btn btn-sm btn-outline";
+      congBtn.style.cssText = "font-size:12px;padding:4px 8px;min-height:34px;white-space:nowrap;";
+      congBtn.textContent = "+ 疏导拥堵" + (current.congestionLogs.length > 0 ? " (" + current.congestionLogs.length + ")" : "");
+      congBtn.addEventListener("click", openCongestionEntryModal);
+      holidayQuickRow.appendChild(congBtn);
+    }
 
     // 4.0 顶部核心/自动联动汇总区（展示路产赔补偿、事故、检查服务区及各类通知书）
     const linkedCorrected = computeLinkedConstructionCorrected(current.date, current.shiftKey);
@@ -6044,7 +6230,7 @@
     compBigCard.appendChild(compActionBtn);
     autoGrid.appendChild(compBigCard);
 
-    [
+    const autoGridItems = [
       {
         label: "服务区",
         value: saChecksTop + " 次",
@@ -6067,20 +6253,25 @@
             App.switchTab("issues");
           }
         }
-      },
-      {
-        label: "检查施工点 / 纠正违规",
-        value: sanitizeCount(current.dailySummary.constructionChecked, false) + " 处 / " + displayCorrected + " 次",
-        fullRow: true,
-        onClick: function () { activeSubTab = "patrolChecks"; App.renderCurrentTab(); global.scrollTo(0, 0); }
-      },
-      {
-        label: "整改通知书（施工 / 停工 / 服务区 / 拯救）",
-        value: "施工 " + displayCorrected + " · 停工 " + stopWorkCount + " · 服务区 " + serviceAreaNoticeCount + " · 拯救 " + rescueNoticeCount,
-        fullRow: true,
-        onClick: function () { activeSubTab = "patrolChecks"; App.renderCurrentTab(); global.scrollTo(0, 0); }
       }
-    ].forEach(function (item) {
+    ];
+    if (!hideConstructionInHoliday) {
+      autoGridItems.push(
+        {
+          label: "检查施工点 / 纠正违规",
+          value: sanitizeCount(current.dailySummary.constructionChecked, false) + " 处 / " + displayCorrected + " 次",
+          fullRow: true,
+          onClick: function () { activeSubTab = "patrolChecks"; App.renderCurrentTab(); global.scrollTo(0, 0); }
+        },
+        {
+          label: "整改通知书（施工 / 停工 / 服务区 / 拯救）",
+          value: "施工 " + displayCorrected + " · 停工 " + stopWorkCount + " · 服务区 " + serviceAreaNoticeCount + " · 拯救 " + rescueNoticeCount,
+          fullRow: true,
+          onClick: function () { activeSubTab = "patrolChecks"; App.renderCurrentTab(); global.scrollTo(0, 0); }
+        }
+      );
+    }
+    autoGridItems.forEach(function (item) {
       const cell = document.createElement("button");
       cell.type = "button";
       cell.className = "auto-stat-pill";
@@ -6294,8 +6485,10 @@
     moreStatsDetails.className = "shift-more-stats";
     moreStatsDetails.style.marginBottom = "14px";
     moreStatsDetails.open = moreStatsExpanded;
+    if (moreStatsExpanded) populateHolidayQuickRow();
     moreStatsDetails.addEventListener("toggle", function () {
       moreStatsExpanded = moreStatsDetails.open;
+      if (moreStatsDetails.open) populateHolidayQuickRow();
     });
 
     const moreSummary = document.createElement("summary");
@@ -7128,7 +7321,7 @@
 
             // 2. 收集当班 23 项统计快照并写入 shiftHistory（同日同班次同班组去重防重复归档）
             const cleanedAll = normalizeVehicles(current).filter(function (v) {
-              return v.name || v.startKm || v.endKm || v.directKm;
+              return v.teamType === "mobile" || v.name || v.startKm || v.endKm || v.directKm;
             });
             const mileageSummary = calculateMileageSummary({ vehicles: cleanedAll });
             const ds = normalizeDailySummary(current);
@@ -7146,6 +7339,7 @@
             const now = Date.now();
             const histRec = {
               id: current.editingId || App.Utils.generateId("hist"),
+              shiftId: current.shiftId || "",
               date: dateStr,
               shiftKey: current.shiftKey,
               shiftName: shiftMeta.name,
@@ -7156,7 +7350,8 @@
               mobilePeople: sanitizeCount(current.mobilePeople, false),
               mobileTrips: sanitizeCount(current.mobileTrips, false),
               patrolHeadcount: Number.isFinite(Number(current.patrolHeadcount)) && Number(current.patrolHeadcount) > 0 ? Math.round(Number(current.patrolHeadcount)) : 2,
-              jointPolicePatrolCount: sanitizeCount(current.jointPolicePatrolCount, false),
+              hasJointPolice: current.hasJointPolice,
+              jointPolicePatrolCount: getJointPoliceSummary(current).total,
               congestionLogs: Array.isArray(current.congestionLogs) ? current.congestionLogs.slice() : [],
               dailySummary: ds,
               serviceAreaChecks: getAutoServiceAreaChecks(dateStr, current.shiftKey),
@@ -7670,6 +7865,7 @@
     normalizeDailySummary: normalizeDailySummary,
     getCurrentShiftContext: getCurrentShiftContext,
     getActiveDraft: function () { return draft; },
+    getDailyReportDraft: function () { return ensureDraft(); },
     getLinkedCompensationTotals: getLinkedCompensationTotals,
     syncCompensationToShiftLogs: syncCompensationToShiftLogs,
     STAT_SCHEMA: STAT_SCHEMA,
@@ -7685,6 +7881,8 @@
     recordPatrolQuickAction: recordPatrolQuickAction,
     commitDutyQuickEntry: commitDutyQuickEntry,
     parseObstacleClearText: parseObstacleClearText,
+    detectJointPoliceFromText: detectJointPoliceFromText,
+    parseMobileTeamReport: parseMobileTeamReport,
     getWeekdayFixedReminder: getWeekdayFixedReminder,
     openWeekdayReminderModal: openWeekdayReminderModal,
     openEditCurrentShift: function () {

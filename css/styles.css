@@ -9874,6 +9874,93 @@ body:has(.modal-root > *) #global-fab {
   justify-content: center;
 }
 
+/* ==================== 节假日模式与路警联巡适配 (v2.6.158) ==================== */
+.holiday-mode-banner-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1px solid rgba(217, 119, 6, 0.5);
+  background: rgba(254, 243, 199, 0.9);
+  color: #b45309;
+  cursor: pointer;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-theme="dark"] .holiday-mode-banner-pill {
+  border-color: rgba(251, 191, 36, 0.5);
+  background: rgba(217, 119, 6, 0.22);
+  color: #fcd34d;
+}
+.shift-dual-tabs .comp-mode-btn.is-holiday-muted,
+.dual-tab-btn.is-holiday-muted {
+  opacity: 0.52;
+  font-weight: 500;
+}
+.holiday-quick-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.holiday-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 40px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2, rgba(148, 163, 184, 0.1));
+  color: var(--text-main);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.holiday-quick-btn.is-active {
+  border-color: rgba(2, 132, 199, 0.55);
+  background: rgba(2, 132, 199, 0.14);
+  color: #0369a1;
+}
+[data-theme="dark"] .holiday-quick-btn.is-active {
+  border-color: rgba(56, 189, 248, 0.6);
+  background: rgba(14, 116, 144, 0.28);
+  color: #7dd3fc;
+}
+.holiday-joint-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.holiday-joint-toggle.is-on {
+  border-color: rgba(16, 185, 129, 0.55);
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+}
+[data-theme="dark"] .holiday-joint-toggle.is-on {
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(16, 185, 129, 0.22);
+  color: #6ee7b7;
+}
+
 .pr-slot-panel {
   display: grid;
   gap: 6px;

@@ -438,6 +438,16 @@
     }
   }
 
+  function checkHolidayModeExpiry(opts) {
+    const o = opts || {};
+    if (App.Storage.isMainDataProtected && App.Storage.isMainDataProtected()) return false;
+    if (!o.skipEditorGuard && hasProtectedEditor()) return false;
+    if (App.Storage && typeof App.Storage.expireHolidayModeIfNeeded === "function") {
+      return App.Storage.expireHolidayModeIfNeeded();
+    }
+    return false;
+  }
+
   App.queueStorageReload = function () {
     pendingStorageReload = true;
     if (storageReloadTimer !== null || hasProtectedEditor()) return;
@@ -462,6 +472,7 @@
       return false;
     }
     pendingStorageReload = false;
+    checkHolidayModeExpiry({ skipEditorGuard: true });
     const snapshot = readViewStorage(getViewStorageKeys());
     const previous = viewStorageSnapshot;
     function changed(key) {
@@ -486,6 +497,9 @@
     }
     if (shiftChanged || (App.CustomDB && changed(App.CustomDB.STORAGE_KEY))) {
       runOptionalStartupStep("巡查加载校正", repairPatrolOnLoad);
+    if (!protectedData) runOptionalStartupStep("节假日模式到期检查", function () {
+      checkHolidayModeExpiry({ skipEditorGuard: true });
+    });
       viewStorageSnapshot = readViewStorage(getViewStorageKeys());
     } else {
       viewStorageSnapshot = snapshot;
@@ -2092,6 +2106,10 @@
         return;
       }
       resumeStorageReload();
+      const holidayExpiredNow = checkHolidayModeExpiry();
+      if (holidayExpiredNow && !hasProtectedEditor()) {
+        App.renderCurrentTab();
+      }
       applyTheme();
       const routineMod = App.Modules && App.Modules.routine;
       if (routineMod && typeof routineMod.checkAndResetCycles === "function") {
@@ -2415,6 +2433,9 @@
     });
 
     runOptionalStartupStep("巡查加载校正", repairPatrolOnLoad);
+    if (!protectedData) runOptionalStartupStep("节假日模式到期检查", function () {
+      checkHolidayModeExpiry({ skipEditorGuard: true });
+    });
     viewStorageSnapshot = readViewStorage(getViewStorageKeys());
     runOptionalStartupStep("全局事件", bindGlobalEvents);
     if (!protectedData) runOptionalStartupStep("底部角标", updateUrgentBadge);

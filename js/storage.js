@@ -1753,6 +1753,7 @@
       crewPresets: ["A班", "B班", "C班"],
       holidayMode: {
         enabled: false,
+        endDate: "",
         label: "",
         note: ""
       },
@@ -1816,6 +1817,9 @@
         : def.crewPresets.slice(),
       holidayMode: {
         enabled: Boolean(raw.holidayMode && raw.holidayMode.enabled),
+        endDate: raw.holidayMode && typeof raw.holidayMode.endDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.holidayMode.endDate.trim())
+          ? raw.holidayMode.endDate.trim()
+          : "",
         label: raw.holidayMode && typeof raw.holidayMode.label === "string" ? raw.holidayMode.label.trim() : "",
         note: raw.holidayMode && typeof raw.holidayMode.note === "string" ? raw.holidayMode.note.trim() : ""
       },
@@ -1891,6 +1895,60 @@
   }
 
   /**
+   * 严格使用本地时间生成 YYYY-MM-DD（禁止 toISOString 防晚班 UTC 时差错位）。
+   * @param {Date} [dateObj]
+   * @returns {string}
+   */
+  function getLocalTodayDateStr(dateObj) {
+    const d = dateObj instanceof Date ? dateObj : new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return y + "-" + m + "-" + day;
+  }
+
+  /**
+   * 纯只读判断节假日模式当前是否有效（绝不写盘）。
+   * @param {object} [cfg]
+   * @param {string} [todayStr]
+   * @returns {boolean}
+   */
+  function isHolidayModeActive(cfg, todayStr) {
+    const settings = cfg && typeof cfg === "object" ? cfg : loadSquadSettings();
+    const hm = settings && settings.holidayMode;
+    if (!hm || !hm.enabled) return false;
+    const endDate = typeof hm.endDate === "string" ? hm.endDate.trim() : "";
+    if (endDate && /^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+      const today = typeof todayStr === "string" && /^\d{4}-\d{2}-\d{2}$/.test(todayStr)
+        ? todayStr
+        : getLocalTodayDateStr();
+      if (today > endDate) return false;
+    }
+    return true;
+  }
+
+  /**
+   * 生命周期入口专用：若节假日模式已过自动结束日期，则静默写回关闭状态一次。
+   * 严禁在纯渲染函数中调用；受主库只读保护守卫。
+   * @param {string} [todayStr]
+   * @returns {boolean} 是否发生了过期回退写盘
+   */
+  function expireHolidayModeIfNeeded(todayStr) {
+    if (isMainDataProtected()) return false;
+    const cfg = loadSquadSettings();
+    const hm = cfg && cfg.holidayMode;
+    if (!hm || !hm.enabled) return false;
+    const endDate = typeof hm.endDate === "string" ? hm.endDate.trim() : "";
+    if (!endDate || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) return false;
+    const today = typeof todayStr === "string" && /^\d{4}-\d{2}-\d{2}$/.test(todayStr)
+      ? todayStr
+      : getLocalTodayDateStr();
+    if (today <= endDate) return false;
+    cfg.holidayMode = { enabled: false, endDate: "", label: "", note: "" };
+    return saveSquadSettings(cfg);
+  }
+
+  /**
    * 保存中队与路段配置至 localStorage。
    * @param {object} nextSettings - 配置对象
    * @returns {boolean} 是否写入成功
@@ -1922,6 +1980,9 @@
     DEFAULT_DIRECTION_MAPPING: DEFAULT_DIRECTION_MAPPING,
     createDefaultSquadSettings: createDefaultSquadSettings,
     normalizeSquadSettings: normalizeSquadSettings,
+    getLocalTodayDateStr: getLocalTodayDateStr,
+    isHolidayModeActive: isHolidayModeActive,
+    expireHolidayModeIfNeeded: expireHolidayModeIfNeeded,
     loadSquadSettings: loadSquadSettings,
     saveSquadSettings: saveSquadSettings,
     createEmptyShiftReminders: createEmptyShiftReminders,

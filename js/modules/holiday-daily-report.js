@@ -71,6 +71,11 @@
       const y = new Date().getFullYear();
       return y + "-" + String(mShort[1]).padStart(2, "0") + "-" + String(mShort[2]).padStart(2, "0");
     }
+    const mCnInText = s.match(/(\d{1,2})月(\d{1,2})日/);
+    if (mCnInText) {
+      const y = new Date().getFullYear();
+      return y + "-" + String(mCnInText[1]).padStart(2, "0") + "-" + String(mCnInText[2]).padStart(2, "0");
+    }
     return "";
   }
 
@@ -140,12 +145,16 @@
     return "本中队";
   }
 
+  function normalizeSquadKey(name) {
+    return String(name || "").replace(/\s+/g, "").replace(/^路政/, "");
+  }
+
   function getHeadcountModePref() {
     try {
       const v = global.localStorage && global.localStorage.getItem(PREF_KEY_HEADCOUNT_MODE);
-      return v === "run" ? "run" : "shift";
+      return v === "shift" ? "shift" : "run";
     } catch (_) {
-      return "shift";
+      return "run";
     }
   }
 
@@ -173,12 +182,32 @@
     if (!shiftRec) return 2;
     const explicit = Number(shiftRec.patrolHeadcount);
     if (Number.isFinite(explicit) && explicit > 0) return Math.round(explicit);
-    const mobile = Number(shiftRec.mobilePeople);
     if (Array.isArray(shiftRec.crewMembers) && shiftRec.crewMembers.length > 0) {
       return shiftRec.crewMembers.length;
     }
-    if (Number.isFinite(mobile) && mobile > 0) return 2 + Math.round(mobile);
     return 2;
+  }
+
+  function getReportMileage(rec, opts, active) {
+    const saved = toSafeNonNegNum(rec.totalDistance, true);
+    const vehicles = App.Modules && App.Modules["shift-vehicles"];
+    const compute = vehicles && vehicles.calculateMileageSummary;
+    const mileage = typeof compute === "function" ? compute(rec) : null;
+    const calculated = mileage ? toSafeNonNegNum(mileage.total, true)
+      : (active && typeof opts.computeActiveDistance === "function" ? toSafeNonNegNum(opts.computeActiveDistance(rec), true) : 0);
+    return {
+      total: Math.max(saved, calculated),
+      main: mileage ? mileage.dutyTotal : 0,
+      mobile: mileage ? mileage.mobileEntries.length : 0
+    };
+  }
+
+  function reportShiftKey(value) {
+    const key = String(value || "").trim().toLowerCase();
+    if (key === "night" || /^(晚|夜|00)/.test(key)) return "night";
+    if (key === "morning" || /^(早|08)/.test(key)) return "morning";
+    if (key === "middle" || /^(中|16)/.test(key)) return "middle";
+    return key;
   }
 
   function isAccidentIssue(issue) {
@@ -222,7 +251,7 @@
     };
     const date = normalizeDateStr(o.date) || getTodayDateStr();
     const cutoffMode = o.cutoffMode === "2400" ? "2400" : "2230";
-    const headcountMode = o.headcountMode === "run" ? "run" : "shift";
+    const headcountMode = o.headcountMode === "shift" ? "shift" : "run";
     const shiftHistory = Array.isArray(o.shiftHistory) ? o.shiftHistory : [];
     const activeDraft = o.activeDraft && typeof o.activeDraft === "object" ? o.activeDraft : null;
     const patrolRuns = Array.isArray(o.patrolRuns) ? o.patrolRuns : [];
@@ -238,6 +267,7 @@
       const sid = String(rec.id || rec.shiftId || (rec.date + "_" + rec.shiftKey));
       if (seenIds.has(sid)) return;
       seenIds.add(sid);
+      const mileage = getReportMileage(rec, o, false);
       shifts.push({
         isActive: false,
         statusText: "已归档",
@@ -245,9 +275,14 @@
         shiftKey: rec.shiftKey || "",
         label: getShiftLabel(rec.shiftKey, rec.shiftName),
         crewName: String(rec.crewName || ""),
-        totalDistance: toSafeNonNegNum(rec.totalDistance, true),
-        mobileTrips: toSafeNonNegNum(rec.mobileTrips, false),
+        totalDistance: mileage.total,
+        mainDistance: mileage.main,
+        mobilePeople: toSafeNonNegNum(rec.mobilePeople, false),
+        mobileTrips: rec.mobileTrips == null ? mileage.mobile : toSafeNonNegNum(rec.mobileTrips, false),
         patrolHeadcount: resolveShiftHeadcount(rec),
+        hasJointPolice: rec.hasJointPolice,
+        vehicles: Array.isArray(rec.vehicles) ? rec.vehicles : [],
+        mobileVehicles: Array.isArray(rec.mobileVehicles) ? rec.mobileVehicles : [],
         jointPolicePatrolCount: toSafeNonNegNum(rec.jointPolicePatrolCount, false),
         dailySummary: (rec.dailySummary && typeof rec.dailySummary === "object") ? rec.dailySummary : {},
         congestionLogs: Array.isArray(rec.congestionLogs) ? rec.congestionLogs : []
@@ -260,10 +295,7 @@
         return s.shiftKey === activeDraft.shiftKey && s.crewName && s.crewName === String(activeDraft.crewName || "");
       });
       if (!seenIds.has(activeId) && !alreadyArchived) {
-        let activeDist = toSafeNonNegNum(activeDraft.totalDistance, true);
-        if (activeDist === 0 && typeof o.computeActiveDistance === "function") {
-          activeDist = toSafeNonNegNum(o.computeActiveDistance(activeDraft), true);
-        }
+        const mileage = getReportMileage(activeDraft, o, true);
         shifts.push({
           isActive: true,
           statusText: "进行中",
@@ -271,9 +303,14 @@
           shiftKey: activeDraft.shiftKey || "",
           label: getShiftLabel(activeDraft.shiftKey, activeDraft.shiftName),
           crewName: String(activeDraft.crewName || ""),
-          totalDistance: activeDist,
-          mobileTrips: toSafeNonNegNum(activeDraft.mobileTrips, false),
+          totalDistance: mileage.total,
+          mainDistance: mileage.main,
+          mobilePeople: toSafeNonNegNum(activeDraft.mobilePeople, false),
+          mobileTrips: activeDraft.mobileTrips == null ? mileage.mobile : toSafeNonNegNum(activeDraft.mobileTrips, false),
           patrolHeadcount: resolveShiftHeadcount(activeDraft),
+          hasJointPolice: activeDraft.hasJointPolice,
+          vehicles: Array.isArray(activeDraft.vehicles) ? activeDraft.vehicles : [],
+          mobileVehicles: Array.isArray(activeDraft.mobileVehicles) ? activeDraft.mobileVehicles : [],
           jointPolicePatrolCount: toSafeNonNegNum(activeDraft.jointPolicePatrolCount, false),
           dailySummary: (activeDraft.dailySummary && typeof activeDraft.dailySummary === "object") ? activeDraft.dailySummary : {},
           congestionLogs: Array.isArray(activeDraft.congestionLogs) ? activeDraft.congestionLogs : []
@@ -288,12 +325,22 @@
     });
 
     // 过滤当天巡查路线趟次
-    const shiftIdsSet = new Set(shifts.map(function (s) { return s.shiftId; }).filter(Boolean));
-    const dayRuns = patrolRuns.filter(function (r) {
-      if (!inScope(r)) return false;
-      if (r.shiftId && shiftIdsSet.has(String(r.shiftId))) return true;
-      const rDate = normalizeDateStr(r.date || r.startedAt || "");
-      return rDate === date && isWithinCutoff(r.startedAt || r.createdAt, date, cutoffMode);
+    const runsByShift = new Map(shifts.map(function (shift) { return [shift, []]; }));
+    const seenRuns = new Set();
+    patrolRuns.forEach(function (run) {
+      if (!inScope(run) || run.deleted || run.deletedAt ||
+          !isWithinCutoff(run.startedAt || run.createdAt, date, cutoffMode)) return;
+      if (Array.isArray(run.entries) && !run.entries.some(function (entry) {
+        return entry && !entry.skipped && entry.arrivedAt && isWithinCutoff(entry.arrivedAt, date, cutoffMode);
+      })) return;
+      const id = String(run.shiftId || "");
+      const matches = id ? shifts.filter(function (shift) { return id === shift.shiftId; })
+        : (normalizeDateStr(run.shiftDate || run.date || run.startedAt) === date
+          ? shifts.filter(function (shift) { return reportShiftKey(run.shiftType) === reportShiftKey(shift.shiftKey || shift.label); })
+          : []);
+      if (matches.length !== 1 || (run.id && seenRuns.has(run.id))) return;
+      if (run.id) seenRuns.add(run.id);
+      runsByShift.get(matches[0]).push(run);
     });
 
     const sums = {
@@ -316,26 +363,49 @@
 
     shifts.forEach(function (sh) {
       const ds = sh.dailySummary || {};
-      const shRuns = dayRuns.filter(function (r) {
-        return (sh.shiftId && String(r.shiftId || "") === sh.shiftId) ||
-          (r.shiftType && getShiftLabel("", r.shiftType) === sh.label && normalizeDateStr(r.date || r.startedAt) === date);
-      });
-      const runCountForShift = shRuns.length > 0 ? shRuns.length : (sh.totalDistance > 0 ? 1 : 0);
-      const hcShift = headcountMode === "run"
-        ? (runCountForShift > 0 ? sh.patrolHeadcount * runCountForShift : sh.patrolHeadcount)
-        : sh.patrolHeadcount;
+      const shRuns = runsByShift.get(sh);
+      const legacyMainEvidence = sh.hasJointPolice || sh.mainDistance > 0 || (sh.mobileTrips === 0 && sh.totalDistance > 0);
+      const mainRuns = shRuns.length || (legacyMainEvidence ? 1 : 0);
+      sh.mainTrips = mainRuns;
+      const mobPeople = toSafeNonNegNum(sh.mobilePeople, false);
+      let hcShift = 0;
+      if (headcountMode === "run") {
+        const mainHc = sh.patrolHeadcount * mainRuns;
+        hcShift = mainHc + mobPeople;
+        if (hcShift > 0) {
+          const hcParts = [];
+          if (mainRuns) hcParts.push(mainRuns + "趟×" + sh.patrolHeadcount + "人");
+          if (sh.mobileTrips || mobPeople) hcParts.push("机动" + sh.mobileTrips + "趟/" + mobPeople + "人次");
+          breakdowns.headcount.push(sh.label + "(" + hcParts.join("+") + ")");
+        }
+      } else {
+        hcShift = sh.patrolHeadcount + mobPeople;
+        if (hcShift > 0) {
+          breakdowns.headcount.push(sh.label + (mobPeople > 0 ? "(" + sh.patrolHeadcount + "+机动" + mobPeople + ")" : sh.patrolHeadcount));
+        }
+      }
       sums.headcount += hcShift;
-      if (hcShift > 0) breakdowns.headcount.push(sh.label + hcShift);
 
-      const pCount = runCountForShift + sh.mobileTrips;
+      const pCount = mainRuns + sh.mobileTrips;
       sums.patrolCount += pCount;
       if (pCount > 0) breakdowns.patrolCount.push(sh.label + pCount);
 
       sums.patrolMileage = Math.round((sums.patrolMileage + sh.totalDistance) * 100) / 100;
       if (sh.totalDistance > 0) breakdowns.patrolMileage.push(sh.label + formatNumClean(sh.totalDistance, true));
 
-      sums.jointPolicePatrolCount += sh.jointPolicePatrolCount;
-      if (sh.jointPolicePatrolCount > 0) breakdowns.jointPolicePatrolCount.push(sh.label + sh.jointPolicePatrolCount);
+      // 路警联巡单一数据源汇总：主班次勾选 + 机动班带交警标记（对 vehicles 与 mobileVehicles 仅按相同 ID 跨数组防重，老班次无结构化标记时回退旧字段）
+      const jointInfo = computeShiftJointPoliceCounts(sh);
+      sums.jointPolicePatrolCount += jointInfo.total;
+      if (jointInfo.total > 0) {
+        if (jointInfo.fromLegacy) {
+          breakdowns.jointPolicePatrolCount.push(sh.label + "(历史" + jointInfo.total + ")");
+        } else {
+          const parts = [];
+          if (jointInfo.mainCount > 0) parts.push("主班" + jointInfo.mainCount);
+          if (jointInfo.mobileCount > 0) parts.push("机动" + jointInfo.mobileCount);
+          breakdowns.jointPolicePatrolCount.push(sh.label + "(" + parts.join("+") + ")");
+        }
+      }
 
       const haz = toSafeNonNegNum(ds.facilityDefects, false) + toSafeNonNegNum(ds.constructionCorrected, false);
       sums.hazardCount += haz;
@@ -394,6 +464,9 @@
     if (sums.within5Count > 0) breakdowns.within5Count.push("≤5分钟" + sums.within5Count + "次");
     if (sums.sceneMinutes > 0) breakdowns.sceneMinutes.push("合计" + sums.sceneMinutes + "分钟");
     if (sums.within5Minutes > 0) breakdowns.within5Minutes.push("合计" + sums.within5Minutes + "分钟");
+
+    // 巡查里程对外报送统一四舍五入取整（内部保留累加小数精度）
+    sums.patrolMileage = Math.round(sums.patrolMileage);
 
     const metrics = METRIC_DEFS.map(function (def) {
       return {
@@ -458,7 +531,8 @@
   function buildExcelRowTsv(values) {
     const v = values || {};
     return METRIC_DEFS.map(function (def) {
-      return formatNumClean(v[def.key], def.decimal);
+      const raw = def.key === "patrolMileage" ? Math.round(toSafeNonNegNum(v[def.key], true)) : v[def.key];
+      return formatNumClean(raw, def.key === "patrolMileage" ? false : def.decimal);
     }).join("\t");
   }
 
@@ -761,7 +835,7 @@
 
     const grid = expandMergedValues(rows, merges);
     const normTargetDate = normalizeDateStr(targetDate);
-    const normSquad = String(squadName || "").replace(/\s+/g, "");
+    const normSquad = normalizeSquadKey(squadName);
 
     // 自动探测「出动人次」所在起始列
     let startCol = -1;
@@ -787,7 +861,8 @@
         if (!cellStr) continue;
         const parsedDate = normalizeDateStr(cellStr) || normalizeDateStr(Number(cellStr));
         if (parsedDate && parsedDate === normTargetDate) rowHasDate = true;
-        if (normSquad && cellStr.replace(/\s+/g, "").indexOf(normSquad) !== -1) {
+        const normCellSquad = normalizeSquadKey(cellStr);
+        if (normSquad && normCellSquad && (normCellSquad === normSquad || normCellSquad.indexOf(normSquad) !== -1 || normSquad.indexOf(normCellSquad) !== -1)) {
           rowHasSquad = true;
           squadCol = c;
         }
@@ -807,7 +882,9 @@
     }
 
     const nums = METRIC_DEFS.map(function (def) {
-      return toSafeNonNegNum(valuesObj[def.key], def.decimal);
+      return def.key === "patrolMileage"
+        ? Math.round(toSafeNonNegNum(valuesObj[def.key], true))
+        : toSafeNonNegNum(valuesObj[def.key], def.decimal);
     });
     const patchedXml = patchSheetXmlCells(sheetXml, matchedRow, startCol, nums);
     files[sheetPath] = enc.encode(patchedXml);
@@ -839,22 +916,24 @@
     body.style.cssText = "gap:10px;";
 
     function computeCurrentAgg() {
-      const activeDraft = ssMod && typeof ssMod.getActiveDraft === "function" ? ssMod.getActiveDraft() : null;
+      const getDraft = ssMod && (ssMod.getDailyReportDraft || ssMod.getActiveDraft);
+      const activeDraft = typeof getDraft === "function" ? getDraft() : null;
       const patrolRuns = (App.CustomDB && typeof App.CustomDB.getPatrolRouteRuns === "function")
         ? App.CustomDB.getPatrolRouteRuns()
         : [];
+      const latest = App.getData ? App.getData() : data;
       return aggregateDailyReport({
         date: selectedDate,
         cutoffMode: cutoffMode,
         headcountMode: headcountMode,
-        shiftHistory: Array.isArray(data.shiftHistory) ? data.shiftHistory : [],
+        shiftHistory: Array.isArray(latest.shiftHistory) ? latest.shiftHistory : [],
         activeDraft: activeDraft,
         patrolRuns: patrolRuns,
-        issues: Array.isArray(data.issues) ? data.issues : [],
+        issues: Array.isArray(latest.issues) ? latest.issues : [],
         squadName: getSquadNameSafe(),
         computeActiveDistance: function (d) {
           if (ssMod && typeof ssMod.calculateMileageSummary === "function") {
-            return ssMod.calculateMileageSummary(d.vehicles || [], d.mobileVehicles || []).total;
+            return ssMod.calculateMileageSummary(d).total;
           }
           return 0;
         }
@@ -954,7 +1033,7 @@
         agg.shifts.forEach(function (s) {
           const line = document.createElement("div");
           line.textContent = s.label + "（" + s.statusText + (s.crewName ? " · " + s.crewName : "") + "）：" +
-            formatNumClean(s.totalDistance, true) + " km · 人数 " + s.patrolHeadcount + " · 联合巡查 " + s.jointPolicePatrolCount +
+            formatNumClean(s.totalDistance, true) + " km · 人数 " + s.patrolHeadcount + " · 联合巡查 " + computeShiftJointPoliceCounts(s).total +
             " · 隐患 " + (toSafeNonNegNum(s.dailySummary.facilityDefects, false) + toSafeNonNegNum(s.dailySummary.constructionCorrected, false)) +
             " · 路障 " + toSafeNonNegNum(s.dailySummary.roadObstacles, false);
           detailBox.appendChild(line);
@@ -1010,8 +1089,19 @@
           const badge = document.createElement("span");
           badge.className = "badge";
           badge.style.cssText = "font-size:10.5px;padding:1px 6px;background:rgba(245,158,11,0.2);color:#d97706;";
-          badge.textContent = "已微调";
+          badge.textContent = m.key === "jointPolicePatrolCount" ? "已微调 · 当前自动值 " + m.value : "已微调";
           titleLine.appendChild(badge);
+          if (m.key === "jointPolicePatrolCount") {
+            const useAuto = document.createElement("button");
+            useAuto.type = "button";
+            useAuto.className = "btn btn-sm btn-ghost-subtle";
+            useAuto.textContent = "恢复第 4 项自动值";
+            useAuto.addEventListener("click", function () {
+              delete manualOverrides[m.key];
+              renderPanel();
+            });
+            titleLine.appendChild(useAuto);
+          }
         }
         left.appendChild(titleLine);
         if (m.breakdown) {
@@ -1136,14 +1226,49 @@
     });
   }
 
+  function countDeduplicatedJointMobile(shiftRec) {
+    const primList = Array.isArray(shiftRec && shiftRec.vehicles) ? shiftRec.vehicles : [];
+    const legList = Array.isArray(shiftRec && shiftRec.mobileVehicles) ? shiftRec.mobileVehicles : [];
+    const seenIds = new Set();
+    let count = 0;
+    primList.forEach(function (v) {
+      if (!v || typeof v !== "object") return;
+      const isMobile = v.teamType === "mobile" || v.role === "mobile";
+      if (!isMobile) return;
+      const vid = typeof v.id === "string" ? v.id.trim() : "";
+      if (vid) seenIds.add(vid);
+      if (v.jointPolice === true) count += 1;
+    });
+    legList.forEach(function (v) {
+      if (!v || typeof v !== "object") return;
+      const vid = typeof v.id === "string" ? v.id.trim() : "";
+      if (vid && seenIds.has(vid)) return;
+      if (v.jointPolice === true) count += 1;
+    });
+    return count;
+  }
+
+  function computeShiftJointPoliceCounts(shiftRec) {
+    const mainCount = shiftRec && shiftRec.hasJointPolice ? 1 : 0;
+    const mobileCount = countDeduplicatedJointMobile(shiftRec);
+    if (mainCount > 0 || mobileCount > 0) {
+      return { mainCount: mainCount, mobileCount: mobileCount, total: mainCount + mobileCount, fromLegacy: false };
+    }
+    const legacy = typeof (shiftRec && shiftRec.hasJointPolice) === "boolean" ? 0
+      : toSafeNonNegNum(shiftRec && shiftRec.jointPolicePatrolCount, false);
+    return { mainCount: 0, mobileCount: 0, total: legacy, fromLegacy: legacy > 0 };
+  }
+
   App.HolidayDailyReport = {
     METRIC_DEFS: METRIC_DEFS,
     aggregateDailyReport: aggregateDailyReport,
+    computeShiftJointPoliceCounts: computeShiftJointPoliceCounts,
     validateDailyReportMetrics: validateDailyReportMetrics,
     buildExcelRowTsv: buildExcelRowTsv,
     buildTextReport: buildTextReport,
     computeResponseMinutes: computeResponseMinutes,
     normalizeDateStr: normalizeDateStr,
+    normalizeSquadKey: normalizeSquadKey,
     fillTemplateXlsx: fillTemplateXlsx,
     openDailyReportModal: openDailyReportModal
   };

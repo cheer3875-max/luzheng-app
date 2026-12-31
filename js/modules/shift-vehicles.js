@@ -1154,11 +1154,12 @@
         }
         result.push({
           id: typeof v.id === "string" && v.id ? v.id : App.Utils.generateId("veh"),
-          teamType: v.teamType === "mobile" ? "mobile" : "patrol",
+          teamType: v.teamType === "mobile" || v.role === "mobile" ? "mobile" : "patrol",
           name: typeof v.name === "string" ? v.name.trim() : "",
           startKm: v.startKm !== undefined && v.startKm !== null ? String(v.startKm).trim() : "",
           endKm: v.endKm !== undefined && v.endKm !== null ? String(v.endKm).trim() : "",
-          directKm: v.directKm !== undefined && v.directKm !== null ? String(v.directKm).trim() : ""
+          directKm: v.directKm !== undefined && v.directKm !== null ? String(v.directKm).trim() : "",
+          jointPolice: Boolean(v.jointPolice)
         });
       });
     } else {
@@ -1177,8 +1178,12 @@
     }
 
     // 兼容上一版拆分的 mobileVehicles / mobileKmList，合并为 teamType = "mobile"
+    const primaryIds = new Set((Array.isArray(rec.vehicles) ? rec.vehicles : []).filter(function (v) {
+      return v && (v.teamType === "mobile" || v.role === "mobile") && typeof v.id === "string" && v.id.trim();
+    }).map(function (v) { return v.id.trim(); }));
     const legacyMobile = normalizeMobileVehicles(rec);
     legacyMobile.forEach(function (mv) {
+      if (typeof mv.id === "string" && primaryIds.has(mv.id.trim())) return;
       result.push(Object.assign({}, mv, { teamType: "mobile" }));
     });
 
@@ -1207,7 +1212,8 @@
             name: typeof v.name === "string" ? v.name.trim() : "",
             startKm: v.startKm !== undefined && v.startKm !== null ? String(v.startKm).trim() : "",
             endKm: v.endKm !== undefined && v.endKm !== null ? String(v.endKm).trim() : "",
-            directKm: v.directKm !== undefined && v.directKm !== null ? String(v.directKm).trim() : ""
+            directKm: v.directKm !== undefined && v.directKm !== null ? String(v.directKm).trim() : "",
+            jointPolice: Boolean(v.jointPolice)
           };
         });
     }
