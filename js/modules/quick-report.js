@@ -2703,6 +2703,105 @@
     renderSelectors();
     updatePreview();
 
+    // 可选日报时效记录（供「节假日 / 专项巡查日报」自动汇总到场用时与协助交警宗数）
+    const respBox = document.createElement("div");
+    respBox.style.cssText = "padding:8px 10px;border:1px dashed var(--border);border-radius:10px;display:flex;flex-direction:column;gap:6px;font-size:12px;";
+    const respHead = document.createElement("div");
+    respHead.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;";
+    const respTitle = document.createElement("strong");
+    respTitle.textContent = "日报时效记录（可选）";
+    const respBadge = document.createElement("span");
+    respBadge.className = "badge";
+    respBadge.style.display = "none";
+    respHead.appendChild(respTitle);
+    respHead.appendChild(respBadge);
+    respBox.appendChild(respHead);
+
+    const respTimesRow = document.createElement("div");
+    respTimesRow.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
+    function getNowHmStr() {
+      const d = new Date();
+      return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+    }
+    function buildTimePair(labelTxt) {
+      const wrap = document.createElement("div");
+      wrap.style.cssText = "display:inline-flex;align-items:center;gap:4px;";
+      const lbl = document.createElement("span");
+      lbl.className = "text-muted";
+      lbl.textContent = labelTxt;
+      const inp = document.createElement("input");
+      inp.type = "time";
+      inp.className = "form-control";
+      inp.style.cssText = "width:104px;padding:4px 6px;font-size:14px;";
+      const nowB = document.createElement("button");
+      nowB.type = "button";
+      nowB.className = "btn btn-sm btn-ghost-subtle";
+      nowB.style.cssText = "padding:3px 6px;font-size:11.5px;min-height:30px;";
+      nowB.textContent = "此刻";
+      nowB.addEventListener("click", function () {
+        inp.value = getNowHmStr();
+        refreshRespBadge();
+      });
+      wrap.appendChild(lbl);
+      wrap.appendChild(inp);
+      wrap.appendChild(nowB);
+      return { wrap: wrap, input: inp };
+    }
+    const reportedPair = buildTimePair("接报");
+    const arrivedPair = buildTimePair("到场");
+    respTimesRow.appendChild(reportedPair.wrap);
+    respTimesRow.appendChild(arrivedPair.wrap);
+    respBox.appendChild(respTimesRow);
+
+    const assistLbl = document.createElement("label");
+    assistLbl.style.cssText = "display:inline-flex;align-items:center;gap:6px;cursor:pointer;";
+    const assistCb = document.createElement("input");
+    assistCb.type = "checkbox";
+    assistCb.checked = true;
+    const assistTxt = document.createElement("span");
+    assistTxt.textContent = "协助交警处理交通事件（事故类型默认勾选）";
+    assistLbl.appendChild(assistCb);
+    assistLbl.appendChild(assistTxt);
+    respBox.appendChild(assistLbl);
+
+    function getRespMeta() {
+      const dateStr = (shift && shift.shiftDate) || (App.Utils && App.Utils.formatDateOnly ? App.Utils.formatDateOnly(new Date()) : "");
+      const rHm = reportedPair.input.value.trim();
+      const aHm = arrivedPair.input.value.trim();
+      const rIso = rHm && dateStr ? (dateStr + "T" + rHm + ":00+08:00") : "";
+      const aIso = aHm && dateStr ? (dateStr + "T" + aHm + ":00+08:00") : "";
+      let respMin;
+      if (rIso && aIso && App.HolidayDailyReport && typeof App.HolidayDailyReport.computeResponseMinutes === "function") {
+        const m = App.HolidayDailyReport.computeResponseMinutes(rIso, aIso, dateStr);
+        if (m !== null) respMin = m;
+      }
+      const meta = {
+        assistedPolice: Boolean(assistCb.checked)
+      };
+      if (rIso) meta.reportedAt = rIso;
+      if (aIso) {
+        meta.arrivedAt = aIso;
+        meta.reachedScene = true;
+      }
+      if (respMin !== undefined) meta.responseMinutes = respMin;
+      return meta;
+    }
+    function refreshRespBadge() {
+      const meta = getRespMeta();
+      if (meta.responseMinutes !== undefined) {
+        const ok5 = meta.responseMinutes <= 5;
+        respBadge.style.display = "inline-flex";
+        respBadge.textContent = "用时 " + meta.responseMinutes + " 分钟" + (ok5 ? "（≤5分钟）" : "（>5分钟）");
+        respBadge.style.background = ok5 ? "rgba(16,185,129,0.18)" : "rgba(245,158,11,0.2)";
+        respBadge.style.color = ok5 ? "#059669" : "#d97706";
+      } else {
+        respBadge.style.display = "none";
+      }
+    }
+    reportedPair.input.addEventListener("change", refreshRespBadge);
+    arrivedPair.input.addEventListener("change", refreshRespBadge);
+    body.appendChild(respBox);
+
     const footer = document.createDocumentFragment();
     const copyBtn = document.createElement("button");
     copyBtn.type = "button";
@@ -2809,7 +2908,7 @@
                 const activeRunIdIss = (App.PatrolRouteUI && typeof App.PatrolRouteUI.getActiveRunId === "function") ? (App.PatrolRouteUI.getActiveRunId() || "") : "";
                 const clearedAlready = payload.sendType === "obstacle" && /已清理|清理完毕/.test(String(txt || ""));
                 const tagName = String(payload.label || payload.sendType || "路面障碍物").trim();
-                dataForRoute.issues.unshift({
+                dataForRoute.issues.unshift(Object.assign({
                   id: App.Utils.generateId("issue"),
                   description: "[" + tagName + "] " + (stakeLblIss || "辖区路段") + (payload.position ? (" " + payload.position) : ""),
                   stake: stakeLblIss,
@@ -2828,7 +2927,7 @@
                   closedAt: clearedAlready ? nowIss : "",
                   createdAt: nowIss,
                   updatedAt: nowIss
-                });
+                }, (payload.sendType === "accidentInit" || /事故/.test(tagName)) ? getRespMeta() : {}));
                 App.commitData();
               }
             } catch (_) {}
@@ -2955,7 +3054,7 @@
         }
       }
 
-      data.issues.unshift({
+      data.issues.unshift(Object.assign({
         id: App.Utils.generateId("issue"),
         description: desc,
         stake: stakeLabel,
@@ -2979,7 +3078,7 @@
         closedAt: !isFormal && activeStage === "终报" ? now : "",
         createdAt: now,
         updatedAt: now
-      });
+      }, (isFormal || activeTpl.key === "accident") ? getRespMeta() : {}));
       App.commitData();
       App.Utils.copyText(text).then(function (ok) {
         close();

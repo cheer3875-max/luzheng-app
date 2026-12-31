@@ -2587,6 +2587,9 @@
       vehicles: [createVehicleEntry("", "patrol")],
       mobilePeople: 0,
       mobileTrips: 0,
+      patrolHeadcount: 2,
+      jointPolicePatrolCount: 0,
+      congestionLogs: [],
       dailySummary: createEmptyDailySummary(),
       obstacleHits: [],
       rushGateLogs: [],
@@ -5660,13 +5663,29 @@
         App.UI.showToast(ok ? "已复制新系统 23 项填报清单" : "复制失败，请检查剪贴板权限", ok ? "success" : "error");
       });
     });
+    const dailyReportBtn = document.createElement("button");
+    dailyReportBtn.type = "button";
+    dailyReportBtn.className = "btn btn-sm btn-primary shift-compact-pill-btn";
+    dailyReportBtn.style.marginLeft = "auto";
+    dailyReportBtn.textContent = "日报/22:30";
+    dailyReportBtn.addEventListener("click", function () {
+      if (App.HolidayDailyReport && typeof App.HolidayDailyReport.openDailyReportModal === "function") {
+        App.HolidayDailyReport.openDailyReportModal(current.date);
+      } else {
+        App.UI.showToast("日报模块加载中，请稍后重试", "warning");
+      }
+    });
+    const headActions = document.createElement("div");
+    headActions.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
+    headActions.appendChild(dailyReportBtn);
+    headActions.appendChild(copyChecklistBtn);
     counterHead.appendChild(counterTitle);
-    counterHead.appendChild(copyChecklistBtn);
+    counterHead.appendChild(headActions);
     counterCard.appendChild(counterHead);
 
     // 独立快捷栏：监控发群已统一上移至右下角悬浮「+」快报器，此处保留「粘贴统计（清洗）」与轻量提示
     const quickBar = document.createElement("div");
-    quickBar.style.cssText = "display:flex;align-items:center;gap:8px;margin-bottom:10px;";
+    quickBar.style.cssText = "display:flex;align-items:center;gap:8px;margin-bottom:8px;";
     const pasteStatBtn = document.createElement("button");
     pasteStatBtn.type = "button";
     pasteStatBtn.className = "btn btn-sm btn-outline";
@@ -5682,6 +5701,125 @@
     quickBar.appendChild(pasteStatBtn);
     quickBar.appendChild(fabHint);
     counterCard.appendChild(quickBar);
+
+    // 日报快捷录入条：出动人数 / 路警联合巡查 / 疏导拥堵（全部可选字段，兼容旧归档）
+    const holidayQuickRow = document.createElement("div");
+    holidayQuickRow.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px;font-size:12px;";
+    function makeInlineStepper(label, val, onChange) {
+      const box = document.createElement("div");
+      box.style.cssText = "display:inline-flex;align-items:center;gap:4px;padding:3px 6px;border:1px solid var(--border);border-radius:8px;";
+      const lbl = document.createElement("span");
+      lbl.className = "text-muted";
+      lbl.textContent = label;
+      const minus = document.createElement("button");
+      minus.type = "button";
+      minus.className = "btn btn-sm btn-ghost-subtle";
+      minus.style.cssText = "min-width:28px;min-height:28px;padding:0;font-weight:700;";
+      minus.textContent = "−";
+      const numEl = document.createElement("strong");
+      numEl.style.cssText = "min-width:16px;text-align:center;";
+      numEl.textContent = String(val);
+      const plus = document.createElement("button");
+      plus.type = "button";
+      plus.className = "btn btn-sm btn-ghost-subtle";
+      plus.style.cssText = "min-width:28px;min-height:28px;padding:0;font-weight:700;";
+      plus.textContent = "+";
+      minus.addEventListener("click", function () {
+        const next = Math.max(0, Number(numEl.textContent) - 1);
+        numEl.textContent = String(next);
+        onChange(next);
+      });
+      plus.addEventListener("click", function () {
+        const next = Number(numEl.textContent) + 1;
+        numEl.textContent = String(next);
+        onChange(next);
+      });
+      box.appendChild(lbl);
+      box.appendChild(minus);
+      box.appendChild(numEl);
+      box.appendChild(plus);
+      return box;
+    }
+    const curHeadcount = Number.isFinite(Number(current.patrolHeadcount)) && Number(current.patrolHeadcount) > 0
+      ? Math.round(Number(current.patrolHeadcount))
+      : 2;
+    const curJoint = sanitizeCount(current.jointPolicePatrolCount, false);
+    if (!Array.isArray(current.congestionLogs)) current.congestionLogs = [];
+
+    holidayQuickRow.appendChild(makeInlineStepper("出动人数", curHeadcount, function (n) {
+      current.patrolHeadcount = Math.max(1, n);
+      persistDraft();
+    }));
+    holidayQuickRow.appendChild(makeInlineStepper("联合巡查", curJoint, function (n) {
+      current.jointPolicePatrolCount = n;
+      persistDraft();
+    }));
+    const congBtn = document.createElement("button");
+    congBtn.type = "button";
+    congBtn.className = "btn btn-sm btn-outline";
+    congBtn.style.cssText = "font-size:12px;padding:4px 8px;min-height:34px;white-space:nowrap;";
+    congBtn.textContent = "+ 疏导拥堵" + (current.congestionLogs.length > 0 ? " (" + current.congestionLogs.length + ")" : "");
+    congBtn.addEventListener("click", function () {
+      const mBody = document.createElement("div");
+      mBody.className = "section-stack";
+      mBody.style.gap = "8px";
+      const timeRow = document.createElement("div");
+      timeRow.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;";
+      const sIn = document.createElement("input");
+      sIn.type = "time"; sIn.className = "form-control"; sIn.style.cssText = "flex:1;min-width:110px;font-size:15px;";
+      const eIn = document.createElement("input");
+      eIn.type = "time"; eIn.className = "form-control"; eIn.style.cssText = "flex:1;min-width:110px;font-size:15px;";
+      const durIn = document.createElement("input");
+      durIn.type = "text"; durIn.inputMode = "numeric"; durIn.className = "form-control"; durIn.placeholder = "时长（分钟，如 15）"; durIn.style.fontSize = "16px";
+      const noteIn = document.createElement("input");
+      noteIn.type = "text"; noteIn.className = "form-control"; noteIn.placeholder = "简要桩号/备注（可选）"; noteIn.style.fontSize = "15px";
+      function recalcDur() {
+        if (!sIn.value || !eIn.value) return;
+        const sp = sIn.value.split(":").map(Number);
+        const ep = eIn.value.split(":").map(Number);
+        if (sp.length === 2 && ep.length === 2) {
+          let diff = (ep[0] * 60 + ep[1]) - (sp[0] * 60 + sp[1]);
+          if (diff < 0) diff += 1440;
+          durIn.value = String(Math.max(0, diff));
+        }
+      }
+      sIn.addEventListener("change", recalcDur);
+      eIn.addEventListener("change", recalcDur);
+      timeRow.appendChild(sIn);
+      timeRow.appendChild(eIn);
+      const tHint = document.createElement("div");
+      tHint.className = "text-muted"; tHint.style.fontSize = "12px";
+      tHint.textContent = "可选起止时间自动算分钟，也可直接填时长（分钟）";
+      mBody.appendChild(tHint);
+      mBody.appendChild(timeRow);
+      mBody.appendChild(durIn);
+      mBody.appendChild(noteIn);
+      const saveBtn = document.createElement("button");
+      saveBtn.type = "button"; saveBtn.className = "btn btn-primary"; saveBtn.textContent = "保存疏导记录";
+      const closeM = App.UI.openModal({ title: "新增疏导拥堵记录", bodyEl: mBody, footerEl: saveBtn });
+      saveBtn.addEventListener("click", function () {
+        const dur = Math.max(0, Math.round(Number(durIn.value) || 0));
+        if (dur <= 0) {
+          App.UI.showToast("请填写大于 0 的疏导时长（分钟）", "warning");
+          return;
+        }
+        if (!Array.isArray(current.congestionLogs)) current.congestionLogs = [];
+        current.congestionLogs.push({
+          id: App.Utils.generateId("cong"),
+          startTime: sIn.value || "",
+          endTime: eIn.value || "",
+          durationMinutes: dur,
+          note: noteIn.value.trim(),
+          createdAt: new Date().toISOString()
+        });
+        persistDraft();
+        closeM();
+        App.UI.showToast("已记录疏导拥堵 " + dur + " 分钟", "success");
+        App.renderCurrentTab();
+      });
+    });
+    holidayQuickRow.appendChild(congBtn);
+    counterCard.appendChild(holidayQuickRow);
 
     // 4.0 顶部核心/自动联动汇总区（展示路产赔补偿、事故、检查服务区及各类通知书）
     const linkedCorrected = computeLinkedConstructionCorrected(current.date, current.shiftKey);
@@ -6819,6 +6957,9 @@
               totalDistance: mileageSummary.total,
               mobilePeople: sanitizeCount(current.mobilePeople, false),
               mobileTrips: sanitizeCount(current.mobileTrips, false),
+              patrolHeadcount: Number.isFinite(Number(current.patrolHeadcount)) && Number(current.patrolHeadcount) > 0 ? Math.round(Number(current.patrolHeadcount)) : 2,
+              jointPolicePatrolCount: sanitizeCount(current.jointPolicePatrolCount, false),
+              congestionLogs: Array.isArray(current.congestionLogs) ? current.congestionLogs.slice() : [],
               dailySummary: ds,
               serviceAreaChecks: getAutoServiceAreaChecks(dateStr, current.shiftKey),
               statRuleSummary: (App.ConstructionStatRules && typeof App.ConstructionStatRules.formatRuleSummary === "function")
@@ -7304,6 +7445,7 @@
     createEmptyDailySummary: createEmptyDailySummary,
     normalizeDailySummary: normalizeDailySummary,
     getCurrentShiftContext: getCurrentShiftContext,
+    getActiveDraft: function () { return draft; },
     getLinkedCompensationTotals: getLinkedCompensationTotals,
     syncCompensationToShiftLogs: syncCompensationToShiftLogs,
     STAT_SCHEMA: STAT_SCHEMA,

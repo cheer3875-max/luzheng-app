@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.145";
+  const APP_VERSION = "v2.6.146";
   const CHANGELOG = [
+    {
+      version: "v2.6.146",
+      date: "2026-12-31",
+      type: "minor",
+      major: false,
+      items: [
+        "新增通用「节假日 / 专项巡查日报（22:30 报送）」模块：跨班次聚合 13 项指标、5 条逻辑校验、Tab 分隔一键粘贴 Excel、精简文本快报及纯前端 .xlsx 合并日期行模板回填导出；补齐出动人数、路警联合巡查、疏导拥堵及事故接报/到场时间可选字段"
+      ]
+    },
     {
       version: "v2.6.145",
       date: "2026-12-31",

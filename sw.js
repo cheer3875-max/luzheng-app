@@ -1,5 +1,5 @@
 // 每次更新静态文件或标准数据时递增版本号，触发客户端平滑清理旧缓存
-const CACHE_NAME = "luzheng-workbench-cache-v2.6.145";
+const CACHE_NAME = "luzheng-workbench-cache-v2.6.146";
 const LAYOUT_IMG_CACHE = "luzheng-layout-images-v1";
 const NAV_TIMEOUT_MS = 2000;
 const INSTALL_FETCH_TIMEOUT_MS = 6000;
@@ -73,6 +73,7 @@ const CORE_ASSETS = [
   "./js/modules/shift-obstacles-rush.js",
   "./js/modules/shift-weekday-reminders.js",
   "./js/modules/shift-range-summary.js",
+  "./js/modules/holiday-daily-report.js",
   "./js/modules/shift-stats.js",
   "./js/modules/work-highlights.js",
   "./js/modules/quick-report.js",
