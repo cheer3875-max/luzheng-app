@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.131";
+  const APP_VERSION = "v2.6.132";
   const CHANGELOG = [
+    {
+      version: "v2.6.132",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "修复当班巡查路线 3 项问题：① 浅色模式下 .pr-site-card-v2 因缺失 --surface 变量误用深灰底配深色字，现已双主题显式高对比适配；② 沿线未进场施工主按钮改为「已进场 → 检查 / 已查 ✓」（复用 confirmConstructionEntry 与原正常已查弹窗）；③ 服务区卡片「掉头」按钮移至标题行右侧同行，不再单独占行"
+      ]
+    },
     {
       version: "v2.6.131",
       date: "2026-12-31",

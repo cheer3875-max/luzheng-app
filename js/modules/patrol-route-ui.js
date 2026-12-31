@@ -4444,9 +4444,9 @@
           card.appendChild(modeRow);
         } else if (e.entryType === "service_area") {
           var saFlags = defaultServiceAreaFlags(e.name, e.serviceAreaFlags);
-          var saModeRow = document.createElement("div"); saModeRow.className = "chip-scroll-x";
           var saUturnBtn = document.createElement("button"); saUturnBtn.type = "button";
           saUturnBtn.className = "chip-btn" + (e.didUturn ? " is-active" : "");
+          saUturnBtn.style.cssText = "margin-left:auto;flex-shrink:0;white-space:nowrap;padding:3px 10px;min-height:28px;font-size:12px;";
           saUturnBtn.textContent = e.didUturn ? ("掉头→" + shortDirLabel(e.direction || dir)) : "掉头";
           saUturnBtn.addEventListener("click", function () {
             var nextUturn = !Boolean(e.didUturn);
@@ -4466,8 +4466,10 @@
             App.CustomDB.savePatrolRouteRun(currentRun);
             rerender();
           });
-          saModeRow.appendChild(saUturnBtn);
-          card.appendChild(saModeRow);
+          // 移至卡片顶部标题行右侧同行，避免独占一行
+          head.style.flexWrap = "nowrap";
+          head.style.gap = "6px";
+          head.appendChild(saUturnBtn);
         }
 
         var ta = document.createElement("textarea");
@@ -4886,8 +4888,11 @@
           var leftActs = document.createElement("div");
           leftActs.className = "pr-leg-left-acts";
 
+          var isNotEntered = cs.entryStatus === "未进场" || (!cs.entryStatus && !cs.stage);
+          var isCheckedRecently = Boolean(cs.lastCheckedAt && String(cs.lastCheckedAt).slice(0, 10) === formatIsoWithOffset(Date.now()).slice(0, 10));
           var normBtn = document.createElement("button"); normBtn.type = "button";
-          normBtn.className = "btn btn-sm btn-primary pr-leg-act-btn"; normBtn.textContent = "正常已查";
+          normBtn.className = "btn btn-sm " + (isNotEntered ? "btn-primary" : (isCheckedRecently ? "btn-outline" : "btn-primary")) + " pr-leg-act-btn";
+          normBtn.textContent = isNotEntered ? "已进场" : (isCheckedRecently ? "已查 ✓" : "检查");
           function triggerStatusDialog(targetKey) {
             var nowTs = Date.now();
             var lockK = String(cs.id) + "|" + targetKey;
@@ -4917,7 +4922,23 @@
               }
             });
           }
-          normBtn.addEventListener("click", function () { triggerStatusDialog("checked"); });
+          normBtn.addEventListener("click", function () {
+            if (isNotEntered) {
+              if (pcModPend && typeof pcModPend.confirmConstructionEntry === "function") {
+                pcModPend.confirmConstructionEntry(cs);
+              } else {
+                cs.entryStatus = "已进场";
+                cs.status = "在施";
+                cs.stage = cs.stage || "布设中";
+                cs.updatedAt = Date.now();
+                if (typeof App.commitData === "function") App.commitData();
+                App.UI.showToast("已确认进场", "success");
+              }
+              rerender();
+              return;
+            }
+            triggerStatusDialog("checked");
+          });
           var rectBtn = document.createElement("button"); rectBtn.type = "button";
           rectBtn.className = "btn btn-sm btn-danger-outline pr-leg-act-btn"; rectBtn.textContent = "问题整改";
           rectBtn.addEventListener("click", function () { triggerStatusDialog("rectify"); });
