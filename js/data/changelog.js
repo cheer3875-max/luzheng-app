@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.134";
+  const APP_VERSION = "v2.6.135";
   const CHANGELOG = [
+    {
+      version: "v2.6.135",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "修复巡查路线已打卡卡片 4 项问题：① 拆分「修改」与「撤销」，新增 sharedEditingCheckedId 锁定编辑态（不再自动收起或跳去下一站）；② 撤销时保留原时间草稿并定位回当前卡片；③ 修复已打卡预览露出 {节点}/{卫生范围}/{停放前缀}/{服务区施工句} 占位符及浅色模式深灰底串色；④ 收费站默认动作改为「直行」，掉头位保持默认「掉头」"
+      ]
+    },
     {
       version: "v2.6.134",
       date: "2026-12-31",

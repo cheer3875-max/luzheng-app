@@ -127,10 +127,10 @@
   // 三中队物理走廊顺序（严格按 stake-library.js 桩号升序排列；往广州=升序，往广西=降序）
   var SQUAD3_CORRIDOR = [
     { key: "ht", name: "黄田站", nodeType: "toll_gate", stake: "K2659+073", stakeM: 2659073, isBoundary: true, defaultAction: "uturn", tpl: TOLL_GATE_MODES[3].tpl },
-    { key: "shx", name: "四会西站", nodeType: "toll_gate", stake: "K2671+133", stakeM: 2671133, defaultAction: "refuse_overload", tpl: TOLL_GATE_MODES[1].tpl },
+    { key: "shx", name: "四会西站", nodeType: "toll_gate", stake: "K2671+133", stakeM: 2671133, defaultAction: "pass", tpl: TOLL_GATE_MODES[0].tpl },
     { key: "lf", name: "龙甫服务区", northName: "龙甫服务区北区", southName: "龙甫服务区南区", nodeType: "service_area", stake: "K2677+794", stakeM: 2677794, defaultAction: "service_area", tpl: SERVICE_AREA_TPL },
     { key: "dw", name: "大旺站", nodeType: "toll_gate", stake: "K2693+786", stakeM: 2693786, defaultAction: "pass", tpl: TOLL_GATE_MODES[0].tpl },
-    { key: "tj", name: "唐家站", nodeType: "toll_gate", stake: "K2705+942", stakeM: 2705942, defaultAction: "plaza_and_refuse", tpl: TOLL_GATE_MODES[2].tpl },
+    { key: "tj", name: "唐家站", nodeType: "toll_gate", stake: "K2705+942", stakeM: 2705942, defaultAction: "pass", tpl: TOLL_GATE_MODES[0].tpl },
     { key: "ydh", name: "云东海站", nodeType: "toll_gate", stake: "K2706+000", stakeM: 2706000, isBoundary: true, defaultAction: "uturn", tpl: TOLL_GATE_MODES[3].tpl }
   ];
 
@@ -507,7 +507,13 @@
       .replace(/\{结束时间\}/g, "--时--分")
       .replace(/\{开始时间\}/g, "--时--分")
       .replace(/\{子项结束时间\}/g, "--时--分")
-      .replace(/\{接报时间\}/g, "--时--分");
+      .replace(/\{接报时间\}/g, "--时--分")
+      .replace(/\{节点\}/g, "")
+      .replace(/\{卫生范围\}/g, "场区、大堂及公共卫生间卫生")
+      .replace(/\{停放前缀\}/g, "场区")
+      .replace(/\{服务区施工句\}/g, "")
+      .replace(/\{新方向\}/g, "")
+      .replace(/\{方向\}/g, "");
   }
 
   function buildShiftTimeIso(shiftDateStr, hhmm, fallbackNowMs) {
@@ -1051,6 +1057,7 @@
 
   var sharedSelectedRunId = "";
   var sharedExpandedEntryId = "";
+  var sharedEditingCheckedId = ""; // 显式编辑某个已打卡节点时锁定，防重渲染被自动收起或跳走
   var sharedDotDetailKey = ""; // "entry:<id>" | "cons:<idx>" | ""（互斥，仅展开 1 块）
   var TRACK_ISSUES_KEY = "luzheng_pr_track_issues_v1";
   var lastConstructionInsertTs = {};
@@ -1850,10 +1857,10 @@
         nodes: [
           { nodeId: "gz_1", name: "四会中心站", nodeType: "base", allowUturn: false, defaultUturn: false, outDirection: "up", stake: "", stakeM: null, defaultAction: "depart", mergeWithPrevOpt: false, noteTemplate: BASE_TEMPLATES.depart },
           { nodeId: "gz_2", name: "大旺站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "up", stake: "K2693+786", stakeM: 2693786, defaultAction: "pass", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[0].tpl },
-          { nodeId: "gz_3", name: "唐家站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "up", stake: "K2705+942", stakeM: 2705942, defaultAction: "plaza_and_refuse", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[2].tpl },
+          { nodeId: "gz_3", name: "唐家站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "up", stake: "K2705+942", stakeM: 2705942, defaultAction: "pass", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[0].tpl },
           { nodeId: "gz_4", name: "云东海站", nodeType: "toll_gate", allowUturn: true, defaultUturn: true, outDirection: "down", stake: "K2706+000", stakeM: 2706000, defaultAction: "uturn", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[3].tpl },
           { nodeId: "gz_5", name: "龙甫服务区北区", nodeType: "service_area", allowUturn: false, defaultUturn: false, outDirection: "down", stake: "K2677+794", stakeM: 2677794, defaultAction: "service_area", mergeWithPrevOpt: false, noteTemplate: SERVICE_AREA_TPL },
-          { nodeId: "gz_6", name: "四会西站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "down", stake: "K2671+133", stakeM: 2671133, defaultAction: "refuse_overload", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[1].tpl },
+          { nodeId: "gz_6", name: "四会西站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "down", stake: "K2671+133", stakeM: 2671133, defaultAction: "pass", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[0].tpl },
           { nodeId: "gz_7", name: "黄田站", nodeType: "toll_gate", allowUturn: true, defaultUturn: true, outDirection: "up", stake: "K2659+073", stakeM: 2659073, defaultAction: "uturn", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[3].tpl },
           { nodeId: "gz_8", name: "龙甫服务区南区", nodeType: "service_area", allowUturn: false, defaultUturn: false, outDirection: "up", stake: "K2677+794", stakeM: 2677794, defaultAction: "service_area", mergeWithPrevOpt: false, noteTemplate: SERVICE_AREA_TPL },
           { nodeId: "gz_9", name: "四会中心站", nodeType: "base", allowUturn: false, defaultUturn: false, outDirection: "up", stake: "", stakeM: null, defaultAction: "return_standby", mergeWithPrevOpt: false, noteTemplate: BASE_TEMPLATES.return_standby }
@@ -1872,11 +1879,11 @@
       nodes: [
         { nodeId: "gx_1", name: "四会中心站", nodeType: "base", allowUturn: false, defaultUturn: false, outDirection: "down", stake: "", stakeM: null, defaultAction: "depart", mergeWithPrevOpt: false, noteTemplate: BASE_TEMPLATES.depart },
         { nodeId: "gx_2", name: "龙甫服务区北区", nodeType: "service_area", allowUturn: false, defaultUturn: false, outDirection: "down", stake: "K2677+794", stakeM: 2677794, defaultAction: "service_area", mergeWithPrevOpt: false, noteTemplate: SERVICE_AREA_TPL },
-        { nodeId: "gx_3", name: "四会西站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "down", stake: "K2671+133", stakeM: 2671133, defaultAction: "refuse_overload", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[1].tpl },
+        { nodeId: "gx_3", name: "四会西站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "down", stake: "K2671+133", stakeM: 2671133, defaultAction: "pass", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[0].tpl },
         { nodeId: "gx_4", name: "黄田站", nodeType: "toll_gate", allowUturn: true, defaultUturn: true, outDirection: "up", stake: "K2659+073", stakeM: 2659073, defaultAction: "uturn", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[3].tpl },
         { nodeId: "gx_5", name: "龙甫服务区南区", nodeType: "service_area", allowUturn: false, defaultUturn: false, outDirection: "up", stake: "K2677+794", stakeM: 2677794, defaultAction: "service_area", mergeWithPrevOpt: false, noteTemplate: SERVICE_AREA_TPL },
         { nodeId: "gx_6", name: "大旺站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "up", stake: "K2693+786", stakeM: 2693786, defaultAction: "pass", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[0].tpl },
-        { nodeId: "gx_7", name: "唐家站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "up", stake: "K2705+942", stakeM: 2705942, defaultAction: "plaza_and_refuse", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[2].tpl },
+        { nodeId: "gx_7", name: "唐家站", nodeType: "toll_gate", allowUturn: true, defaultUturn: false, outDirection: "up", stake: "K2705+942", stakeM: 2705942, defaultAction: "pass", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[0].tpl },
         { nodeId: "gx_8", name: "云东海站", nodeType: "toll_gate", allowUturn: true, defaultUturn: true, outDirection: "down", stake: "K2706+000", stakeM: 2706000, defaultAction: "uturn", mergeWithPrevOpt: false, noteTemplate: TOLL_GATE_MODES[3].tpl },
         { nodeId: "gx_9", name: "四会中心站", nodeType: "base", allowUturn: false, defaultUturn: false, outDirection: "down", stake: "", stakeM: null, defaultAction: "return_standby", mergeWithPrevOpt: false, noteTemplate: BASE_TEMPLATES.return_standby }
       ],
@@ -3449,10 +3456,12 @@
       var isRunFinished = currentRun.status === "finished";
       if (isRunFinished) {
         sharedExpandedEntryId = "";
+        sharedEditingCheckedId = "";
       } else {
         var firstTodoAfterDyn = entries.find(function (e) { return e && !e.skipped && !e.arrivedAt; });
         var curExpEntry = entries.find(function (e) { return e && e.entryId === sharedExpandedEntryId; });
-        if (!curExpEntry || curExpEntry.skipped || curExpEntry.arrivedAt) {
+        var isExplicitEdit = Boolean(sharedEditingCheckedId && curExpEntry && curExpEntry.entryId === sharedEditingCheckedId);
+        if (!isExplicitEdit && (!curExpEntry || curExpEntry.skipped || curExpEntry.arrivedAt)) {
           sharedExpandedEntryId = firstTodoAfterDyn ? firstTodoAfterDyn.entryId : "";
         }
       }
@@ -3635,9 +3644,11 @@
             dBox.appendChild(dh);
             if (de.note) {
               var dn = document.createElement("div");
-              dn.className = "text-muted";
-              dn.style.cssText = "font-size:12px;line-height:1.45;word-break:break-word;";
-              dn.textContent = alignUturnNoteDirection(de.note, de, dDir);
+              dn.className = "patrol-dot-detail-note";
+              dn.style.cssText = "font-size:12.5px;line-height:1.48;word-break:break-word;";
+              var deFlags = de.entryType === "service_area" ? defaultServiceAreaFlags(de.name, de.serviceAreaFlags) : de.serviceAreaFlags;
+              var rawInterpolated = renderNodeNoteTemplate(de.note, Object.assign({}, de, { direction: dDir, newDirection: dDir, serviceAreaFlags: deFlags }));
+              dn.textContent = sanitizeNoteForDisplay(alignUturnNoteDirection(rawInterpolated, de, dDir));
               dBox.appendChild(dn);
             }
             var dOps = document.createElement("div");
@@ -3675,20 +3686,54 @@
                 App.UI.showToast(ok ? "已复制本条记录" : "复制失败", ok ? "success" : "warning");
               });
             });
-            var editB = document.createElement("button");
-            editB.type = "button"; editB.className = "btn btn-sm btn-outline pr-mini-btn"; editB.textContent = de.skipped ? "恢复" : "修改/撤销";
-            editB.addEventListener("click", function () {
-              if (de.skipped) {
+            if (de.skipped) {
+              var restB = document.createElement("button");
+              restB.type = "button"; restB.className = "btn btn-sm btn-outline pr-mini-btn"; restB.textContent = "恢复";
+              restB.addEventListener("click", function () {
                 de.skipped = false;
-                currentRun.updatedAt = Date.now();
-                App.CustomDB.savePatrolRouteRun(currentRun);
-              } else {
                 sharedDotDetailKey = "";
                 sharedExpandedEntryId = de.entryId;
-              }
-              rerender();
-            });
-            dOps.appendChild(cpB); dOps.appendChild(editB);
+                currentRun.updatedAt = Date.now();
+                App.CustomDB.savePatrolRouteRun(currentRun);
+                rerender();
+              });
+              dOps.appendChild(cpB); dOps.appendChild(restB);
+            } else {
+              var editB = document.createElement("button");
+              editB.type = "button"; editB.className = "btn btn-sm btn-outline pr-mini-btn"; editB.textContent = "修改";
+              editB.addEventListener("click", function () {
+                sharedDotDetailKey = "";
+                sharedEditingCheckedId = de.entryId;
+                sharedExpandedEntryId = de.entryId;
+                rerender();
+              });
+              var undoB = document.createElement("button");
+              undoB.type = "button"; undoB.className = "btn btn-sm btn-danger-outline pr-mini-btn"; undoB.textContent = "撤销";
+              undoB.addEventListener("click", function () {
+                // 保留撤回前时间草稿供直接修改，回退已打卡状态并锁定当前节点编辑卡片（不跳去下一站）
+                if (de.arrivedAt) {
+                  var bjU = new Date(parseTimeMs(de.arrivedAt) + 8 * 3600 * 1000);
+                  var hhmmU = String(bjU.getUTCHours()).padStart(2, "0") + ":" + String(bjU.getUTCMinutes()).padStart(2, "0");
+                  de.pinnedArrivedHHMM = hhmmU;
+                  sharedTimeDirtyMap[de.entryId] = true;
+                  sharedTimeDraftMap[de.entryId] = hhmmU;
+                }
+                de.arrivedAt = "";
+                de.leftAt = "";
+                sharedDotDetailKey = "";
+                sharedEditingCheckedId = "";
+                sharedExpandedEntryId = de.entryId;
+                var prevValid = entries.slice(0, dIdx).reverse().find(function (x) { return x && !x.skipped && x.arrivedAt; });
+                if (prevValid) {
+                  updateSquadLiveStatusFromEntry(currentRun, prevValid, "passed", prevValid.direction);
+                }
+                currentRun.updatedAt = Date.now();
+                App.CustomDB.savePatrolRouteRun(currentRun);
+                App.UI.showToast("已撤销打卡，请直接在当前卡片修改后重新打卡", "info");
+                rerender();
+              });
+              dOps.appendChild(cpB); dOps.appendChild(editB); dOps.appendChild(undoB);
+            }
             dBox.appendChild(dOps);
             detailSlot.appendChild(dBox);
           } else if (sharedDotDetailKey.indexOf("cons:") === 0) {
@@ -3959,7 +4004,7 @@
       }
       var seq = useDotChain ? seqBeforePending : 0;
       entries.forEach(function (e, idx) {
-        if (useDotChain && idx < dotRunEnd) return;
+        if (useDotChain && idx < dotRunEnd && e.entryId !== sharedEditingCheckedId) return;
         if (isRunFinished && !e.arrivedAt) return;
         if (!showAllMode && idx > visibleCutoffIdx && !e.arrivedAt) return;
         if (!e) return;
@@ -4517,6 +4562,7 @@
           var isReturnBaseEntry = e.entryType === "base" && (e.baseRole === "end" || e.actionMode === "return_standby" || idx > 0);
           var doFinish = function () {
             if (!e.arrivedAt) e.arrivedAt = targetIso;
+            sharedEditingCheckedId = "";
             sharedTimeDirtyMap[e.entryId] = false;
             sharedTimeDraftMap[e.entryId] = "";
             e.note = sanitizeNoteForDisplay(renderNodeNoteTemplate(ta.value || e.note || "{开始时间}到达{节点}，沿途路况正常。", Object.assign({}, e, { direction: dir })));
