@@ -1053,6 +1053,7 @@
   }
 
   var sharedTimeDirtyMap = {};
+  var sharedNoteExpandedMap = {};
   var sharedTimeDraftMap = {};
 
   var sharedSelectedRunId = "";
@@ -3245,6 +3246,35 @@
         }, tpls);
       });
       if (currentRun) {
+        addMoreAction("记当前站结束时间", function () {
+          var list = Array.isArray(currentRun.entries) ? currentRun.entries : [];
+          var targetE = (sharedExpandedEntryId && list.find(function (x) { return x && x.entryId === sharedExpandedEntryId; }))
+            || list.slice().reverse().find(function (x) { return x && !x.skipped && x.arrivedAt; })
+            || list.find(function (x) { return x && !x.skipped && !x.arrivedAt; });
+          if (!targetE) {
+            App.UI.showToast("当前暂无可记结束时间的站点", "info");
+            return;
+          }
+          var nowIso = formatIsoWithOffset(Date.now());
+          var endGuard = validateEndTimeGuard(targetE, nowIso);
+          var doSetEnd = function () {
+            if (!targetE.arrivedAt) targetE.arrivedAt = nowIso;
+            targetE.leftAt = nowIso;
+            var tDir = dirToLabel(targetE.direction || "广州方向");
+            targetE.note = sanitizeNoteForDisplay(renderNodeNoteTemplate(targetE.note || "", Object.assign({}, targetE, { direction: tDir })));
+            currentRun.updatedAt = Date.now();
+            App.CustomDB.savePatrolRouteRun(currentRun);
+            updateSquadLiveStatusFromEntry(currentRun, targetE, "passed", tDir);
+            App.UI.showToast("已记录「" + (targetE.name || "当前站") + "」结束时间 " + formatCNTime(nowIso), "success");
+            rerender();
+          };
+          if (!endGuard.ok && App.UI && typeof App.UI.confirmDialog === "function") {
+            App.UI.confirmDialog("行程时序提醒", endGuard.message, { confirmText: "确认补录", cancelText: "取消" })
+              .then(function (ok) { if (ok) doSetEnd(); });
+            return;
+          }
+          doSetEnd();
+        });
         addMoreAction("临时下收费站", function () {
           openInsertEntryModal(Math.max(0, (currentRun.entries || []).length - 1), currentRun, rerender);
         });
@@ -3350,15 +3380,7 @@
           });
         }
       }
-      if (liveRaw && liveRaw.nodeName) {
-        var liveBar = document.createElement("div");
-        liveBar.className = "pr-live-bar";
-        var liveMain = document.createElement("span");
-        var liveDirTxt = liveRaw.direction ? shortDirLabel(liveRaw.direction) : "";
-        liveMain.textContent = liveRaw.nodeName + (liveDirTxt ? ("-" + liveDirTxt) : "");
-        liveBar.appendChild(liveMain);
-        root.appendChild(liveBar);
-      }
+      // 已移除重复的蓝色通栏状态条（pr-live-bar），最近打卡时间直接标注在进度条对应站点节点下方
 
       if (!currentRun) {
         var tip = document.createElement("div");
@@ -3923,6 +3945,13 @@
             dotLbl.textContent = getShortStationLabel(ce.name);
             dBtn.appendChild(dotCircle);
             dBtn.appendChild(dotLbl);
+            if (ci === patrolProg.lastDoneIdx && ce.arrivedAt) {
+              var bjDotT = new Date(parseTimeMs(ce.arrivedAt) + 8 * 3600 * 1000);
+              var dotTime = document.createElement("span");
+              dotTime.className = "patrol-dot-time";
+              dotTime.textContent = String(bjDotT.getUTCHours()).padStart(2, "0") + ":" + String(bjDotT.getUTCMinutes()).padStart(2, "0");
+              dBtn.appendChild(dotTime);
+            }
             dBtn.addEventListener("click", function () {
               if (isDoneCe || ce.skipped) {
                 var k = "entry:" + ce.entryId;
@@ -4395,13 +4424,39 @@
         var hTitle = document.createElement("strong"); hTitle.className = "pr-inline-title";
         hTitle.textContent = "（" + seq + "）" + (e.name || "节点") + " · " + uturnText + badgeSuffix;
         head.appendChild(hTitle);
-        // 下一站（未打卡）卡片不提供「收起」按钮，保持操作卡常驻
+        var headActions = document.createElement("div");
+        headActions.className = "pr-head-actions";
+        if (!e.arrivedAt) {
+          var insTopBtn = document.createElement("button"); insTopBtn.type = "button";
+          insTopBtn.className = "btn btn-sm btn-ghost-subtle pr-head-mini-btn"; insTopBtn.textContent = "插入";
+          insTopBtn.addEventListener("click", function () { openInsertEntryModal(idx, currentRun, rerender); });
+          var skipTopBtn = document.createElement("button"); skipTopBtn.type = "button";
+          skipTopBtn.className = "btn btn-sm btn-ghost-subtle pr-head-mini-btn"; skipTopBtn.textContent = "跳过";
+          skipTopBtn.addEventListener("click", function () {
+            var nowTs = Date.now();
+            if (nowTs - lastSkipClickTs < 800) return;
+            lastSkipClickTs = nowTs;
+            var res = relocateSkippedEntry(currentRun.entries, idx);
+            currentRun.entries = res.entries;
+            var nextTodo = currentRun.entries.find(function (x) { return x && !x.skipped && !x.arrivedAt; });
+            sharedExpandedEntryId = nextTodo ? nextTodo.entryId : "";
+            currentRun.updatedAt = nowTs;
+            App.CustomDB.savePatrolRouteRun(currentRun);
+            if (res.relocated) {
+              App.UI.showToast(res.mergedIntoExisting ? "已标记返程同名站「补查」" : "已移至掉头后「补查」并翻转方向", "info");
+            }
+            rerender();
+          });
+          headActions.appendChild(insTopBtn);
+          headActions.appendChild(skipTopBtn);
+        }
         if (e.arrivedAt) {
           var collapseBtn = document.createElement("button");
-          collapseBtn.type = "button"; collapseBtn.className = "btn btn-sm btn-ghost-subtle pr-mini-btn"; collapseBtn.textContent = "收起 ▴";
+          collapseBtn.type = "button"; collapseBtn.className = "btn btn-sm btn-ghost-subtle pr-head-mini-btn"; collapseBtn.textContent = "收起 ▴";
           collapseBtn.addEventListener("click", function () { sharedExpandedEntryId = ""; rerender(); });
-          head.appendChild(collapseBtn);
+          headActions.appendChild(collapseBtn);
         }
+        head.appendChild(headActions);
         card.appendChild(head);
 
         var tRow = document.createElement("div"); tRow.className = "pr-time-row";
@@ -4431,6 +4486,7 @@
           return m ? (String(m[1]).padStart(2, "0") + "时" + m[2] + "分") : "--时--分";
         }
         var taRef = null;
+        var previewTextRef = null;
         var baseTplForCard = function () {
           if (e.entryType === "toll_gate") {
             var foundM = TOLL_GATE_MODES.find(function (m) { return m.key === e.actionMode; });
@@ -4459,6 +4515,7 @@
             reportTime: e.reportAt ? formatCNTime(e.reportAt) : stCN
           }));
           taRef.value = sanitizeNoteForDisplay(rendered);
+          if (previewTextRef) previewTextRef.textContent = taRef.value || "点击编辑打卡话术…";
           autoSizeTextarea(taRef);
         }
         function persistEditedArrivalTime(hhmm) {
@@ -4481,15 +4538,22 @@
           persistEditedArrivalTime(timeInput.value);
           syncTextareaFromTime();
         });
-        var cpOne = document.createElement("button"); cpOne.type = "button";
-        cpOne.className = "btn btn-sm btn-outline pr-mini-btn"; cpOne.textContent = "复制本条";
-        cpOne.style.flexShrink = "0";
-        cpOne.addEventListener("click", function () {
-          var txtToCopy = taRef ? taRef.value.trim() : sanitizeNoteForDisplay(e.note || "").trim();
-          App.Utils.copyText(txtToCopy).then(function (ok) {
-            App.UI.showToast(ok ? "已复制本条记录" : "复制失败", ok ? "success" : "warning");
-          });
-        });
+        function nudgeCardTime(deltaMin) {
+          var curVal = String(timeInput.value || "").trim();
+          var m = curVal.match(/^(\d{1,2}):(\d{2})$/);
+          var baseTotal;
+          if (deltaMin === 0 || !m) {
+            var bjN = new Date(Date.now() + 8 * 3600 * 1000);
+            baseTotal = bjN.getUTCHours() * 60 + bjN.getUTCMinutes();
+          } else {
+            baseTotal = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+          }
+          var nextTotal = ((baseTotal + deltaMin) % 1440 + 1440) % 1440;
+          var nextHHMM = String(Math.floor(nextTotal / 60)).padStart(2, "0") + ":" + String(nextTotal % 60).padStart(2, "0");
+          timeInput.value = nextHHMM;
+          persistEditedArrivalTime(nextHHMM);
+          syncTextareaFromTime();
+        }
         function resolveCardCheckinIso() {
           if ((sharedTimeDirtyMap[e.entryId] && timeInput.value) || e.pinnedArrivedHHMM) {
             var chosen = timeInput.value || e.pinnedArrivedHHMM;
@@ -4502,18 +4566,30 @@
           syncTextareaFromTime();
           return formatIsoWithOffset(nowMs);
         }
-        tRow.style.flexWrap = "wrap";
-        tRow.style.gap = "6px";
-        timeInput.style.width = "96px";
+        tRow.style.flexWrap = "nowrap";
+        tRow.style.gap = "5px";
+        tRow.style.alignItems = "center";
+        timeInput.style.width = "88px";
         timeInput.style.flexShrink = "0";
         tRow.appendChild(timeInput);
+        [
+          { lbl: "-5m", d: -5 },
+          { lbl: "-1m", d: -1 },
+          { lbl: "此刻", d: 0 }
+        ].forEach(function (nudge) {
+          var nb = document.createElement("button");
+          nb.type = "button";
+          nb.className = "btn btn-sm btn-outline pr-time-nudge-btn";
+          nb.textContent = nudge.lbl;
+          nb.addEventListener("click", function () { nudgeCardTime(nudge.d); });
+          tRow.appendChild(nb);
+        });
         if (e.entryType === "service_area") {
           var pinStartBtn = document.createElement("button");
           pinStartBtn.type = "button";
           var isPinnedNow = Boolean(e.pinnedArrivedHHMM);
-          pinStartBtn.className = "btn btn-sm " + (isPinnedNow ? "btn-primary" : "btn-outline") + " pr-mini-btn";
-          pinStartBtn.style.flexShrink = "0";
-          pinStartBtn.textContent = isPinnedNow ? "已固定" : "固定开始";
+          pinStartBtn.className = "btn btn-sm btn-outline pr-time-nudge-btn" + (isPinnedNow ? " is-pinned" : "");
+          pinStartBtn.textContent = isPinnedNow ? "已固定" : "固定";
           pinStartBtn.addEventListener("click", function () {
             var chosen = String(timeInput.value || "").trim();
             if (!chosen) {
@@ -4531,12 +4607,11 @@
           });
           tRow.appendChild(pinStartBtn);
         }
-        tRow.appendChild(cpOne);
-
-        if (e.entryType === "service_area" || e.entryType === "toll_gate" || e.entryType === "construction_check") {
+        // 「记结束时间」已收进顶部「更多 ▾」菜单，仅在最后一个站点保留行内入口
+        if (idx === entries.length - 1 && (e.entryType === "service_area" || e.entryType === "toll_gate" || e.entryType === "construction_check")) {
           var endBtn = document.createElement("button"); endBtn.type = "button";
-          endBtn.className = "btn btn-sm btn-outline pr-mini-btn";
-          endBtn.textContent = e.leftAt ? ("结束 " + formatCNTime(e.leftAt)) : "记结束时间";
+          endBtn.className = "btn btn-sm btn-outline pr-time-nudge-btn";
+          endBtn.textContent = e.leftAt ? ("结束" + formatCNTime(e.leftAt)) : "记结束";
           endBtn.addEventListener("click", function () {
             var nowIso = formatIsoWithOffset(Date.now());
             var endGuard = validateEndTimeGuard(e, nowIso);
@@ -4575,7 +4650,8 @@
           }
           allowedModes.forEach(function (m) {
             var mb = document.createElement("button"); mb.type = "button";
-            mb.className = "chip-btn" + (e.actionMode === m.key ? " is-active" : "");
+            var isUturnBtn = (m.key === "uturn" || m.key === "assist_refuse_uturn");
+            mb.className = "chip-btn" + (isUturnBtn ? " pr-uturn-chip" : "") + (e.actionMode === m.key ? " is-active" : "");
             mb.textContent = m.label;
             mb.addEventListener("click", function () {
               var wasUturn = Boolean(e.didUturn);
@@ -4602,8 +4678,8 @@
         } else if (e.entryType === "service_area") {
           var saFlags = defaultServiceAreaFlags(e.name, e.serviceAreaFlags);
           var saUturnBtn = document.createElement("button"); saUturnBtn.type = "button";
-          saUturnBtn.className = "chip-btn" + (e.didUturn ? " is-active" : "");
-          saUturnBtn.style.cssText = "margin-left:auto;flex-shrink:0;white-space:nowrap;padding:3px 10px;min-height:28px;font-size:12px;";
+          saUturnBtn.className = "chip-btn pr-uturn-chip" + (e.didUturn ? " is-active" : "");
+          saUturnBtn.style.cssText = "flex-shrink:0;white-space:nowrap;padding:3px 9px;min-height:26px;font-size:11.5px;";
           saUturnBtn.textContent = e.didUturn ? ("掉头→" + shortDirLabel(e.direction || dir)) : "掉头";
           saUturnBtn.addEventListener("click", function () {
             var nextUturn = !Boolean(e.didUturn);
@@ -4623,35 +4699,64 @@
             App.CustomDB.savePatrolRouteRun(currentRun);
             rerender();
           });
-          // 移至卡片顶部标题行右侧同行，避免独占一行
-          head.style.flexWrap = "nowrap";
-          head.style.gap = "6px";
-          head.appendChild(saUturnBtn);
+          headActions.insertBefore(saUturnBtn, headActions.firstChild);
         }
+
+        // 话术默认折叠为单行预览（带编辑图标），点击展开多行 textarea
+        var isNoteExpanded = Boolean(sharedNoteExpandedMap[e.entryId]);
+        var notePreviewBar = document.createElement("button");
+        notePreviewBar.type = "button";
+        notePreviewBar.className = "pr-note-preview-bar";
+        notePreviewBar.setAttribute("aria-expanded", isNoteExpanded ? "true" : "false");
+        var previewTextEl = document.createElement("span");
+        previewTextEl.className = "pr-note-preview-text";
+        previewTextRef = previewTextEl;
+        var previewIcon = document.createElement("span");
+        previewIcon.className = "pr-note-preview-icon";
+        previewIcon.textContent = isNoteExpanded ? "收起 ▴" : "✎ 编辑";
+        notePreviewBar.appendChild(previewTextEl);
+        notePreviewBar.appendChild(previewIcon);
 
         var ta = document.createElement("textarea");
         taRef = ta;
         ta.className = "form-control pr-inline-ta"; ta.rows = 2;
+        ta.style.display = isNoteExpanded ? "" : "none";
         if (e.arrivedAt) {
           ta.value = sanitizeNoteForDisplay(e.note || "");
+          previewTextEl.textContent = ta.value || "点击编辑打卡话术…";
         } else {
           syncTextareaFromTime();
         }
-        ta.addEventListener("input", function () { autoSizeTextarea(ta); });
+        notePreviewBar.addEventListener("click", function () {
+          sharedNoteExpandedMap[e.entryId] = !sharedNoteExpandedMap[e.entryId];
+          var exp = Boolean(sharedNoteExpandedMap[e.entryId]);
+          ta.style.display = exp ? "" : "none";
+          previewIcon.textContent = exp ? "收起 ▴" : "✎ 编辑";
+          notePreviewBar.setAttribute("aria-expanded", exp ? "true" : "false");
+          if (exp) {
+            autoSizeTextarea(ta);
+            try { ta.focus(); } catch (_) {}
+          }
+        });
+        ta.addEventListener("input", function () {
+          previewTextEl.textContent = ta.value || "点击编辑打卡话术…";
+          autoSizeTextarea(ta);
+        });
         ta.addEventListener("change", function () {
           e.note = ta.value;
+          previewTextEl.textContent = ta.value || "点击编辑打卡话术…";
           currentRun.updatedAt = Date.now();
           App.CustomDB.savePatrolRouteRun(currentRun);
         });
+        card.appendChild(notePreviewBar);
         card.appendChild(ta);
-        if (global.requestAnimationFrame) global.requestAnimationFrame(function () { autoSizeTextarea(ta); });
+        if (isNoteExpanded && global.requestAnimationFrame) global.requestAnimationFrame(function () { autoSizeTextarea(ta); });
 
         var isReturnBaseBtn = e.entryType === "base" && (e.baseRole === "end" || e.actionMode === "return_standby" || idx > 0);
-        var ops = document.createElement("div"); ops.className = "pr-node-ops";
-        ops.style.justifyContent = "space-between";
+        var ops = document.createElement("div"); ops.className = "pr-node-ops pr-node-ops-stack";
         var finishBtn = document.createElement("button"); finishBtn.type = "button";
-        finishBtn.className = "btn btn-sm btn-primary pr-mini-btn";
-        finishBtn.textContent = e.arrivedAt ? "保存并收起" : (isReturnBaseBtn ? "归队" : "到达");
+        finishBtn.className = "btn btn-primary pr-confirm-full-btn";
+        finishBtn.textContent = e.arrivedAt ? "保存并收起" : (isReturnBaseBtn ? "确认归队并复制" : "确认到达并复制");
         finishBtn.addEventListener("click", function () {
           var targetIso = resolveCardCheckinIso();
           var isReturnBaseEntry = e.entryType === "base" && (e.baseRole === "end" || e.actionMode === "return_standby" || idx > 0);
@@ -4714,55 +4819,37 @@
           }
           proceedWithGuard();
         });
-        var rightOpsGroup = document.createElement("div");
-        rightOpsGroup.style.cssText = "display:inline-flex;align-items:center;gap:6px;margin-left:auto;";
-        var insBtn = document.createElement("button"); insBtn.type = "button";
-        insBtn.className = "btn btn-sm btn-outline pr-mini-btn"; insBtn.textContent = "插入";
-        insBtn.addEventListener("click", function () { openInsertEntryModal(idx, currentRun, rerender); });
-        var skipBtn = document.createElement("button"); skipBtn.type = "button";
-        skipBtn.className = "btn btn-sm btn-ghost-subtle pr-mini-btn"; skipBtn.textContent = "跳过";
-        skipBtn.addEventListener("click", function () {
-          var nowTs = Date.now();
-          if (nowTs - lastSkipClickTs < 800) return;
-          lastSkipClickTs = nowTs;
-          var res = relocateSkippedEntry(currentRun.entries, idx);
-          currentRun.entries = res.entries;
-          var nextTodo = currentRun.entries.find(function (x) { return x && !x.skipped && !x.arrivedAt; });
-          sharedExpandedEntryId = nextTodo ? nextTodo.entryId : "";
-          currentRun.updatedAt = nowTs;
-          App.CustomDB.savePatrolRouteRun(currentRun);
-          if (res.relocated) {
-            App.UI.showToast(res.mergedIntoExisting ? "已标记返程同名站「补查」" : "已移至掉头后「补查」并翻转方向", "info");
+        ops.appendChild(finishBtn);
+        if (e.isTempStop || e.relocatedFromSkip) {
+          var auxOps = document.createElement("div");
+          auxOps.style.cssText = "display:flex;gap:8px;justify-content:flex-end;width:100%;";
+          if (e.isTempStop) {
+            var delTempBtn = document.createElement("button"); delTempBtn.type = "button";
+            delTempBtn.className = "btn btn-sm btn-danger-outline pr-mini-btn"; delTempBtn.textContent = "删除临时站";
+            delTempBtn.addEventListener("click", function () {
+              App.UI.confirmDialog("删除临时下站", "确认删除临时添加的「" + (e.name || "收费站") + "」吗？", { confirmText: "确认删除", danger: true }).then(function (ok) {
+                if (!ok) return;
+                currentRun.entries = currentRun.entries.filter(function (x) { return x && x.entryId !== e.entryId; });
+                sharedExpandedEntryId = "";
+                currentRun.updatedAt = Date.now();
+                App.CustomDB.savePatrolRouteRun(currentRun);
+                rerender();
+              });
+            });
+            auxOps.appendChild(delTempBtn);
           }
-          rerender();
-        });
-        rightOpsGroup.appendChild(insBtn); rightOpsGroup.appendChild(skipBtn);
-        ops.appendChild(finishBtn); ops.appendChild(rightOpsGroup);
-        if (e.isTempStop) {
-          var delTempBtn = document.createElement("button"); delTempBtn.type = "button";
-          delTempBtn.className = "btn btn-sm btn-danger-outline pr-mini-btn"; delTempBtn.textContent = "删除临时站";
-          delTempBtn.addEventListener("click", function () {
-            App.UI.confirmDialog("删除临时下站", "确认删除临时添加的「" + (e.name || "收费站") + "」吗？", { confirmText: "确认删除", danger: true }).then(function (ok) {
-              if (!ok) return;
-              currentRun.entries = currentRun.entries.filter(function (x) { return x && x.entryId !== e.entryId; });
-              sharedExpandedEntryId = "";
+          if (e.relocatedFromSkip) {
+            var undoMoveBtn = document.createElement("button"); undoMoveBtn.type = "button";
+            undoMoveBtn.className = "btn btn-sm btn-outline pr-mini-btn"; undoMoveBtn.textContent = "放回原位";
+            undoMoveBtn.addEventListener("click", function () {
+              currentRun.entries = undoRelocatedEntry(currentRun.entries, e.entryId);
               currentRun.updatedAt = Date.now();
               App.CustomDB.savePatrolRouteRun(currentRun);
               rerender();
             });
-          });
-          ops.appendChild(delTempBtn);
-        }
-        if (e.relocatedFromSkip) {
-          var undoMoveBtn = document.createElement("button"); undoMoveBtn.type = "button";
-          undoMoveBtn.className = "btn btn-sm btn-outline pr-mini-btn"; undoMoveBtn.textContent = "放回原位";
-          undoMoveBtn.addEventListener("click", function () {
-            currentRun.entries = undoRelocatedEntry(currentRun.entries, e.entryId);
-            currentRun.updatedAt = Date.now();
-            App.CustomDB.savePatrolRouteRun(currentRun);
-            rerender();
-          });
-          ops.appendChild(undoMoveBtn);
+            auxOps.appendChild(undoMoveBtn);
+          }
+          ops.appendChild(auxOps);
         }
         card.appendChild(ops);
         root.appendChild(card);

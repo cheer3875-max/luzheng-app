@@ -4829,11 +4829,24 @@
       routeSpan.className = "text-muted";
       function formatRouteDirectionLabel(name) {
         const s = String(name || "");
-        if (/路线一|先云东海|先往广州|往广州|北往南/.test(s)) return "往广州";
-        if (/路线二|先黄田|先往广西|往广西|南往北/.test(s)) return "往广西";
+        if (/路线一|先云东海|先往广州|往广州|广州方向|北往南/.test(s)) return "往广州";
+        if (/路线二|先黄田|先往广西|往广西|广西方向|南往北/.test(s)) return "往广西";
         return s || "暂未选方向";
       }
-      const curDirLbl = activeRouteInfo ? formatRouteDirectionLabel(activeRouteInfo.name) : "";
+      let curDirLbl = activeRouteInfo ? formatRouteDirectionLabel(activeRouteInfo.name) : "";
+      if (curDirLbl !== "往广州" && curDirLbl !== "往广西" && App.PatrolRouteUI && typeof App.PatrolRouteUI.getActiveRun === "function") {
+        const liveRun = App.PatrolRouteUI.getActiveRun();
+        if (liveRun && liveRun.status === "active") {
+          const liveEntries = Array.isArray(liveRun.entries) ? liveRun.entries : [];
+          const lastCheckedDir = liveEntries.slice().reverse().find(function (x) { return x && !x.skipped && x.arrivedAt && x.direction; });
+          const nextPendDir = liveEntries.find(function (x) { return x && !x.skipped && !x.arrivedAt && x.direction; });
+          const inferredRaw = (lastCheckedDir && lastCheckedDir.direction) || (nextPendDir && nextPendDir.direction) || liveRun.templateName || "";
+          const inferredLbl = formatRouteDirectionLabel(inferredRaw);
+          if (inferredLbl === "往广州" || inferredLbl === "往广西") {
+            curDirLbl = inferredLbl;
+          }
+        }
+      }
       infoSpan.style.cssText = "display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;";
       infoSpan.appendChild(mainStrong);
       if (curDirLbl === "往广州" || curDirLbl === "往广西") {

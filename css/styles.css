@@ -9763,3 +9763,93 @@ body:has(.modal-root > *) #global-fab {
 .patrol-dot-btn.is-dot-pop-in .patrol-dot-circle {
   animation: prDotPopIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+
+/* ==================== 巡查打卡单手防误触与紧凑布局优化 (v2.6.151) ==================== */
+.patrol-dot-time {
+  display: block;
+  font-size: 10px;
+  line-height: 1.1;
+  color: var(--text-muted, #94a3b8);
+  font-variant-numeric: tabular-nums;
+  margin-top: 1px;
+}
+.pr-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.pr-head-mini-btn {
+  padding: 2px 7px !important;
+  min-height: 26px !important;
+  font-size: 11.5px !important;
+  opacity: 0.78;
+}
+.pr-time-nudge-btn {
+  padding: 0 7px !important;
+  min-height: 34px !important;
+  height: 34px !important;
+  font-size: 12px !important;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.pr-time-nudge-btn.is-pinned {
+  border-color: rgba(16, 185, 129, 0.55) !important;
+  color: #10b981 !important;
+  background: rgba(16, 185, 129, 0.12) !important;
+}
+.chip-btn.pr-uturn-chip,
+.chip-btn.pr-uturn-chip.is-active {
+  background: rgba(148, 163, 184, 0.14) !important;
+  border: 1px solid rgba(148, 163, 184, 0.42) !important;
+  color: var(--text-main) !important;
+  box-shadow: none !important;
+}
+.chip-btn.pr-uturn-chip.is-active {
+  background: rgba(148, 163, 184, 0.28) !important;
+  border-color: rgba(148, 163, 184, 0.75) !important;
+  font-weight: 700;
+}
+.pr-note-preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2, rgba(148, 163, 184, 0.08));
+  color: var(--text-main);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.pr-note-preview-text {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pr-note-preview-icon {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: var(--text-muted, #94a3b8);
+}
+.pr-node-ops-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+.pr-confirm-full-btn {
+  width: 100%;
+  min-height: 48px !important;
+  font-size: 15px !important;
+  font-weight: 700 !important;
+  border-radius: 10px !important;
+  justify-content: center;
+}

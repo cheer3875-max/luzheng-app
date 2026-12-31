@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.150";
+  const APP_VERSION = "v2.6.151";
   const CHANGELOG = [
+    {
+      version: "v2.6.151",
+      date: "2026-12-31",
+      type: "minor",
+      major: false,
+      items: [
+        "优化「当班巡查」打卡卡片单手操作与紧凑布局：① 底部改为通栏 48px「确认到达并复制」主按钮、移除独立「复制本条」；②「掉头」降级为浅灰描边胶囊、「插入/跳过」移至卡片右上角物理隔离；③ 移除重复蓝色状态条、进度条最新打卡节点下标出时间、话术默认折叠为单行预览；④ 时间旁新增 -5m/-1m/此刻 快捷微调、「记结束时间」收进「更多 ▾」；⑤ 修复顶部班组栏方向与进行中巡查实时同步"
+      ]
+    },
     {
       version: "v2.6.150",
       date: "2026-12-31",
