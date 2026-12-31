@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.154";
+  const APP_VERSION = "v2.6.155";
   const CHANGELOG = [
+    {
+      version: "v2.6.155",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "收紧「当班数据统计」顶部「路产赔补偿」卡片为左右并列紧凑排版（左侧数据、右侧「去记录」按钮），并将「事故（宗）」一并合入该卡片；下方「检查服务区」与「检查施工点 / 纠正违规」并排两列"
+      ]
+    },
     {
       version: "v2.6.154",
       date: "2026-12-31",

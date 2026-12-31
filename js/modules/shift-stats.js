@@ -5981,22 +5981,23 @@
     const rescueNoticeCount = sanitizeCount(current.dailySummary.rescueNotices, false);
     const compBigCard = document.createElement("div");
     compBigCard.className = "auto-stat-pill";
-    compBigCard.style.cssText = "grid-column:1 / -1;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;";
+    compBigCard.style.cssText = "grid-column:1 / -1;display:flex;flex-direction:row !important;align-items:center !important;justify-content:space-between !important;gap:10px;padding:10px 12px;text-align:left !important;";
     const compLeft = document.createElement("div");
-    compLeft.style.cssText = "display:flex;flex-direction:column;gap:3px;min-width:0;flex:1;";
+    compLeft.style.cssText = "display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;flex:1;text-align:left;";
     const compLbl = document.createElement("span");
     compLbl.className = "auto-stat-label";
-    compLbl.textContent = "路产赔补偿 · 发出法律文书";
+    compLbl.style.textAlign = "left";
+    compLbl.textContent = "路产赔补偿 · 事故 · 法律文书";
     const compVal = document.createElement("strong");
     compVal.className = "auto-stat-value";
-    compVal.style.fontSize = "16px";
-    compVal.textContent = "¥" + App.Utils.formatMoney(linkedComp.amount) + " / " + linkedComp.cases + "宗 · 文书 " + effectiveLegalDocs + " 份";
+    compVal.style.cssText = "font-size:15px;line-height:1.35;text-align:left;";
+    compVal.textContent = "¥" + App.Utils.formatMoney(linkedComp.amount) + " / " + linkedComp.cases + "宗 · 事故 " + effAccTop.total + "宗 · 文书 " + effectiveLegalDocs + "份";
     compLeft.appendChild(compLbl);
     compLeft.appendChild(compVal);
     const compActionBtn = document.createElement("button");
     compActionBtn.type = "button";
     compActionBtn.className = "btn btn-primary";
-    compActionBtn.style.cssText = "min-height:44px;padding:0 18px;font-size:14px;font-weight:700;border-radius:10px;flex-shrink:0;white-space:nowrap;";
+    compActionBtn.style.cssText = "min-height:42px;padding:0 16px;font-size:14px;font-weight:700;border-radius:10px;flex-shrink:0;white-space:nowrap;";
     compActionBtn.textContent = "去记录";
     compActionBtn.addEventListener("click", function () { activeSubTab = "compensation"; App.renderCurrentTab(); global.scrollTo(0, 0); });
     compBigCard.appendChild(compLeft);
@@ -6004,11 +6005,6 @@
     autoGrid.appendChild(compBigCard);
 
     [
-      {
-        label: "事故（宗）",
-        value: effAccTop.total + " 宗",
-        onClick: function () { activeSubTab = "compensation"; App.renderCurrentTab(); global.scrollTo(0, 0); }
-      },
       {
         label: "检查服务区（自动）",
         value: saChecksTop + " 次",
@@ -6026,7 +6022,6 @@
       {
         label: "检查施工点 / 纠正违规",
         value: sanitizeCount(current.dailySummary.constructionChecked, false) + " 处 / " + displayCorrected + " 次",
-        fullRow: true,
         onClick: function () { activeSubTab = "patrolChecks"; App.renderCurrentTab(); global.scrollTo(0, 0); }
       },
       {
