@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.140";
+  const APP_VERSION = "v2.6.141";
   const CHANGELOG = [
+    {
+      version: "v2.6.141",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "服务区卡片时间行新增「固定开始 / 已固定」按钮：支持选择并一键固定开始时间（持久化 pinnedArrivedHHMM），同步复制「到达{服务区名称}开始对服务区进行检查。」"
+      ]
+    },
     {
       version: "v2.6.140",
       date: "2026-12-31",

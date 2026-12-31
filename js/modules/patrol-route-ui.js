@@ -4403,11 +4403,35 @@
           syncTextareaFromTime();
           return formatIsoWithOffset(nowMs);
         }
-        tRow.style.flexWrap = "nowrap";
+        tRow.style.flexWrap = "wrap";
         tRow.style.gap = "6px";
         timeInput.style.width = "96px";
         timeInput.style.flexShrink = "0";
         tRow.appendChild(timeInput);
+        if (e.entryType === "service_area") {
+          var pinStartBtn = document.createElement("button");
+          pinStartBtn.type = "button";
+          var isPinnedNow = Boolean(e.pinnedArrivedHHMM);
+          pinStartBtn.className = "btn btn-sm " + (isPinnedNow ? "btn-primary" : "btn-outline") + " pr-mini-btn";
+          pinStartBtn.style.flexShrink = "0";
+          pinStartBtn.textContent = isPinnedNow ? "已固定" : "固定开始";
+          pinStartBtn.addEventListener("click", function () {
+            var chosen = String(timeInput.value || "").trim();
+            if (!chosen) {
+              var bjNowP = new Date(Date.now() + 8 * 3600 * 1000);
+              chosen = String(bjNowP.getUTCHours()).padStart(2, "0") + ":" + String(bjNowP.getUTCMinutes()).padStart(2, "0");
+              timeInput.value = chosen;
+            }
+            persistEditedArrivalTime(chosen);
+            syncTextareaFromTime();
+            var arriveMsg = "到达" + (e.name || "服务区") + "开始对服务区进行检查。";
+            App.Utils.copyText(arriveMsg).then(function (ok) {
+              App.UI.showToast(ok ? ("已固定开始时间 " + chosen + "，并复制到达描述") : ("已固定开始时间 " + chosen), ok ? "success" : "info");
+            });
+            rerender();
+          });
+          tRow.appendChild(pinStartBtn);
+        }
         tRow.appendChild(cpOne);
 
         if (e.entryType === "service_area" || e.entryType === "toll_gate" || e.entryType === "construction_check") {
