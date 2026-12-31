@@ -1,0 +1,969 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>路政工作台使用说明与汇报演示手册（v2.5.18 图文大字版）</title>
+  <style>
+    :root {
+      --primary: #1d4ed8;
+      --primary-dark: #0f2f7c;
+      --primary-mid: #2563eb;
+      --primary-soft: #eff6ff;
+      --primary-border: #bfdbfe;
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --text: #0f172a;
+      --sub: #334155;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --ok: #15803d;
+      --ok-bg: #f0fdf4;
+      --ok-border: #bbf7d0;
+      --warn: #b45309;
+      --warn-bg: #fffbeb;
+      --warn-border: #fde68a;
+      --danger: #b91c1c;
+      --danger-bg: #fef2f2;
+      --danger-border: #fecaca;
+      --base-font: 18px;
+      --radius: 18px;
+      --shadow: 0 8px 28px rgba(15, 23, 42, 0.06);
+    }
+
+    body.mode-xl {
+      --base-font: 21px;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+      color: var(--text);
+      background: var(--bg);
+      font-size: var(--base-font);
+      line-height: 1.72;
+    }
+
+    /* 顶部演示工具条 */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 20px;
+    }
+    .topbar-inner {
+      max-width: 1180px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .topbar-nav {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .topbar-nav a {
+      text-decoration: none;
+      color: var(--sub);
+      font-size: 14px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      transition: all 0.15s ease;
+    }
+    .topbar-nav a:hover {
+      color: var(--primary);
+      border-color: var(--primary-border);
+      background: var(--primary-soft);
+    }
+    .topbar-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .tool-btn {
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 600;
+      padding: 7px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--primary-border);
+      background: var(--primary-soft);
+      color: var(--primary-dark);
+    }
+    .tool-btn.primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
+    .tool-btn.active {
+      background: #0f172a;
+      border-color: #0f172a;
+      color: #fff;
+    }
+
+    /* 封面横幅 */
+    .hero {
+      background: radial-gradient(circle at 85% 20%, rgba(96, 165, 250, 0.32), transparent 42%),
+                  linear-gradient(135deg, #0b2466 0%, #1d4ed8 58%, #2563eb 100%);
+      color: #fff;
+      padding: 58px 24px 54px;
+    }
+    .hero-inner {
+      max-width: 1180px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 1.35fr 0.85fr;
+      gap: 32px;
+      align-items: center;
+    }
+    .hero-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    .hero-badge {
+      padding: 5px 14px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.16);
+      border: 1px solid rgba(255, 255, 255, 0.32);
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .hero h1 {
+      margin: 0 0 14px;
+      font-size: 2.35em;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+    }
+    .hero-sub {
+      margin: 0 0 24px;
+      font-size: 1.08em;
+      color: rgba(255, 255, 255, 0.92);
+      max-width: 680px;
+    }
+    .hero-meta {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .hero-stat {
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      border-radius: 16px;
+      padding: 14px 16px;
+    }
+    .hero-stat strong {
+      display: block;
+      font-size: 1.45em;
+      line-height: 1.15;
+    }
+    .hero-stat span {
+      font-size: 0.82em;
+      color: rgba(255, 255, 255, 0.88);
+    }
+    .hero-preview {
+      text-align: center;
+    }
+    .hero-phone {
+      width: 268px;
+      max-width: 100%;
+      border-radius: 30px;
+      border: 8px solid rgba(255, 255, 255, 0.26);
+      box-shadow: 0 22px 48px rgba(0, 0, 0, 0.35);
+      background: #0f172a;
+    }
+
+    /* 主体 */
+    .wrap {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 34px 22px 72px;
+    }
+
+    .section {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 34px 34px 32px;
+      margin-bottom: 28px;
+      page-break-inside: avoid;
+    }
+
+    .sec-kicker {
+      display: inline-block;
+      font-size: 0.78em;
+      font-weight: 700;
+      color: var(--primary);
+      background: var(--primary-soft);
+      border: 1px solid var(--primary-border);
+      padding: 3px 12px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+
+    .sec-title {
+      margin: 0 0 8px;
+      font-size: 1.55em;
+      line-height: 1.28;
+      color: var(--primary-dark);
+    }
+
+    .sec-desc {
+      margin: 0 0 22px;
+      color: var(--sub);
+      font-size: 0.98em;
+    }
+
+    /* 网格 */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 20px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+    }
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .split {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 28px;
+      align-items: center;
+    }
+    .split.rev {
+      grid-template-columns: 0.85fr 1.15fr;
+    }
+
+    /* 亮点卡片 */
+    .info-card {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px 22px;
+    }
+    .info-card h3 {
+      margin: 0 0 8px;
+      font-size: 1.08em;
+      color: var(--text);
+    }
+    .info-card p, .info-card li {
+      margin: 0;
+      font-size: 0.94em;
+      color: var(--sub);
+    }
+    .info-card ul {
+      margin: 8px 0 0;
+      padding-left: 20px;
+    }
+    .info-card li { margin-bottom: 6px; }
+
+    .accent-card {
+      background: var(--primary-soft);
+      border: 1px solid var(--primary-border);
+      border-left: 5px solid var(--primary);
+      border-radius: 14px;
+      padding: 16px 20px;
+      margin-top: 16px;
+      font-size: 0.94em;
+      color: #1e3a8a;
+    }
+
+    /* 手机截图框 */
+    .shot-box {
+      text-align: center;
+      background: linear-gradient(180deg, #eff6ff 0%, #f8fafc 100%);
+      border: 1px solid var(--primary-border);
+      border-radius: 18px;
+      padding: 16px 14px 14px;
+    }
+    .shot-box img {
+      width: 100%;
+      max-width: 268px;
+      height: auto;
+      border-radius: 22px;
+      border: 5px solid #1e293b;
+      box-shadow: 0 14px 30px rgba(15, 23, 42, 0.16);
+      display: block;
+      margin: 0 auto 10px;
+      background: #fff;
+    }
+    .shot-cap {
+      font-size: 0.82em;
+      font-weight: 600;
+      color: var(--sub);
+    }
+
+    .shot-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+    }
+    .shot-grid .shot-box img {
+      max-width: 220px;
+    }
+
+    /* 仿真 UI 卡片（用于展示 v2.5.18 新界面） */
+    .ui-mock {
+      background: #0f172a;
+      color: #f8fafc;
+      border-radius: 20px;
+      padding: 18px;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      box-shadow: 0 14px 32px rgba(15, 23, 42, 0.22);
+      font-size: 0.84em;
+    }
+    .mock-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+      padding-bottom: 8px;
+      margin-bottom: 12px;
+      color: #93c5fd;
+      font-weight: 700;
+    }
+    .mock-item {
+      background: rgba(30, 41, 59, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-left: 4px solid #3b82f6;
+      border-radius: 12px;
+      padding: 12px 13px;
+      margin-bottom: 10px;
+    }
+    .mock-item.done { border-left-color: #4ade80; opacity: 0.88; }
+    .mock-item.wait { border-left-color: #64748b; opacity: 0.82; }
+    .mock-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .pill {
+      display: inline-block;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 0.82em;
+      font-weight: 700;
+    }
+    .pill-blue { background: rgba(59, 130, 246, 0.25); color: #bfdbfe; border: 1px solid rgba(96, 165, 250, 0.45); }
+    .pill-green { background: rgba(34, 197, 94, 0.22); color: #bbf7d0; border: 1px solid rgba(74, 222, 128, 0.4); }
+    .pill-orange { background: linear-gradient(135deg, #f97316, #ea580c); color: #fff; }
+    .pill-gray { background: #334155; color: #e2e8f0; }
+    .mock-btns {
+      display: flex;
+      gap: 6px;
+      margin-top: 9px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .m-btn {
+      padding: 4px 10px;
+      border-radius: 8px;
+      font-size: 0.82em;
+      font-weight: 600;
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      background: rgba(30, 41, 59, 0.8);
+      color: #e2e8f0;
+    }
+    .m-btn.pri { background: #2563eb; border-color: #3b82f6; color: #fff; }
+    .m-btn.red { border-color: rgba(248, 113, 113, 0.55); color: #fca5a5; }
+    .m-btn.more { margin-left: auto; background: transparent; }
+
+    /* 条形统计演示 */
+    .bar-row { margin-bottom: 12px; }
+    .bar-top {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.88em;
+      margin-bottom: 4px;
+    }
+    .bar-bg {
+      height: 10px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.24);
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #2563eb, #60a5fa);
+    }
+    .bar-fill.orange {
+      background: linear-gradient(90deg, #ea580c, #fb923c);
+    }
+
+    /* 模板示例框 */
+    .quote-box {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-left: 5px solid #0284c7;
+      border-radius: 14px;
+      padding: 16px 18px;
+      font-size: 0.92em;
+      color: #1e293b;
+      white-space: pre-line;
+      line-height: 1.65;
+    }
+
+    /* 步骤列表 */
+    .steps {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+    .steps li {
+      display: flex;
+      gap: 14px;
+      align-items: flex-start;
+      margin-bottom: 14px;
+    }
+    .step-num {
+      flex-shrink: 0;
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      background: var(--primary);
+      color: #fff;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.92em;
+      margin-top: 2px;
+    }
+
+    /* 表格 */
+    .demo-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.92em;
+      margin-top: 10px;
+    }
+    .demo-table th, .demo-table td {
+      border: 1px solid var(--border);
+      padding: 12px 14px;
+      text-align: left;
+      vertical-align: top;
+    }
+    .demo-table th {
+      background: var(--primary-soft);
+      color: var(--primary-dark);
+      font-weight: 700;
+    }
+    .demo-table tr:nth-child(even) td {
+      background: #f8fafc;
+    }
+
+    /* 结语 */
+    .footer-banner {
+      background: linear-gradient(135deg, #0f2f7c 0%, #1d4ed8 100%);
+      color: #fff;
+      border-radius: var(--radius);
+      padding: 34px 30px;
+      text-align: center;
+    }
+    .footer-banner h2 {
+      margin: 0 0 10px;
+      font-size: 1.5em;
+    }
+    .footer-banner p {
+      margin: 0;
+      color: rgba(255, 255, 255, 0.9);
+      font-size: 0.98em;
+    }
+
+    /* 响应式 */
+    @media (max-width: 900px) {
+      .hero-inner, .split, .split.rev, .grid-2, .grid-3, .grid-4, .shot-grid {
+        grid-template-columns: 1fr;
+      }
+      .section { padding: 24px 18px; }
+      .hero { padding: 40px 18px; }
+      .hero h1 { font-size: 1.85em; }
+    }
+
+    /* 打印 / 导出 PDF */
+    @media print {
+      .topbar { display: none !important; }
+      body { background: #fff; font-size: 15px; }
+      .wrap { padding: 12px 0; max-width: 100%; }
+      .section { box-shadow: none; border-color: #cbd5e1; margin-bottom: 18px; page-break-inside: avoid; }
+      .hero { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .ui-mock, .pill, .m-btn, .bar-fill, .footer-banner { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 顶部演示导航条 -->
+  <div class="topbar">
+    <div class="topbar-inner">
+      <nav class="topbar-nav">
+        <a href="#overview">1. 总体亮点</a>
+        <a href="#shift">2. 接班与巡查路线</a>
+        <a href="#construction">3. 施工监管与发群</a>
+        <a href="#data">4. 机动与障碍物统计</a>
+        <a href="#closedloop">5. 事件闭环与业务</a>
+        <a href="#engine">6. 智能分析与汇报</a>
+        <a href="#security">7. 离线与数据安全</a>
+      </nav>
+      <div class="topbar-actions">
+        <button class="tool-btn" id="fontToggleBtn" type="button">切换投影大字</button>
+        <button class="tool-btn primary" type="button" onclick="window.print()">打印 / 导出 PDF</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 封面 -->
+  <header class="hero">
+    <div class="hero-inner">
+      <div>
+        <div class="hero-badges">
+          <span class="hero-badge">路政三中队 · 一线实操版</span>
+          <span class="hero-badge">当前版本 v2.5.18</span>
+          <span class="hero-badge">2026 年 12 月</span>
+        </div>
+        <h1>路政工作台<br />使用说明与演示手册</h1>
+        <p class="hero-sub">
+          专为高速路政一线巡查与中队管理打造的轻量级手机工作台。
+          实现<strong>“接班锁定 → 路线巡查 → 施工监管 → 障碍物与事件闭环 → 智能汇报”</strong>全流程数字化，纯离线运行、零外部依赖、打开即用。
+        </p>
+        <div class="hero-meta">
+          <div class="hero-stat">
+            <strong>5 大模块</strong>
+            <span>覆盖日常巡查全业务</span>
+          </div>
+          <div class="hero-stat">
+            <strong>纯离线</strong>
+            <span>隧道路段无网照常记录</span>
+          </div>
+          <div class="hero-stat">
+            <strong>一键汇报</strong>
+            <span>群简报 / 催办 / 总结 / 脱敏</span>
+          </div>
+        </div>
+      </div>
+      <div class="hero-preview">
+        <img class="hero-phone" src="./ppt-screenshots/01-当班情况首页.png" alt="路政工作台首页预览" />
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+
+    <!-- 1. 总体亮点 -->
+    <section class="section" id="overview">
+      <span class="sec-kicker">01 · 项目定位与核心价值</span>
+      <h2 class="sec-title">一线痛点怎么解？一张图看懂全流程</h2>
+      <p class="sec-desc">
+        以前靠微信群翻记录、纸质登记、Excel 手工汇总；现在在手机上一个入口完成当班全部工作，下班 10 秒自动生成标准交接班数据。
+      </p>
+
+      <!-- SVG 流程架构图 -->
+      <div style="overflow-x:auto;margin-bottom:22px;">
+        <svg viewBox="0 0 1060 150" width="100%" style="min-width:740px;display:block;" role="img" aria-label="路政工作台全流程闭环图">
+          <defs>
+            <linearGradient id="gBlue" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#1e40af"/>
+              <stop offset="100%" stop-color="#2563eb"/>
+            </linearGradient>
+          </defs>
+          <!-- 节点 -->
+          <g font-family="PingFang SC, Microsoft YaHei, sans-serif">
+            <rect x="8" y="22" width="178" height="104" rx="16" fill="url(#gBlue)"/>
+            <text x="97" y="64" text-anchor="middle" fill="#fff" font-size="20" font-weight="700">1. 快速接班</text>
+            <text x="97" y="96" text-anchor="middle" fill="#dbeafe" font-size="14">班组/班次/车辆锁定</text>
+
+            <polygon points="196,74 218,62 218,86" fill="#93c5fd" transform="rotate(180 207 74)"/>
+
+            <rect x="226" y="22" width="178" height="104" rx="16" fill="#eff6ff" stroke="#93c5fd" stroke-width="2"/>
+            <text x="315" y="64" text-anchor="middle" fill="#1e3a8a" font-size="20" font-weight="700">2. 路线巡查</text>
+            <text x="315" y="96" text-anchor="middle" fill="#334155" font-size="14">按路段自动排点</text>
+
+            <polygon points="414,74 436,62 436,86" fill="#93c5fd" transform="rotate(180 425 74)"/>
+
+            <rect x="444" y="22" width="178" height="104" rx="16" fill="#eff6ff" stroke="#93c5fd" stroke-width="2"/>
+            <text x="533" y="64" text-anchor="middle" fill="#1e3a8a" font-size="20" font-weight="700">3. 施工与障碍</text>
+            <text x="533" y="96" text-anchor="middle" fill="#334155" font-size="14">快检/发群/粘贴统计</text>
+
+            <polygon points="632,74 654,62 654,86" fill="#93c5fd" transform="rotate(180 643 74)"/>
+
+            <rect x="662" y="22" width="178" height="104" rx="16" fill="#eff6ff" stroke="#93c5fd" stroke-width="2"/>
+            <text x="751" y="64" text-anchor="middle" fill="#1e3a8a" font-size="20" font-weight="700">4. 事件闭环</text>
+            <text x="751" y="96" text-anchor="middle" fill="#334155" font-size="14">跟踪/赔补/附表销号</text>
+
+            <polygon points="850,74 872,62 872,86" fill="#93c5fd" transform="rotate(180 861 74)"/>
+
+            <rect x="880" y="22" width="172" height="104" rx="16" fill="#0f2f7c"/>
+            <text x="966" y="64" text-anchor="middle" fill="#fff" font-size="20" font-weight="700">5. 智能汇报</text>
+            <text x="966" y="96" text-anchor="middle" fill="#bfdbfe" font-size="14">交班报告/分析引擎</text>
+          </g>
+        </svg>
+      </div>
+
+      <div class="grid-3">
+        <div class="info-card">
+          <h3>效率显著提升</h3>
+          <p>施工计划批量粘贴自动审核、机动班与清障话语一键解析、发群信息与交接班报告自动生成，减少重复打字。</p>
+        </div>
+        <div class="info-card">
+          <h3>执法更加规范</h3>
+          <p>统一检查时长、上游第一个锥头桩号、车道封闭描述及整改通知书（施工 / 停工 / 服务区 / 拯救）四项分列统计。</p>
+        </div>
+        <div class="info-card">
+          <h3>数据支撑决策</h3>
+          <p>自动聚类高发桩号区间、统计障碍物高发路段 Top 5、超期积压分级预警，导出外部 AI 前默认自动脱敏。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. 接班与路线巡查卡片 -->
+    <section class="section" id="shift">
+      <span class="sec-kicker">02 · 当班情况与巡查路线（v2.5.16 升级）</span>
+      <h2 class="sec-title">接班更清晰，路线卡片车载防误触</h2>
+      <p class="sec-desc">
+        接班页按「晚班 → 早班 → 中班」排布，选定班组、车辆与路线后自动锁定；展开巡查详情后，沿线占道施工按真实行驶方向分段排列。
+      </p>
+
+      <div class="split">
+        <div>
+          <ul class="steps">
+            <li>
+              <span class="step-num">1</span>
+              <div><strong>接班锁定防误触：</strong>班组与巡查路线选好即锁定，如需中途变更点击「修改」并弹出二次确认，杜绝行驶途中误切。</div>
+            </li>
+            <li>
+              <span class="step-num">2</span>
+              <div><strong>界面去噪更直观：</strong>去掉双层套娃边框，精简分段标题（如 <code>第 1 段 · 广州 ↑（龙甫 → 云东海）</code>），桩号与标题同排、状态徽章右对齐。</div>
+            </li>
+            <li>
+              <span class="step-num">3</span>
+              <div><strong>自动清洗时段与状态区分：</strong>修复全角冒号/空格脏格式，今日日期自动简写为 <code>今日</code>，本班已查标绿（发现问题标橙）、未到点自动提示。</div>
+            </li>
+            <li>
+              <span class="step-num">4</span>
+              <div><strong>低频操作收进「更多 ▾」：</strong>卡片底部只保留单行 <code>正常已查 / 问题整改 / 发群 / 更多 ▾</code>，将「正在撤场 / 已撤场 / 长期转场」收纳弹窗，防止车载误点。</div>
+            </li>
+          </ul>
+          <div class="accent-card">
+            <strong>贴心细节：</strong>系统同时支持 <strong>蓝白日间 / 深色夜间双主题</strong> 与 <strong>80%–120% 页面显示比例调节</strong>（带锁定开关），适配不同年龄段同事与夜间巡查场景。
+          </div>
+        </div>
+
+        <!-- v2.5.16 仿真界面 -->
+        <div class="ui-mock">
+          <div class="mock-head">
+            <span>第 1 段 · 广州 ↑（龙甫 → 云东海）</span>
+            <span class="pill pill-blue">1 处</span>
+          </div>
+          <div class="mock-item done">
+            <div class="mock-row">
+              <div><span class="pill pill-blue">K2700+500</span> <strong>路面铣刨重铺</strong></div>
+              <div><span class="pill pill-green">✓ 已查 01:45</span> <span class="pill pill-orange">长期</span></div>
+            </div>
+            <div style="color:#94a3b8;font-size:0.86em;margin-top:4px;">时段：12/28–12/30 07:00–24:00</div>
+            <div class="mock-btns">
+              <span class="m-btn">已查 ✓</span>
+              <span class="m-btn red">问题整改</span>
+              <span class="m-btn">发群</span>
+              <span class="m-btn more">更多 ▾</span>
+            </div>
+          </div>
+
+          <div class="mock-head" style="margin-top:14px;">
+            <span>第 2 段 · 广西 ↓（云东海 → 黄田）</span>
+            <span class="pill pill-blue">1 处</span>
+          </div>
+          <div class="mock-item">
+            <div class="mock-row">
+              <div><span class="pill pill-blue">K2660+800</span> <strong>就地热再生</strong></div>
+              <div><span class="pill pill-blue">在施</span> <span class="pill pill-orange">长期</span></div>
+            </div>
+            <div style="color:#94a3b8;font-size:0.86em;margin-top:4px;">时段：07:00–24:00</div>
+            <div class="mock-btns">
+              <span class="m-btn pri">正常已查</span>
+              <span class="m-btn red">问题整改</span>
+              <span class="m-btn">发群</span>
+              <span class="m-btn more">更多 ▾</span>
+            </div>
+          </div>
+
+          <div class="mock-head" style="margin-top:14px;">
+            <span>第 3 段 · 广州 ↑（黄田 → 龙甫）</span>
+            <span class="pill pill-blue">1 处</span>
+          </div>
+          <div class="mock-item wait" style="margin-bottom:0;">
+            <div class="mock-row">
+              <div><span class="pill pill-blue">K2670+500</span> <strong>吹缆</strong></div>
+              <div><span class="pill pill-gray">未到点</span></div>
+            </div>
+            <div style="color:#94a3b8;font-size:0.86em;margin-top:4px;">时段：今日 07:00–18:00</div>
+            <div class="mock-btns">
+              <span class="m-btn pri">已进场</span>
+              <span class="m-btn">不进场</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. 施工监管与一键发群 -->
+    <section class="section" id="construction">
+      <span class="sec-kicker">03 · 施工监管闭环</span>
+      <h2 class="sec-title">粘贴审核计划，检查完一键生成标准发群信息</h2>
+      <p class="sec-desc">
+        聚焦占道施工（自动排除不占道备查与未到日期的未来施工），从计划录入前冲突拦截到现场检查发群、问题整改与法律文书联动，全链路留痕。
+      </p>
+
+      <div class="grid-3" style="margin-bottom:20px;">
+        <div class="shot-box">
+          <img src="./ppt-screenshots/02-WPS粘贴18列解析预览.png" alt="施工计划粘贴解析" />
+          <div class="shot-cap">① 粘贴 WPS 施工计划自动解析与冲突审核</div>
+        </div>
+        <div class="shot-box">
+          <img src="./ppt-screenshots/03-施工检查分步按钮与辖区过滤.png" alt="施工检查操作界面" />
+          <div class="shot-cap">② 辖区自动过滤，仅展示本中队占道施工</div>
+        </div>
+        <div class="shot-box">
+          <img src="./ppt-screenshots/04-路线巡查视图.png" alt="路线巡查视图" />
+          <div class="shot-cap">③ 按行驶方向动态生成巡查顺序与交接</div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="info-card">
+          <h3>一键生成标准发群信息</h3>
+          <p>点击「正常已查」或「发群」，选择检查开始时间（默认检查时长 <strong>15 分钟</strong>），自动提取<strong>上游过渡区第一个锥头桩号</strong>、施工单位名称及封闭车道信息，一键复制：</p>
+          <div class="quote-box" style="margin-top:10px;">12时22分巡查至广西方向K2677+300中交瑞通路桥养护科技有限公司就地热再生施工现场，现场封闭第三车道与紧急停车带，第一车道、第二车道可通行，经检查，许可证件真实有效，施工符合方案要求，现场秩序情况正常。12时37分结束检查。</div>
+        </div>
+        <div class="info-card">
+          <h3>整改通知书与法律文书联动</h3>
+          <ul>
+            <li><strong>整改通知书四项分列（v2.5.18）：</strong>首页直接分列 <code>施工 / 停工 / 服务区 / 拯救</code> 四类份数，一目了然，不再混总。</li>
+            <li><strong>文书自动计入：</strong>开具施工整改或停工整改通知书时，可一键勾选计入「发出法律文书」+1 份。</li>
+            <li><strong>多行计划容错：</strong>支持 WPS 逐条录入与无引号换行粘贴，自动检查与现有施工的时间/桩号冲突。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. 机动班与障碍物清障统计 -->
+    <section class="section" id="data">
+      <span class="sec-kicker">04 · 当班数据采集升级（v2.5.17 – v2.5.18）</span>
+      <h2 class="sec-title">粘贴一段群消息，自动入账还能看高发路段</h2>
+      <p class="sec-desc">
+        针对一线最高频的「机动班巡查汇报」与「清障清理障碍物」两类工作，同时保留极速手动增减与智能粘贴解析两种录入方式。
+      </p>
+
+      <div class="grid-2">
+        <div class="info-card">
+          <h3>① 「+ 机动」统一入口（v2.5.17）</h3>
+          <ul>
+            <li><strong>粘贴信息识别：</strong>复制机动班发回的汇报，自动识别车牌、人员（人次）、趟次(+1)、巡查里程及障碍物/故障车等事件。</li>
+            <li><strong>直接输入车辆公里数：</strong>支持从已维护车辆列表<strong>下拉选择</strong>（故障车标注 <code>[存在问题]</code>），同时保留「手动输入其他车牌…」。</li>
+            <li><strong>本班自动合计：</strong>机动人次/趟次自动叠加巡查班默认值（中/晚班 2 人/1 趟，早班 4 人/2 趟）。</li>
+          </ul>
+          <div class="quote-box" style="margin-top:12px;">15时40分机动班组黎炳劲、温家诚驾驶粤HDB7966从四会中心站出发，对龙甫至黄田路段开展巡查，期间处理故障车1处，21时00分归队，巡查里程45公里。</div>
+        </div>
+
+        <div class="info-card">
+          <h3>② 障碍物清障话语粘贴与统计（v2.5.18）</h3>
+          <p>在「处理路面障碍物」行保留原有 <code>− / +</code> 计次，右侧新增 <strong>「粘贴/统计」</strong> 按钮：</p>
+          <div class="quote-box" style="margin:10px 0 14px;">巡查至广州方向K2668+800发现并清理中分带处铁块1处。</div>
+          <div style="font-size:0.9em;font-weight:700;color:var(--primary-dark);margin-bottom:8px;">自动生成高发路段 Top 5 示意图（按 2km 区间聚合）</div>
+          <div class="bar-row">
+            <div class="bar-top"><span>广州 K2668–K2670</span><strong>6 处（多为铁块）</strong></div>
+            <div class="bar-bg"><div class="bar-fill" style="width:92%;"></div></div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-top"><span>广西 K2674–K2676</span><strong>4 处（多为轮胎皮）</strong></div>
+            <div class="bar-bg"><div class="bar-fill orange" style="width:64%;"></div></div>
+          </div>
+          <div class="bar-row" style="margin-bottom:0;">
+            <div class="bar-top"><span>广州 K2690–K2692</span><strong>2 处（多为木方）</strong></div>
+            <div class="bar-bg"><div class="bar-fill" style="width:34%;"></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. 事件闭环与业务全景 -->
+    <section class="section" id="closedloop">
+      <span class="sec-kicker">05 · 全业务闭环与专项工具</span>
+      <h2 class="sec-title">事件、报修、服务区、赔补偿与固定工作全覆盖</h2>
+      <p class="sec-desc">
+        除当班台账外，工作台完整集成中队日常所需的 5 大业务模块，点击首页对应卡片即可直达，数据互相关联、无需重复填写。
+      </p>
+
+      <div class="shot-grid" style="margin-bottom:20px;">
+        <div class="shot-box">
+          <img src="./ppt-screenshots/08-服务区巡查与隐患整改.png" alt="服务区巡查" />
+          <div class="shot-cap">服务区巡查与隐患整改（自动同步当班次数）</div>
+        </div>
+        <div class="shot-box">
+          <img src="./ppt-screenshots/09-赔补偿与勘验笔录.png" alt="路产赔补偿" />
+          <div class="shot-cap">路产赔补偿计算与笔录辅助</div>
+        </div>
+        <div class="shot-box">
+          <img src="./ppt-screenshots/10-固定与专项工作.png" alt="固定与专项工作" />
+          <div class="shot-cap">固定工作 / 桥下空间 / 建控区管理</div>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <div class="info-card">
+          <h3>事件跟踪 & 占比图</h3>
+          <p>默认聚焦本班组未闭环事项（点击展开可查全部班组）；点击「未闭环」数字弹出分类与闭环对比占比图。报修闭环后自动弹窗提醒填写在线表格并支持一键复制行。</p>
+        </div>
+        <div class="info-card">
+          <h3>附表排查清单 / 批量销号</h3>
+          <p>针对百米桩缺失等批量排查任务，支持粘贴表格导入，自动识别双侧数量（×2），实时显示销号进度条、搜索筛选与一键复制进度报告。</p>
+        </div>
+        <div class="info-card">
+          <h3>通讯录与文件通知</h3>
+          <p>集中维护中队/协作单位通讯录与政策法规 PDF 资料库，支持离线检索与导出，新同事上岗一查便知。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. 交接班报告与智能分析引擎 -->
+    <section class="section" id="engine">
+      <span class="sec-kicker">06 · 交接班报告 & 路政智能分析汇报引擎</span>
+      <h2 class="sec-title">10 秒生成交接班数据，一键产出 4 套汇报稿</h2>
+      <p class="sec-desc">
+        下班未填交班公里数时系统会二次确认防漏填；历史班次台账支持点击弹窗查看详情，并内置智能分析与汇报引擎辅助中队总结。
+      </p>
+
+      <div class="split rev" style="margin-bottom:22px;">
+        <div class="shot-box">
+          <img src="./ppt-screenshots/05-交接班报告与未撤场移交备注.png" alt="交接班报告" />
+          <div class="shot-cap">标准交接班报告生成与历史台账</div>
+        </div>
+        <div>
+          <h3 style="margin-top:0;color:var(--primary-dark);">精简规范的交班复制格式</h3>
+          <div class="quote-box" style="margin-bottom:16px;">当班数据
+2026-12-29 中班 粤HCF410，公里数650
+· 检查施工点：3 处
+· 处理路面障碍物：2 处
+· 检查服务区：2 次
+· 路产赔补偿：¥670.00 / 1 宗</div>
+          <p style="font-size:0.94em;color:var(--sub);margin:0;">
+            自动仅列非零项、巡查车辆不含机动班，占道施工与备注按需勾选带入，直接粘贴到工作群即可。
+          </p>
+        </div>
+      </div>
+
+      <table class="demo-table">
+        <thead>
+          <tr>
+            <th style="width:22%;">汇报模板</th>
+            <th style="width:26%;">适用对象</th>
+            <th>自动生成内容亮点</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>1. 群简报</strong></td>
+            <td>中队 / 班组微信群</td>
+            <td>短平快核心数据与亮点，适合交接班快速同步</td>
+          </tr>
+          <tr>
+            <td><strong>2. 协调会催办单</strong></td>
+            <td>养护 / 机电 / 交警协调会</td>
+            <td>聚焦超期未闭环项（3–7天 / 8–15天 / &gt;15天）、热点桩号与高频违规单位</td>
+          </tr>
+          <tr>
+            <td><strong>3. 月度/轮班总结</strong></td>
+            <td>大队 / 领导汇报</td>
+            <td>结构化输出：基本情况 → 工作亮点 → 风险与问题 → 下一步计划</td>
+          </tr>
+          <tr>
+            <td><strong>4. AI 深度润色包</strong></td>
+            <td>外部大模型辅助润色</td>
+            <td>内置写作 Prompt + 结构化 Markdown 数据，<strong>默认开启隐私脱敏</strong>（掩码手机号、车牌、姓名、身份证号）</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- 7. 离线与数据安全 -->
+    <section class="section" id="security">
+      <span class="sec-kicker">07 · 可靠性与安全保障</span>
+      <h2 class="sec-title">纯离线运行、数据在本地、随时可备份</h2>
+      <p class="sec-desc">
+        不依赖后台服务器、不上传敏感业务数据、无任何第三方广告或追踪插件，确保一线使用既稳定又安全。
+      </p>
+
+      <div class="split">
+        <div class="grid-2">
+          <div class="info-card">
+            <h3>无网照常使用</h3>
+            <p>基于 PWA 本地缓存技术，首次打开后在隧道、山区等弱网/断网环境照常查看路线、记录巡查和保存草稿。</p>
+          </div>
+          <div class="info-card">
+            <h3>异常兜底不白屏</h3>
+            <p>内置页面渲染异常保护，遇到极端情况时清晰提示版本号与重试按钮，保护现场已录入数据不丢失。</p>
+          </div>
+          <div class="info-card">
+            <h3>分级备份与导出</h3>
+            <p>支持按需选择导出<strong>事件 / 通讯录 / 当班情况 / 全部数据</strong>，换手机或交接管理时一键恢复。</p>
+          </div>
+          <div class="info-card">
+            <h3>可配置中队参数</h3>
+            <p>班组名单、管辖桩号范围、方向映射、重点桩号库与固定日工作均可在「中队设置」中自助维护。</p>
+          </div>
+        </div>
+        <div class="shot-box">
+          <img src="./ppt-screenshots/06-备份恢复与版本号更新记录.png" alt="备份恢复与版本记录" />
+          <div class="shot-cap">分级备份恢复与版本更新记录</div>
+        </div>
+      </div>
+
+      <div class="accent-card" style="margin-top:22px;">
+        <strong>演示操作建议（现场 3 分钟讲完）：</strong>
+        ① 首页接班锁定（20 秒） → ② 展开巡查路线看施工卡片与发群模板（50 秒） → ③ 演示「+ 机动」与「障碍物粘贴/统计」（50 秒） → ④ 展示交接班报告与智能分析 4 套模板（60 秒）。
+      </div>
+    </section>
+
+    <div class="footer-banner">
+      <h2>路政工作台 · v2.5.18</h2>
+      <p>立足一线 · 减负增效 · 规范闭环 · 数据赋能</p>
+      <p style="margin-top:8px;font-size:0.86em;opacity:0.82;">本手册仅用于内部汇报演示与同事培训 · 支持点击右上角「打印 / 导出 PDF」直接分发</p>
+    </div>
+
+  </main>
+
+  <script>
+    (function () {
+      var btn = document.getElementById("fontToggleBtn");
+      if (!btn) return;
+      btn.addEventListener("click", function () {
+        var on = document.body.classList.toggle("mode-xl");
+        btn.classList.toggle("active", on);
+        btn.textContent = on ? "恢复标准大字" : "切换投影大字";
+      });
+    })();
+  </script>
+</body>
+</html>

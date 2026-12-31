@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>路政三中队值班手机交接班与发群标准操作手册（SOP · v2.5.25）</title>
+  <style>
+    :root {
+      --primary: #1d4ed8;
+      --primary-dark: #0f2f7c;
+      --primary-soft: #eff6ff;
+      --primary-border: #bfdbfe;
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --text: #0f172a;
+      --sub: #334155;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --ok: #15803d;
+      --ok-bg: #f0fdf4;
+      --ok-border: #bbf7d0;
+      --warn: #b45309;
+      --warn-bg: #fffbeb;
+      --warn-border: #fde68a;
+      --danger: #b91c1c;
+      --danger-bg: #fef2f2;
+      --danger-border: #fecaca;
+      --base-font: 17.5px;
+      --radius: 18px;
+      --shadow: 0 8px 28px rgba(15, 23, 42, 0.06);
+    }
+
+    body.mode-xl { --base-font: 20.5px; }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+      color: var(--text);
+      background: var(--bg);
+      font-size: var(--base-font);
+      line-height: 1.68;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      background: rgba(255, 255, 255, 0.95);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 18px;
+    }
+    .topbar-inner {
+      max-width: 1160px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .topbar-nav { display: flex; gap: 7px; flex-wrap: wrap; }
+    .topbar-nav a {
+      text-decoration: none;
+      color: var(--sub);
+      font-size: 13.5px;
+      font-weight: 600;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+    }
+    .topbar-nav a:hover {
+      color: var(--primary);
+      border-color: var(--primary-border);
+      background: var(--primary-soft);
+    }
+    .topbar-actions { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
+    .tool-btn {
+      cursor: pointer;
+      text-decoration: none;
+      font-size: 13.5px;
+      font-weight: 600;
+      padding: 6px 13px;
+      border-radius: 999px;
+      border: 1px solid var(--primary-border);
+      background: var(--primary-soft);
+      color: var(--primary-dark);
+    }
+    .tool-btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .tool-btn.active { background: #0f172a; border-color: #0f172a; color: #fff; }
+
+    .hero {
+      background: radial-gradient(circle at 84% 18%, rgba(251, 191, 36, 0.22), transparent 40%),
+                  linear-gradient(135deg, #0b2466 0%, #1d4ed8 58%, #2563eb 100%);
+      color: #fff;
+      padding: 48px 24px 44px;
+    }
+    .hero-inner { max-width: 1160px; margin: 0 auto; }
+    .hero-badges { display: flex; flex-wrap: wrap; gap: 9px; margin-bottom: 14px; }
+    .hero-badge {
+      padding: 4px 13px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.16);
+      border: 1px solid rgba(255, 255, 255, 0.34);
+      font-size: 14.5px;
+      font-weight: 700;
+    }
+    .hero-badge.red {
+      background: rgba(220, 38, 38, 0.85);
+      border-color: rgba(254, 202, 202, 0.7);
+    }
+    .hero h1 { margin: 0 0 12px; font-size: 2.15em; line-height: 1.22; }
+    .hero-sub {
+      margin: 0;
+      font-size: 1.04em;
+      color: rgba(255, 255, 255, 0.93);
+      max-width: 860px;
+    }
+
+    .wrap { max-width: 1160px; margin: 0 auto; padding: 30px 20px 72px; }
+    .section {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 30px 30px 28px;
+      margin-bottom: 24px;
+      page-break-inside: avoid;
+    }
+    .sec-kicker {
+      display: inline-block;
+      font-size: 0.78em;
+      font-weight: 800;
+      color: var(--primary);
+      background: var(--primary-soft);
+      border: 1px solid var(--primary-border);
+      padding: 3px 12px;
+      border-radius: 999px;
+      margin-bottom: 8px;
+    }
+    .sec-kicker.red { color: var(--danger); background: var(--danger-bg); border-color: var(--danger-border); }
+    .sec-title { margin: 0 0 8px; font-size: 1.5em; line-height: 1.28; color: var(--primary-dark); }
+    .sec-desc { margin: 0 0 18px; color: var(--sub); font-size: 0.96em; }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+
+    .rule-card {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 18px;
+    }
+    .rule-card.danger { background: var(--danger-bg); border-color: var(--danger-border); border-left: 5px solid #dc2626; }
+    .rule-card.warn { background: var(--warn-bg); border-color: var(--warn-border); border-left: 5px solid #d97706; }
+    .rule-card.ok { background: var(--ok-bg); border-color: var(--ok-border); border-left: 5px solid #16a34a; }
+    .rule-card h3 { margin: 0 0 6px; font-size: 1.05em; }
+    .rule-card p, .rule-card li { margin: 0; font-size: 0.92em; color: var(--sub); }
+    .rule-card ul { margin: 6px 0 0; padding-left: 19px; }
+    .rule-card li { margin-bottom: 5px; }
+
+    .tpl-block {
+      background: #0f172a;
+      color: #f8fafc;
+      border-radius: 14px;
+      padding: 16px 18px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Microsoft YaHei", monospace;
+      font-size: 0.87em;
+      line-height: 1.65;
+      white-space: pre-wrap;
+      border: 1px solid #334155;
+      margin-top: 8px;
+    }
+    .tpl-block .hl { color: #fde68a; font-weight: 700; }
+    .tpl-block .okc { color: #86efac; font-weight: 700; }
+
+    .sop-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9em;
+      margin-top: 8px;
+    }
+    .sop-table th, .sop-table td {
+      border: 1px solid var(--border);
+      padding: 11px 13px;
+      text-align: left;
+      vertical-align: top;
+    }
+    .sop-table th {
+      background: var(--primary-soft);
+      color: var(--primary-dark);
+      font-weight: 700;
+    }
+    .sop-table tr:nth-child(even) td { background: #f8fafc; }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 0.78em;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+    .b-hard { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+    .b-soft { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+    .b-auto { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+
+    .steps-row {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .step-box {
+      background: linear-gradient(180deg, #eff6ff 0%, #f8fafc 100%);
+      border: 1px solid var(--primary-border);
+      border-radius: 16px;
+      padding: 16px 15px;
+    }
+    .step-num {
+      display: inline-flex;
+      width: 30px;
+      height: 30px;
+      border-radius: 999px;
+      background: var(--primary);
+      color: #fff;
+      font-weight: 800;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.88em;
+      margin-bottom: 8px;
+    }
+    .step-box h3 { margin: 0 0 6px; font-size: 1.02em; color: var(--primary-dark); }
+    .step-box p { margin: 0; font-size: 0.86em; color: var(--sub); line-height: 1.55; }
+
+    .check-list { list-style: none; margin: 0; padding: 0; }
+    .check-list li {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #f8fafc;
+      margin-bottom: 8px;
+      font-size: 0.92em;
+    }
+    .chk-box {
+      width: 20px;
+      height: 20px;
+      border: 2px solid var(--primary);
+      border-radius: 5px;
+      flex-shrink: 0;
+      margin-top: 4px;
+      background: #fff;
+    }
+
+    .footer-sign {
+      background: linear-gradient(135deg, #0f2f7c 0%, #1d4ed8 100%);
+      color: #fff;
+      border-radius: var(--radius);
+      padding: 28px;
+      text-align: center;
+    }
+    .footer-sign h2 { margin: 0 0 8px; font-size: 1.38em; }
+    .footer-sign p { margin: 0; font-size: 0.94em; color: rgba(255, 255, 255, 0.9); }
+
+    @media (max-width: 900px) {
+      .grid-2, .grid-3, .steps-row { grid-template-columns: 1fr; }
+      .section { padding: 20px 16px; }
+      .sop-table { display: block; overflow-x: auto; }
+    }
+
+    @media print {
+      .topbar { display: none !important; }
+      body { background: #fff; font-size: 13.5px; }
+      .wrap { padding: 8px 0; max-width: 100%; }
+      .section { box-shadow: none; border-color: #cbd5e1; margin-bottom: 14px; page-break-inside: avoid; }
+      .hero, .tpl-block, .rule-card, .step-box, .badge, .footer-sign { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="topbar">
+    <div class="topbar-inner">
+      <nav class="topbar-nav">
+        <a href="#rules">1. 强制规范与红线</a>
+        <a href="#flow">2. 交接班四步流程</a>
+        <a href="#handover-fmt">3. 交接班报告标准格式</a>
+        <a href="#group-fmt">4. 各类工作发群清单</a>
+        <a href="#gates">5. 系统校验门禁表</a>
+        <a href="#checklist">6. 每日打印自查卡</a>
+      </nav>
+      <div class="topbar-actions">
+        <a class="tool-btn" href="./user-guide-demo-v2.5.18.html">演示手册</a>
+        <a class="tool-btn" href="./version-comparison-v2.5.18.html">版本对比</a>
+        <button class="tool-btn" id="fontToggleBtn" type="button">切换投影大字</button>
+        <button class="tool-btn primary" type="button" onclick="window.print()">打印 / 导出 PDF</button>
+      </div>
+    </div>
+  </div>
+
+  <header class="hero">
+    <div class="hero-inner">
+      <div class="hero-badges">
+        <span class="hero-badge red">试运行强制执行 · 内部规范</span>
+        <span class="hero-badge">路政三中队 · 值班手机专用</span>
+        <span class="hero-badge">对应版本 v2.5.25</span>
+      </div>
+      <h1>交接班流程与发群格式<br />标准操作手册（SOP）</h1>
+      <p class="hero-sub">
+        按上级试运行要求，全中队各班组统一使用<strong>值班手机「路政工作台」</strong>完成接班、巡查登记、标准发群与交班归档，杜绝各写各的、漏填公里数、混班与遗漏移交。
+      </p>
+    </div>
+  </header>
+
+  <main class="wrap">
+
+    <!-- 1. 强制规范与红线 -->
+    <section class="section" id="rules">
+      <span class="sec-kicker red">01 · 值班手机试运行强制要求</span>
+      <h2 class="sec-title">五条铁律（全员必须执行）</h2>
+      <p class="sec-desc">所有班次统一以中队值班手机为<strong>唯一主账本</strong>，严格按以下规范执行：</p>
+
+      <div class="grid-3">
+        <div class="rule-card danger">
+          <h3>① 必走 App 交接，严禁口头交班</h3>
+          <p>每个班次结束必须点击<strong>「归档本班并复制交班报告」</strong>并发送至工作群；严禁不归档直接把手机丢给下一班。</p>
+        </div>
+        <div class="rule-card danger">
+          <h3>② 严禁混班与冒用上一班名义</h3>
+          <p>值班手机已开启<strong>清空预选班组</strong>保护；接班时必须亲手点选本班班组（如潘晓东/钱大勋/罗业友/罗志锋班组）再接班。</p>
+        </div>
+        <div class="rule-card danger">
+          <h3>③ 公里数必须真实衔接</h3>
+          <p>接班自动带出上次交班公里数，<strong>必须核对仪表盘</strong>后再点「开始巡查」；未填交班公里数或小于接班公里数，系统强制禁止归档。</p>
+        </div>
+        <div class="rule-card warn">
+          <h3>④ 跳过检查必须写明原因</h3>
+          <p>若因处警/恶劣天气未能打卡服务区或核查施工点，必须在弹窗中<strong>单选原因</strong>，系统自动在交接班报告末尾标注 <code>【待核查/异常备注】</code>。</p>
+        </div>
+        <div class="rule-card warn">
+          <h3>⑤ 严禁删改历史归档与清缓存</h3>
+          <p>值班手机已固定为桌面图标；<strong>禁止清理浏览器/缓存数据</strong>，删除超 12 小时历史归档需管理密码验证。</p>
+        </div>
+        <div class="rule-card ok">
+          <h3>⑥ 每周固定全量备份留档</h3>
+          <p>出现<strong>黄条未备份提醒</strong>（超 3 天或新增 ≥10 班）时，由当班班组长立即导出 JSON 备份文件转发至中队资料群留档。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. 交接班四步流程 -->
+    <section class="section" id="flow">
+      <span class="sec-kicker">02 · 标准交接班流程</span>
+      <h2 class="sec-title">从接班到交班，统一四步闭环</h2>
+      <p class="sec-desc">班次顺序统一为：<strong>晚班（00:00–08:00） → 早班（08:00–16:00） → 中班（16:00–24:00）</strong>。</p>
+
+      <div class="steps-row">
+        <div class="step-box">
+          <div class="step-num">1</div>
+          <h3>看卡接班</h3>
+          <p>在待接班页核对<strong>「上一班交接摘要卡」</strong>（交班班组、车牌/公里数、交班备注、未修故障），亲手点选<strong>本班班组 + 班次</strong> → 点 <code>开始接班</code>。</p>
+        </div>
+        <div class="step-box">
+          <div class="step-num">2</div>
+          <h3>核表开班</h3>
+          <p>选择<strong>巡查班车辆</strong>（自动带出上次交班 km）→ 核对仪表盘并确认<strong>正整数接班公里数</strong> → 选本班路线 → 点 <code>开始巡查</code>（自动锁定防误触）。</p>
+        </div>
+        <div class="step-box">
+          <div class="step-num">3</div>
+          <h3>实时登记发群</h3>
+          <p>沿线占道施工点检后一键<strong>「发群」</strong>；突发清障/故障车/桥涵用<strong>「监控发群（记账）」</strong>或事后<strong>「粘贴统计（清洗）」</strong>；服务区/事件/赔补随手记录。</p>
+        </div>
+        <div class="step-box">
+          <div class="step-num">4</div>
+          <h3>自检归档交班</h3>
+          <p>底部补填<strong>交班公里数</strong>与必要备注 → 点 <code>归档本班并复制交班报告</code> → 通过硬/软自检 → <strong>原样粘贴发工作群</strong>，手机自动回到待接班页。</p>
+        </div>
+      </div>
+
+      <table class="sop-table">
+        <thead>
+          <tr>
+            <th style="width:18%;">专项工作类型</th>
+            <th style="width:28%;">当班操作入口</th>
+            <th style="width:28%;">交接班必须交代什么</th>
+            <th>闭环凭证 / 联动</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>占道施工监管</strong></td>
+            <td>当班情况 → 展开路线卡片（仅统计占道施工）</td>
+            <td>未核查施工点；如需移交未撤场占道施工，勾选「附带在施/未撤场施工」</td>
+            <td>自动同步检查次数、纠正违规、法律文书 +1</td>
+          </tr>
+          <tr>
+            <td><strong>服务区巡查</strong></td>
+            <td>施工/服务区 → 南区/北区常态打卡或整改</td>
+            <td>待整改隐患及是否已开具服务区整改通知书</td>
+            <td>自动同步当班检查服务区次数</td>
+          </tr>
+          <tr>
+            <td><strong>路面障碍物 / 桥涵</strong></td>
+            <td>当班数据统计 → <code>监控发群（记账）</code> 或 <code>粘贴统计（清洗）</code></td>
+            <td>遗留未清障碍物或需通知养护清理事项</td>
+            <td>自动写入障碍物/桥涵独立明细与 Top 5 统计</td>
+          </tr>
+          <tr>
+            <td><strong>故障车 / 事故</strong></td>
+            <td><code>监控发群</code>（初报/终报）/ <code>快报 ›</code> / <code>路产赔补偿</code></td>
+            <td>未拖离故障车、有路产受损但未办结赔补的事故（必写备注！）</td>
+            <td>赔补偿金额/宗数、事故宗数自动联动</td>
+          </tr>
+          <tr>
+            <td><strong>路产设施报修</strong></td>
+            <td>事件跟踪 → 新增报修（自动生成单号）</td>
+            <td>未修复重大隐患、今日闭环报修需补填在线表格</td>
+            <td>闭环弹窗提醒并一键复制 12 列 WPS 表行</td>
+          </tr>
+          <tr>
+            <td><strong>巡查车辆与故障</strong></td>
+            <td>当班里程数 → <code>报修</code> / <code>+ 机动</code></td>
+            <td>车辆交班公里数、未修车辆故障（系统自动附加到报告末尾）</td>
+            <td>下一班待接班卡自动红字预警未修故障</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- 3. 交接班报告标准格式 -->
+    <section class="section" id="handover-fmt">
+      <span class="sec-kicker">03 · 交接班报告标准格式（与 App 源码 100% 对齐）</span>
+      <h2 class="sec-title">严禁随意删改结构，直接复制 App 生成文本发送</h2>
+      <p class="sec-desc">系统自动遵循<strong>「首行独立当班数据 → 日期/班次/巡查车/公里数 → 仅列非零项（不含机动班明细）→ 必要时自动追加异常/故障/备注」</strong>规则。</p>
+
+      <div class="grid-2">
+        <div>
+          <h3 style="margin:0 0 6px;color:var(--primary-dark);">A. 正常无漏项交班格式（默认清爽版）</h3>
+          <div class="tpl-block"><span class="okc">当班数据</span>
+2026-12-29 中班 粤HCF410，公里数249
+· 发现报送道路、交安设施缺陷：1 处
+· 检查施工点：3 个（纠正违规 1 次）
+· 处理路面障碍物：2 处
+· 处理路产损害赔偿：670.00 元 / 1 宗
+· 发生交通事故/涉及路产损害：1 宗 / 1 宗
+· 发出法律文书：1 份
+· 帮助故障车：1 辆
+· 劝离行人：2 人/次
+交接班备注：K2670+500施工单位今晚过夜围蔽，请下一班重点关注。</div>
+          <p style="font-size:0.84em;color:var(--muted);margin:8px 0 0;">注：以上统计项<strong>仅在数值 &gt; 0 时自动输出</strong>；若存在待维修车辆，系统自动在末尾附带待修车辆行；勾选「附带在施/未撤场施工」才输出 <code>—— 占道施工移交 ——</code>。</p>
+        </div>
+
+        <div>
+          <h3 style="margin:0 0 6px;color:var(--warn);">B. 存在未完成/异常项交班格式（v2.5.25 自动追加）</h3>
+          <div class="tpl-block"><span class="okc">当班数据</span>
+2026-12-29 早班 粤HCF410，公里数85
+· 检查施工点：2 个
+· 处理路面障碍物：1 处
+
+<span class="hl">【待核查/异常备注】
+· 未查服务区：龙甫服务区南区、龙甫服务区北区
+· 未核查施工点：K2660+800 就地热再生
+· 异常里程：85 km（早班低于常规 100 km 区间）
+原因：处警/应急未及检查
+班组：潘晓东班组</span></div>
+          <p style="font-size:0.84em;color:var(--muted);margin:8px 0 0;">注：<strong>仅当队员在「归档前自检确认」弹窗中选择了「选填原因并继续归档」时自动追加</strong>，便于接班班组和中队领导一眼识别未完成原因。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. 各类工作发群格式清单 -->
+    <section class="section" id="group-fmt">
+      <span class="sec-kicker">04 · 全业务发群标准格式清单</span>
+      <h2 class="sec-title">统一口径：发群直接点 App 复制，不手打、不走样</h2>
+      <p class="sec-desc">以下均为 App 内置一键生成模板，严格对齐三中队监控群与中队工作群实际用语。</p>
+
+      <div class="grid-2">
+        <div class="rule-card">
+          <h3>1. 占道施工现场检查（必用上游首个锥头桩号）</h3>
+          <p>入口：<code>当班路线卡片 → 正常已查 / 发群</code>（默认检查时长 15 分钟）</p>
+          <div class="tpl-block">12时22分巡查至广西方向K2677+300中交瑞通路桥养护科技有限公司就地热再生施工现场，现场封闭第三车道与紧急停车带，第一车道、第二车道可通行，经检查，许可证件真实有效，施工符合方案要求，现场秩序情况正常。12时37分结束检查。</div>
+        </div>
+
+        <div class="rule-card">
+          <h3>2. 清障发群（自动计入障碍物 + 2km 高发统计）</h3>
+          <p>入口：<code>当班数据统计 → 监控发群（记账）→ 清障发群</code></p>
+          <div class="tpl-block">13时08分巡查至广州方向K2668+800发现并清理中分带处铁块1处。</div>
+          <p style="margin-top:6px;font-size:0.82em;color:var(--muted);">如需养护清理：…发现中分带处铁块1处，已做好安全警示并通知养护单位前往清理。</p>
+        </div>
+
+        <div class="rule-card">
+          <h3>3. 故障车警戒（自动关联粤运拯救车牌）</h3>
+          <p>入口：<code>当班数据统计 → 监控发群（记账）→ 故障车警戒</code></p>
+          <div class="tpl-block">13时08分巡查至广州方向K2654+600，发现粤H20797大型客车因机械故障停在紧急停车带，司乘共17人，司乘人员已在护栏外，粤运拯救（粤R21187）在场围蔽，当班人员在现场警戒。</div>
+        </div>
+
+        <div class="rule-card">
+          <h3>4. 事故到场初报 / 解封终报</h3>
+          <p>入口：<code>监控发群</code> 或事故卡右侧 <code>快报 ›</code>（一般事故正式快报）</p>
+          <div class="tpl-block">【初报】07时56分到达广州方向K2679+610，发现粤S71MH3小型轿车发生交通事故，事故发生后车辆停在紧急停车带，无人员伤亡，有路产损坏（稍后电话上报），现场暂时封闭紧急停车带，粤运拯救、高速交警已在现场处理。
+
+【终报】08时25分粤运拯救（粤R21187）已将广州方向K2679+610粤S71MH3事故车辆拖离现场，现场解封紧急停车带，事故处理完毕，交通恢复正常。</div>
+        </div>
+
+        <div class="rule-card">
+          <h3>5. 检查桥涵 / 劝离行人 / 劝离违停</h3>
+          <p>入口：<code>当班数据统计 → 监控发群（记账）</code></p>
+          <div class="tpl-block">【桥涵】11时15分巡查至广西方向K2670+500检查大桥1次，桥面及附属设施正常。
+【行人】10时20分巡查至广州方向K2665+200发现并安全劝离行人2名，现场交通正常。
+【违停】14时05分巡查至广西方向K2682+100劝离违停车辆1辆，现场交通正常。</div>
+        </div>
+
+        <div class="rule-card">
+          <h3>6. 路产设施报修 & 机动班汇报</h3>
+          <p>入口：<code>事件跟踪 → 报修发群</code> ｜ <code>当班里程数 → + 机动</code></p>
+          <div class="tpl-block">【三中队报修】广州方向K2695+000至K2706+872，百米桩缺失需催修。 单号：TZS-GH-20261229-001 @经办人
+
+【机动班】15时40分机动班组黎炳劲、温家诚驾驶粤HDB7966从四会中心站出发，对龙甫至黄田路段开展巡查，期间处理故障车1处，21时00分归队，巡查里程45公里。</div>
+        </div>
+      </div>
+
+      <div class="rule-card ok" style="margin-top:16px;">
+        <h3>补充说明：监控中心派单怎么处理？</h3>
+        <p>监控群派单<strong>日常统一直接回复「收到」即可</strong>，无需重复复制派单话术。如现场确有清理障碍物、故障车警戒、事故处置等实际工作量，<strong>发完监控群后</strong>可顺手点「监控发群（记账）」，或下班前在微信群多选本班发过的消息直接贴进<strong>「粘贴统计（清洗）」</strong>——系统会自动剔除聊天头、监控派单原话、空跑回复和外中队（一/二中队）记录，并自动防重！</p>
+      </div>
+    </section>
+
+    <!-- 5. 系统校验门禁表 -->
+    <section class="section" id="gates">
+      <span class="sec-kicker">05 · 系统强制校验规则一览（v2.5.25）</span>
+      <h2 class="sec-title">哪些地方不填不让过？哪些地方要说明原因？</h2>
+      <table class="sop-table">
+        <thead>
+          <tr>
+            <th style="width:18%;">环节</th>
+            <th style="width:14%;">拦截等级</th>
+            <th style="width:38%;">系统校验项</th>
+            <th>触发后的动作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>待接班 → 开始接班</strong></td>
+            <td><span class="badge b-hard">硬拦截</span></td>
+            <td>值班手机模式下未亲手点选本班班组</td>
+            <td>不预选上一班，未选禁止进入开班配置</td>
+          </tr>
+          <tr>
+            <td><strong>开班配置 → 开始巡查</strong></td>
+            <td><span class="badge b-hard">硬拦截</span></td>
+            <td>班组、班次、巡查车辆、巡查路线、<code>接班公里数</code>（有效正整数）</td>
+            <td>阻止进入执勤态，红框高亮缺失项并提示</td>
+          </tr>
+          <tr>
+            <td><strong>开班选车</strong></td>
+            <td><span class="badge b-auto">自动顺延</span></td>
+            <td>从 <code>shiftHistory</code> 读取同车上次交班公里数</td>
+            <td>自动预填并提示 <code>上次交班：XXXX km</code>（可手改）</td>
+          </tr>
+          <tr>
+            <td><strong>交班归档（里程）</strong></td>
+            <td><span class="badge b-hard">硬拦截</span></td>
+            <td>主巡查车未填 <code>交班公里数</code>，或 <code>交班 &lt; 接班</code></td>
+            <td>显示红字警告条，<strong>不修正不允许归档</strong></td>
+          </tr>
+          <tr>
+            <td><strong>交班归档（4项自检）</strong></td>
+            <td><span class="badge b-soft">软拦截</span></td>
+            <td>① 启用服务区未打卡；② 在施占道施工未核查；③ 新增事件缺桩号/方向/责任部门；④ 巡查里程超出常规区间</td>
+            <td>弹出「归档前自检确认」，须<strong>返回补填</strong>或<strong>单选原因继续归档</strong>并写入报告末尾</td>
+          </tr>
+          <tr>
+            <td><strong>删除历史归档</strong></td>
+            <td><span class="badge b-hard">权限锁</span></td>
+            <td>值班手机模式下删除归档超过 12 小时的历史班次</td>
+            <td>需输入管理员密码验证后方可删除</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- 6. 可打印交接班自查卡 -->
+    <section class="section" id="checklist">
+      <span class="sec-kicker">06 · 值班室张贴版 / 每日自查卡</span>
+      <h2 class="sec-title">交接班 30 秒核对清单（建议打印贴值班室）</h2>
+      <div class="grid-2">
+        <ul class="check-list">
+          <li><span class="chk-box"></span><span><strong>接班看摘要：</strong>核对上一班车牌、交班公里数、交班备注与未修故障。</span></li>
+          <li><span class="chk-box"></span><span><strong>点对本班组：</strong>亲手点选自己班组和正确班次（晚→早→中）。</span></li>
+          <li><span class="chk-box"></span><span><strong>对表填接班：</strong>与仪表盘一致后点击「开始巡查」并锁定。</span></li>
+          <li><span class="chk-box"></span><span><strong>检查随手记：</strong>服务区南/北区、占道施工、报修闭环均已更新。</span></li>
+        </ul>
+        <ul class="check-list">
+          <li><span class="chk-box"></span><span><strong>填交班公里：</strong>归档前补填主巡查车交班读数，核对里程合理。</span></li>
+          <li><span class="chk-box"></span><span><strong>写清遗留事：</strong>过夜施工、有路产受损未结事故、在线表格补填提醒。</span></li>
+          <li><span class="chk-box"></span><span><strong>原样发群里：</strong>点击「归档本班并复制交班报告」，原样贴工作群。</span></li>
+          <li><span class="chk-box"></span><span><strong>见黄条就备：</strong>若顶部提示超 3 天/10 班未备份，立即导出发资料群。</span></li>
+        </ul>
+      </div>
+    </section>
+
+    <div class="footer-sign">
+      <h2>路政三中队 · 值班手机交接班标准化试运行</h2>
+      <p>规范口径 · 留痕交接 · 数据真实 · 减负增效</p>
+      <p style="margin-top:8px;font-size:0.84em;opacity:0.85;">本手册与「路政工作台 v2.5.25」完全对齐 · 点击右上角「打印 / 导出 PDF」可打印张贴或发中队群学习</p>
+    </div>
+
+  </main>
+
+  <script>
+    (function () {
+      var btn = document.getElementById("fontToggleBtn");
+      if (!btn) return;
+      btn.addEventListener("click", function () {
+        var on = document.body.classList.toggle("mode-xl");
+        btn.classList.toggle("active", on);
+        btn.textContent = on ? "恢复标准字号" : "切换投影大字";
+      });
+    })();
+  </script>
+</body>
+</html>

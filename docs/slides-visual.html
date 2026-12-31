@@ -1,0 +1,1221 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>路政工作台 · 全面详细领导汇报版（14页 · v1.105.0）</title>
+  <style>
+    :root {
+      --blue-950: #0F235E;
+      --blue-900: #1E3A8A;
+      --blue-700: #1D4ED8;
+      --blue-600: #2563EB;
+      --blue-100: #DBEAFE;
+      --blue-50: #EFF6FF;
+      --ink: #0F172A;
+      --sub: #334155;
+      --muted: #64748B;
+      --border: #CBD5E1;
+      --surface: #FFFFFF;
+      --bg: #E6EDF7;
+      --shadow-phone: 0 20px 44px rgba(15, 23, 42, 0.18), 0 4px 12px rgba(29, 78, 216, 0.10);
+      --shadow-card: 0 18px 44px rgba(15, 23, 42, 0.14);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+    }
+
+    /* 顶部演示控制栏 */
+    .toolbar {
+      position: fixed;
+      top: 10px;
+      right: 14px;
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 9px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(203, 213, 225, 0.9);
+      box-shadow: 0 8px 22px rgba(15, 23, 42, 0.10);
+    }
+
+    .toolbar button {
+      border: 1px solid #CBD5E1;
+      background: #FFFFFF;
+      color: var(--ink);
+      border-radius: 999px;
+      padding: 4px 11px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .toolbar button:hover {
+      border-color: var(--blue-700);
+      color: var(--blue-700);
+      background: var(--blue-50);
+    }
+
+    .toolbar button.is-active {
+      background: var(--blue-50);
+      border-color: var(--blue-700);
+      color: var(--blue-700);
+    }
+
+    .toolbar button.is-primary {
+      background: var(--blue-700);
+      border-color: var(--blue-700);
+      color: #FFFFFF;
+    }
+
+    .toolbar button.is-primary:hover {
+      background: var(--blue-900);
+    }
+
+    .slide-counter {
+      font-size: 12.5px;
+      font-weight: 800;
+      color: var(--blue-900);
+      padding: 0 6px;
+      min-width: 56px;
+      text-align: center;
+    }
+
+    /* 主舞台（自适应 F11 投影） */
+    .deck {
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      transition: padding-bottom 0.2s ease;
+    }
+
+    body.notes-open .deck {
+      padding-bottom: 112px;
+    }
+
+    .slide {
+      display: none;
+      width: min(96vw, calc(91vh * 16 / 9));
+      aspect-ratio: 16 / 9;
+      background: var(--surface);
+      border-radius: 20px;
+      box-shadow: var(--shadow-card);
+      overflow: hidden;
+      position: relative;
+      padding: 2.6% 3.6% 2.1%;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 1.2%;
+    }
+
+    body.notes-open .slide {
+      width: min(94vw, calc(76vh * 16 / 9));
+    }
+
+    .slide.is-active {
+      display: flex;
+      animation: fadeSlide 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    @keyframes fadeSlide {
+      from { opacity: 0; transform: translateX(12px) scale(0.992); }
+      to { opacity: 1; transform: translateX(0) scale(1); }
+    }
+
+    .slide::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 6px;
+      background: linear-gradient(90deg, var(--blue-950), var(--blue-700), #38BDF8);
+    }
+
+    .slide-hero {
+      background: linear-gradient(135deg, #0F235E 0%, #1D4ED8 58%, #2563EB 100%);
+      color: #FFFFFF;
+    }
+
+    .slide-hero::before { display: none; }
+
+    /* 页头 */
+    .slide-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+      flex-shrink: 0;
+    }
+
+    .kicker {
+      display: inline-block;
+      padding: 3px 11px;
+      border-radius: 999px;
+      background: var(--blue-50);
+      border: 1px solid var(--blue-100);
+      color: var(--blue-700);
+      font-size: clamp(10.5px, 0.92vw, 13.5px);
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      margin-bottom: 5px;
+    }
+
+    .slide-hero .kicker {
+      background: rgba(255, 255, 255, 0.16);
+      border-color: rgba(255, 255, 255, 0.30);
+      color: #FFFFFF;
+    }
+
+    .slide-title {
+      margin: 0;
+      font-size: clamp(20px, 2.15vw, 34px);
+      font-weight: 800;
+      line-height: 1.22;
+      letter-spacing: -0.01em;
+    }
+
+    .layout-tag {
+      font-size: clamp(10px, 0.82vw, 12px);
+      font-weight: 700;
+      color: var(--muted);
+      background: #F1F5F9;
+      padding: 4px 10px;
+      border-radius: 999px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    /* 主体区 */
+    .slide-body {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      gap: 2.6%;
+      align-items: center;
+    }
+
+    .slide-body.focus-right {
+      grid-template-columns: 1.15fr 1fr;
+    }
+
+    .slide-body.focus-left {
+      grid-template-columns: 1fr 1.15fr;
+    }
+
+    .slide-body.grid-2col-cards {
+      grid-template-columns: repeat(2, 1fr);
+      gap: 2%;
+      align-items: stretch;
+    }
+
+    .slide-body.dual-compare {
+      grid-template-columns: 1fr 1fr;
+      gap: 2.4%;
+      align-items: stretch;
+    }
+
+    .slide-body.compare-with-text {
+      grid-template-columns: 0.92fr 1.28fr;
+      gap: 2.4%;
+      align-items: stretch;
+    }
+
+    .slide-body.trio-with-text {
+      grid-template-rows: auto 1fr;
+      grid-template-columns: 1fr;
+      gap: 1.6%;
+      align-items: stretch;
+    }
+
+    /* 要点列表 */
+    .bullets {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: clamp(7px, 0.95vw, 13px);
+    }
+
+    .bullets.is-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+    }
+
+    .bullets li {
+      position: relative;
+      padding-left: 18px;
+      font-size: clamp(12.5px, 1.12vw, 17.5px);
+      line-height: 1.48;
+      color: var(--sub);
+      font-weight: 600;
+    }
+
+    .bullets.is-row li {
+      padding: 8px 12px 8px 26px;
+      border-radius: 10px;
+      background: var(--blue-50);
+      border: 1px solid var(--blue-100);
+      font-size: clamp(11.5px, 0.95vw, 14.5px);
+    }
+
+    .bullets li::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 0.52em;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--blue-700);
+    }
+
+    .bullets.is-row li::before {
+      left: 11px;
+      top: 1.0em;
+    }
+
+    .bullets strong {
+      color: var(--ink);
+      font-weight: 800;
+    }
+
+    .slide-hero .bullets li {
+      color: rgba(255, 255, 255, 0.92);
+    }
+
+    .slide-hero .bullets li::before {
+      background: #7DD3FC;
+    }
+
+    .slide-hero .bullets strong {
+      color: #FFFFFF;
+    }
+
+    /* 痛点 / 特性小卡片 */
+    .info-card {
+      background: #F8FAFC;
+      border: 1.5px solid #DBEAFE;
+      border-top: 4px solid var(--blue-700);
+      border-radius: 14px;
+      padding: clamp(12px, 1.5vw, 22px);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 8px;
+    }
+
+    .info-card.is-warn {
+      border-top-color: #DC2626;
+      background: #FEF2F2;
+      border-color: #FECACA;
+    }
+
+    .info-card-num {
+      font-size: clamp(11px, 0.9vw, 13px);
+      font-weight: 800;
+      color: #B91C1C;
+      letter-spacing: 0.04em;
+    }
+
+    .info-card h3 {
+      margin: 0;
+      font-size: clamp(15px, 1.4vw, 21px);
+      color: var(--ink);
+      font-weight: 800;
+    }
+
+    .info-card p {
+      margin: 0;
+      font-size: clamp(12px, 1.05vw, 16px);
+      color: var(--sub);
+      line-height: 1.5;
+    }
+
+    /* 代码/模板高亮块 */
+    .formula-box {
+      margin-top: 10px;
+      padding: 8px 12px;
+      border-radius: 10px;
+      background: var(--blue-50);
+      border: 1px dashed #93C5FD;
+      color: var(--blue-900);
+      font-size: clamp(11.5px, 0.95vw, 14.5px);
+      font-weight: 700;
+      line-height: 1.45;
+    }
+
+    /* 截图舞台与手机外框 */
+    .img-stage {
+      height: 100%;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background: linear-gradient(145deg, #EFF6FF 0%, #F8FAFC 100%);
+      border: 1px solid #DBEAFE;
+      border-radius: 16px;
+      padding: 2%;
+    }
+
+    .slide-hero .img-stage {
+      background: rgba(255, 255, 255, 0.10);
+      border-color: rgba(255, 255, 255, 0.24);
+    }
+
+    .phone-frame {
+      background: #0F172A;
+      border-radius: clamp(16px, 2vw, 28px);
+      padding: clamp(5px, 0.55vw, 9px);
+      box-shadow: var(--shadow-phone);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      height: 100%;
+      max-height: 100%;
+      min-height: 0;
+      cursor: zoom-in;
+      transition: transform 0.2s ease;
+    }
+
+    .phone-frame:hover {
+      transform: translateY(-3px);
+    }
+
+    .phone-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      background: #FFFFFF;
+      border-radius: clamp(11px, 1.4vw, 20px);
+      display: block;
+    }
+
+    .compare-pair {
+      height: 100%;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .compare-slot {
+      height: 100%;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .compare-slot .phone-frame {
+      flex: 1;
+      min-height: 0;
+    }
+
+    .slot-cap {
+      font-size: clamp(10.5px, 0.88vw, 13px);
+      font-weight: 800;
+      color: var(--blue-900);
+      background: #FFFFFF;
+      border: 1px solid var(--blue-100);
+      padding: 3px 10px;
+      border-radius: 999px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .arrow-badge {
+      width: clamp(28px, 2.4vw, 38px);
+      height: clamp(28px, 2.4vw, 38px);
+      border-radius: 50%;
+      background: var(--blue-700);
+      color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 900;
+      font-size: clamp(14px, 1.2vw, 19px);
+      flex-shrink: 0;
+    }
+
+    .trio-phones {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 2.2%;
+      min-height: 0;
+      height: 100%;
+      padding: 1.2% 2%;
+      background: linear-gradient(145deg, #EFF6FF 0%, #F8FAFC 100%);
+      border: 1px solid #DBEAFE;
+      border-radius: 16px;
+    }
+
+    .trio-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 7px;
+      min-height: 0;
+    }
+
+    .trio-col .phone-frame {
+      flex: 1;
+      min-height: 0;
+    }
+
+    /* 深浅对比模拟框（第 12 页） */
+    .theme-preview-box {
+      height: 100%;
+      min-height: 0;
+      border-radius: 16px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      border: 1.5px solid #CBD5E1;
+      overflow: hidden;
+    }
+
+    .theme-preview-box.is-light {
+      background: linear-gradient(145deg, #EFF6FF, #F8FAFC);
+      color: #0F172A;
+    }
+
+    .theme-preview-box.is-dark {
+      background: linear-gradient(145deg, #0F172A, #1E293B);
+      border-color: #334155;
+      color: #F8FAFC;
+    }
+
+    .theme-preview-box .phone-frame {
+      flex: 1;
+      min-height: 0;
+      margin: 0 auto;
+    }
+
+    .theme-preview-box.is-dark .phone-frame img {
+      filter: invert(0.92) hue-rotate(180deg);
+    }
+
+    .theme-preview-box .slot-cap {
+      align-self: center;
+    }
+
+    .theme-preview-box.is-dark .slot-cap {
+      background: #1E293B;
+      border-color: #475569;
+      color: #E2E8F0;
+    }
+
+    /* 二维码占位（第 14 页） */
+    .qr-card {
+      background: rgba(255, 255, 255, 0.14);
+      border: 2px dashed rgba(255, 255, 255, 0.45);
+      border-radius: 18px;
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      text-align: center;
+      height: 100%;
+    }
+
+    .qr-box {
+      width: clamp(130px, 13vw, 190px);
+      height: clamp(130px, 13vw, 190px);
+      border-radius: 14px;
+      background: #FFFFFF;
+      color: #1E3A8A;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: clamp(12px, 1.05vw, 15px);
+      font-weight: 800;
+      padding: 12px;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22);
+    }
+
+    /* 底部价值总结条 + 页码 */
+    .value-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 7px 14px;
+      border-radius: 10px;
+      background: var(--blue-50);
+      border-left: 4px solid var(--blue-700);
+      font-size: clamp(11.5px, 0.98vw, 14.5px);
+      font-weight: 700;
+      color: var(--blue-900);
+      flex-shrink: 0;
+    }
+
+    .slide-hero .value-bar {
+      background: rgba(255, 255, 255, 0.14);
+      border-left-color: #7DD3FC;
+      color: #FFFFFF;
+    }
+
+    .page-no {
+      font-size: clamp(11px, 0.9vw, 13px);
+      font-weight: 800;
+      opacity: 0.78;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    /* 口头汇报讲稿备注栏（N 键切换） */
+    .notes-drawer {
+      position: fixed;
+      left: 16px;
+      right: 16px;
+      bottom: 10px;
+      z-index: 45;
+      max-height: 92px;
+      overflow-y: auto;
+      padding: 10px 16px;
+      border-radius: 14px;
+      background: rgba(15, 23, 42, 0.94);
+      color: #F8FAFC;
+      font-size: 14px;
+      line-height: 1.55;
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.32);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      display: none;
+    }
+
+    body.notes-open .notes-drawer {
+      display: block;
+    }
+
+    .notes-drawer strong {
+      color: #7DD3FC;
+      margin-right: 6px;
+    }
+
+    .progress-bar {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      height: 4px;
+      background: linear-gradient(90deg, var(--blue-700), #38BDF8);
+      transition: width 0.25s ease;
+      z-index: 50;
+    }
+
+    /* 放大灯箱 */
+    .lightbox {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: rgba(15, 23, 42, 0.88);
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      cursor: zoom-out;
+    }
+
+    .lightbox.is-open { display: flex; }
+
+    .lightbox img {
+      max-width: 94vw;
+      max-height: 92vh;
+      border-radius: 14px;
+      background: #FFFFFF;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+    }
+
+    @media print {
+      @page { size: A4 landscape; margin: 0; }
+      html, body { background: #FFFFFF; overflow: visible; }
+      .toolbar, .progress-bar, .notes-drawer, .lightbox { display: none !important; }
+      .deck, body.notes-open .deck { display: block; width: auto; height: auto; padding: 0; }
+      .slide, body.notes-open .slide {
+        display: flex !important;
+        width: 297mm;
+        height: 210mm;
+        aspect-ratio: auto;
+        border-radius: 0;
+        box-shadow: none;
+        page-break-after: always;
+        break-after: page;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      .slide:last-child { page-break-after: auto; break-after: auto; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar" aria-label="演示控制栏">
+    <button type="button" id="btn-prev" title="上一页 (←)">←</button>
+    <span class="slide-counter" id="slide-counter">1 / 14</span>
+    <button type="button" id="btn-next" title="下一页 (→)">→</button>
+    <button type="button" id="btn-notes" title="显示/隐藏汇报讲稿 (N)">讲稿 (N)</button>
+    <button type="button" id="btn-full" title="全屏演示 (F)">全屏 (F)</button>
+    <button type="button" id="btn-print" class="is-primary" title="导出 PDF (P)">导出 PDF</button>
+  </div>
+
+  <main class="deck" id="deck">
+    <!-- 第 1 页：封面页 -->
+    <section class="slide slide-hero is-active" data-note="各位领导、同事大家好，今天汇报的《路政工作台》是面向高速路政一线自主打磨的轻量移动办公工具，目前迭代至 v1.105.0，零服务器成本、手机打开即用。">
+      <div class="slide-body focus-right">
+        <div>
+          <span class="kicker">高速路政一线 · 轻量移动办公工具</span>
+          <h1 class="slide-title" style="font-size: clamp(32px, 3.8vw, 56px); margin: 8px 0 12px;">路政工作台</h1>
+          <p style="margin: 0 0 18px; font-size: clamp(16px, 1.5vw, 23px); color: #DBEAFE; font-weight: 600;">
+            帮一线省时间 · 堵漏洞 · 降差错 · 零成本落地
+          </p>
+          <ul class="bullets">
+            <li><strong>覆盖全场景</strong>：当班统计、施工核查、赔补偿、文件通知一站式</li>
+            <li><strong>当前版本</strong>：<strong>v1.105.0</strong>（2026-12-26）</li>
+            <li><strong>部署模式</strong>：GitHub Pages 纯静态托管，零后端服务器成本</li>
+          </ul>
+        </div>
+        <div class="img-stage">
+          <div class="phone-frame" data-zoom="./ppt-screenshots/01-当班情况首页.png">
+            <img src="./ppt-screenshots/01-当班情况首页.png" alt="当班情况首页">
+          </div>
+        </div>
+      </div>
+      <div class="value-bar">
+        <span>提示：← → 翻页 · N 开关讲稿 · F 全屏（投影可用 F11） · P 导出 PDF · 点击图片放大</span>
+        <span class="page-no">01 / 14</span>
+      </div>
+    </section>
+
+    <!-- 第 2 页：一线 4 大痛点 -->
+    <section class="slide" data-note="我们从一线日常值班出发，梳理出四个最耗时间、最容易出错的环节：WPS 多行表错位、施工状态混淆、交接班手抄遗漏、赔补偿和查文件慢。">
+      <div class="slide-head">
+        <div>
+          <span class="kicker">背景与问题</span>
+          <h2 class="slide-title">直击一线 4 大高频痛点，告别低效重复与漏错</h2>
+        </div>
+        <span class="layout-tag">痛点梳理</span>
+      </div>
+      <div class="slide-body grid-2col-cards">
+        <div class="info-card is-warn">
+          <span class="info-card-num">痛点 01</span>
+          <h3>WPS 多行施工表复制错乱</h3>
+          <p>报备表单元格内带换行，人工粘贴整理极易被错切、字段串位，重复核对耗时费力。</p>
+        </div>
+        <div class="info-card is-warn">
+          <span class="info-card-num">痛点 02</span>
+          <h3>施工状态混杂漏跟进</h3>
+          <p>明日计划与今日在施混在一起，跨中队及不占道移动作业干扰视线，容易误报漏盯。</p>
+        </div>
+        <div class="info-card is-warn">
+          <span class="info-card-num">痛点 03</span>
+          <h3>交接班手抄分散易遗漏</h3>
+          <p>里程、路损、未闭环施工散落在群聊与纸本中，换班汇总易漏项、反复核对。</p>
+        </div>
+        <div class="info-card is-warn">
+          <span class="info-card-num">痛点 04</span>
+          <h3>路产赔补偿、文书、查文件耗时</h3>
+          <p>查单价、核对邮编、拼勘验笔录、翻阅通知文件步骤繁琐，外业效率受限。</p>
+        </div>
+      </div>
+      <div class="value-bar">
+        <span>目标：用一套贴合中队流程的轻量工具，把高频重复工作压缩到“点一下”。</span>
+        <span class="page-no">02 / 14</span>
+      </div>
+    </section>
+
+    <!-- 第 3 页：整体架构与离线能力 -->
+    <section class="slide" data-note="整体采用 5 Tab 底部对称导航，首页就是最常用的当班情况。基于 PWA 离线缓存，隧道和弱网路段也能秒开，所有业务数据和附件都在本机独立存储。">
+      <div class="slide-head">
+        <div>
+          <span class="kicker">整体架构</span>
+          <h2 class="slide-title">5 Tab 直达核心业务，弱网隧道照常秒开</h2>
+        </div>
+        <span class="layout-tag">单图聚焦版</span>
+      </div>
+      <div class="slide-body focus-right">
+        <ul class="bullets">
+          <li><strong>5 Tab 对称导航</strong>：<code>事件跟踪 / 固定工作 / 当班情况（C 位）/ 文件通知 / 联系人</code></li>
+          <li><strong>PWA 桌面化</strong>：可添加到手机主屏，像原生 App 一样一键打开，支持离线缓存</li>
+          <li><strong>本地分离存储</strong>：文字存入 <code>localStorage</code>，照片与 PDF 独立存入 <code>IndexedDB</code></li>
+          <li><strong>跨中队可复用</strong>：限速、辖区、车辆、路线、方向别名均支持自定义配置</li>
+        </ul>
+        <div class="img-stage">
+          <div class="phone-frame" data-zoom="./ppt-screenshots/01-当班情况首页.png">
+            <img src="./ppt-screenshots/01-当班情况首页.png" alt="5 Tab 底部导航与当班情况首页">
+          </div>
+        </div>
+      </div>
+      <div class="value-bar">
+        <span>价值：免安装、免账号、不依赖内网，外业断网环境一样稳稳可用。</span>
+        <span class="page-no">03 / 14</span>
+      </div>
+    </section>
+
+    <!-- 第 4 页：亮点一 WPS 18/19 列报备表解析与自动分流 -->
+    <section class="slide" data-note="这是提效最明显的功能：直接从 WPS 表格选中多行粘贴，解析器支持双引号内换行不串位；同时自动把移动保洁、扫路车等不占道作业分流到默认折叠的备查区。">
+      <div class="slide-head">
+        <div>
+          <span class="kicker">亮点一 · 智能解析</span>
+          <h2 class="slide-title">WPS 18/19 列报备表一键解析，占道/不占道自动分流</h2>
+        </div>
+        <span class="layout-tag">双图对比版</span>
+      </div>
+      <div class="slide-body compare-with-text">
+        <ul class="bullets">
+          <li><strong>换行单元格不串位</strong>：状态机式 TSV 解析，严格按 18/19 列固定索引提取字段</li>
+          <li><strong>自动识别不占道作业</strong>：D 列含“移动”或 Q 列含 <code>移动保洁 / 扫路车 / 绿化修剪</code> 等关键词</li>
+          <li><strong>备查区默认折叠</strong>：提取作业人员、车牌与备注，支持搜索和点击电话一键拨号</li>
+          <li><strong>零干扰主流程</strong>：不占道不计入施工角标、不进巡查路线、不混入交接班报告</li>
+        </ul>
+        <div class="img-stage">
+          <div class="compare-pair">
+            <div class="compare-slot">
+              <div class="phone-frame" data-zoom="./ppt-screenshots/02-WPS粘贴18列解析预览.png">
+                <img src="./ppt-screenshots/02-WPS粘贴18列解析预览.png" alt="WPS 粘贴 18 列解析预览">
+              </div>
+              <span class="slot-cap">粘贴预览与分流标签</span>
+            </div>
+            <div class="arrow-badge">→</div>
+            <div class="compare-slot">
+              <div class="phone-frame" data-zoom="./ppt-screenshots/03-施工检查分步按钮与辖区过滤.png">
+                <img src="./ppt-screenshots/03-施工检查分步按钮与辖区过滤.png" alt="不占道备查折叠区">
+              </div>
+              <span class="slot-cap">不占道沉入底部备查</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="value-bar">
+        <span>价值：原来人工整理 10 分钟的施工报备表，现在 5 秒粘贴预览即可精准入库。</span>
+        <span class="page-no">04 / 14</span>
+      </div>
+    </section>
+
+    <!-- 第 5 页：亮点二 中队辖区桩号自动过滤 -->
+    <section class="slide" data-note="通过配置本中队起止桩号，粘贴预览时自动按数值区间求交集判断，跨界施工不会漏；非本中队自动取消勾选并置灰，平时只管看自己的路段。">
+      <div class="slide-head">
+        <div>
+          <span class="kicker">亮点二 · 精准过滤</span>
+          <h2 class="slide-title">中队辖区桩号自动过滤，跨界施工绝不漏报</h2>
+        </div>
+        <span class="layout-tag">单图聚焦版</span>
+      </div>
+      <div class="slide-body focus-left">
+        <div class="img-stage">
+          <div class="phone-frame" data-zoom="./ppt-screenshots/02-WPS粘贴18列解析预览.png">
+            <img src="./ppt-screenshots/02-WPS粘贴18列解析预览.png" alt="非本中队辖区自动取消勾选">
+          </div>
+        </div>
+        <ul class="bullets">
+          <li><strong>区间交集算法</strong>：桩号换算为米数区间比对，兼容 <code>K2659+600-K2659+050</code> 与简写格式</li>
+          <li><strong>跨界施工不漏掉</strong>：只要与本中队管辖范围有交集，即默认勾选纳入导入</li>
+          <li><strong>非本中队自动跳过</strong>：预览页标橙 <code>非本中队辖区</code> 并默认取消勾选（仍可手动补勾）</li>
+          <li><strong>「仅看本中队」开关</strong>：列表、角标与复制汇总同步过滤，随时一键查看全线</li>
+        </ul>
+      </div>
+      <div class="value-bar">
+        <span>价值：一/二/三中队共用同一套工具，各自只看自己辖区，彻底减少信息噪音。</span>
+        <span class="page-no">05 / 14</span>
+      </div>
+    </section>
+
+    <!-- 第 6 页：亮点三 方向称谓全局统一映射与智能排序 -->
+    <section class="slide" data-note="各中队表格里方向叫法不一，我们在设置里增加了方向称谓统一映射。导入、展示、移交、笔录全部统一转换，并且复制汇总时广州升序、广西降序数值排列。">
+      <div class="slide-head">
+        <div>
+          <span class="kicker">亮点三 · 统一口径</span>
+          <h2 class="slide-title">方向称谓全局统一映射，汇总自动按桩号升降排序</h2>
+        </div>
+        <span class="layout-tag">单图聚焦版</span>
+      </div>
+      <div class="slide-body focus-right">
+        <div>
+          <ul class="bullets">
+            <li><strong>自定义别名映射</strong>：支持配置升序/降序统一显示名及逗号分隔别名，兼容历史数据</li>
+            <li><strong>全局统一转换</strong>：<code>上行/南行/广向 → 广州方向</code>，<code>下行/北行/怀集方向 → 广西方向</code></li>
+            <li><strong>复制汇总更规范</strong>：移除未进场时的多余“当前状态”字样，避免发群引起误解</li>
+            <li><strong>按数值正反向排序</strong>：广州方向从小到大、广西方向从大到小，符合巡查行车顺序</li>
+          </ul>
+          <div class="formula-box">
+            示例：▶ 广州方向（K2659+600 → K2680+300） ｜ ▶ 广西方向（K2595+700 → K2593+000）
+          </div>
+        </div>
+        <div class="img-stage">
+          <div class="phone-frame" data-zoom="./ppt-screenshots/02-WPS粘贴18列解析预览.png">
+            <img src="./ppt-screenshots/02-WPS粘贴18列解析预览.png" alt="方向自动归一化">
+          </div>
+        </div>
+      </div>
+      <div class="value-bar">
+        <span>价值：杜绝因“南行/北行”叫法不统一导致的沟通误差，发群汇总一目了然。</span>
+        <span class="page-no">06 / 14</span>
+      </div>
+    </section>
+
+    <!-- 第 7 页：亮点四 施工状态分步防错与未来计划隔离 -->
+    <section class="slide" data-note="针对之前导入明日计划却直接显示在施的问题，我们做了严格的状态防错：默认未进场，只有手动点已进场，才会展开整改和撤场按钮。">
+      <div class="slide-head">
+        <div>
+          <span class="kicker">亮点四 · 流程防错</span>
+          <h2 class="slide-title">施工分步流转防误操作，未来计划严禁混入“在施”</h2>
+        </div>
+        <span class="layout-tag">三机并排版</span>
+      </div>
+      <div class="slide-body trio-with-text">
+        <ul class="bullets is-row">
+          <li><strong>默认「未进场」</strong>：新导入与次日计划自动归入 <code>待进场/计划</code>，防误报</li>
+          <li><strong>前置二选一</strong>：未进场右侧仅显 <code>已进场 / 不进场</code>（取消可直接归档）</li>
+          <li><strong>进场后才展开</strong>：点击已进场后，才显示 <code>正常已查 / 问题整改 / 正在撤场 / 已撤场</code></li>
+        </ul>
+        <div class="trio-phones">
+          <div class="trio-col">
+            <div class="phone-frame" data-zoom="./ppt-screenshots/02-WPS粘贴18列解析预览.png">
+              <img src="./ppt-screenshots/02-WPS粘贴18列解析预览.png" alt="导入默认未进场">
+            </div>
+            <span class="slot-cap">① 导入默认「未进场」</span>
+          </div>
+          <div class="trio-col">
+            <div class="phone-frame" data-zoom="./ppt-screenshots/03-施工检查分步按钮与辖区过滤.png">
+              <img src="./ppt-screenshots/03-施工检查分步按钮与辖区过滤.png" alt="待进场与在施分离">
+            </div>
+            <span class="slot-cap">② 计划与在施分标签隔离</span>
+          </div>
+          <div class="trio-col">
+            <div class="phone-frame" data-zoom="./ppt-screenshots/05-交接班报告与未撤场移交备注.png">
+              <img src="./ppt-screenshots/05-交接班报告与未撤场移交备注.png" alt="未撤场自动移交">
+            </div>
+            <span class="slot-cap">③ 未撤场才进入交接移交</span>
+          </div>
+        </div>
+      </div>
+      <div class="value-bar">
+        <span>价值：从交互层面堵住“未到时间误点整改/撤场”的操作漏洞，数据更真实可信。</span>
+        <span class="page-no">07 / 14</span>
+      </div>
+    </section>
+
+    <!-- 第 8 页：亮点五 巡查路线视图联动 -->
+    <section class="slide" data-note="一线巡查按固定路线往返，路线一和路线二视图会自动聚合沿线施工与事件，直显施工时段，让同事在车上就能顺路核查。">
+      <div class="slide-head">
+        <div>
+          <span class="kicker">亮点五 · 沿线巡查</span>
+          <h2 class="slide-title">巡查路线（路线一 / 路线二）自动聚合沿线重点</h2>
+        </div>
+        <span class="layout-tag">单图聚焦版</span>
+      </div>
+      <div class="slide-body focus-right">
+        <ul class="bullets">
+          <li><strong>固定路线一键切换</strong>：预设中队常用路线（如龙甫—云东海—黄田环线），出车即用</li>
+          <li><strong>沿线重点直显</strong>：自动按方向与桩号汇总施工点、隐患事件及重点管控桩号段</li>
+          <li><strong>卡片左右分栏</strong>：左侧显示桩号、区间、施工内容与日期时段，右侧固定操作按钮</li>
+          <li><strong>同步遵守分步规则</strong>：未进场不显示整改/撤场按钮，不占道作业自动隐藏</li>
+        </ul>
+        <div class="img-stage">
+          <div class="phone-frame" data-zoom="./ppt-screenshots/04-路线巡查视图.png">
+            <img src="./ppt-screenshots/04-路线巡查视图.png" alt="路线巡查与当班里程视图">
+          </div>
+        </div>
+      </div>
+      <div class="value-bar">
+        <span>价值：巡查途中抬头一眼掌握“前方有哪些施工、几点结束”，减少折返漏查。</span>
+        <span class="page-no">08 / 14</span>
+      </div>
+    </section>
+
+    <!-- 第 9 页：亮点六 交接班报告与未撤场施工自动移交 -->
+    <section class="slide" data-note="交接班是每天必做的闭环动作。这里把撞障碍物、冲卡车、备注全部做了紧凑对齐，未撤场施工自动生成移交文案，复制还带剪贴板降级兜底。">
+      <div class="slide-head">
+        <div>
+          <span class="kicker">亮点六 · 交接闭环</span>
+          <h2 class="slide-title">未撤场施工自动生成移交文案，报告一键复制必成功</h2>
+        </div>
+        <span class="layout-tag">单图聚焦版</span>
+      </div>
+      <div class="slide-body focus-left">
+        <div class="img-stage">
+          <div class="phone-frame" data-zoom="./ppt-screenshots/05-交接班报告与未撤场移交备注.png">
+            <img src="./ppt-screenshots/05-交接班报告与未撤场移交备注.png" alt="交接班报告与未撤场移交备注">
+          </div>
+        </div>
+        <div>
+          <ul class="bullets">
+            <li><strong>极简紧凑排版</strong>：<code>处理路面障碍物</code> 单行横排；撞障碍物/冲卡车 0 起仅留一行轻提示</li>
+            <li><strong>自动移交去重</strong>：点击 <code>一键填入未撤场施工</code>，与手写备注分离；撤场后自动剔除</li>
+            <li><strong>报告健壮兜底</strong>：修复异常并加 <code>try/catch</code>，<code>clipboard</code> 失败自动降级复制</li>
+          </ul>
+          <div class="formula-box">
+            移交模板：移交{下一班}跟进{方向}{桩号}{施工内容}路面占道施工撤场情况
+          </div>
+        </div>
+      </div>
+      <div class="value-bar">
+        <span>价值：换班 30 秒生成标准交接报告，彻底告别“微信翻半天还漏一条施工”。</span>
+        <span class="page-no">09 / 14</span>
+      </div>
+    </section>
+
+    <!-- 第 10 页：亮点七 赔补偿计算与多处数据自动联动 -->
+    <section class="slide" data-note="在赔补偿计算模块里保存 1 宗路产案件，当班数据统计里的交通事故、涉及路产和法律文书数量全部自动联动更新，真正做到一次录入、多处复用。">
+      <div class="slide-head">
+        <div>
+          <span class="kicker">亮点七 · 数据联动</span>
+          <h2 class="slide-title">赔补偿一次录入，全站统计与文书自动联动</h2>
+        </div>
+        <span class="layout-tag">单图聚焦版</span>
+      </div>
+      <div class="slide-body focus-right">
+        <ul class="bullets">
+          <li><strong>自动联动消除重复</strong>：保存 1 宗赔补偿案件，自动计入 <code>交通事故 / 涉及路产</code> 与 <code>法律文书 +1</code></li>
+          <li><strong>仅补无路损事故</strong>：交通事故统计保留紧凑 <code>无路损补充 - 0 +</code>，口径精准不翻倍</li>
+          <li><strong>现场标签更齐全</strong>：内置高频收费项快捷搜索，车道标签覆盖 <code>第四车道</code>、<code>紧急停车带</code></li>
+          <li><strong>实时双向同步</strong>：搜索列表原地步进器加减，底部悬浮合计栏随时回顶保存</li>
+        </ul>
+        <div class="img-stage">
+          <div class="phone-frame" data-zoom="./ppt-screenshots/04-路线巡查视图.png">
+            <img src="./ppt-screenshots/04-路线巡查视图.png" alt="当班数据自动联动汇总">
+          </div>
+        </div>
+      </div>
+      <div class="value-bar">
+        <span>价值：一次录入自动汇总多张台账，从源头杜绝“赔补偿和当班统计对不上账”。</span>
+        <span class="page-no">10 / 14</span>
+      </div>
+    </section>
+
+    <!-- 第 11 页：亮点八 勘验笔录模板与文件通知 PDF 导出 -->
+    <section class="slide" data-note="外业做笔录和查通知都很常见。这里内置了可自定义的在场/离场双模板，支持离线邮编校验；文件通知采用浏览器原生打印导出，零体积增加就能生成干净 A4 PDF。">
+      <div class="slide-head">
+        <div>
+          <span class="kicker">亮点八 · 文书与通知</span>
+          <h2 class="slide-title">勘验笔录自动拼装，文件通知零体积导出干净 PDF</h2>
+        </div>
+        <span class="layout-tag">单图聚焦版</span>
+      </div>
+      <div class="slide-body grid-2col-cards">
+        <div class="info-card">
+          <span class="kicker" style="align-self:flex-start;">勘验笔录与证件管理</span>
+          <h3>填完关键项，标准笔录秒生成</h3>
+          <ul class="bullets">
+            <li>内置 <strong>车辆在现场 / 不在现场</strong> 双模板（默认折叠收起）</li>
+            <li>输入 18 位身份证自动推算 <strong>性别与年龄</strong></li>
+            <li>内置全国离线邮编库，自动检测 <strong>地址与邮编不匹配</strong></li>
+            <li>支持身份证/驾驶证/行驶证拍照压缩存入本地 <code>IndexedDB</code></li>
+          </ul>
+        </div>
+        <div class="info-card">
+          <span class="kicker" style="align-self:flex-start;">文件通知与 PDF 导出</span>
+          <h3>全文检索高亮，0 KB 导出 A4 PDF</h3>
+          <ul class="bullets">
+            <li>上传文字版 PDF 自动逐页建索引，关键词 <strong>跨页高亮定位</strong></li>
+            <li>每条卡片与顶部均提供 <strong>导出 PDF / 导出汇总 PDF</strong></li>
+            <li>采用浏览器原生 <code>@media print</code>，<strong>零引入外部大体积库</strong></li>
+            <li>自动隐藏导航栏与按钮，强制输出干净的白底黑字 A4 文档</li>
+          </ul>
+        </div>
+      </div>
+      <div class="value-bar">
+        <span>价值：既减轻现场做笔录和找文件的负担，又保证程序加载飞快、不占手机流量。</span>
+        <span class="page-no">11 / 14</span>
+      </div>
+    </section>
+
+    <!-- 第 12 页：亮点九 白班/夜班双主题与视觉适配 -->
+    <section class="slide" data-note="路政需要 24 小时倒班，我们专门做了浅色和深色双主题适配。白班在阳光下高对比清晰可读，夜班在车里值守护眼不刺眼。">
+      <div class="slide-head">
+        <div>
+          <span class="kicker">亮点九 · 全天候体验</span>
+          <h2 class="slide-title">白班高对比、夜班不刺眼，全站组件紧凑对齐</h2>
+        </div>
+        <span class="layout-tag">双图对比版</span>
+      </div>
+      <div class="slide-body dual-compare">
+        <div class="theme-preview-box is-light">
+          <div class="phone-frame" data-zoom="./ppt-screenshots/01-当班情况首页.png">
+            <img src="./ppt-screenshots/01-当班情况首页.png" alt="白班浅色主题">
+          </div>
+          <span class="slot-cap">白班浅色 · 户外强光高对比</span>
+        </div>
+        <div class="theme-preview-box is-dark">
+          <div class="phone-frame" data-zoom="./ppt-screenshots/01-当班情况首页.png">
+            <img src="./ppt-screenshots/01-当班情况首页.png" alt="夜班深色主题">
+          </div>
+          <span class="slot-cap">夜班深色 · 护眼不刺眼</span>
+        </div>
+      </div>
+      <div class="value-bar">
+        <span>价值：支持「自动 / 浅色 / 深色」三档切换（19:00–07:00 自动深色），全天候舒适值守。</span>
+        <span class="page-no">12 / 14</span>
+      </div>
+    </section>
+
+    <!-- 第 13 页：亮点十 增量合并备份、版本号与零成本运维 -->
+    <section class="slide" data-note="在数据安全和运维上，我们采用 GitHub Pages 零成本托管。导入备份默认是增量合并，不会误覆盖本地新数据，版本号和更新记录就在备份弹窗里一目了然。">
+      <div class="slide-head">
+        <div>
+          <span class="kicker">亮点十 · 安全与运维</span>
+          <h2 class="slide-title">增量合并防误覆盖，版本透明零成本运维</h2>
+        </div>
+        <span class="layout-tag">单图聚焦版</span>
+      </div>
+      <div class="slide-body focus-right">
+        <ul class="bullets">
+          <li><strong>默认「增量合并恢复」</strong>：按唯一 <code>id</code> 与核心业务键去重，只增不删、保留较新修改</li>
+          <li><strong>全量覆盖保留兜底</strong>：需手动切换并二次确认清空后才执行，杜绝误操作</li>
+          <li><strong>版本与日志同步</strong>：<code>APP_VERSION</code> 与 <code>sw.js</code> 缓存号严格同步，内置折叠更新记录</li>
+          <li><strong>零服务器运维</strong>：纯前端静态托管在 GitHub Pages，代码更新后手机刷新即享最新版</li>
+        </ul>
+        <div class="img-stage">
+          <div class="phone-frame" data-zoom="./ppt-screenshots/06-备份恢复与版本号更新记录.png">
+            <img src="./ppt-screenshots/06-备份恢复与版本号更新记录.png" alt="备份恢复与版本号更新记录">
+          </div>
+        </div>
+      </div>
+      <div class="value-bar">
+        <span>价值：跨设备同步安心、功能迭代透明、全年零服务器与数据库维护费用。</span>
+        <span class="page-no">13 / 14</span>
+      </div>
+    </section>
+
+    <!-- 第 14 页：总结与下一步推广计划 -->
+    <section class="slide slide-hero" data-note="总结来说，路政工作台把一线最常重复的四件事变成了一键操作。下一步计划先在本中队试运行并沉淀标准配置包，欢迎各位领导和同事多提建议！">
+      <div class="slide-body focus-right">
+        <div>
+          <span class="kicker">总结与下一步计划</span>
+          <h2 class="slide-title" style="font-size: clamp(26px, 3vw, 44px); margin: 8px 0 14px;">
+            把“抄表、盯施工、算路损、写交接”<br>变成一键操作
+          </h2>
+          <ul class="bullets">
+            <li><strong>本中队试运行</strong>：收集一线真实使用反馈，持续优化手机端顺手度</li>
+            <li><strong>沉淀中队配置包</strong>：打包辖区、限速、方向映射与常用路线，新同事一键导入</li>
+            <li><strong>推广与迭代</strong>：按需扩展给其他中队复用，保持“轻量、好用、零成本”初衷</li>
+          </ul>
+          <div class="hero-meta" style="margin-top: 16px; color: #DBEAFE; font-weight: 700;">
+            当前版本：v1.105.0 &nbsp;·&nbsp; 谢谢各位领导与同事指导！
+          </div>
+        </div>
+        <div class="qr-card">
+          <div class="qr-box">此处放置<br>访问二维码 / 链接</div>
+          <div style="font-size: 13px; color: #DBEAFE; font-weight: 600;">
+            https://cheer3875-max.github.io/luzheng-app/
+          </div>
+        </div>
+      </div>
+      <div class="value-bar">
+        <span>随时按一线需求敏捷迭代 · 手机添加到桌面即可长期使用</span>
+        <span class="page-no">14 / 14</span>
+      </div>
+    </section>
+  </main>
+
+  <div class="notes-drawer" id="notes-drawer" aria-live="polite"></div>
+  <div class="progress-bar" id="progress-bar"></div>
+
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="放大查看截图">
+    <img id="lightbox-img" src="" alt="放大预览">
+  </div>
+
+  <script>
+    (function () {
+      const slides = Array.from(document.querySelectorAll(".slide"));
+      const counter = document.getElementById("slide-counter");
+      const progress = document.getElementById("progress-bar");
+      const notesDrawer = document.getElementById("notes-drawer");
+      const btnNotes = document.getElementById("btn-notes");
+      const lightbox = document.getElementById("lightbox");
+      const lightboxImg = document.getElementById("lightbox-img");
+      let current = 0;
+
+      function updateNotes() {
+        const note = slides[current].getAttribute("data-note") || "（本页暂无讲稿备注）";
+        notesDrawer.innerHTML = "<strong>第 " + (current + 1) + " 页讲稿：</strong>" + note;
+      }
+
+      function show(idx) {
+        current = (idx + slides.length) % slides.length;
+        slides.forEach((el, i) => el.classList.toggle("is-active", i === current));
+        counter.textContent = (current + 1) + " / " + slides.length;
+        progress.style.width = ((current + 1) / slides.length * 100) + "%";
+        updateNotes();
+      }
+
+      function toggleNotes() {
+        const open = document.body.classList.toggle("notes-open");
+        btnNotes.classList.toggle("is-active", open);
+        updateNotes();
+      }
+
+      document.getElementById("btn-prev").addEventListener("click", () => show(current - 1));
+      document.getElementById("btn-next").addEventListener("click", () => show(current + 1));
+      btnNotes.addEventListener("click", toggleNotes);
+      document.getElementById("btn-full").addEventListener("click", () => {
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen && document.documentElement.requestFullscreen();
+        } else {
+          document.exitFullscreen && document.exitFullscreen();
+        }
+      });
+      document.getElementById("btn-print").addEventListener("click", () => window.print());
+
+      document.addEventListener("keydown", (e) => {
+        if (lightbox.classList.contains("is-open")) {
+          if (e.key === "Escape") lightbox.classList.remove("is-open");
+          return;
+        }
+        if (e.key === "ArrowRight" || e.key === "PageDown" || e.key === " ") {
+          e.preventDefault();
+          show(current + 1);
+        } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
+          e.preventDefault();
+          show(current - 1);
+        } else if (e.key === "n" || e.key === "N") {
+          e.preventDefault();
+          toggleNotes();
+        } else if (e.key === "f" || e.key === "F") {
+          document.getElementById("btn-full").click();
+        } else if (e.key === "p" || e.key === "P") {
+          e.preventDefault();
+          window.print();
+        } else if (e.key === "Home") {
+          show(0);
+        } else if (e.key === "End") {
+          show(slides.length - 1);
+        }
+      });
+
+      document.querySelectorAll("[data-zoom]").forEach((el) => {
+        el.addEventListener("click", () => {
+          lightboxImg.src = el.getAttribute("data-zoom");
+          lightbox.classList.add("is-open");
+        });
+      });
+      lightbox.addEventListener("click", () => lightbox.classList.remove("is-open"));
+
+      show(0);
+    })();
+  </script>
+</body>
+</html>

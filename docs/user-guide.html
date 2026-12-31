@@ -1,0 +1,850 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>路政工作台使用说明（v2.2.0 图文详尽版）</title>
+  <style>
+    :root {
+      --primary: #1d4ed8;
+      --primary-dark: #1e3a8a;
+      --primary-soft: #eff6ff;
+      --primary-border: #bfdbfe;
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --text: #0f172a;
+      --sub: #475569;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --ok-bg: #f0fdf4;
+      --ok-text: #15803d;
+      --ok-border: #bbf7d0;
+      --warn-bg: #fffbeb;
+      --warn-text: #b45309;
+      --warn-border: #fde68a;
+      --danger-bg: #fef2f2;
+      --danger-text: #b91c1c;
+      --danger-border: #fecaca;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+      color: var(--text);
+      background: var(--bg);
+      line-height: 1.68;
+      font-size: 14.5px;
+    }
+
+    /* 封面横幅 */
+    .hero {
+      background: linear-gradient(135deg, #1e3a8a 0%, #1d4ed8 58%, #2563eb 100%);
+      color: #fff;
+      padding: 40px 24px 36px;
+    }
+    .hero-inner {
+      max-width: 980px;
+      margin: 0 auto;
+    }
+    .hero-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .hero-badge {
+      display: inline-block;
+      padding: 3px 11px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.18);
+      border: 1px solid rgba(255, 255, 255, 0.34);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .hero h1 {
+      margin: 0 0 10px;
+      font-size: 30px;
+      line-height: 1.25;
+      letter-spacing: -0.01em;
+    }
+    .hero p {
+      margin: 0;
+      font-size: 15px;
+      color: rgba(255, 255, 255, 0.92);
+      max-width: 760px;
+    }
+
+    /* 主容器 */
+    .wrap {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 20px 16px 80px;
+    }
+
+    /* 目录卡片 */
+    .toc {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px 20px;
+      margin-bottom: 20px;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+    }
+    .toc-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--primary-dark);
+      margin: 0 0 10px;
+    }
+    .toc-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 8px 14px;
+    }
+    .toc a {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      text-decoration: none;
+      color: var(--text);
+      background: var(--primary-soft);
+      border: 1px solid transparent;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .toc a:hover {
+      border-color: var(--primary-border);
+      color: var(--primary);
+    }
+    .toc-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
+      border-radius: 999px;
+      background: var(--primary);
+      color: #fff;
+      font-size: 11px;
+      flex-shrink: 0;
+    }
+
+    /* 章节卡片 */
+    .chapter {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+      box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04);
+      break-inside: avoid-page;
+    }
+    .chapter-head {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 12px;
+      margin-bottom: 16px;
+      border-bottom: 2px solid var(--primary-soft);
+    }
+    .chapter-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #1d4ed8, #3b82f6);
+      color: #fff;
+      font-size: 16px;
+      font-weight: 800;
+      flex-shrink: 0;
+    }
+    .chapter h2 {
+      margin: 0;
+      font-size: 20px;
+      color: var(--primary-dark);
+    }
+    .chapter h3 {
+      margin: 18px 0 8px;
+      font-size: 15.5px;
+      color: var(--text);
+      padding-left: 10px;
+      border-left: 4px solid var(--primary);
+    }
+    .chapter p {
+      margin: 6px 0 10px;
+      color: var(--sub);
+    }
+
+    /* 步骤条 */
+    .steps {
+      list-style: none;
+      padding: 0;
+      margin: 10px 0 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .steps li {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+      padding: 9px 12px;
+      border-radius: 10px;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      font-size: 13.5px;
+    }
+    .step-tag {
+      flex-shrink: 0;
+      min-width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: var(--primary-soft);
+      color: var(--primary-dark);
+      font-size: 12px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--primary-border);
+    }
+    .btn-pill {
+      display: inline-block;
+      padding: 1px 8px;
+      border-radius: 6px;
+      background: var(--primary-soft);
+      color: var(--primary-dark);
+      border: 1px solid var(--primary-border);
+      font-size: 12.5px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    /* 提示框 */
+    .callout {
+      padding: 11px 14px;
+      border-radius: 10px;
+      margin: 12px 0;
+      font-size: 13.5px;
+      border: 1px solid;
+    }
+    .callout strong { display: inline; }
+    .callout.tip {
+      background: var(--primary-soft);
+      border-color: var(--primary-border);
+      color: #1e40af;
+    }
+    .callout.ok {
+      background: var(--ok-bg);
+      border-color: var(--ok-border);
+      color: var(--ok-text);
+    }
+    .callout.warn {
+      background: var(--warn-bg);
+      border-color: var(--warn-border);
+      color: var(--warn-text);
+    }
+    .callout.danger {
+      background: var(--danger-bg);
+      border-color: var(--danger-border);
+      color: var(--danger-text);
+    }
+
+    /* 流程箭头条 */
+    .flow-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin: 12px 0 14px;
+      padding: 12px;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+    .flow-node {
+      padding: 6px 12px;
+      border-radius: 8px;
+      background: #fff;
+      border: 1px solid var(--primary-border);
+      color: var(--primary-dark);
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+    .flow-node.is-main {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
+    .flow-arrow {
+      color: var(--muted);
+      font-weight: 800;
+    }
+
+    /* 双栏与表格 */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin: 12px 0;
+    }
+    .mini-card {
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: #f8fafc;
+    }
+    .mini-card h4 {
+      margin: 0 0 6px;
+      font-size: 14px;
+      color: var(--primary-dark);
+    }
+    .mini-card p, .mini-card ul {
+      margin: 0;
+      font-size: 13px;
+      color: var(--sub);
+    }
+    .mini-card ul { padding-left: 18px; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 10px 0 14px;
+      font-size: 13px;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: var(--primary-soft);
+      color: var(--primary-dark);
+      font-weight: 700;
+    }
+
+    /* 截图展示区 */
+    .figure {
+      margin: 14px 0 16px;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: #f8fafc;
+      padding: 12px;
+      text-align: center;
+      break-inside: avoid;
+    }
+    .figure img {
+      max-width: 100%;
+      max-height: 460px;
+      height: auto;
+      border-radius: 10px;
+      border: 1px solid #cbd5e1;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.10);
+      background: #fff;
+    }
+    .figure figcaption {
+      margin-top: 8px;
+      font-size: 12.5px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .shot-pair {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin: 12px 0;
+    }
+    .shot-pair .figure { margin: 0; }
+    .shot-pair .figure img { max-height: 360px; }
+
+    /* 底部占位框（用于新功能截图补拍） */
+    .shot-placeholder {
+      margin: 12px 0;
+      padding: 20px 14px;
+      border: 2px dashed #94a3b8;
+      border-radius: 12px;
+      background: #f8fafc;
+      text-align: center;
+      color: var(--muted);
+      font-size: 13px;
+      break-inside: avoid;
+    }
+    .shot-placeholder strong {
+      display: block;
+      color: var(--sub);
+      margin-bottom: 4px;
+    }
+
+    /* FAQ */
+    .faq-item {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+      background: #f8fafc;
+      break-inside: avoid;
+    }
+    .faq-q {
+      font-weight: 700;
+      color: var(--primary-dark);
+      margin-bottom: 4px;
+      font-size: 14px;
+    }
+    .faq-a {
+      color: var(--sub);
+      font-size: 13.5px;
+      margin: 0;
+    }
+
+    /* 悬浮打印按钮 */
+    .print-bar {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      display: flex;
+      gap: 8px;
+      z-index: 99;
+    }
+    .print-btn {
+      padding: 10px 18px;
+      border: none;
+      border-radius: 999px;
+      background: linear-gradient(135deg, #1d4ed8, #2563eb);
+      color: #fff;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 8px 20px rgba(29, 78, 216, 0.35);
+    }
+    .print-btn:hover { opacity: 0.94; }
+
+    .footer-note {
+      text-align: center;
+      color: var(--muted);
+      font-size: 12.5px;
+      margin-top: 24px;
+    }
+
+    @media (max-width: 720px) {
+      .hero h1 { font-size: 24px; }
+      .chapter { padding: 18px 14px; }
+      .grid-2, .shot-pair { grid-template-columns: 1fr; }
+    }
+
+    @media print {
+      body { background: #fff; font-size: 12px; }
+      .hero { padding: 24px 18px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .wrap { padding: 12px 0; max-width: 100%; }
+      .chapter {
+        box-shadow: none;
+        border: 1px solid #cbd5e1;
+        margin-bottom: 14px;
+        padding: 16px;
+        page-break-inside: avoid;
+      }
+      .print-bar { display: none !important; }
+      .figure img { max-height: 300px; box-shadow: none; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 封面 -->
+  <header class="hero">
+    <div class="hero-inner">
+      <div class="hero-badges">
+        <span class="hero-badge">新手入门 · 图文详尽版</span>
+        <span class="hero-badge">当前版本 v2.2.0</span>
+        <span class="hero-badge">离线可用 · 零服务器费用</span>
+      </div>
+      <h1>《路政工作台》使用说明</h1>
+      <p>面向高速路政一线巡查同事的实操手册。不讲代码术语，全程按「点哪里 → 填什么 → 得到什么结果」编写，照着做 5 分钟即可上手日常接班、施工监管、一键快报、事件报修、路产赔补偿与智能汇报。</p>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <!-- 目录 -->
+    <nav class="toc">
+      <div class="toc-title">📖 快速目录（点击直接跳转）</div>
+      <div class="toc-grid">
+        <a href="#ch1"><span class="toc-num">1</span>快速上手与桌面安装</a>
+        <a href="#ch2"><span class="toc-num">2</span>第一步：设置本中队参数</a>
+        <a href="#ch3"><span class="toc-num">3</span>每日接班与当班台账</a>
+        <a href="#ch4"><span class="toc-num">4</span>施工监管与巡查路线</a>
+        <a href="#ch5"><span class="toc-num">5</span>突发事件一键快报与续报</a>
+        <a href="#ch6"><span class="toc-num">6</span>事件跟踪、报修表与赔补偿</a>
+        <a href="#ch7"><span class="toc-num">7</span>服务区、固定工作与文件通知</a>
+        <a href="#ch8"><span class="toc-num">8</span>通讯录隐私导入与班组分组</a>
+        <a href="#ch9"><span class="toc-num">9</span>路政智能分析与汇报引擎</a>
+        <a href="#ch10"><span class="toc-num">10</span>数据备份、更新与常见问题</a>
+      </div>
+    </nav>
+
+    <!-- 第 1 章 -->
+    <section class="chapter" id="ch1">
+      <div class="chapter-head">
+        <span class="chapter-num">1</span>
+        <h2>快速上手：添加到手机桌面 & 认识界面</h2>
+      </div>
+      <p>本工具是手机网页应用（支持离线缓存），<strong>不用去应用商店下载</strong>，第一次打开网址并「添加到主屏幕」后，隧道、弱网、断网照样能打开使用。</p>
+
+      <div class="grid-2">
+        <div class="mini-card">
+          <h4>🍎 苹果手机（Safari）</h4>
+          <ul>
+            <li>用 Safari 打开工作台网址。</li>
+            <li>点屏幕底部中间的 <span class="btn-pill">分享</span> 图标。</li>
+            <li>向下滑动选择 <span class="btn-pill">添加到主屏幕</span> → 点 <span class="btn-pill">添加</span>。</li>
+          </ul>
+        </div>
+        <div class="mini-card">
+          <h4>🤖 安卓手机（Chrome / Edge / 自带浏览器）</h4>
+          <ul>
+            <li>用浏览器打开工作台网址。</li>
+            <li>点右上角菜单（三个点）或直接点弹窗里的 <span class="btn-pill">安装应用</span>。</li>
+            <li>选择 <span class="btn-pill">添加到主屏幕</span>，桌面上即出现蓝色图标。</li>
+          </ul>
+        </div>
+      </div>
+
+      <h3>底部 5 个固定主页面 & 顶部按钮</h3>
+      <table>
+        <thead>
+          <tr><th>位置 / 按钮</th><th>名称</th><th>主要用途</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>底部第 1 个</td><td><strong>事件跟踪</strong></td><td>记录隐患、故障报修、事故跟进、催修与 12 列报修表导出，支持按班组筛选。</td></tr>
+          <tr><td>底部第 2 个</td><td><strong>固定工作</strong></td><td>每日/每周/每月清单、建控区、桥下空间排查、应急物资与隧道核查。</td></tr>
+          <tr><td>底部第 3 个（居中）</td><td><strong>当班情况</strong></td><td><strong>每天最常用的主战场</strong>，顶部精简为双标签：<code>当班台账</code> / <code>施工/服务区 (N)</code>。</td></tr>
+          <tr><td>底部第 4 个</td><td><strong>文件通知</strong></td><td>政策文件库、关键词全文高亮检索，一键打印导出干净的 A4 PDF。</td></tr>
+          <tr><td>底部第 5 个</td><td><strong>联系人</strong></td><td>协作单位、村委负责人、中队班组分组，以及<strong>纯本地导入</strong>的公司通讯录。</td></tr>
+          <tr><td>顶部右上角</td><td><strong>主题 / 设置</strong></td><td>切换「自动 / 白班浅色 / 夜班深色」护眼模式；进入「设置」（备份、版本号、中队设置）。</td></tr>
+        </tbody>
+      </table>
+
+      <div class="callout tip">
+        <strong>小贴士：</strong>顶部栏和底部 5 Tab 栏均已<strong>固定常驻</strong>，上下滑动不会隐藏，也取消了左右滑屏手势，单手操作表格和步进器再也不会误触切页。
+      </div>
+    </section>
+
+    <!-- 第 2 章 -->
+    <section class="chapter" id="ch2">
+      <div class="chapter-head">
+        <span class="chapter-num">2</span>
+        <h2>第一步：设置本中队参数（只需配一次）</h2>
+      </div>
+      <p>第一次使用，建议先点右上角 <span class="btn-pill">设置</span> → <span class="btn-pill">打开中队与路段设置</span>。所有基础属性已统一放在同一页，不用层层展开：</p>
+
+      <figure class="figure">
+        <img src="./ppt-screenshots/07-中队设置与方向映射.png" alt="中队设置与方向映射" />
+        <figcaption>图 1：中队与路段自定义设置（辖区起止桩号、限速、方向统一称谓与模板）</figcaption>
+      </figure>
+
+      <ol class="steps">
+        <li><span class="step-tag">1</span><div><strong>中队名称与辖区起止桩号：</strong>可一键套用一中队 / 二中队 / 三中队官方起止桩号（例如三中队 <code>K2658+639 ~ K2706+000</code>），粘贴施工表时会自动过滤非本中队记录。</div></li>
+        <li><span class="step-tag">2</span><div><strong>方向称谓统一映射：</strong>把 <code>上行/南行/广向</code> 统一转成 <code>广州方向</code>（桩号从小到大排序），把 <code>下行/北行/怀集方向</code> 统一转成 <code>广西方向</code>（桩号从大到小排序）。全站导入、展示、复制汇总全部自动统一口径。</div></li>
+        <li><span class="step-tag">3</span><div><strong>模式锁（个人手机 vs 值班手机）：</strong>如果是多人共用的<strong>值班手机</strong>，可开启「值班手机模式」并设密码——开启后中队设置和班组不能随便改，且<strong>必须先接班才能打开其他页面</strong>，防止记混账。</div></li>
+        <li><span class="step-tag">4</span><div><strong>v2.2.0 新增自定义区块（快报、报修与拯救车辆）：</strong>可自由修改 <strong>默认快报单位</strong>、<strong>报修单号前缀</strong>（如 <code>TZS-GH</code>）、<strong>常用养护经办人快捷标签</strong>（如 <code>赵学君、李欣、熊汝杰…</code>），以及<strong>本中队粤运拯救车牌与常用拯救人员</strong>。</div></li>
+        <li><span class="step-tag">5</span><div><strong>勘验笔录 & 特殊事件描述模板：</strong>在这里维护好的特殊事件表述，会直接变成「一键快报 → 经现场了解」上方的快捷按钮，点一下就能填入。</div></li>
+      </ol>
+
+      <div class="callout ok">
+        <strong>多台手机快速同步：</strong>一个人配好后，点设置底部的 <span class="btn-pill">导出配置包</span> 发到工作群，其他同事导入即可（只含参数、车辆、路线、服务区和重点桩号，<strong>不含个人业务记录</strong>）。
+      </div>
+    </section>
+
+    <!-- 第 3 章 -->
+    <section class="chapter" id="ch3">
+      <div class="chapter-head">
+        <span class="chapter-num">3</span>
+        <h2>每日接班、当班台账与新系统 23 项统计</h2>
+      </div>
+      <p>为了避免值班手机多人轮流交接时数据混在一起，系统采用标准的 <strong>「接班 → 巡查 → 归档交班」</strong> 闭环流程：</p>
+
+      <div class="flow-bar">
+        <span class="flow-node">1. 选班组 + 班次</span><span class="flow-arrow">→</span>
+        <span class="flow-node">2. 点「开始接班」</span><span class="flow-arrow">→</span>
+        <span class="flow-node">3. 选车辆 / 接班里程 / 路线</span><span class="flow-arrow">→</span>
+        <span class="flow-node is-main">4. 点「开始巡查」</span><span class="flow-arrow">→</span>
+        <span class="flow-node">5. 归档本班并复制交班报告</span>
+      </div>
+
+      <figure class="figure">
+        <img src="./ppt-screenshots/01-当班情况首页.png" alt="当班情况首页" />
+        <figcaption>图 2：当班情况主界面（精简为「当班台账」与「施工/服务区 (N)」双 Tab）</figcaption>
+      </figure>
+
+      <h3>3.1 新版精简双 Tab 与二级页入口（v2.1.2）</h3>
+      <ul>
+        <li><span class="btn-pill">当班台账</span>：负责开班、里程、当班统计、撞障碍物、冲卡车、交接班备注与历史台账汇总。</li>
+        <li><span class="btn-pill">施工/服务区 (N)</span>：括号内实时显示当前在施/待查的占道施工数量。</li>
+        <li><strong>路产赔补偿入口：</strong>顶部不再单独占一个 Tab。需要算路损时，直接点当班台账统计区最上方的 <span class="btn-pill">路产赔补偿 · 去登记 ›</span> 通栏卡片即可进入；完成后点顶部 <span class="btn-pill">← 返回当班台账</span> 回来。</li>
+      </ul>
+
+      <h3>3.2 当班数据统计与「复制填报清单」</h3>
+      <ul>
+        <li><strong>顶部自动联动区：</strong><code>路产赔补偿</code>、<code>事故（宗）</code>、<code>检查服务区（自动）</code>、<code>开施工整改通知书</code>、<code>开停工整改通知书</code>、<code>服务区整改通知</code>。其中<strong>检查服务区</strong>会根据中队和班次自动计算（二中队早班默认 8 次、其他中队早班 4 次，中/晚班默认 2 次）。</li>
+        <li><strong>高频单行区 & 低频折叠区：</strong>采用单行紧凑排版（<code>- 0 +</code>），文字绝不重叠。<code>劝离行人</code> 在同一行拆分「人」与「次」。</li>
+        <li><strong>照填新系统：</strong>点击 <span class="btn-pill">复制填报清单</span>，会严格按新系统 23 项顺序生成一行极简文本（<code>每日事件</code> 默认输出 <code>0</code>），下班回办公室照着填即可。</li>
+        <li><strong>所有数据默认自动保存：</strong>已移除「清空草稿」按钮，不用担心误点丢失；只有归档本班时才把当班计数归零。</li>
+      </ul>
+
+      <h3>3.3 一键交班（按钮三合一）与历史台账</h3>
+      <figure class="figure">
+        <img src="./ppt-screenshots/05-交接班报告与未撤场移交备注.png" alt="交接班报告与未撤场移交备注" />
+        <figcaption>图 3：交接班备注自动填入未撤场施工，底部一键归档并复制交班报告</figcaption>
+      </figure>
+      <ol class="steps">
+        <li><span class="step-tag">1</span><div>交班前点 <span class="btn-pill">一键填入未撤场施工</span>，系统会自动扫描所有已进场未撤场的占道施工，生成标准移交话术。</div></li>
+        <li><span class="step-tag">2</span><div>底部勾选需要附带的清单后，只需点 1 个主按钮：<span class="btn-pill">归档本班并复制交班报告</span>。</div></li>
+        <li><span class="step-tag">3</span><div>系统会同时完成 3 件事：① 把本班 23 项统计、里程、车辆、备注写入 <strong>历史班次台账与汇总</strong>；② 自动复制交接班报告到剪贴板；③ 仅归零本班计数（<strong>绝不清除未撤场施工、未闭环隐患和大队交办任务</strong>）。</div></li>
+      </ol>
+      <div class="callout tip">
+        <strong>历史台账汇总：</strong>在「历史班次台账与汇总」卡片中，可按日期范围、班组、早/中/晚筛选汇总，并一键 <span class="btn-pill">导出 CSV</span> 用 WPS/Excel 做月度考核。
+      </div>
+    </section>
+
+    <!-- 第 4 章 -->
+    <section class="chapter" id="ch4">
+      <div class="chapter-head">
+        <span class="chapter-num">4</span>
+        <h2>每日施工管理与巡查路线视图</h2>
+      </div>
+      <p>切换到顶部 <span class="btn-pill">施工/服务区 (N)</span>，即可完成每天的施工报备导入、分步核查与复制汇总。</p>
+
+      <div class="shot-pair">
+        <figure class="figure">
+          <img src="./ppt-screenshots/02-WPS粘贴18列解析预览.png" alt="WPS粘贴18列解析预览" />
+          <figcaption>图 4：从 WPS 直接复制整表粘贴，自动识别 18/19 列并过滤非本中队</figcaption>
+        </figure>
+        <figure class="figure">
+          <img src="./ppt-screenshots/03-施工检查分步按钮与辖区过滤.png" alt="施工检查分步按钮与辖区过滤" />
+          <figcaption>图 5：分步防错状态按钮（先点「已进场」再展开撤场与整改选项）</figcaption>
+        </figure>
+      </div>
+
+      <h3>4.1 WPS 报备表一键粘贴导入</h3>
+      <ol class="steps">
+        <li><span class="step-tag">1</span><div>在电脑/手机 WPS 中直接框选施工报备计划行并<strong>复制</strong>。</div></li>
+        <li><span class="step-tag">2</span><div>点 <span class="btn-pill">粘贴 WPS 施工报备计划</span> 粘进去——兼容单元格内换行不串位。</div></li>
+        <li><span class="step-tag">3</span><div>系统自动做 3 件过滤：① <strong>占道施工 / 不占道备查自动分流</strong>（移动作业/保洁/扫路车自动沉入折叠的「备查」区）；② <strong>中队辖区桩号自动比对</strong>（跨界施工不漏报，非本中队默认取消勾选）；③ <strong>方向称谓自动统一</strong>（南行→广州方向、北行/怀集方向→广西方向）。</div></li>
+      </ol>
+
+      <h3>4.2 分步防错状态 & 过期自动归档</h3>
+      <ul>
+        <li><strong>未进场 / 未来日期隔离：</strong>新导入或未来日期（如次日）施工默认处于「未进场/计划」，右侧只显示 <span class="btn-pill">已进场</span> / <span class="btn-pill">不进场</span> 两个按钮。</li>
+        <li><strong>进场后再展开：</strong>点击 <span class="btn-pill">已进场</span> 后，才展开 <span class="btn-pill">正常已查</span> / <span class="btn-pill">问题整改</span> / <span class="btn-pill">正在撤场</span> / <span class="btn-pill">已撤场</span>。</li>
+        <li><strong>过期未进场自动归档：</strong>日期早于今天且从未进场的旧施工计划会自动收起归档，不再堆在今日列表里（已进场未撤场的绝不会自动归档，防止漏跟进）。</li>
+      </ul>
+
+      <figure class="figure">
+        <img src="./ppt-screenshots/04-路线巡查视图.png" alt="路线巡查视图" />
+        <figcaption>图 6：巡查路线一 / 路线二视图，按实际行车方向分段核查重点施工与本班事件</figcaption>
+      </figure>
+      <div class="callout ok">
+        <strong>一键复制汇总：</strong>点 <span class="btn-pill">复制汇总</span> 会按广州方向（桩号从小到大）、广西方向（桩号从大到小）自动分组排序，且不占道备查点不会混入市场组汇报。
+      </div>
+    </section>
+
+    <!-- 第 5 章 -->
+    <section class="chapter" id="ch5">
+      <div class="chapter-head">
+        <span class="chapter-num">5</span>
+        <h2>突发事件「一键快报」与「续报/完善」闭环</h2>
+      </div>
+      <p>当班接警后，点 <span class="btn-pill">一键快报</span>（支持「正式快报（一般事故）」和「简明群快报」双模式，默认进入正式快报）。<strong>未接班状态下不开放快报入口</strong>，确保接班流程清晰。</p>
+
+      <ol class="steps">
+        <li><span class="step-tag">1</span><div><strong>大群初报智能粘贴识别：</strong>把微信大群里的初报消息直接粘贴进顶部蓝色虚线框，系统自动识别并填入：<strong>日期时间、行驶方向、桩号、封闭车道、路产损坏明细、涉事车牌（含挂车组合如 <code>粤F98325（粤F8159挂）</code>）、车型、货物与总重</strong>。</div></li>
+        <li><span class="step-tag">2</span><div><strong>区间站段 & 属地自动推算：</strong>填好桩号或切换方向后，系统自动对照全线桩号库填入「区间站段」（如 <code>四会西站至黄田站</code>）和「属地」（含 <code>K2699+100</code> 肇庆/佛山市界判定）。若你手动修改了内容，系统不会覆盖。</div></li>
+        <li><span class="step-tag">3</span><div><strong>处置节点与粤运拯救选车：</strong>新建快报时处置节点<strong>默认为空</strong>，你可以点 <span class="btn-pill">+ 添加自定义节点</span>，或在下方多行框里直接手写/粘贴多行处置语句；粤运拯救车牌区<strong>默认优先显示本中队车辆</strong>，重大事故点 <span class="btn-pill">其他中队支援 ▼</span> 即可选调跨中队拯救车。</div></li>
+        <li><span class="step-tag">4</span><div><strong>一键转入事件跟踪并续报：</strong>点 <span class="btn-pill">复制并转事件跟踪</span>，会把快报文本复制出来，同时将<strong>完整结构化草稿</strong>存入「事件跟踪」。后续有新进展（拯救到场、明火扑灭、解封车道等），直接去「事件跟踪」该条卡片点 <span class="btn-pill">续报/完善快报</span>，回填上次内容继续补充，点 <span class="btn-pill">更新并复制快报</span> 即可原位更新（<strong>不会重复新建事件</strong>）。</div></li>
+      </ol>
+
+      <div class="shot-placeholder">
+        <strong>📷 可选补拍截图：正式快报「智能粘贴识别」与「粤运拯救车牌优先选择」</strong>
+        建议截取 <code>docs/ppt-screenshots/12-正式快报与拯救选车.png</code> 后续插入此处。
+      </div>
+    </section>
+
+    <!-- 第 6 章 -->
+    <section class="chapter" id="ch6">
+      <div class="chapter-head">
+        <span class="chapter-num">6</span>
+        <h2>事件跟踪、GH-LZ-5-006 报修表与赔补偿</h2>
+      </div>
+      <p>底部第 1 个 Tab <span class="btn-pill">事件跟踪</span> 用于全流程闭环管理隐患、事故和路产设施报修。</p>
+
+      <h3>6.1 快捷筛选 & 班组联动</h3>
+      <ul>
+        <li>顶部可一键切换 <span class="btn-pill">本班</span> / <span class="btn-pill">全部班组</span>（与「当班情况」首页的事件列表<strong>全局实时联动</strong>）。</li>
+        <li>状态栏提供高频筛选胶囊：<code>未闭环</code>、<code>已逾期</code>、<span class="btn-pill">未修复报修 (N)</span>、<span class="btn-pill">已催修 (N)</span>、<code>已归档待修</code>、<code>已闭环</code>。</li>
+        <li>卡片上仅显示在编归属班组（已调动或无归属班组的人员不显示班组徽章）。</li>
+      </ul>
+
+      <h3>6.2 路产设施报修表（GH-LZ-5-006）联动</h3>
+      <ul>
+        <li>粘贴微信群报修文本（如 <code>广西方向K2699+110，编织网自然损坏13.5平方米… @赵学君</code>），自动提取方向、桩号、设施标签（含声屏障、黄闪灯、防撞桶、防坠绳、排水槽等）、长度面积及 <code>@经办人</code>。</li>
+        <li>新建/编辑报修时，按所选报修日期自动预生成单号（如 <code>TZS-GH-20261228-001</code>，前缀可在中队设置自定义）；「养护经办人」下方可<strong>直接点选常用姓名标签</strong>。</li>
+        <li>含「预算不足 / 列入专项 / 暂不处理」的记录可归入 <span class="btn-pill">已归档待修</span>，不干扰日常待办。</li>
+        <li>每条报修卡片支持一键 <span class="btn-pill">复制表行</span>（12 列 TSV，直接粘贴进 WPS 表格），顶部还提供「路产汇总」月度统计弹窗。</li>
+      </ul>
+
+      <h3>6.3 路产赔补偿与勘验笔录</h3>
+      <figure class="figure">
+        <img src="./ppt-screenshots/09-赔补偿与勘验笔录.png" alt="赔补偿与勘验笔录" />
+        <figcaption>图 7：路产赔补偿计算与勘验笔录生成（含紧急停车带/第四车道标签与双模板）</figcaption>
+      </figure>
+      <ul>
+        <li><strong>直达跳转（v2.2.0）：</strong>在「事件跟踪」里，凡是带路产损坏 / 事故 / 快报草稿的卡片，都可直接点 <span class="btn-pill">去算赔补偿 ›</span> 跳转计算页面。</li>
+        <li><strong>多处自动联动：</strong>保存 1 宗赔补偿案件，自动同步「事故（宗）」「路产赔补偿金额/宗数」「涉及保险理赔」与法律文书份数，一次录入全站复用。</li>
+        <li><strong>勘验笔录：</strong>内置双模板（现场/非现场），支持身份证号自动推算性别年龄、离线邮编校验。</li>
+      </ul>
+    </section>
+
+    <!-- 第 7 章 -->
+    <section class="chapter" id="ch7">
+      <div class="chapter-head">
+        <span class="chapter-num">7</span>
+        <h2>服务区巡查、固定工作与文件通知</h2>
+      </div>
+
+      <div class="shot-pair">
+        <figure class="figure">
+          <img src="./ppt-screenshots/08-服务区巡查与隐患整改.png" alt="服务区巡查与隐患整改" />
+          <figcaption>图 8：服务区巡查（默认达标免凑数，发现问题再点「+ 登记隐患」）</figcaption>
+        </figure>
+        <figure class="figure">
+          <img src="./ppt-screenshots/10-固定与专项工作.png" alt="固定与专项工作" />
+          <figcaption>图 9：固定工作清单、建控区、桥下空间与专项核查</figcaption>
+        </figure>
+      </div>
+
+      <ul>
+        <li><strong>服务区巡查：</strong>常规达标无需逐条凑数；发现问题点 <span class="btn-pill">+ 登记隐患</span>、勾选快捷标签及 <span class="btn-pill">已发送服务区整改通知</span>，统计自动 +1。</li>
+        <li><strong>固定工作（底部第 2 Tab）：</strong>按每日 / 每周 / 每月周期自动重置打卡，并整合「建控区台账」「桥下空间排查」「隧道检查」「应急物资」。</li>
+        <li><strong>文件通知（底部第 4 Tab）：</strong>支持政策文件关键词全文检索并高亮定位，点击打印即可 0 体积增加导出干净的 A4 PDF。</li>
+      </ul>
+
+      <figure class="figure">
+        <img src="./ppt-screenshots/11-文件通知与导出PDF.png" alt="文件通知与导出PDF" />
+        <figcaption>图 10：文件通知全文检索高亮与一键导出干净 A4 PDF</figcaption>
+      </figure>
+    </section>
+
+    <!-- 第 8 章 -->
+    <section class="chapter" id="ch8">
+      <div class="chapter-head">
+        <span class="chapter-num">8</span>
+        <h2>通讯录（隐私本地导入）与中队班组分组</h2>
+      </div>
+      <p>为严防内部人员手机号与花名册随公开网址外泄，本应用<strong>已彻底移除代码里的明文通讯录</strong>，别人就算打开你的链接也读不到任何个人电话。</p>
+
+      <ol class="steps">
+        <li><span class="step-tag">1</span><div>进入底部 <span class="btn-pill">联系人</span> Tab → 点 <span class="btn-pill">导入公司通讯录</span>，选择你保存在手机/电脑上的本地 JSON 导入包（如《公司通讯录-本地导入包.json》）。</div></li>
+        <li><span class="step-tag">2</span><div>导入后数据仅保存在<strong>你这台手机的本地浏览器</strong>中，路政大队会单独置顶展示，其他部门自动折叠收起；支持随时编辑、新增、修改电话。</li>
+        <li><span class="step-tag">3</span><div><strong>三中队班组分组：</strong>已按一班至四班排好责任路段与隧道（已移除旧版「专项任务」项），点成员电话即可直接拨号，点 <span class="btn-pill">复制</span> 一键复制整组名单。</div></li>
+      </ol>
+      <div class="callout warn">
+        <strong>注意：</strong>换新手机或重装浏览器时，记得先在旧手机「设置 → 导出范围选 <strong>通讯录</strong>」导出一份 JSON，再在新手机用「增量合并恢复」导入。
+      </div>
+    </section>
+
+    <!-- 第 9 章 -->
+    <section class="chapter" id="ch9">
+      <div class="chapter-head">
+        <span class="chapter-num">9</span>
+        <h2>路政智能分析与汇报引擎（v2.0.0 重大升级）</h2>
+      </div>
+      <p>归档完若干班次后，点击 <span class="btn-pill">工作亮点分析</span> 即可打开全新的 <strong>「路政智能分析与汇报引擎」</strong>（纯本地离线计算，不上传任何数据）。</p>
+
+      <div class="grid-2">
+        <div class="mini-card">
+          <h4>📊 顶部 2 列 KPI 网格</h4>
+          <p>执勤班次（早/中/晚）、安全巡查里程（含环比 ↑/↓）、施工监管与风险、事件闭环率（<strong>低于 60% 自动红底警示</strong>）、路产赔补偿（总额/宗数/涉保险）、专项与服务区。</p>
+        </div>
+        <div class="mini-card">
+          <h4>🔍 5 大本地智能诊断</h4>
+          <ul>
+            <li>高发桩号热点 Top 3（1km/2km 空间聚类）</li>
+            <li>超期积压催办单（3-7 / 8-15 / &gt;15天分档）</li>
+            <li>施工风险与违规单位画像</li>
+            <li>早/中/晚负荷条形图与近 6 班里程趋势图</li>
+            <li>数据完整性自检（漏归档/未填里程/单侧漏查）</li>
+          </ul>
+        </div>
+      </div>
+
+      <h3>一键生成 4 套场景化汇报 + 隐私自动脱敏</h3>
+      <ul>
+        <li><span class="btn-pill">群简报</span>：短平快，直接发中队/班组群。</li>
+        <li><span class="btn-pill">协调催办单</span>：聚焦超期未闭环项、热点桩号和高频违规施工单位。</li>
+        <li><span class="btn-pill">汇报总结</span>：标准结构（基本情况 → 工作亮点 → 风险与问题 → 下一步计划）。</li>
+        <li><span class="btn-pill">AI 润色包</span>：内置完整写作 Prompt + Markdown 统计表；下方还有 <span class="btn-pill">导出 Markdown</span> 下载快照按钮。</li>
+      </ul>
+      <div class="callout ok">
+        <strong>默认开启「导出自动脱敏」：</strong>复制或导出时自动把 11 位手机号（<code>138****8000</code>）、身份证号、车牌后段及人名做掩码处理，放心粘贴给外部 AI 润色，不改动本地原始台账。
+      </div>
+    </section>
+
+    <!-- 第 10 章 -->
+    <section class="chapter" id="ch10">
+      <div class="chapter-head">
+        <span class="chapter-num">10</span>
+        <h2>数据备份、分模块导出与常见问题 FAQ</h2>
+      </div>
+
+      <figure class="figure">
+        <img src="./ppt-screenshots/06-备份恢复与版本号更新记录.png" alt="备份恢复与版本号更新记录" />
+        <figcaption>图 11：备份/恢复弹窗（默认增量合并恢复，底部可查看当前版本号与更新记录）</figcaption>
+      </figure>
+
+      <h3>10.1 必看：如何安全备份与换机恢复</h3>
+      <ol class="steps">
+        <li><span class="step-tag">1</span><div>点右上角 <span class="btn-pill">设置</span>，在导出范围胶囊中选择：<span class="btn-pill">全部数据</span> / <span class="btn-pill">事件跟踪 (N)</span> / <span class="btn-pill">当班情况 (N)</span> / <span class="btn-pill">通讯录 (N)</span>（括号里会提前显示当前条数）。</div></li>
+        <li><span class="step-tag">2</span><div>点导出按钮保存 <code>.json</code> 文件到微信收藏、文件传输助手或电脑。</div></li>
+        <li><span class="step-tag">3</span><div>导入时默认选中 <span class="btn-pill">增量合并恢复（推荐）</span>：只追加缺失记录、保留较新修改，<strong>绝不会覆盖删掉你本机已有数据</strong>。（仅在确定要完全清空重来时，才手动切到「全量覆盖恢复」）。</div></li>
+        <li><span class="step-tag">4</span><div><strong>查看更新：</strong>弹窗内可随时查看当前版本号（如 <code>v2.2.0</code>）并展开历次更新记录。以后发大版本（如 <code>v3.0.0</code>）会自动弹一次更新提示；小版本/中版本静默升级不打扰。</div></li>
+      </ol>
+
+      <h3>10.2 常见问题 FAQ</h3>
+      <div class="faq-item">
+        <div class="faq-q">Q1：在隧道或山区断网了还能打开吗？</div>
+        <p class="faq-a">可以。只要你之前联网打开过一次并添加到手机桌面，页面与数据都会缓存在本机，断网照常记录、算路损、查笔录和看文件。</p>
+      </div>
+      <div class="faq-item">
+        <div class="faq-q">Q2：数据存在哪里？会被别人看到吗？</div>
+        <p class="faq-a">所有业务记录、照片和导入的通讯录均<strong>100% 存储在你自己的手机浏览器本地</strong>，没有后台服务器。别人打开网址看到的只是空白工具界面，看不到你的任何数据。</p>
+      </div>
+      <div class="faq-item">
+        <div class="faq-q">Q3：为什么我点开页面还是旧版本界面？</div>
+        <p class="faq-a">在「设置」底部点 <span class="btn-pill">检查更新并刷新缓存</span>（电脑浏览器按 <code>Ctrl + F5</code> 强刷）即可立即加载最新版本。</p>
+      </div>
+      <div class="faq-item">
+        <div class="faq-q">Q4：手机端偶尔提示复制失败怎么办？</div>
+        <p class="faq-a">系统已内置剪贴板降级兜底；如受微信内置浏览器限制，建议点击右上角菜单选择「在浏览器中打开」后再复制，或直接在预览框内长按全选复制。</p>
+      </div>
+      <div class="faq-item">
+        <div class="faq-q">Q5：为什么「清空浏览器缓存」前一定要先导出备份？</div>
+        <p class="faq-a">因为数据存在浏览器本地，一旦手动清空网站数据或卸载重装浏览器，未导出的记录将无法找回。建议<strong>每周导出一次全部数据 JSON</strong> 留存。</p>
+      </div>
+    </section>
+
+    <div class="footer-note">
+      《路政工作台使用说明》· 适用版本 v2.2.0 · 2026年12月更新<br />
+      提示：点击右下角按钮可直接打印或导出为干净的 A4 PDF 分发给中队同事
+    </div>
+  </main>
+
+  <div class="print-bar">
+    <button type="button" class="print-btn" onclick="window.print()">🖨️ 打印 / 导出 PDF</button>
+  </div>
+</body>
+</html>
