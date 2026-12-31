@@ -4895,8 +4895,9 @@
 
       // 将「第N趟巡查未开始 / 进行中 / 已结束」上移至「中班 往广州」右侧
       if (App.PatrolRouteUI && typeof App.PatrolRouteUI.getShiftTripStatusSummary === "function") {
-        const tripSum = App.PatrolRouteUI.getShiftTripStatusSummary(current.shiftId || "");
+        const tripSum = App.PatrolRouteUI.getShiftTripStatusSummary(current.shiftId || "", current.date || "", activeShift.name || "");
         const tripBadge = document.createElement("span");
+        tripBadge.setAttribute("data-trip-status-badge", "1");
         tripBadge.className = "pr-status-tag " + (tripSum.statusKey === "active" ? "is-active" : "is-idle");
         tripBadge.style.cssText = "font-size:11.5px;padding:2px 8px;border-radius:999px;white-space:nowrap;flex-shrink:0;";
         tripBadge.textContent = tripSum.label;
@@ -5978,24 +5979,34 @@
     const stopWorkCount = sanitizeCount(current.dailySummary.stopWorkNotices, false);
     const serviceAreaNoticeCount = sanitizeCount(current.dailySummary.serviceAreaNotices, false);
     const rescueNoticeCount = sanitizeCount(current.dailySummary.rescueNotices, false);
+    const compBigCard = document.createElement("div");
+    compBigCard.className = "auto-stat-pill";
+    compBigCard.style.cssText = "grid-column:1 / -1;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;";
+    const compLeft = document.createElement("div");
+    compLeft.style.cssText = "display:flex;flex-direction:column;gap:3px;min-width:0;flex:1;";
+    const compLbl = document.createElement("span");
+    compLbl.className = "auto-stat-label";
+    compLbl.textContent = "路产赔补偿 · 发出法律文书";
+    const compVal = document.createElement("strong");
+    compVal.className = "auto-stat-value";
+    compVal.style.fontSize = "16px";
+    compVal.textContent = "¥" + App.Utils.formatMoney(linkedComp.amount) + " / " + linkedComp.cases + "宗 · 文书 " + effectiveLegalDocs + " 份";
+    compLeft.appendChild(compLbl);
+    compLeft.appendChild(compVal);
+    const compActionBtn = document.createElement("button");
+    compActionBtn.type = "button";
+    compActionBtn.className = "btn btn-primary";
+    compActionBtn.style.cssText = "min-height:44px;padding:0 18px;font-size:14px;font-weight:700;border-radius:10px;flex-shrink:0;white-space:nowrap;";
+    compActionBtn.textContent = "去记录";
+    compActionBtn.addEventListener("click", function () { activeSubTab = "compensation"; App.renderCurrentTab(); global.scrollTo(0, 0); });
+    compBigCard.appendChild(compLeft);
+    compBigCard.appendChild(compActionBtn);
+    autoGrid.appendChild(compBigCard);
+
     [
-      {
-        label: "路产赔补偿",
-        value: "¥" + App.Utils.formatMoney(linkedComp.amount) + " / " + linkedComp.cases + "宗",
-        hint: "去登记 ›",
-        fullRow: true,
-        onClick: function () { activeSubTab = "compensation"; App.renderCurrentTab(); global.scrollTo(0, 0); }
-      },
       {
         label: "事故（宗）",
         value: effAccTop.total + " 宗",
-        hint: "快报 ›",
-        onHintClick: function (ev) {
-          ev.stopPropagation();
-          if (App.Modules && App.Modules["quick-report"]) {
-            App.Modules["quick-report"].openQuickReportModal({ mode: "formal" });
-          }
-        },
         onClick: function () { activeSubTab = "compensation"; App.renderCurrentTab(); global.scrollTo(0, 0); }
       },
       {
@@ -6015,12 +6026,8 @@
       {
         label: "检查施工点 / 纠正违规",
         value: sanitizeCount(current.dailySummary.constructionChecked, false) + " 处 / " + displayCorrected + " 次",
+        fullRow: true,
         onClick: function () { activeSubTab = "patrolChecks"; App.renderCurrentTab(); global.scrollTo(0, 0); }
-      },
-      {
-        label: "发出法律文书",
-        value: effectiveLegalDocs + " 份",
-        onClick: function () { activeSubTab = "compensation"; App.renderCurrentTab(); global.scrollTo(0, 0); }
       },
       {
         label: "整改通知书（施工 / 停工 / 服务区 / 拯救）",

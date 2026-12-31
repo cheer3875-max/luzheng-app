@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.153";
+  const APP_VERSION = "v2.6.154";
   const CHANGELOG = [
+    {
+      version: "v2.6.154",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "修复点选首站后顶栏巡查状态未即时刷新、及结束态误计全历史趟次显示「第20趟」的问题（改为严格按本班趟次计数并实时更新状态胶囊）；移除事故卡片「快报 ›」小按钮；将「发出法律文书」并入「路产赔补偿」通栏卡片并将「去登记」升级为大按钮「去记录」"
+      ]
+    },
     {
       version: "v2.6.153",
       date: "2026-12-31",

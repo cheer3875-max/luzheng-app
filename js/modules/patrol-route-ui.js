@@ -5068,11 +5068,17 @@
         root.appendChild(card);
       });
 
-      // 本趟已结束：直接提供 2 个大按钮快速开启下一趟（往广州 / 往广西）
+      if (currentRun) {
+        syncTopTripStatusBadge(currentRun.shiftId || "", currentRun.shiftDate || "", currentRun.shiftType || "");
+      }
+      // 本趟已结束：直接提供 2 个大按钮快速开启下一趟（往广州 / 往广西），仅按本班趟次计数
       if (isRunFinished) {
-        var nextTripNo = Math.max(2, (App.CustomDB && typeof App.CustomDB.getPatrolRouteRuns === "function"
-          ? App.CustomDB.getPatrolRouteRuns().filter(function (r) { return r && currentRun && (!currentRun.shiftId || r.shiftId === currentRun.shiftId); }).length + 1
-          : 2));
+        var finSum = getShiftTripStatusSummary(
+          (currentRun && currentRun.shiftId) || "",
+          (currentRun && currentRun.shiftDate) || "",
+          (currentRun && currentRun.shiftType) || ""
+        );
+        var nextTripNo = Math.max(2, (finSum.tripNo || 1) + 1);
         var finBox = document.createElement("div");
         finBox.style.cssText = "display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2, rgba(148,163,184,0.06));";
         var finHint = document.createElement("div");
@@ -5690,11 +5696,37 @@
     });
   }
 
-  function getShiftTripStatusSummary(shiftId) {
+  function syncTopTripStatusBadge(shiftId, shiftDate, shiftType) {
+    if (!global.document || !global.document.querySelector) return;
+    var el = global.document.querySelector("[data-trip-status-badge='1']");
+    if (!el) return;
+    var sum = getShiftTripStatusSummary(shiftId, shiftDate, shiftType);
+    el.textContent = sum.label;
+    el.className = "pr-status-tag " + (sum.statusKey === "active" ? "is-active" : "is-idle");
+  }
+
+  function getShiftTripStatusSummary(shiftId, shiftDate, shiftType) {
     var list = (App.CustomDB && typeof App.CustomDB.getPatrolRouteRuns === "function") ? App.CustomDB.getPatrolRouteRuns() : [];
-    var matched = shiftId
-      ? list.filter(function (r) { return r && r.shiftId === shiftId; })
-      : list.filter(function (r) { return r && r.status === "active"; });
+    var matched = [];
+    if (shiftId) {
+      matched = list.filter(function (r) { return r && r.shiftId === shiftId; });
+    }
+    if (matched.length === 0 && shiftDate) {
+      matched = list.filter(function (r) {
+        if (!r) return false;
+        var rDate = String(r.shiftDate || "").slice(0, 10);
+        if (!rDate && r.startedAt) rDate = String(r.startedAt).slice(0, 10);
+        if (rDate !== String(shiftDate).slice(0, 10)) return false;
+        if (shiftType && r.shiftType && String(r.shiftType).indexOf(String(shiftType).replace(/班$/, "")) === -1 && String(shiftType).indexOf(String(r.shiftType).replace(/班$/, "")) === -1) {
+          return false;
+        }
+        return true;
+      });
+    }
+    if (matched.length === 0) {
+      var curActive = getActiveRun();
+      if (curActive) matched = [curActive];
+    }
     if (matched.length === 0) {
       return { tripNo: 1, statusKey: "idle", label: "第1趟巡查未开始" };
     }
@@ -5706,7 +5738,13 @@
       if (sorted[i] && sorted[i].status === "active") { activeIdx = i; break; }
     }
     if (activeIdx >= 0) {
-      return { tripNo: activeIdx + 1, statusKey: "active", label: "第" + (activeIdx + 1) + "趟巡查进行中" };
+      var actRun = sorted[activeIdx];
+      var hasChecked = Array.isArray(actRun.entries) && actRun.entries.some(function (e) { return e && !e.skipped && e.arrivedAt; });
+      return {
+        tripNo: activeIdx + 1,
+        statusKey: "active",
+        label: "第" + (activeIdx + 1) + "趟巡查" + (hasChecked ? "进行中" : "未开始")
+      };
     }
     return { tripNo: sorted.length, statusKey: "finished", label: "第" + sorted.length + "趟巡查已结束" };
   }
