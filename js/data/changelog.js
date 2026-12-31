@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.143";
+  const APP_VERSION = "v2.6.144";
   const CHANGELOG = [
+    {
+      version: "v2.6.144",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "将「各班次收费站按钮定制（早/中/晚班）」从巡查路线「更多 ▾」移入「自定义数据库 → 巡查与专项 → 收费站与调头位规则」卡片内，点击即保存并与打卡按钮实时联动"
+      ]
+    },
     {
       version: "v2.6.143",
       date: "2026-12-31",

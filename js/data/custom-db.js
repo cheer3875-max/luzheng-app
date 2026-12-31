@@ -1990,6 +1990,63 @@
       addRow.appendChild(addIn);
       addRow.appendChild(addBtn);
       card.appendChild(addRow);
+
+      var shiftMod = App.PatrolRouteUI;
+      if (shiftMod && typeof shiftMod.loadTollModesByShift === "function" && typeof shiftMod.saveTollModesByShift === "function" && Array.isArray(shiftMod.TOLL_GATE_MODES)) {
+        var smBox = document.createElement("div");
+        smBox.style.cssText = "margin-top:10px;padding-top:10px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:8px;";
+        var smTitle = document.createElement("div");
+        smTitle.style.cssText = "font-size:13px;font-weight:600;";
+        smTitle.textContent = "各班次收费站按钮（早 / 中 / 晚班）";
+        var smSub = document.createElement("div");
+        smSub.className = "text-muted";
+        smSub.style.cssText = "font-size:12px;";
+        smSub.textContent = "独立控制各班次经过普通收费站时显示的动作按钮；纯掉头位锁定「掉头」，全不选时自动保留「直行/掉头」。";
+        smBox.appendChild(smTitle);
+        smBox.appendChild(smSub);
+
+        var curCfg = shiftMod.loadTollModesByShift();
+        var shiftDefs = [
+          { key: "morning", label: "早班（08:00–16:00）" },
+          { key: "middle", label: "中班（16:00–24:00）" },
+          { key: "night", label: "晚班（00:00–08:00）" }
+        ];
+        shiftDefs.forEach(function (sh) {
+          var sRow = document.createElement("div");
+          sRow.style.cssText = "display:flex;flex-direction:column;gap:4px;padding:6px 8px;border:1px solid var(--border);border-radius:8px;";
+          var sLabel = document.createElement("strong");
+          sLabel.style.fontSize = "12.5px";
+          sLabel.textContent = sh.label;
+          sRow.appendChild(sLabel);
+
+          var btnsWrap = document.createElement("div");
+          btnsWrap.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
+          shiftMod.TOLL_GATE_MODES.forEach(function (m) {
+            var active = Array.isArray(curCfg[sh.key]) && curCfg[sh.key].indexOf(m.key) !== -1;
+            var btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "chip-btn" + (active ? " is-active" : "");
+            btn.style.cssText = "font-size:11.5px;padding:3px 8px;min-height:30px;";
+            btn.textContent = m.label;
+            btn.addEventListener("click", function () {
+              var nextCfg = shiftMod.loadTollModesByShift();
+              var arr = Array.isArray(nextCfg[sh.key]) ? nextCfg[sh.key].slice() : [];
+              var idx = arr.indexOf(m.key);
+              if (idx !== -1) arr.splice(idx, 1);
+              else arr.push(m.key);
+              if (arr.length === 0) arr = ["pass", "uturn"];
+              nextCfg[sh.key] = arr;
+              shiftMod.saveTollModesByShift(nextCfg);
+              renderContent();
+              App.UI.showToast("已更新" + sh.label.split("（")[0] + "收费站按钮配置", "success");
+            });
+            btnsWrap.appendChild(btn);
+          });
+          sRow.appendChild(btnsWrap);
+          smBox.appendChild(sRow);
+        });
+        card.appendChild(smBox);
+      }
       return card;
     }
 

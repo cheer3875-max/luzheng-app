@@ -3224,9 +3224,6 @@
         b.addEventListener("click", function () { moreDet.open = false; fn(); });
         morePanel.appendChild(b);
       }
-      addMoreAction("收费站按钮定制（早/中/晚班）", function () {
-        openTollModesByShiftModal(rerender);
-      });
       addMoreAction("修改班次信息", function () {
         var sm = App.Modules && App.Modules["shift-stats"];
         if (sm && typeof sm.openEditCurrentShift === "function") {
@@ -5386,6 +5383,9 @@
     bindInlineStakeLegGuard: bindInlineStakeLegGuard,
     confirmStakeLegGuard: confirmStakeLegGuard,
     getAllowedTollGateModes: getAllowedTollGateModes,
+    loadTollModesByShift: loadTollModesByShift,
+    saveTollModesByShift: saveTollModesByShift,
+    openTollModesByShiftModal: openTollModesByShiftModal,
     predictNextNode: predictNextNode,
     buildVisitedSets: buildVisitedSets,
     dedupeRedundantSkippedEntries: dedupeRedundantSkippedEntries,
