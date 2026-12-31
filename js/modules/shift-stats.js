@@ -2432,9 +2432,11 @@
       };
     }
     return {
-      label: "监控发群快报（记账）",
+      label: "当班快速登记（事故 / 清障碍物 / 报修）",
       action: function () {
-        if (App.Modules && App.Modules["quick-report"] && typeof App.Modules["quick-report"].openQuickReportModal === "function") {
+        if (App.Modules && App.Modules["quick-report"] && typeof App.Modules["quick-report"].openDutyQuickHubModal === "function") {
+          App.Modules["quick-report"].openDutyQuickHubModal();
+        } else if (App.Modules && App.Modules["quick-report"] && typeof App.Modules["quick-report"].openQuickReportModal === "function") {
           App.Modules["quick-report"].openQuickReportModal({ mode: "monitor" });
         } else {
           openNewShiftModal();

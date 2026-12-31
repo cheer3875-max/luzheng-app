@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.147";
+  const APP_VERSION = "v2.6.148";
   const CHANGELOG = [
+    {
+      version: "v2.6.148",
+      date: "2026-12-31",
+      type: "minor",
+      major: false,
+      items: [
+        "重构当班页面右下角「+」快速登记弹窗：聚焦「事故 / 清障碍物 / 报修」三类核心录入；默认先录入保存，录入完毕再按需点击「生成快报」（支持切换监控群初报/解封终报/正式快报并一键复制），原故障车/劝离/桥涵保留在底部「其他类型」入口"
+      ]
+    },
     {
       version: "v2.6.147",
       date: "2026-12-31",
