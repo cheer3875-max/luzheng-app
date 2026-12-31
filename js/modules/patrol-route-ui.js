@@ -464,8 +464,21 @@
     return list;
   }
 
-  function assignConstructionsToLegs(entries, effDirs, sites) {
+  function indexPatrolStakes(sites, parsedStakes) {
+    sites.forEach(function (site) {
+      if (!site || parsedStakes.has(site)) return;
+      var parsed = parseStakeFirstAndAll(site.stake || "");
+      parsed.min = Math.min.apply(null, parsed.all);
+      parsed.max = Math.max.apply(null, parsed.all);
+      parsedStakes.set(site, parsed);
+    });
+    return parsedStakes;
+  }
+
+  function assignConstructionsToLegs(entries, effDirs, sites, parsedStakes) {
     var list = Array.isArray(entries) ? entries : [];
+    var constructionList = Array.isArray(sites) ? sites : [];
+    var stakes = parsedStakes || indexPatrolStakes(constructionList, new Map());
     var legMap = {};
     var assignedIds = new Set();
     var prevIdx = -1;
@@ -479,18 +492,16 @@
         var hi = Math.max(prevStakeM, curStakeM);
         var legDir = dirToLabel((effDirs && effDirs[prevIdx]) || (list[prevIdx] && list[prevIdx].direction) || e.direction || "广州方向");
         var hits = [];
-        (Array.isArray(sites) ? sites : []).forEach(function (cs) {
+        constructionList.forEach(function (cs) {
           if (!cs || assignedIds.has(String(cs.id))) return;
-          var parsed = parseStakeFirstAndAll(cs.stake || "");
+          var parsed = stakes.get(cs);
           if (parsed.all.length === 0) return;
-          var cLo = Math.min.apply(null, parsed.all);
-          var cHi = Math.max.apply(null, parsed.all);
-          if (cLo <= hi && cHi >= lo && matchDirCompat(cs.direction || "", legDir)) {
+          if (parsed.min <= hi && parsed.max >= lo && matchDirCompat(cs.direction || "", legDir)) {
             hits.push(cs);
             assignedIds.add(String(cs.id));
           }
         });
-        if (hits.length > 0) legMap[i] = sortConstructionsByDirection(hits, legDir);
+        if (hits.length > 0) legMap[i] = sortConstructionsByDirection(hits, legDir, stakes);
       }
       if (curStakeM !== null) { prevIdx = i; prevStakeM = curStakeM; }
     }
@@ -2294,11 +2305,11 @@
   /**
    * 施工按行驶方向自然排序：往广西方向按桩号降序，往广州方向按桩号升序。
    */
-  function sortConstructionsByDirection(sites, direction) {
+  function sortConstructionsByDirection(sites, direction, parsedStakes) {
     var isDesc = /广西|down|南/.test(String(direction || ""));
     return (Array.isArray(sites) ? sites.slice() : []).sort(function (a, b) {
-      var pa = parseStakeFirstAndAll(a && a.stake).first;
-      var pb = parseStakeFirstAndAll(b && b.stake).first;
+      var pa = parsedStakes ? parsedStakes.get(a).first : parseStakeFirstAndAll(a && a.stake).first;
+      var pb = parsedStakes ? parsedStakes.get(b).first : parseStakeFirstAndAll(b && b.stake).first;
       if (pa === null && pb === null) return 0;
       if (pa === null) return 1;
       if (pb === null) return -1;
@@ -2306,8 +2317,8 @@
     });
   }
 
-  function detectOutOfRangeStakeTag(stakeStr, minM, maxM) {
-    var parsed = parseStakeFirstAndAll(stakeStr);
+  function detectOutOfRangeStakeTag(stakeStr, minM, maxM, parsedStake) {
+    var parsed = parsedStake || parseStakeFirstAndAll(stakeStr);
     if (parsed.all.length === 0 || !isFinite(minM) || !isFinite(maxM)) return "";
     var out = parsed.all.find(function (m) { return m < minM || m > maxM; });
     if (out === undefined) return "";
@@ -3390,6 +3401,51 @@
     } catch (_) {}
   }
 
+  function repairPatrolRunEntries(run) {
+    if (!run || run.status !== "active" || !Array.isArray(run.entries)) return false;
+    var changed = pruneDuplicatePendingEntries(run);
+    var entries = run.entries;
+    var checkedIdx = entries.length - 1;
+    while (checkedIdx >= 0 && !(entries[checkedIdx] && !entries[checkedIdx].skipped && entries[checkedIdx].arrivedAt)) checkedIdx--;
+    if (checkedIdx < 0) return changed;
+    var checked = entries[checkedIdx];
+    var next = entries.slice(checkedIdx + 1).find(function (entry) { return entry && !entry.skipped && !entry.arrivedAt; });
+    if (next) {
+      if (next.isTempStop || next.isManualExtra || next.entryType === "base") return changed;
+      var oldDir = dirToLabel(checked.direction || "");
+      var nextDir = dirToLabel(next.direction || "");
+      var oldIdx = findCorridorIndexByName(checked.name);
+      var nextIdx = findCorridorIndexByName(next.name);
+      var step = oldDir === "广州方向" ? 1 : -1;
+      var wrongOrder = oldIdx >= 0 && nextIdx >= 0 && (nextIdx - oldIdx) * step < 0;
+      if (!wrongOrder && (!oldDir || !nextDir || oldDir === nextDir || next.didUturn)) return changed;
+    }
+
+    recomputeDynamicNextEntry(run, checkedIdx, checked);
+    var keys = ["name", "entryType", "baseRole", "direction", "stake", "stakeM", "actionMode", "didUturn"];
+    var same = entries.length === run.entries.length && run.entries.every(function (entry, idx) {
+      var previous = entries[idx];
+      return entry === previous || (previous && !previous.arrivedAt && !previous.skipped &&
+        keys.every(function (key) { return (entry[key] || "") === (previous[key] || ""); }));
+    });
+    if (same) {
+      run.entries = entries;
+      return changed;
+    }
+    return true;
+  }
+
+  function repairActiveRunOnLoad(includeStandalone) {
+    var shift = getActivePatrolShiftContext();
+    if ((!shift && !includeStandalone) || !App.CustomDB ||
+        (App.Storage && App.Storage.isMainDataProtected && App.Storage.isMainDataProtected())) return false;
+    var runs = loadRuns();
+    var run = getActiveRun(shift ? selectShiftRuns(runs, shift) : runs);
+    if (!repairPatrolRunEntries(run)) return false;
+    run.updatedAt = Date.now();
+    return Boolean(App.CustomDB.savePatrolRouteRun(run));
+  }
+
   function renderAccordionTimeline(container, opts) {
     if (!container) return;
     var o = opts || {};
@@ -3397,8 +3453,28 @@
     var shift = o.shift || getActivePatrolShiftContext();
     var root = document.createElement("div");
     root.className = "pr-acc-root";
+    var renderToken = 0;
+    var nextFrame = typeof global.requestAnimationFrame === "function"
+      ? global.requestAnimationFrame.bind(global)
+      : function (callback) { global.setTimeout(callback, 16); };
 
     function rerender() {
+      var token = ++renderToken;
+      var details = [];
+      var cursor = 0;
+      function fillDetailBatch() {
+        if (token !== renderToken || !root.isConnected) return;
+        var deadline = Date.now() + 7;
+        var limit = cursor + 12;
+        while (cursor < details.length && cursor < limit && Date.now() <= deadline) {
+          try {
+            details[cursor++]();
+          } catch (error) {
+            console.error("[巡查明细]", error);
+          }
+        }
+        if (cursor < details.length) nextFrame(fillDetailBatch);
+      }
       root.textContent = "";
       var runs = loadRuns();
       if (shift) runs = selectShiftRuns(runs, shift);
@@ -3422,11 +3498,6 @@
             return !evDate || evDate === curShiftDate;
           });
       var openIssues = scopedIssues.filter(function (ev) { return !isIssueClosedStatus(ev.status); });
-
-      if (currentRun && currentRun.status === "active" && pruneDuplicatePendingEntries(currentRun)) {
-        currentRun.updatedAt = Date.now();
-        App.CustomDB.savePatrolRouteRun(currentRun);
-      }
 
       // 1. 顶部紧凑条（状态已上移至班组卡片行内，已移除「闭环跟踪」按钮）
       var topBar = document.createElement("div");
@@ -3738,56 +3809,17 @@
       var effDirs = computeEffectiveDirections(entries);
       var activeEntryIdx = entries.findIndex(function (e) { return e && !e.skipped && !e.arrivedAt; });
       if (activeEntryIdx < 0) activeEntryIdx = Math.max(0, entries.length - 1);
-      var curLegDir = dirToLabel(effDirs[activeEntryIdx] || "广西方向");
       var bounds = getSquadStakeBounds();
 
-      var legAssign = assignConstructionsToLegs(entries, effDirs, allSites);
+      var parsedStakes = indexPatrolStakes(allSites, new Map());
+      var legAssign = assignConstructionsToLegs(entries, effDirs, allSites, parsedStakes);
       var issueAssign = trackIssuesOn
-        ? assignConstructionsToLegs(entries, effDirs, openIssues)
+        ? assignConstructionsToLegs(entries, effDirs, openIssues, indexPatrolStakes(openIssues, parsedStakes))
         : { legMap: {}, unassigned: [] };
 
       // 4. 紧凑手风琴时间线
       // 始终采用动态单下一站模式：仅根据上一打卡站 + 实际行驶方向推出唯一一张「下一站」操作卡，不堆叠后续可能作废的站点卡片
       var showAllMode = false;
-      if (entries.length > 0 && currentRun.status === "active") {
-        var lastCheckedIdx = -1;
-        for (var lc = entries.length - 1; lc >= 0; lc--) {
-          if (entries[lc] && !entries[lc].skipped && entries[lc].arrivedAt) { lastCheckedIdx = lc; break; }
-        }
-        if (lastCheckedIdx >= 0) {
-          var lastCheckedE = entries[lastCheckedIdx];
-          var trailing = entries.slice(lastCheckedIdx + 1).filter(function (x) { return x && !x.skipped && !x.arrivedAt; });
-          // 检测方向冲突：若上一打卡站已掉头/确定行驶方向，而后续首个待办站方向或方位与其冲突，自动重算下一站
-          var firstTrail = trailing[0] || null;
-          var hasDirConflict = false;
-          if (firstTrail && !firstTrail.isTempStop && !firstTrail.isManualExtra && firstTrail.entryType !== "base") {
-            var lastDirLbl = dirToLabel(lastCheckedE.direction || "");
-            var trailDirLbl = dirToLabel(firstTrail.direction || "");
-            var lastCIdx = findCorridorIndexByName(lastCheckedE.name);
-            var trailCIdx = findCorridorIndexByName(firstTrail.name);
-            if (lastCIdx >= 0 && trailCIdx >= 0) {
-              var expStep = lastDirLbl === "广州方向" ? 1 : -1;
-              if ((trailCIdx - lastCIdx) * expStep < 0) {
-                hasDirConflict = true;
-              }
-            }
-            if (lastDirLbl && trailDirLbl && lastDirLbl !== trailDirLbl && !firstTrail.didUturn) {
-              hasDirConflict = true;
-            }
-          }
-          if (trailing.length === 0 || hasDirConflict) {
-            recomputeDynamicNextEntry(currentRun, lastCheckedIdx, lastCheckedE);
-            entries = currentRun.entries;
-            effDirs = computeEffectiveDirections(entries);
-            activeEntryIdx = entries.findIndex(function (x) { return x && !x.skipped && !x.arrivedAt; });
-            legAssign = assignConstructionsToLegs(entries, effDirs, allSites);
-            if (trackIssuesOn) issueAssign = assignConstructionsToLegs(entries, effDirs, openIssues);
-            currentRun.updatedAt = Date.now();
-            App.CustomDB.savePatrolRouteRun(currentRun);
-          }
-        }
-      }
-
       // 已结束本趟时全部收起（仅保留已完成圆点轨摘要，不自动展开未打卡站）
       var isRunFinished = currentRun.status === "finished";
       if (isRunFinished) {
@@ -3813,13 +3845,7 @@
         dotRunEnd += 1;
       }
       var timelineItems = buildPatrolTimelineItems(currentRun, allSites, scopedIssues);
-      var legPillMapForProg = {};
-      for (var lpIdx = 0; lpIdx < entries.length; lpIdx++) {
-        if (legAssign.legMap[lpIdx] && legAssign.legMap[lpIdx].length > 0) {
-          legPillMapForProg[lpIdx] = legAssign.legMap[lpIdx];
-        }
-      }
-      var patrolProg = computePatrolProgress(currentRun, timelineItems, { legMap: legPillMapForProg });
+      var patrolProg = computePatrolProgress(currentRun, timelineItems, { legMap: legAssign.legMap });
       var useDotChain = entries.length > 0 || timelineItems.length > 0;
       var dotSeqMap = {};
       var seqCounterDot = 0;
@@ -4114,11 +4140,13 @@
           : timelineItems.slice();
         var evAfterMap = {};
         var trailingEvItems = [];
+        var entryIndexById = new Map();
+        entries.forEach(function (entry, index) {
+          if (entry && !entryIndexById.has(entry.entryId)) entryIndexById.set(entry.entryId, index);
+        });
         visibleEvItems.forEach(function (it) {
-          var targetEntryIdx = it.afterNodeId
-            ? entries.findIndex(function (x) { return x && x.entryId === it.afterNodeId; })
-            : -1;
-          if (targetEntryIdx >= 0) {
+          var targetEntryIdx = it.afterNodeId && entryIndexById.get(it.afterNodeId);
+          if (typeof targetEntryIdx === "number") {
             if (!evAfterMap[targetEntryIdx]) evAfterMap[targetEntryIdx] = [];
             evAfterMap[targetEntryIdx].push(it);
           } else {
@@ -4239,7 +4267,7 @@
           });
         }
         chainBox.appendChild(track);
-        renderDotDetail();
+        if (sharedDotDetailKey) details.push(renderDotDetail);
         chainBox.appendChild(detailSlot);
         root.appendChild(chainBox);
       }
@@ -4357,11 +4385,21 @@
         if (useDotChain && idx < dotRunEnd && e.entryId !== sharedEditingCheckedId) return;
         if (isRunFinished && !e.arrivedAt) return;
         if (!showAllMode && idx > visibleCutoffIdx && !e.arrivedAt) return;
+        if ((legAssign.legMap[idx] && legAssign.legMap[idx].length) ||
+            (trackIssuesOn && issueAssign.legMap[idx] && issueAssign.legMap[idx].length)) {
+          var legSlot = document.createComment("巡查站间明细");
+          root.appendChild(legSlot);
+          details.push(function () { renderLegDetails(idx, legSlot); });
+        }
+        renderStationEntry(e, idx);
+      }
+
+      function renderLegDetails(idx, slot) {
         if (legAssign.legMap[idx] && legAssign.legMap[idx].length > 0) {
           var legCardBox = document.createElement("div");
           legCardBox.className = "pr-inline-leg-cons";
           var pcMod = App.Modules && App.Modules["patrol-checks"];
-          legAssign.legMap[idx].forEach(function (cs) {
+          function renderLegConstruction(cs) {
             var cardEl = document.createElement("div");
             cardEl.className = "pr-leg-cons-card";
 
@@ -4377,7 +4415,7 @@
             leftR.appendChild(tSpan);
             headR.appendChild(leftR);
 
-            var oor = detectOutOfRangeStakeTag(cs.stake, bounds.minM, bounds.maxM);
+            var oor = detectOutOfRangeStakeTag(cs.stake, bounds.minM, bounds.maxM, parsedStakes.get(cs));
             var stLabel = cs.exitStatus === "已撤场" ? "已撤场"
               : cs.entryStatus === "不进场" ? "不进场"
                 : cs.stage || (cs.entryStatus === "已进场" ? (cs.status || "在施") : "待确认进场");
@@ -4562,13 +4600,16 @@
             barR.appendChild(rightActs);
             cardEl.appendChild(barR);
             legCardBox.appendChild(cardEl);
+          }
+          legAssign.legMap[idx].forEach(function (cs) {
+            details.push(function () { renderLegConstruction(cs); });
           });
-          root.appendChild(legCardBox);
+          slot.parentNode.insertBefore(legCardBox, slot);
         }
         if (trackIssuesOn && issueAssign.legMap[idx] && issueAssign.legMap[idx].length > 0) {
           var legIssBox = document.createElement("div");
           legIssBox.className = "pr-inline-leg-cons is-issue-leg";
-          issueAssign.legMap[idx].forEach(function (ev) {
+          function renderLegIssue(ev) {
             var eCard = document.createElement("div");
             eCard.className = "pr-leg-cons-card is-issue";
             var eh = document.createElement("div"); eh.className = "pr-leg-cons-head";
@@ -4595,9 +4636,15 @@
             eOps.appendChild(openB); eOps.appendChild(insEB);
             eCard.appendChild(eOps);
             legIssBox.appendChild(eCard);
+          }
+          issueAssign.legMap[idx].forEach(function (ev) {
+            details.push(function () { renderLegIssue(ev); });
           });
-          root.appendChild(legIssBox);
+          slot.parentNode.insertBefore(legIssBox, slot);
         }
+      }
+
+      function renderStationEntry(e, idx) {
         if (!e.skipped) seq += 1;
         var dir = dirToLabel(e.direction || effDirs[idx] || "广州方向");
         var isExpanded = sharedExpandedEntryId === e.entryId;
@@ -5350,6 +5397,9 @@
       }
 
       if (trackIssuesOn && issueAssign.unassigned.length > 0) {
+        details.push(renderUnassignedIssues);
+      }
+      function renderUnassignedIssues() {
         var unIssDet = document.createElement("details");
         unIssDet.className = "pr-rel-bar";
         var unIssSum = document.createElement("summary");
@@ -5371,7 +5421,9 @@
         unIssDet.appendChild(unIssBody);
         root.appendChild(unIssDet);
       }
-      // 本班待检与长期施工：包含长期/过夜、待整改、在施、以及今日/本班待进场施工（解决跨午夜班次日期差导致 07:00 施工漏显）
+      details.push(renderPendingConstruction);
+      function renderPendingConstruction() {
+      // 本班待检与长期施工：兼容跨午夜班次日期。
       var realTodayStr = formatIsoWithOffset(nowScopeMs).slice(0, 10);
       var realTomorrowStr = formatIsoWithOffset(nowScopeMs + 86400000).slice(0, 10);
       var shiftPendingSites = allSites.filter(function (cs) {
@@ -5413,7 +5465,7 @@
           shiftPendingSites.forEach(function (cs) {
             var dLbl = dirToLabel(cs.direction || "");
             if (dLbl !== curDirLbl && dLbl !== "双向") return;
-            var ps = parseStakeFirstAndAll(cs.stake || "");
+            var ps = parsedStakes.get(cs);
             if (ps.all.length === 0) return;
             var coneM = isCurAsc ? Math.min.apply(null, ps.all) : Math.max.apply(null, ps.all);
             var delta = isCurAsc ? (coneM - refStakeM) : (refStakeM - coneM);
@@ -5436,7 +5488,7 @@
 
         shiftPendingSites.forEach(function (cs) {
           if (pinnedIdSet.has(String(cs.id))) return;
-          var parsedS = parseStakeFirstAndAll(cs.stake || "");
+          var parsedS = parsedStakes.get(cs);
           var dLbl = dirToLabel(cs.direction || "");
           if (parsedS.all.length === 0 || (dLbl !== "广州方向" && dLbl !== "广西方向")) {
             unknownBucket.push(cs);
@@ -5523,7 +5575,7 @@
             addPill(String(cs.contractor).trim().slice(0, 26));
           }
           if (crossMid) addPill("跨段", "is-warn");
-          var oor = detectOutOfRangeStakeTag(cs.stake, bounds.minM, bounds.maxM);
+          var oor = detectOutOfRangeStakeTag(cs.stake, bounds.minM, bounds.maxM, parsedStakes.get(cs));
           if (oor) addPill(oor, "is-warn");
           if (pillBar.childNodes.length > 0) cardEl.appendChild(pillBar);
 
@@ -5648,7 +5700,9 @@
           pinHead.appendChild(App.UI.createBadge(pinnedUpNext.length + " 处", "danger"));
           pinGroup.appendChild(pinHead);
           pinnedUpNext.forEach(function (it) {
-            pinGroup.appendChild(renderSiteCardV2(it.cs, false, pCtxNow ? pCtxNow.currentDirection : "", it));
+            details.push(function () {
+              pinGroup.appendChild(renderSiteCardV2(it.cs, false, pCtxNow ? pCtxNow.currentDirection : "", it));
+            });
           });
           pendingBox.appendChild(pinGroup);
         }
@@ -5665,7 +5719,7 @@
           gHead.appendChild(gCnt);
           gEl.appendChild(gHead);
           lg.items.forEach(function (it) {
-            gEl.appendChild(renderSiteCardV2(it.cs, it.crossMid, lg.dir, null));
+            details.push(function () { gEl.appendChild(renderSiteCardV2(it.cs, it.crossMid, lg.dir, null)); });
           });
           pendingBox.appendChild(gEl);
         });
@@ -5678,11 +5732,15 @@
           uHead.appendChild(uTitle);
           uHead.appendChild(App.UI.createBadge(unknownBucket.length + " 处", "warning"));
           uEl.appendChild(uHead);
-          unknownBucket.forEach(function (cs) { uEl.appendChild(renderSiteCardV2(cs, false, "")); });
+          unknownBucket.forEach(function (cs) {
+            details.push(function () { uEl.appendChild(renderSiteCardV2(cs, false, "")); });
+          });
           pendingBox.appendChild(uEl);
         }
         root.appendChild(pendingBox);
       }
+      }
+      if (details.length) nextFrame(function () { nextFrame(fillDetailBatch); });
     }
 
     rerender();
@@ -5694,6 +5752,7 @@
   }
 
   function openPatrolRouteModal() {
+    repairActiveRunOnLoad(true);
     var activeView = "timeline";
     var body = document.createElement("div");
     body.className = "section-stack pr-root";
@@ -5923,6 +5982,8 @@
     startFreshRunForShift: startFreshRunForShift,
     renderInlineTimeline: renderInlineTimeline,
     renderAccordionTimeline: renderAccordionTimeline,
+    repairPatrolRunEntries: repairPatrolRunEntries,
+    repairActiveRunOnLoad: repairActiveRunOnLoad,
     openPatrolRouteModal: openPatrolRouteModal
   };
 })(window);

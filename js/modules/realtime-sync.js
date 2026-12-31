@@ -359,10 +359,11 @@
         throw new Error("云端数据未能保存到本机，请检查存储空间或权限后重试同步");
       }
       writeJsonSafe(TOMBSTONE_KEY, mergedTombs);
-      App.Storage.saveQuickTags(merged.quickTags);
-      App.Storage.saveShiftReminders(merged.shiftReminders);
-      App.Storage.saveVehicles(merged.vehicles || []);
-      if (App.Storage.saveServiceAreas) App.Storage.saveServiceAreas(merged.serviceAreas || []);
+      var applied = { data: merged.data };
+      if (App.Storage.saveQuickTags(merged.quickTags)) applied.quickTags = merged.quickTags;
+      if (App.Storage.saveShiftReminders(merged.shiftReminders)) applied.shiftReminders = merged.shiftReminders;
+      if (App.Storage.saveVehicles(merged.vehicles || [])) applied.vehicles = merged.vehicles || [];
+      if (App.Storage.saveServiceAreas && App.Storage.saveServiceAreas(merged.serviceAreas || [])) applied.serviceAreas = merged.serviceAreas || [];
       if (App.Storage.saveCompQuickTags && Array.isArray(merged.compQuickTags)) {
         App.Storage.saveCompQuickTags(merged.compQuickTags);
       }
@@ -375,11 +376,14 @@
         }
         App.Storage.saveSquadSettings(merged.squadSettings);
       }
-      App.Storage.saveWeekdayReminders(merged.weekdayReminders);
+      if (App.Storage.saveWeekdayReminders(merged.weekdayReminders)) applied.weekdayReminders = merged.weekdayReminders;
 
       // 合并自定义数据库
       if (rawObj.customDb && App.CustomDB && typeof App.CustomDB.mergePayload === "function") {
-        App.CustomDB.mergePayload(rawObj.customDb, "merge");
+        var customDb = App.CustomDB.mergePayload(rawObj.customDb, "merge");
+        if (customDb && customDb.lists && Array.isArray(customDb.lists.issueQuickTags)) {
+          applied.quickTags = customDb.lists.issueQuickTags.slice();
+        }
       }
 
       // 合并清障/桥涵明细与监控模板
@@ -457,9 +461,13 @@
         }
       }
 
-      if (typeof App.reloadStateFromStorage === "function") {
+      if (typeof App.adoptMergedSyncData === "function") App.adoptMergedSyncData(applied);
+      if (typeof App.queueStorageReload === "function") {
+        App.queueStorageReload();
+      } else if (typeof App.reloadStateFromStorage === "function") {
         App.reloadStateFromStorage({ skipIfEditingModal: true });
       }
+      broadcastLocalBus("CLOUD_SYNCED");
       return merged.stats || { added: 0, updated: 0, skipped: 0 };
     } finally {
       suppressMutationHook = false;
@@ -719,7 +727,6 @@
           lastDevice: remoteDevice || loadSyncState().lastDevice
         });
         if (hasNewerChanges) schedulePendingPush();
-        broadcastLocalBus("CLOUD_SYNCED");
         if (!options.silent && App.UI) {
           var changeTxt = (mergeStats.added + mergeStats.updated) > 0
             ? "（拉取新增 " + mergeStats.added + " / 更新 " + mergeStats.updated + "）"
@@ -1322,7 +1329,9 @@
         bc.onmessage = function (ev) {
           var msg = ev && ev.data;
           if (!msg || msg.tabId === TAB_ID) return;
-          if (typeof App.reloadStateFromStorage === "function") {
+          if (typeof App.queueStorageReload === "function") {
+            App.queueStorageReload();
+          } else if (typeof App.reloadStateFromStorage === "function") {
             App.reloadStateFromStorage({ skipIfEditingModal: true });
           }
         };

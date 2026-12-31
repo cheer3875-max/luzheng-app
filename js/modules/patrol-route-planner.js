@@ -1654,12 +1654,13 @@
     activeRouteId = String(id || "");
   }
 
-  function getActiveRouteSummary() {
+  function getActiveRouteSummary(options) {
     const routes = loadPresetRoutes();
     const activeRoute = routes.find(function (r) { return r.id === activeRouteId; }) || routes[0] || null;
     if (!activeRoute) {
       return null;
     }
+    if (options && options.metadataOnly) return { name: activeRoute.name };
     const plan = planRouteLegs(activeRoute.start, activeRoute.turn, activeRoute.end, {
       turn2Raw: activeRoute.turn2,
       includeNormalCz: routeIncludeNormalCz,

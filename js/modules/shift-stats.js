@@ -1524,11 +1524,13 @@
     const safeData = data || {};
     const rawHistory = Array.isArray(safeData.shiftHistory) ? safeData.shiftHistory.slice() : [];
     const histIdSet = new Set(rawHistory.map(function (x) { return x && x.id; }).filter(Boolean));
-    const legacyLogs = (Array.isArray(safeData.shiftLogs) ? safeData.shiftLogs : [])
-      .filter(function (lg) { return lg && (!lg.id || !histIdSet.has(lg.id)); })
+    const legacy = (Array.isArray(safeData.shiftLogs) ? safeData.shiftLogs : [])
+      .filter(function (lg) { return lg && (!lg.id || !histIdSet.has(lg.id)); });
+    const compIndex = legacy.length ? indexShiftCompensations() : null;
+    const legacyLogs = legacy
       .map(function (lg) {
         const lDs = normalizeDailySummary(lg);
-        const lComp = getLinkedCompensationTotals(lg.date, lg.shiftKey, lDs);
+        const lComp = getLinkedCompensationTotals(lg.date, lg.shiftKey, lDs, compIndex);
         const lKm = calculateMileageSummary(lg).total;
         return {
           id: lg.id || App.Utils.generateId("legacy"),
@@ -1552,6 +1554,14 @@
         };
       });
     return rawHistory.concat(legacyLogs);
+  }
+
+  function countMergedShiftHistory(data) {
+    const archived = Array.isArray(data.shiftHistory) ? data.shiftHistory : [];
+    const ids = new Set(archived.map(function (row) { return row && row.id; }).filter(Boolean));
+    return (Array.isArray(data.shiftLogs) ? data.shiftLogs : []).reduce(function (count, row) {
+      return count + (row && (!row.id || !ids.has(row.id)) ? 1 : 0);
+    }, archived.length);
   }
 
   /**
@@ -1873,9 +1883,23 @@
    * @param {{compensationAmount?: number, compensationCases?: number}} [fallback] - 无联动记录时的历史回退值
    * @returns {{amount: number, cases: number, hasLinkedRecords: boolean}} 实时汇总结果
    */
-  function getLinkedCompensationTotals(dateStr, shiftKey, fallback) {
+  function indexShiftCompensations() {
     const data = App.getData ? App.getData() : null;
-    const comps = data && Array.isArray(data.compensations) ? data.compensations : [];
+    const index = new Map();
+    (data && Array.isArray(data.compensations) ? data.compensations : []).forEach(function (rec) {
+      if (!rec || typeof rec !== "object") return;
+      if (!index.has(rec.shiftDate)) index.set(rec.shiftDate, new Map());
+      const byShift = index.get(rec.shiftDate);
+      if (!byShift.has(rec.shiftKey)) byShift.set(rec.shiftKey, []);
+      byShift.get(rec.shiftKey).push(rec);
+    });
+    return index;
+  }
+
+  function getLinkedCompensationTotals(dateStr, shiftKey, fallback, index) {
+    const data = App.getData ? App.getData() : null;
+    const comps = index ? ((index.get(dateStr) && index.get(dateStr).get(shiftKey)) || [])
+      : (data && Array.isArray(data.compensations) ? data.compensations : []);
     let amount = 0;
     let cases = 0;
     let insuranceCases = 0;
@@ -4554,7 +4578,6 @@
         dualBtnPatrol.focus();
       }
     });
-    refreshDualTabBadges();
     switchDualTab(currentDualTab, { skipFocus: true });
 
     const sqCfgHoliday =
@@ -4820,7 +4843,7 @@
         saveLastCrewName(current.crewName);
       }
       const activeRouteInfo =
-        pcMod && typeof pcMod.getActiveRouteSummary === "function" ? pcMod.getActiveRouteSummary() : null;
+        pcMod && typeof pcMod.getActiveRouteSummary === "function" ? pcMod.getActiveRouteSummary({ metadataOnly: true }) : null;
 
       const curShiftIdForExp = String(current.shiftId || (current.date + "_" + current.shiftKey) || "");
       if (curShiftIdForExp && lastExpandedShiftId !== curShiftIdForExp) {
@@ -7216,7 +7239,6 @@
     wrap.appendChild(counterCard);
 
     // ==================== 4.8 统一合并的「历史班次台账与汇总」（兼容展示 shiftHistory 与历史 shiftLogs） ====================
-    const allHistory = getMergedShiftHistory(data);
     const ledgerCard = document.createElement("section");
     ledgerCard.className = "card";
 
@@ -7227,7 +7249,7 @@
 
     const ledgerTitle = document.createElement("h2");
     ledgerTitle.className = "card-title";
-    ledgerTitle.textContent = "历史班次台账与汇总（" + allHistory.length + "）";
+    ledgerTitle.textContent = "历史班次台账与汇总（" + countMergedShiftHistory(data) + "）";
 
     const ledgerOps = document.createElement("div");
     ledgerOps.className = "badge-row";
@@ -7251,19 +7273,31 @@
     ledgerHead.appendChild(ledgerOps);
     ledgerCard.appendChild(ledgerHead);
 
+    let ledgerBody = null;
+    function updateLedger() {
+      ledgerToggleBtn.textContent = historyLedgerExpanded ? "收起 ▲" : "展开 ▼";
+      ledgerToggleBtn.setAttribute("aria-expanded", String(historyLedgerExpanded));
+      if (ledgerBody) ledgerBody.remove();
+      ledgerBody = null;
+      if (historyLedgerExpanded) {
+        ledgerBody = buildHistoryLedgerDetails(data, current, updateLedger);
+        ledgerCard.appendChild(ledgerBody);
+      }
+    }
+    ledgerToggleBtn.addEventListener("click", function () {
+      historyLedgerExpanded = !historyLedgerExpanded;
+      updateLedger();
+    });
+    updateLedger();
+    wrap.appendChild(ledgerCard);
+    container.appendChild(dualRoot);
+  }
+
+  function buildHistoryLedgerDetails(data, current, refreshLedger) {
+    const allHistory = getMergedShiftHistory(data);
     const ledgerBody = document.createElement("div");
     ledgerBody.className = "section-stack";
     ledgerBody.style.marginTop = "10px";
-    ledgerBody.hidden = !historyLedgerExpanded;
-    ledgerBody.style.display = historyLedgerExpanded ? "flex" : "none";
-
-    ledgerToggleBtn.addEventListener("click", function () {
-      historyLedgerExpanded = !historyLedgerExpanded;
-      ledgerBody.hidden = !historyLedgerExpanded;
-      ledgerBody.style.display = historyLedgerExpanded ? "flex" : "none";
-      ledgerToggleBtn.textContent = historyLedgerExpanded ? "收起 ▲" : "展开 ▼";
-    });
-
     // 计算日期范围
     const nowDt = new Date();
     const monthPrefix = nowDt.getFullYear() + "-" + String(nowDt.getMonth() + 1).padStart(2, "0");
@@ -7289,7 +7323,7 @@
     rangeSel.value = histRangePreset;
     rangeSel.addEventListener("change", function () {
       histRangePreset = rangeSel.value;
-      App.renderCurrentTab();
+      refreshLedger();
     });
 
     const crewFilterSel = document.createElement("select");
@@ -7309,7 +7343,7 @@
     crewFilterSel.value = histCrewFilter;
     crewFilterSel.addEventListener("change", function () {
       histCrewFilter = crewFilterSel.value;
-      App.renderCurrentTab();
+      refreshLedger();
     });
 
     filterRow.appendChild(rangeSel);
@@ -7334,7 +7368,7 @@
     shiftFilterSel.value = histShiftFilter;
     shiftFilterSel.addEventListener("change", function () {
       histShiftFilter = shiftFilterSel.value;
-      App.renderCurrentTab();
+      refreshLedger();
     });
 
     const exportLedgerCsvBtn = document.createElement("button");
@@ -7364,12 +7398,12 @@
       sIn.type = "date";
       sIn.className = "form-control";
       sIn.value = histCustomStart;
-      sIn.addEventListener("change", function () { histCustomStart = sIn.value; App.renderCurrentTab(); });
+      sIn.addEventListener("change", function () { histCustomStart = sIn.value; refreshLedger(); });
       const eIn = document.createElement("input");
       eIn.type = "date";
       eIn.className = "form-control";
       eIn.value = histCustomEnd;
-      eIn.addEventListener("change", function () { histCustomEnd = eIn.value; App.renderCurrentTab(); });
+      eIn.addEventListener("change", function () { histCustomEnd = eIn.value; refreshLedger(); });
       customDateRow.appendChild(sIn);
       customDateRow.appendChild(eIn);
       ledgerBody.appendChild(customDateRow);
@@ -7460,7 +7494,7 @@
       emp.textContent = "当前筛选条件下暂无已归档班次记录。点击上方「归档本班并开启下一班」即可生成独立台账。";
       ledgerBody.appendChild(emp);
     } else {
-      filteredHistory.forEach(function (h) {
+      function appendHistoryRow(h) {
         const sMeta = SHIFT_MAP[h.shiftKey] || SHIFTS[0];
         const st = h.stats23 || {};
         const item = document.createElement("div");
@@ -7559,13 +7593,23 @@
         row.appendChild(ops);
         item.appendChild(row);
         ledgerBody.appendChild(item);
-      });
+      }
+      let rowCount = 0;
+      const moreRows = document.createElement("button");
+      moreRows.type = "button";
+      moreRows.className = "btn btn-sm btn-outline";
+      moreRows.textContent = "加载更多";
+      function appendNextPage() {
+        moreRows.remove();
+        const nextPage = filteredHistory.slice(rowCount, rowCount + 20);
+        nextPage.forEach(appendHistoryRow);
+        rowCount += nextPage.length;
+        if (rowCount < filteredHistory.length) ledgerBody.appendChild(moreRows);
+      }
+      moreRows.addEventListener("click", appendNextPage);
+      appendNextPage();
     }
-
-    ledgerCard.appendChild(ledgerBody);
-    wrap.appendChild(ledgerCard);
-
-    container.appendChild(dualRoot);
+    return ledgerBody;
   }
 
   // 区间/月度汇总与 CSV 导出已独立拆至 js/modules/shift-range-summary.js

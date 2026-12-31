@@ -2975,11 +2975,13 @@
           if (hay.indexOf(kwNorm) === -1) return false;
         }
         return true;
-      })
-      .sort(function (a, b) {
-        if (siteSort === "stake_asc" || siteSort === "stake_desc") {
-          const sa = parseStakeNum(a);
-          const sb = parseStakeNum(b);
+      });
+    const sortByStake = siteSort === "stake_asc" || siteSort === "stake_desc";
+    const sortStakes = sortByStake ? new Map(filtered.map(function (site) { return [site, parseStakeNum(site)]; })) : null;
+    filtered.sort(function (a, b) {
+        if (sortStakes) {
+          const sa = sortStakes.get(a);
+          const sb = sortStakes.get(b);
           if (sa !== null && sb === null) return -1;
           if (sa === null && sb !== null) return 1;
           if (sa !== null && sb !== null && sa !== sb) {

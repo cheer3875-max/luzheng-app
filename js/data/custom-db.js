@@ -534,15 +534,53 @@
 
   function _rf() { return App.RoadFeatures || null; }
 
-  function loadRawStore() {
-    var parsed = null;
+  var storeReadCache = null;
+
+  function invalidateStoreReadCache() {
+    storeReadCache = null;
+  }
+
+  if (typeof global.addEventListener === "function") {
+    global.addEventListener("storage", function (event) {
+      if (event.key === STORAGE_KEY || event.key === null) invalidateStoreReadCache();
+    });
+  }
+
+  function readStoreSnapshot() {
+    var txt;
     try {
-      var txt = global.localStorage ? global.localStorage.getItem(STORAGE_KEY) : null;
-      if (txt) parsed = JSON.parse(txt);
+      txt = global.localStorage ? global.localStorage.getItem(STORAGE_KEY) : null;
     } catch (_) {
-      parsed = null;
+      return { data: {}, sections: {} };
     }
+    if (storeReadCache && storeReadCache.text === txt) return storeReadCache;
+    var parsed;
+    try { if (txt) parsed = JSON.parse(txt); } catch (_) {}
     var base = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    storeReadCache = { text: txt, data: base, sections: {} };
+    return storeReadCache;
+  }
+
+  function cloneStoreValue(value) {
+    if (Array.isArray(value)) return value.map(cloneStoreValue);
+    if (!value || typeof value !== "object") return value;
+    return Object.fromEntries(Object.keys(value).map(function (key) {
+      return [key, cloneStoreValue(value[key])];
+    }));
+  }
+
+  function readStoreSection(key, dependency, normalize) {
+    var snapshot = readStoreSnapshot();
+    var section = snapshot.sections[key];
+    if (!section || section.dependency !== dependency) {
+      section = { dependency: dependency, value: normalize(snapshot.data[key]) };
+      snapshot.sections[key] = section;
+    }
+    return cloneStoreValue(section.value);
+  }
+
+  function loadRawStore() {
+    var base = cloneStoreValue(readStoreSnapshot().data);
     var lists = base.lists && typeof base.lists === "object" && !Array.isArray(base.lists) ? base.lists : {};
     var seededTpls = ensureBuiltinTemplates(base.reportTemplates);
     var migratedTpls = migrateLegacyTemplatesOnce(seededTpls);
@@ -587,6 +625,7 @@
   }
 
   function saveRawStore(store, opts) {
+    invalidateStoreReadCache();
     var rf = _rf();
     var geo = App.GeoUtils || null;
     var normalized = {
@@ -2305,7 +2344,13 @@
   }
 
   function getRoadTagDefs() { return loadRawStore().roadTagDefs || []; }
-  function getRoadFeatureZones() { return loadRawStore().roadFeatureZones || []; }
+  function getRoadFeatureZones() {
+    var rf = _rf();
+    return readStoreSection("roadFeatureZones", rf, function (list) {
+      if (!Array.isArray(list)) return [];
+      return rf ? list.map(rf.normalizeRoadZone).filter(Boolean) : list;
+    });
+  }
   function getStakeAnchors() { return loadRawStore().stakeAnchors || []; }
   function getDriverClaims() { return loadRawStore().driverClaims || []; }
   function saveRoadTagDefs(list) {
@@ -2571,8 +2616,16 @@
     return norm;
   }
 
-  function getPatrolRouteTemplates() { return loadRawStore().patrolRouteTemplates || []; }
-  function getPatrolRouteRuns() { return loadRawStore().patrolRouteRuns || []; }
+  function getPatrolRouteTemplates() {
+    return readStoreSection("patrolRouteTemplates", null, function (list) {
+      return Array.isArray(list) ? list.map(normalizePatrolRouteTemplate).filter(Boolean) : [];
+    });
+  }
+  function getPatrolRouteRuns() {
+    return readStoreSection("patrolRouteRuns", null, function (list) {
+      return Array.isArray(list) ? list.map(normalizePatrolRouteRun).filter(Boolean) : [];
+    });
+  }
   function savePatrolRouteTemplate(tpl) {
     var norm = normalizePatrolRouteTemplate(tpl);
     if (!norm) return null;
@@ -2599,7 +2652,13 @@
     return true;
   }
   function savePatrolRouteRun(run) {
-    var norm = normalizePatrolRouteRun(run);
+    var staged = run;
+    var routeUI = App.PatrolRouteUI;
+    if (run && typeof run === "object" && routeUI && typeof routeUI.repairPatrolRunEntries === "function") {
+      staged = Object.assign({}, run, { status: run.status === "finished" ? "finished" : "active" });
+      routeUI.repairPatrolRunEntries(staged);
+    }
+    var norm = normalizePatrolRouteRun(staged);
     if (!norm) return null;
     norm.updatedAt = Number(norm.updatedAt) || Date.now();
     var s = loadRawStore();
@@ -2725,7 +2784,7 @@
   }
 
   function getTollGateRules() {
-    var list = loadRawStore().tollGateRules || [];
+    var list = readStoreSection("tollGateRules", null, ensureBuiltinTollGateRules);
     return list.filter(function (r) { return r && !r.deleted; });
   }
 

@@ -112,13 +112,13 @@
     return { occupied: occ.sort(function (a, b) { return a - b; }), emergency: emergency, closure: closure, multiLane: multiLane, unparsed: unparsed, raw: s };
   }
 
-  function parseConstructionTime(rawSchedule, site, nowMs, cfg) {
+  function parseConstructionTime(schedule, site, nowMs, cfg) {
     var rc = getRiskConfig(cfg);
-    var s = String(rawSchedule || "").replace(/：/g, ":").replace(/－/g, "-").trim();
+    var s = schedule.text;
     var now = typeof nowMs === "number" && isFinite(nowMs) ? nowMs : Date.now();
     var isExplicitLong = Boolean(site && (site.isLongTerm || /长期|过夜|不撤除|跨日/.test(String(site.termType || "") + " " + s)));
 
-    var dates = s.match(/(\d{4})[.\/\-](\d{1,2})[.\/\-](\d{1,2})/g) || [];
+    var dates = schedule.dates;
     var normDates = dates.map(function (d) {
       var p = d.split(/[.\/\-]/);
       return p[0] + "-" + String(p[1]).padStart(2, "0") + "-" + String(p[2]).padStart(2, "0");
@@ -177,7 +177,17 @@
     };
   }
 
-  function detectFeatureTags(site, stakeInfo) {
+  function loadFeatureZones() {
+    try {
+      var db = App.CustomDB;
+      var zones = db && typeof db.getRoadFeatureZones === "function" ? db.getRoadFeatureZones() : null;
+      return Array.isArray(zones) ? zones : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function detectFeatureTags(site, stakeInfo, zones) {
     var tags = [];
     var titleTxt = String((site && (site.title || site.content)) || "");
     if (/隧道|洞口/.test(titleTxt)) tags.push({ kind: "tunnel", label: "标题含:隧道", weak: true });
@@ -185,31 +195,43 @@
     if (/互通|匝道/.test(titleTxt)) tags.push({ kind: "interchange", label: "标题含:互通", weak: true });
     if (/长下坡/.test(titleTxt)) tags.push({ kind: "downgrade", label: "标题含:长下坡", weak: true });
     // 叠加道路特征区段命中（如仓库已挂载 App.CustomDB.getRoadFeatureZones）
-    if (stakeInfo && stakeInfo.valid && App.CustomDB && typeof App.CustomDB.getRoadFeatureZones === "function") {
-      try {
-        var zones = App.CustomDB.getRoadFeatureZones() || [];
-        zones.forEach(function (z) {
-          if (!z || z.deleted || z.enabled === false) return;
-          if (typeof z.startM === "number" && typeof z.endM === "number" && stakeInfo.maxM >= z.startM && stakeInfo.minM <= z.endM) {
-            tags.push({ kind: "zone", label: z.title || "特征区段", weak: false });
-          }
-        });
-      } catch (_) {}
+    if (stakeInfo && stakeInfo.valid) {
+      zones.forEach(function (z) {
+        if (!z || z.deleted || z.enabled === false) return;
+        if (typeof z.startM === "number" && typeof z.endM === "number" && stakeInfo.maxM >= z.startM && stakeInfo.minM <= z.endM) {
+          tags.push({ kind: "zone", label: z.title || "特征区段", weak: false });
+        }
+      });
     }
     return tags;
   }
 
+  function prepareConstruction(site) {
+    var text = String((site && site.schedule) || "").replace(/：/g, ":").replace(/－/g, "-").trim();
+    var dates = Array.from(text.matchAll(/\d{4}[./-]\d{1,2}[./-]\d{1,2}/g));
+    return {
+      stake: parseStakeInfo(site && site.stake),
+      lanes: parseLaneOccupancy(site && site.lanes),
+      schedule: { text: text, dates: dates.map(function (match) { return match[0]; }), dateHits: dates }
+    };
+  }
+
   function analyzeConstruction(site, context) {
+    var prepared = prepareConstruction(site);
+    return analyzePreparedConstruction(site, context, prepared, prepared.stake.valid ? loadFeatureZones() : []);
+  }
+
+  function analyzePreparedConstruction(site, context, prepared, zones) {
     var ctx = context || {};
     var cfg = getRiskConfig(ctx.config);
-    var stake = parseStakeInfo(site && site.stake);
+    var stake = prepared.stake;
     var laneCountInfo = resolveLaneCount(stake.minM, stake.maxM, cfg, site && site.lineCode);
-    var lanesRaw = parseLaneOccupancy(site && site.lanes);
+    var lanesRaw = prepared.lanes;
     var lanes = Object.assign({}, lanesRaw, laneCountInfo, {
       laneOverflow: lanesRaw.occupied.some(function (lane) { return lane > laneCountInfo.laneCount; })
     });
-    var time = parseConstructionTime(site && site.schedule, site, ctx.nowMs, cfg);
-    var features = detectFeatureTags(site, stake);
+    var time = parseConstructionTime(prepared.schedule, site, ctx.nowMs, cfg);
+    var features = detectFeatureTags(site, stake, zones);
     var w = cfg.weights;
 
     var score = 0;
@@ -277,13 +299,13 @@
    * 将明确日期和作业时间整理成半开区间。日期范围加时段表示每天作业；
    * 两端分别给出日期和时间时表示连续施工。
    */
-  function parseConflictSchedule(site) {
+  function parseConflictSchedule(site, schedule) {
     var dateSize = 1440;
     var datePattern = "\\d{4}[./-]\\d{1,2}[./-]\\d{1,2}";
     var clockPattern = "\\d{1,2}:\\d{2}(?:[:：]\\d{2})?";
     var separator = "\\s*[-–—~～至到]\\s*";
-    var text = String(site.schedule || "").replace(/年|月/g, "-").replace(/日/g, " ")
-      .replace(/：/g, ":").replace(/－/g, "-");
+    var source = schedule ? schedule.text : String(site.schedule || "").replace(/：/g, ":").replace(/－/g, "-");
+    var text = source.replace(/年|月/g, "-").replace(/日/g, " ");
     function day(value) {
       var parts = value.split(/[./-]/).map(Number);
       var iso = parts[0] + "-" + String(parts[1]).padStart(2, "0") + "-" + String(parts[2]).padStart(2, "0");
@@ -306,7 +328,7 @@
       return to > start ? [{ first: startDay, last: startDay, from: start, to: to }] : [];
     }
 
-    var dateHits = Array.from(text.matchAll(new RegExp(datePattern, "g")));
+    var dateHits = schedule && text === source ? schedule.dateHits : Array.from(text.matchAll(new RegExp(datePattern, "g")));
     var clockIndex = text.search(new RegExp(clockPattern));
     if (dateHits.length > 1 && clockIndex >= 0 && clockIndex < dateHits[1].index) {
       if (clockIndex < dateHits[0].index) return [];
@@ -347,7 +369,7 @@
     });
   }
 
-  function collectConstructionConflicts(sites, context) {
+  function collectConstructionConflicts(sites, context, preparedSites) {
     var ctx = context || {};
     var project = App.ProjectConfig;
     var active = project && typeof project.getActiveProjectContext === "function"
@@ -358,7 +380,7 @@
     var conflicts = [];
     var confirmed = new Set();
     var pending = new Set();
-    (Array.isArray(sites) ? sites : []).forEach(function (site) {
+    (Array.isArray(sites) ? sites : []).forEach(function (site, index) {
       if (!site || site.deleted || site.deletedAt) return;
       var hasScopeConfig = (!site.orgId || site.orgId === scope.orgId) &&
         (!site.projectId || site.projectId === scope.projectId);
@@ -370,39 +392,82 @@
         ? (project.resolveConstructionDirection(site.directionCode, config) ||
         project.resolveConstructionDirection(site.direction, config))
         : (explicitDirection ? { code: explicitDirection, both: false } : null);
-      var stake = parseStakeInfo(site.stake);
+      var prepared = preparedSites ? preparedSites[index] : prepareConstruction(site);
+      var stake = prepared.stake;
       if (!line || !direction || !stake.valid) return;
       var key = JSON.stringify([site.orgId || scope.orgId, site.projectId || scope.projectId,
         site.squadId || scope.squadId, line]);
       if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push({ site: site, direction: direction, stake: stake, time: parseConflictSchedule(site) });
+      groups.get(key).push({ site: site, direction: direction, stake: stake, lanes: prepared.lanes,
+        time: parseConflictSchedule(site, prepared.schedule), index: index });
     });
     groups.forEach(function (group) {
-      for (var i = 0; i < group.length; i++) {
-        var a = group[i];
-        for (var j = i + 1; j < group.length; j++) {
-          var b = group[j];
-          if (a.direction.code !== b.direction.code && !a.direction.both && !b.direction.both) continue;
-          var overlapStart = Math.max(a.stake.minM, b.stake.minM);
-          var overlapEnd = Math.min(a.stake.maxM, b.stake.maxM);
-          if (overlapStart > overlapEnd) continue;
-          if (!a.time.length || !b.time.length) {
-            pending.add(a.site);
-            pending.add(b.site);
-            continue;
+      var byDirection = new Map();
+      var both = [];
+      var matches = [];
+      group.sort(function (a, b) { return a.stake.minM - b.stake.minM || a.index - b.index; });
+      group.forEach(function (item) {
+        if (item.direction.both) {
+          both.push(item);
+        } else {
+          if (!byDirection.has(item.direction.code)) byDirection.set(item.direction.code, []);
+          byDirection.get(item.direction.code).push(item);
+        }
+      });
+      function checkPair(a, b) {
+        var overlapStart = Math.max(a.stake.minM, b.stake.minM);
+        var overlapEnd = Math.min(a.stake.maxM, b.stake.maxM);
+        if (overlapStart > overlapEnd) return;
+        if (!a.time.length || !b.time.length) {
+          pending.add(a.site);
+          pending.add(b.site);
+          return;
+        }
+        if (!schedulesOverlap(a.time, b.time)) return;
+        var first = a.index < b.index ? a : b;
+        var second = first === a ? b : a;
+        confirmed.add(first.site);
+        confirmed.add(second.site);
+        matches.push({ first: first, second: second, overlapKm: Math.round((overlapEnd - overlapStart) / 10) / 100 });
+      }
+      function scanBucket(bucket) {
+        for (var i = 0; i < bucket.length; i++) {
+          var a = bucket[i];
+          for (var j = i + 1; j < bucket.length; j++) {
+            // 原判定只接受区间重叠，检测间距为 0 米。
+            if (bucket[j].stake.minM > a.stake.maxM) break;
+            checkPair(a, bucket[j]);
           }
-          if (!schedulesOverlap(a.time, b.time)) continue;
-          var la = parseLaneOccupancy(a.site.lanes);
-          var lb = parseLaneOccupancy(b.site.lanes);
-          confirmed.add(a.site);
-          confirmed.add(b.site);
-          conflicts.push({
-            idA: a.site.id, idB: b.site.id, stakeA: a.site.stake, stakeB: b.site.stake,
-            type: "overlap", overlapKm: Math.round((overlapEnd - overlapStart) / 10) / 100,
-            gapM: 0, sameLane: la.occupied.some(function (lane) { return lb.occupied.indexOf(lane) !== -1; })
-          });
         }
       }
+      scanBucket(both);
+      byDirection.forEach(scanBucket);
+
+      // 双向是通配方向，同方向桶内已计算的配对不再重复。
+      if (both.length && byDirection.size) {
+        var activeBoth = new Set();
+        var activeOneWay = new Set();
+        group.forEach(function (item) {
+          var other = item.direction.both ? activeOneWay : activeBoth;
+          other.forEach(function (candidate) {
+            if (candidate.stake.maxM < item.stake.minM) other.delete(candidate);
+            else checkPair(candidate, item);
+          });
+          (item.direction.both ? activeBoth : activeOneWay).add(item);
+        });
+      }
+
+      // 对外维持旧版按输入顺序输出的配对顺序。
+      matches.sort(function (a, b) {
+        return a.first.index - b.first.index || a.second.index - b.second.index;
+      }).forEach(function (pair) {
+        var a = pair.first, b = pair.second;
+        conflicts.push({
+          idA: a.site.id, idB: b.site.id, stakeA: a.site.stake, stakeB: b.site.stake,
+          type: "overlap", overlapKm: pair.overlapKm, gapM: 0,
+          sameLane: a.lanes.occupied.some(function (lane) { return b.lanes.occupied.indexOf(lane) !== -1; })
+        });
+      });
     });
     return { conflicts: conflicts, confirmed: confirmed, pending: pending };
   }
@@ -414,13 +479,15 @@
   function analyzeConstructionBatch(sites, context) {
     var list = Array.isArray(sites) ? sites : [];
     var byId = {};
-    var pairs = collectConstructionConflicts(list, context);
+    var prepared = list.map(prepareConstruction);
+    var zones = prepared.some(function (item) { return item.stake.valid; }) ? loadFeatureZones() : [];
+    var pairs = collectConstructionConflicts(list, context, prepared);
     var conflicts = pairs.conflicts;
     var conflictWeight = getRiskConfig(context && context.config).weights.conflict;
     var summary = { total: list.length, p1: 0, conflicts: conflicts.length, overnight: 0, overdue: 0, warnings: 0, recordOnlyHigh: 0 };
-    list.forEach(function (s) {
+    list.forEach(function (s, index) {
       if (!s) return;
-      var an = analyzeConstruction(s, context);
+      var an = analyzePreparedConstruction(s, context, prepared[index], zones);
       if (pairs.pending.has(s)) an.warnings.push("时段缺失，冲突待核实");
       if (pairs.confirmed.has(s)) {
         an.warnings.push("存在时空冲突");

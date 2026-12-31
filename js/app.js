@@ -381,6 +381,10 @@
   App.commitData = function () {
     // 存储层已显示失败原因，保留当前页面和内存中的编辑供重试。
     if (!App.Storage.saveData(state.data)) return false;
+    if (viewStorageSnapshot) {
+      const latest = readViewStorage([App.Storage.DATA_KEY]);
+      if (latest) viewStorageSnapshot.set(App.Storage.DATA_KEY, latest.get(App.Storage.DATA_KEY));
+    }
     updateUrgentBadge();
     updateBackupReminderDot();
     App.renderCurrentTab();
@@ -390,34 +394,106 @@
     return true;
   };
 
+  let viewStorageSnapshot = null;
+  let pendingStorageReload = false;
+  let storageReloadTimer = null;
+
+  function getViewStorageKeys() {
+    const store = App.Storage;
+    return [store.DATA_KEY, store.QUICK_TAGS_KEY, store.COMP_QUICK_TAGS_KEY, store.SHIFT_REMINDERS_KEY,
+      store.VEHICLES_KEY, store.SERVICE_AREAS_KEY, store.WEEKDAY_REMINDERS_KEY, store.SQUAD_SETTINGS_KEY,
+      store.SHIFT_DRAFT_KEY, "dutyStatus", "luzheng_obstacle_logs_v1", "luzheng_bridge_logs_v1",
+      "luzheng_monitor_templates_v1", App.CustomDB && App.CustomDB.STORAGE_KEY].filter(Boolean);
+  }
+
+  function readViewStorage(keys) {
+    try {
+      const out = new Map();
+      keys.forEach(function (key) {
+        let raw = global.localStorage.getItem(key);
+        if (raw && App.CustomDB && key === App.CustomDB.STORAGE_KEY) {
+          // 自定义库包头时间会随合并刷新，页面只关心其业务内容。
+          const header = /^\{"version":1,"updatedAt":\d+,/.exec(raw);
+          if (header) raw = raw.slice(header[0].length);
+        }
+        out.set(key, raw);
+      });
+      return out;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function hasProtectedEditor() {
+    const modalRoot = document.getElementById("modal-root");
+    const ae = document.activeElement;
+    return Boolean((modalRoot && modalRoot.children.length) ||
+      (ae && (/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName || "") || ae.isContentEditable)));
+  }
+
+  function repairPatrolOnLoad() {
+    if (App.Storage.isMainDataProtected && App.Storage.isMainDataProtected()) return;
+    if (App.PatrolRouteUI && typeof App.PatrolRouteUI.repairActiveRunOnLoad === "function") {
+      App.PatrolRouteUI.repairActiveRunOnLoad();
+    }
+  }
+
+  App.queueStorageReload = function () {
+    pendingStorageReload = true;
+    if (storageReloadTimer !== null || hasProtectedEditor()) return;
+    storageReloadTimer = global.setTimeout(function () {
+      storageReloadTimer = null;
+      App.reloadStateFromStorage({ skipIfEditingModal: true });
+    }, 40);
+  };
+
+  // 合并结果已落盘。同步只替换内存数据，输入保护由后续页面刷新统一处理。
+  App.adoptMergedSyncData = function (merged) {
+    state.data = merged.data;
+    ["quickTags", "shiftReminders", "vehicles", "serviceAreas", "weekdayReminders"].forEach(function (key) {
+      if (Object.prototype.hasOwnProperty.call(merged, key)) state[key] = merged[key];
+    });
+  };
+
   App.reloadStateFromStorage = function (opts) {
     const options = opts || {};
+    if (options.skipIfEditingModal && hasProtectedEditor()) {
+      pendingStorageReload = true;
+      return false;
+    }
+    pendingStorageReload = false;
+    const snapshot = readViewStorage(getViewStorageKeys());
+    const previous = viewStorageSnapshot;
+    function changed(key) {
+      return !options.skipIfEditingModal || !snapshot || !previous || snapshot.get(key) !== previous.get(key);
+    }
+    if (snapshot && !Array.from(snapshot.keys()).some(changed)) return false;
+
     state.themeMode = loadThemeMode();
     applyTheme();
     applyUiScale(loadUiScale());
-    state.data = App.Storage.loadData();
-    state.quickTags = App.Storage.loadQuickTags();
-    state.shiftReminders = App.Storage.loadShiftReminders();
-    state.vehicles = App.Storage.loadVehicles();
-    state.serviceAreas = App.Storage.loadServiceAreas ? App.Storage.loadServiceAreas() : [];
-    state.weekdayReminders = App.Storage.loadWeekdayReminders();
+    const store = App.Storage;
+    if (changed(store.DATA_KEY)) state.data = store.loadData();
+    if (changed(store.QUICK_TAGS_KEY)) state.quickTags = store.loadQuickTags();
+    if (changed(store.SHIFT_REMINDERS_KEY)) state.shiftReminders = store.loadShiftReminders();
+    if (changed(store.VEHICLES_KEY)) state.vehicles = store.loadVehicles();
+    if (changed(store.SERVICE_AREAS_KEY)) state.serviceAreas = store.loadServiceAreas ? store.loadServiceAreas() : [];
+    if (changed(store.WEEKDAY_REMINDERS_KEY)) state.weekdayReminders = store.loadWeekdayReminders();
     const sm = App.Modules && App.Modules["shift-stats"];
-    if (sm && typeof sm.invalidateDraftCache === "function") {
+    const shiftChanged = changed(store.SHIFT_DRAFT_KEY) || changed("dutyStatus") || changed(store.SQUAD_SETTINGS_KEY);
+    if (shiftChanged && sm && typeof sm.invalidateDraftCache === "function") {
       sm.invalidateDraftCache();
+    }
+    if (shiftChanged || (App.CustomDB && changed(App.CustomDB.STORAGE_KEY))) {
+      runOptionalStartupStep("巡查加载校正", repairPatrolOnLoad);
+      viewStorageSnapshot = readViewStorage(getViewStorageKeys());
+    } else {
+      viewStorageSnapshot = snapshot;
     }
     updateUrgentBadge();
     updateBackupReminderDot();
-    if (options.skipIfEditingModal) {
-      const modalRoot = document.getElementById("modal-root");
-      if (modalRoot && modalRoot.children.length > 0) {
-        return;
-      }
-      const ae = global.document && global.document.activeElement;
-      if (ae && (/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName || "") || ae.isContentEditable)) {
-        return;
-      }
-    }
     App.renderCurrentTab();
+    return true;
   };
 
   /**
@@ -1979,23 +2055,20 @@
       if (event.key === UI_SCALE_KEY) {
         applyUiScale(loadUiScale());
       }
-      if (
-        event.key === App.Storage.DATA_KEY ||
-        event.key === App.Storage.QUICK_TAGS_KEY ||
-        event.key === App.Storage.SHIFT_REMINDERS_KEY ||
-        event.key === App.Storage.VEHICLES_KEY ||
-        event.key === App.Storage.SERVICE_AREAS_KEY ||
-        event.key === App.Storage.WEEKDAY_REMINDERS_KEY ||
-        event.key === App.Storage.SQUAD_SETTINGS_KEY ||
-        event.key === App.Storage.SHIFT_DRAFT_KEY ||
-        event.key === "dutyStatus" ||
-        event.key === "luzheng_obstacle_logs_v1" ||
-        event.key === "luzheng_bridge_logs_v1" ||
-        (App.CustomDB && event.key === App.CustomDB.STORAGE_KEY)
-      ) {
-        App.reloadStateFromStorage({ skipIfEditingModal: true });
+      if (event.key === null || getViewStorageKeys().indexOf(event.key) !== -1) {
+        App.queueStorageReload();
       }
     });
+    function resumeStorageReload() {
+      if (pendingStorageReload) App.queueStorageReload();
+    }
+    document.addEventListener("focusout", function () {
+      if (pendingStorageReload) global.setTimeout(resumeStorageReload, 0);
+    });
+    const modalRoot = document.getElementById("modal-root");
+    if (modalRoot && typeof global.MutationObserver === "function") {
+      new global.MutationObserver(resumeStorageReload).observe(modalRoot, { childList: true });
+    }
 
     // 每分钟刷新一次逾期时长、角标、自动深色主题及固定工作跨周期自动重置，弹窗打开时不打断用户输入
     global.setInterval(function () {
@@ -2018,6 +2091,7 @@
       if (document.visibilityState !== "visible") {
         return;
       }
+      resumeStorageReload();
       applyTheme();
       const routineMod = App.Modules && App.Modules.routine;
       if (routineMod && typeof routineMod.checkAndResetCycles === "function") {
@@ -2340,6 +2414,8 @@
       }
     });
 
+    runOptionalStartupStep("巡查加载校正", repairPatrolOnLoad);
+    viewStorageSnapshot = readViewStorage(getViewStorageKeys());
     runOptionalStartupStep("全局事件", bindGlobalEvents);
     if (!protectedData) runOptionalStartupStep("底部角标", updateUrgentBadge);
     runOptionalStartupStep("备份提醒", updateBackupReminderDot);
