@@ -8412,6 +8412,18 @@ body.sat-body-lock {
   gap: 4px;
   flex-wrap: nowrap;
 }
+.pr-continuation-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.pr-continue-actions > .pr-continue-exit {
+  grid-column: 1 / -1;
+}
+
 .pr-continue-actions {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

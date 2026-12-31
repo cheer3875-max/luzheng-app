@@ -5,11 +5,19 @@ const vm = require("node:vm");
 
 const continueText = "继续巡查下一站（允许重复过站）";
 
-function createFixture(lastName = "黄田站") {
+const exitText = "直接归队 / 结束本趟（跳过未遍历）";
+
+function createFixture(lastName = "黄田站", visits = null) {
   const storage = new Map();
   const scheduled = [];
   const toasts = [];
   let writes = 0;
+  let modal;
+  const now = Date.parse("2026-12-31T20:30:00+08:00");
+  class FixtureDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return now; }
+  }
   function element(tag) {
     return {
       tag, children: [], style: {}, attrs: {}, events: {},
@@ -30,13 +38,19 @@ function createFixture(lastName = "黄田站") {
     };
   }
   const body = element("body");
+  const directionPill = element("span");
+  directionPill.textContent = "往广州 ↑";
   const document = {
     body, createElement: element, createComment: () => element("#comment"),
-    querySelector: () => null, getElementById: () => null
+    querySelector: selector => selector === ".shift-locked-main .shift-dir-pill" ? directionPill : null,
+    getElementById: () => null
   };
   const context = {
     document, console, requestAnimationFrame: callback => scheduled.push(callback),
-    setTimeout, clearTimeout,
+    Date: FixtureDate, setTimeout(callback, delay) {
+      if (delay === 260) scheduled.push(callback);
+      else return setTimeout(callback, delay);
+    }, clearTimeout,
     localStorage: {
       getItem(key) { return storage.get(key) ?? null; },
       setItem(key, value) { writes++; storage.set(key, value); }
@@ -51,9 +65,11 @@ function createFixture(lastName = "黄田站") {
   const app = context.LuzhengApp;
   const ui = app.PatrolRouteUI;
   app.getData = () => ({ issues: [], constructionSites: [] });
+  app.Utils.copyText = async () => true;
   app.UI = {
     createBadge(text) { const badge = element("span"); badge.textContent = text; return badge; },
-    showToast(text) { toasts.push(text); }
+    showToast(text) { toasts.push(text); },
+    openModal(options) { modal = options; return () => { modal = null; }; }
   };
   const shift = { shiftId: "shift-evening", shiftDate: "2026-12-31", shiftType: "middle" };
   app.Modules["shift-stats"] = { getActivePatrolShiftContext: () => shift };
@@ -67,12 +83,15 @@ function createFixture(lastName = "黄田站") {
   run.id = "second-trip";
   run.startedAt = "2026-12-31T18:00:00+08:00";
   const last = run.entries.find(entry => entry.name === lastName);
-  run.entries = run.entries.filter(entry => entry.entryType !== "base" &&
-    entry.name !== "龙甫服务区北区" && entry.name !== lastName).concat(last)
-    .map((entry, index) => ({
-      ...entry, arrivedAt: "2026-12-31T19:" + String(index).padStart(2, "0") + ":00+08:00"
-    }));
-  run.entries.at(-1).direction = "广州方向";
+  const checked = visits ? visits.map(([name, direction, didUturn]) => {
+    const station = run.entries.find(entry => entry.name === name);
+    assert.ok(station, "模板缺少 " + name);
+    return { ...station, direction, didUturn: Boolean(didUturn), actionMode: didUturn ? "uturn" : station.actionMode };
+  }) : run.entries.filter(entry => entry.entryType !== "base" &&
+    entry.name !== "龙甫服务区北区" && entry.name !== lastName).concat({ ...last, direction: "广州方向" });
+  run.entries = checked.map((entry, index) => ({
+    ...entry, arrivedAt: "2026-12-31T19:" + String(index).padStart(2, "0") + ":00+08:00"
+  }));
   const store = JSON.parse(storage.get(app.CustomDB.STORAGE_KEY));
   store.patrolRouteRuns = [run, previousRun];
   storage.set(app.CustomDB.STORAGE_KEY, JSON.stringify(store));
@@ -86,13 +105,15 @@ function createFixture(lastName = "黄田站") {
       if (found) return found;
     }
   }
-  function button(text) { return find(host, element => element.tag === "button" && element.textContent === text); }
+  function button(text) { return find(modal?.footerEl || host, element => element.tag === "button" && element.textContent === text); }
   function current() { return app.CustomDB.getPatrolRouteRuns().find(item => item.id === run.id); }
+  function pending() { return Array.from(current().entries).filter(entry => !entry.skipped && !entry.arrivedAt); }
+  function flush() { while (scheduled.length) scheduled.shift()(); }
   ui.renderInlineTimeline(host, shift);
   assert.equal(ui.getShiftTripStatusSummary(shift).tripNo, 2);
-  while (scheduled.length) scheduled.shift()();
+  flush();
   assert.equal(writes, 0, "首次渲染和延迟填充均不得写盘");
-  return { app, ui, host, button, current, toasts, writes: () => writes };
+  return { app, ui, host, button, current, pending, directionPill, flush, toasts, modal: () => modal, writes: () => writes };
 }
 
 const screenshot = createFixture();
@@ -101,7 +122,7 @@ assert.doesNotMatch(screenshot.host.textContent, /北区北区/);
 assert.match(screenshot.button(continueText).className, /pr-continue-action/);
 assert.match(screenshot.button("+ 临时下收费站").className, /pr-continue-action/);
 screenshot.button(continueText).events.click();
-const next = screenshot.current().entries.at(-1);
+const next = screenshot.pending()[0];
 assert.equal(next.name, "四会西站");
 assert.equal(next.recheckBadge, "重复过站");
 assert.equal(next.arrivedAt, "");
@@ -113,11 +134,12 @@ assert.equal(screenshot.writes(), 1);
 const end = createFixture("云东海站");
 end.button(continueText).events.click();
 const entriesAfterTurn = end.current().entries;
-assert.equal(entriesAfterTurn.at(-2).direction, "广州方向", "保留上一笔历史方向");
-assert.equal(entriesAfterTurn.at(-1).name, "龙甫服务区北区");
-assert.equal(entriesAfterTurn.at(-1).entryType, "service_area");
-assert.equal(entriesAfterTurn.at(-1).direction, "广西方向");
-assert.equal(entriesAfterTurn.at(-1).recheckBadge, "折返补查");
+assert.equal(entriesAfterTurn.find(entry => entry.name === "云东海站").direction, "广州方向", "保留上一笔历史方向");
+assert.equal(end.pending()[0].name, "唐家站");
+assert.equal(end.pending()[0].direction, "广西方向");
+assert.equal(end.pending()[0].recheckBadge, "折返补查");
+assert.equal(end.pending().at(-1).name, "龙甫服务区北区");
+assert.equal(end.pending().at(-1).entryType, "service_area");
 assert.ok(end.button("确认到达并复制"));
 assert.equal(end.writes(), 1);
 
@@ -150,4 +172,91 @@ const synthetic = planner.selectPatrolContinuation({ name: edge.name, direction:
 assert.equal(synthetic.node, target);
 assert.equal(synthetic.direction, "山口方向");
 assert.equal(synthetic.turnedBack, true);
-console.log("PASS: second-trip reproduction, persisted revisit, endpoint reversal, original name, zero-write render, failed save and alternate route configuration");
+const syntheticMiddle = { name: "虚构中段收费站", nodeType: "toll_gate", stakeM: 80000 };
+const syntheticQueue = planner.planPatrolContinuation({ name: edge.name, direction: "往临江" }, [edge, target, syntheticMiddle], {
+  directions: [east, west], resolveStake: node => node?.stakeM, isRequired: node => node === target
+});
+assert.deepEqual(Array.from(syntheticQueue.queue, step => [step.node.name, step.direction]), [
+  ["虚构中段收费站", "山口方向"], ["虚构西向站", "山口方向"]
+]);
+const midTripTurns = [
+  ["四会中心站", "广西方向"],
+  ["龙甫服务区北区", "广西方向"],
+  ["四会西站", "广州方向", true],
+  ["龙甫服务区南区", "广州方向"],
+  ["黄田站", "广州方向", true],
+  ["大旺站", "广州方向"],
+  ["唐家站", "广西方向", true]
+];
+
+const repeated = createFixture("唐家站", midTripTurns);
+assert.match(repeated.host.textContent, /尚有 1 站未遍历（云东海）/);
+assert.equal(repeated.directionPill.textContent, "往广西 ↓");
+assert.equal(repeated.app.Modules["patrol-route-planner"].getActiveRouteSummary({ metadataOnly: true }).name, "广西方向");
+repeated.button(continueText).events.click();
+assert.deepEqual(repeated.pending().map(entry => entry.name), ["大旺站", "龙甫服务区北区", "四会西站", "黄田站"]);
+assert.match(repeated.host.textContent, /未遍历「云东海站」在往广州方向，可在本站选「掉头」折返/);
+repeated.button("跳过").events.click();
+assert.equal(repeated.pending()[0].name, "龙甫服务区北区");
+assert.equal(repeated.current().entries.at(-4).skipped, true);
+repeated.button("跳过").events.click();
+repeated.button("跳过").events.click();
+repeated.button("跳过").events.click();
+assert.equal(repeated.pending().length, 0);
+assert.equal(repeated.ui.repairActiveRunOnLoad(), false, "加载校正不得重新生成刚跳过的队尾");
+repeated.button(continueText).events.click();
+assert.notEqual(repeated.pending()[0].name, "黄田站");
+assert.equal(repeated.pending()[0].recheckBadge, "折返补查");
+repeated.flush();
+assert.equal(repeated.writes(), 6);
+
+const straight = createFixture("唐家站", midTripTurns);
+straight.button(continueText).events.click();
+const originalTail = straight.pending().slice(1).map(entry => entry.entryId);
+straight.button("确认到达并复制").events.click();
+straight.flush();
+assert.deepEqual(straight.pending().map(entry => entry.entryId), originalTail, "打卡后保留原续巡队列");
+
+const turned = createFixture("唐家站", midTripTurns);
+turned.button(continueText).events.click();
+turned.button("掉头").events.click();
+assert.deepEqual(turned.pending().map(entry => entry.name), ["大旺站", "唐家站", "云东海站"]);
+assert.equal(turned.pending()[0].direction, "广州方向");
+assert.equal(turned.directionPill.textContent, "往广州 ↑");
+turned.button("确认到达并复制").events.click();
+turned.flush();
+assert.deepEqual(turned.pending().map(entry => entry.name), ["唐家站", "云东海站"]);
+
+for (const finishNow of [false, true]) {
+  const exit = createFixture("唐家站", midTripTurns);
+  assert.match(exit.button(exitText).className, /pr-continue-action pr-continue-exit/);
+  exit.button(exitText).events.click();
+  assert.match(exit.modal().bodyEl.textContent, /尚有 1 站未遍历：云东海/);
+  assert.equal(exit.writes(), 0, "打开确认弹窗不得写盘");
+  exit.button(finishNow ? "立即结束本趟巡查" : "生成归队待办卡").events.click();
+  assert.equal(exit.modal(), null);
+  assert.equal(exit.writes(), 1);
+  if (finishNow) {
+    assert.equal(exit.current().status, "finished");
+    assert.ok(exit.current().finishedAt);
+  } else {
+    assert.equal(exit.current().status, "active");
+    assert.equal(exit.pending()[0].name, "四会中心站");
+    assert.equal(exit.pending()[0].actionMode, "return_standby");
+    assert.equal(exit.pending()[0].recheckBadge, "提前归队");
+    assert.equal(exit.ui.repairActiveRunOnLoad(), false);
+    exit.button("确认归队并复制").events.click();
+    exit.flush();
+    assert.equal(exit.current().status, "finished");
+  }
+}
+const failedExit = createFixture("唐家站", midTripTurns);
+failedExit.button(exitText).events.click();
+failedExit.app.CustomDB.savePatrolRouteRun = () => null;
+failedExit.button("立即结束本趟巡查").events.click();
+assert.ok(failedExit.modal(), "保存失败时保留确认面板");
+assert.equal(failedExit.current().status, "active");
+assert.match(failedExit.toasts.at(-1), /未能保存/);
+assert.equal(failedExit.writes(), 0);
+
+console.log("PASS: 双项目规划、第 2 趟方向徽章、多站续巡、打卡保留队列、跳过队尾、掉头重排、提前归队与结束、纯渲染零写盘");

@@ -2070,6 +2070,25 @@
     };
   }
 
+  function createEarlyReturnEntry(run, templates) {
+    var template = templates.find(function (item) { return item.id === run.templateId; }) ||
+      templates.find(function (item) { return item.name === run.templateName; });
+    var nodes = template && Array.isArray(template.nodes) ? template.nodes : [];
+    var base = nodes.slice().reverse().find(function (node) { return node && node.nodeType === "base"; });
+    var start = run.entries.find(function (entry) { return entry && entry.entryType === "base"; });
+    var site = base || start;
+    var direction = getActivePatrolDirection(run);
+    var entry = createReturnBaseEntry(direction);
+    entry.name = (site && site.name) || "中心站";
+    entry.nodeId = (site && (site.id || site.nodeId)) || "";
+    entry.stake = (site && site.stake) || "";
+    entry.stakeM = resolveEntryStakeM(site);
+    entry.direction = direction;
+    entry.note = (base && base.defaultAction === "return_standby" && base.noteTemplate) || "{{t1}}返回{{nodeName}}归队待命。";
+    entry.recheckBadge = "提前归队";
+    return entry;
+  }
+
   function resolveRunRequiredStopKeys(run, tpls) {
     if (run && Array.isArray(run.requiredStopKeys) && run.requiredStopKeys.length > 0) {
       return run.requiredStopKeys.slice();
@@ -2094,70 +2113,138 @@
     return label && !new RegExp(label + "[区侧]").test(nm) ? nm + label + "区" : nm;
   }
 
-  // recheckBadge 已由路线存储保留，用它区分有意续巡和意外重复节点。
+  // recheckBadge 是已持久化的字段，续巡队列和跳过位置可在刷新后继续识别。
   function isPatrolContinuation(entry) {
-    return entry && ["重复过站", "折返补查", "续巡补查"].indexOf(entry.recheckBadge) !== -1;
+    return entry && ["重复过站", "折返补查", "续巡补查", "续巡掉头"].indexOf(entry.recheckBadge) !== -1;
   }
 
-  function findPatrolContinuation(run, last, visited, pendingKeys, tpls) {
-    if (!last || !pendingKeys.length) return null;
+  function getPatrolDirectionConfig(run) {
+    var project = App.ProjectConfig;
+    var ctx = project && typeof project.getActiveProjectContext === "function"
+      ? project.getActiveProjectContext(undefined, run && run.squadId) : null;
+    var fmt = (ctx && ctx.config && ctx.config.stakeFormat) ||
+      (project && project.DEFAULT_PROJECT_CONFIG && project.DEFAULT_PROJECT_CONFIG.stakeFormat) || {};
+    return {
+      ctx: ctx,
+      ascending: fmt.ascendingDir || { code: "up", label: dirToLabel("up"), aliases: [shortDirLabel("up")] },
+      descending: fmt.descendingDir || { code: "down", label: dirToLabel("down"), aliases: [shortDirLabel("down")] },
+      turns: ctx && ctx.activeSquad && ctx.activeSquad.turnaroundEndpoints
+    };
+  }
+
+  function patrolDirectionSide(config, value) {
+    var key = String(value || "").trim().toLowerCase();
+    function matches(direction) {
+      return [direction.code, direction.label].concat(direction.aliases || []).some(function (alias) {
+        return String(alias || "").trim().toLowerCase() === key;
+      });
+    }
+    return matches(config.ascending) ? 1 : (matches(config.descending) ? -1 : 0);
+  }
+
+  function getOppositePatrolDirection(run, value) {
+    var config = getPatrolDirectionConfig(run);
+    var side = patrolDirectionSide(config, value);
+    return side === 1 ? config.descending.label : (side === -1 ? config.ascending.label : oppositeDir(value));
+  }
+
+  function getPatrolIncomingDirection(run, entry) {
+    return entry.didUturn ? getOppositePatrolDirection(run, entry.direction) : entry.direction;
+  }
+
+  function updateContinuationTurn(entry, didUturn) {
+    if (!isPatrolContinuation(entry)) return;
+    if (didUturn) entry.recheckBadge = "续巡掉头";
+    else if (entry.recheckBadge === "续巡掉头") entry.recheckBadge = "续巡补查";
+  }
+
+  function getActivePatrolDirection(runArg) {
+    var run = runArg || getActiveRun();
+    if (!run || run.status !== "active") return "";
+    var entries = run.entries || [];
+    var next = entries.find(function (entry) {
+      return isRealStationEntry(entry) && !entry.skipped && !entry.arrivedAt && entry.direction;
+    });
+    if (next && (next.recheckBadge === "续巡掉头" || next.recheckBadge === "折返补查")) return next.direction;
+    var last = entries.slice().reverse().find(function (entry) {
+      return isRealStationEntry(entry) && !entry.skipped && entry.arrivedAt && entry.direction;
+    });
+    var live = (next && getPatrolIncomingDirection(run, next)) || (last && last.direction);
+    return live || "";
+  }
+
+  function getPatrolContinuationPlan(run, last, pendingKeys, tpls) {
+    var planner = App.Modules && App.Modules["patrol-route-planner"];
+    if (!last || !pendingKeys.length || !planner || typeof planner.planPatrolContinuation !== "function") return null;
     var templates = tpls || loadTemplates();
     var template = templates.find(function (t) { return t.id === run.templateId; }) ||
       templates.find(function (t) { return t.name === run.templateName; });
     var nodes = template && Array.isArray(template.nodes) ? template.nodes : [];
-    var project = App.ProjectConfig;
-    var ctx = project && typeof project.getActiveProjectContext === "function"
-      ? project.getActiveProjectContext(undefined, run.squadId) : null;
-    var fmt = (ctx && ctx.config && ctx.config.stakeFormat) || (project && project.DEFAULT_PROJECT_CONFIG && project.DEFAULT_PROJECT_CONFIG.stakeFormat) || {};
-    var configuredTurns = ctx && ctx.activeSquad && ctx.activeSquad.turnaroundEndpoints;
+    var config = getPatrolDirectionConfig(run);
     var lastIdx = findCorridorIndexByName(last.name);
-    var outgoing = dirToLabel(last.outgoingDirection || last.direction);
-
-    // 既有走廊按实际离站方向走，端点允许沿相反车道继续。
-    var legacyCorridor = !ctx || (Array.isArray(configuredTurns) && SQUAD3_CORRIDOR.filter(function (station) {
+    var legacyCorridor = !config.ctx || (Array.isArray(config.turns) && SQUAD3_CORRIDOR.filter(function (station) {
       return station.isBoundary;
     }).every(function (station) {
-      return configuredTurns.some(function (turn) {
+      return config.turns.some(function (turn) {
         return turn && turn.stakeM === station.stakeM && normalizeStationKey(turn.name) === normalizeStationKey(station.name);
       });
     }));
-    if (legacyCorridor && lastIdx >= 0 && (outgoing === dirToLabel("up") || outgoing === dirToLabel("down")) &&
-        nodes.every(function (node) { return !node || node.nodeType === "base" || findCorridorIndexByName(node.name) >= 0; })) {
-      var next = predictNextNode(Object.assign({}, last, { direction: outgoing }), visited, { allowRevisitOnRemaining: true });
-      if (next) return next;
-      if (SQUAD3_CORRIDOR[lastIdx].isBoundary) {
-        var reversed = predictNextNode(Object.assign({}, last, { direction: oppositeDir(outgoing) }), visited, { allowRevisitOnRemaining: true });
-        if (reversed) return Object.assign(reversed, { turnedBack: true });
-      }
+    var useCorridor = legacyCorridor && lastIdx >= 0 &&
+      nodes.every(function (node) { return !node || node.nodeType === "base" || findCorridorIndexByName(node.name) >= 0; });
+    if (useCorridor) {
+      nodes = SQUAD3_CORRIDOR.reduce(function (all, station) {
+        if (station.nodeType === "service_area") {
+          all.push(Object.assign({}, station, { name: station.southName, outDirection: config.ascending.code }));
+          all.push(Object.assign({}, station, { name: station.northName, outDirection: config.descending.code }));
+        } else {
+          all.push(station);
+        }
+        return all;
+      }, []);
     }
-
-    var planner = App.Modules && App.Modules["patrol-route-planner"];
-    if (!planner || typeof planner.selectPatrolContinuation !== "function" || !fmt.ascendingDir || !fmt.descendingDir) return null;
-    var required = new Set(pendingKeys);
-    var plan = planner.selectPatrolContinuation(last, nodes, {
-      directions: [Object.assign({ step: 1 }, fmt.ascendingDir), Object.assign({ step: -1 }, fmt.descendingDir)],
-      resolveStake: resolveEntryStakeM,
-      isRequired: function (node) { return required.has(normalizeStopKey(node)); },
+    var required = new Set(pendingKeys.map(function (key) {
+      return useCorridor ? key.slice(key.indexOf("|")) : key;
+    }));
+    return planner.planPatrolContinuation(last, nodes, {
+      directions: [Object.assign({ step: 1 }, config.ascending), Object.assign({ step: -1 }, config.descending)],
+      resolveStake: function (node) {
+        return resolveEntryStakeM(node) ?? (useCorridor && node === last ? SQUAD3_CORRIDOR[lastIdx].stakeM : null);
+      },
+      isRequired: function (node) {
+        var key = normalizeStopKey(node);
+        return required.has(useCorridor ? key.slice(key.indexOf("|")) : key);
+      },
       canTurn: function (node) {
-        return node && (node.defaultUturn || (Array.isArray(configuredTurns) && configuredTurns.some(function (turn) {
+        return node && (node.isBoundary || node.defaultUturn || (Array.isArray(config.turns) && config.turns.some(function (turn) {
           return turn && ((turn.stopKey || normalizeStopKey(turn)) === normalizeStopKey(node) ||
             (node.nodeType === "toll_gate" && normalizeStationKey(turn.name) === normalizeStationKey(node.name) &&
               resolveEntryStakeM(turn) === resolveEntryStakeM(node)));
         })));
       }
     });
-    if (!plan) return null;
-    return Object.assign({}, plan.node, {
-      direction: plan.direction,
-      didUturn: Boolean(plan.didUturn),
-      turnedBack: Boolean(plan.turnedBack),
-      actionMode: plan.didUturn ? "uturn" : (plan.node.nodeType === "service_area" ? "service_area" : "pass")
+  }
+
+  function buildPatrolContinuationQueue(run, last, pendingKeys, tpls) {
+    var plan = getPatrolContinuationPlan(run, last, pendingKeys, tpls);
+    if (!plan) return [];
+    var visited = buildVisitedSets(run.entries);
+    return plan.queue.map(function (step) {
+      var node = step.node;
+      var serviceArea = node.nodeType === "service_area";
+      return createPredictedPatrolEntry(Object.assign({}, node, {
+        direction: step.direction,
+        didUturn: step.didUturn,
+        turnedBack: step.turnedBack,
+        isRevisitPass: serviceArea ? visited.visitedServiceAreas.has(node.name) : visited.visitedTollGates.has(normalizeStationKey(node.name)),
+        actionMode: step.didUturn ? "uturn" : (serviceArea ? "service_area" : "pass"),
+        noteTemplate: step.didUturn ? TOLL_GATE_MODES[3].tpl : (serviceArea ? SERVICE_AREA_TPL : TOLL_GATE_MODES[0].tpl)
+      }), true);
     });
   }
 
   function createPredictedPatrolEntry(predicted, continuation) {
     return {
-      entryId: "e_dyn_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1000),
+      entryId: App.Utils.generateId("e_dyn"),
       nodeId: predicted.nodeId || "", entryType: predicted.nodeType, name: predicted.name,
       stake: predicted.stake, stakeM: predicted.stakeM, lineCode: predicted.lineCode,
       arrivedAt: "", leftAt: "", subLeftAt: "",
@@ -2177,11 +2264,11 @@
     var reqKeys = resolveRunRequiredStopKeys(currentRun);
     var gateBefore = evaluateReturnToBaseGate({ entries: kept, waivedSkipKeys: currentRun.waivedSkipKeys, earlyReturnAuthorized: currentRun.earlyReturnAuthorized }, reqKeys, rules);
     var continuing = gateBefore.pendingStopKeys.length > 0 && (o.allowRevisitOnRemaining || isPatrolContinuation(entry));
-    var predicted = continuing
-      ? findPatrolContinuation(currentRun, entry, visited, gateBefore.pendingStopKeys)
-      : predictNextNode(entry, visited);
-    if (predicted) {
-      kept.push(createPredictedPatrolEntry(predicted, continuing));
+    if (continuing) {
+      kept = kept.concat(buildPatrolContinuationQueue(Object.assign({}, currentRun, { entries: kept }), entry, gateBefore.pendingStopKeys));
+    } else {
+      var predicted = predictNextNode(entry, visited);
+      if (predicted) kept.push(createPredictedPatrolEntry(predicted, false));
     }
     var hasPendingBaseAfter = kept.slice(idx + 1).some(function (x) {
       return x && x.entryType === "base" && !x.skipped && !x.arrivedAt;
@@ -3095,7 +3182,7 @@
         return;
       }
       if (e.skipped) {
-        if (doneSet.has(key)) { changed = true; return; }
+        if (doneSet.has(key) && !isPatrolContinuation(e)) { changed = true; return; }
         next.push(e);
         return;
       }
@@ -3476,6 +3563,9 @@
     if (checkedIdx < 0) return changed;
     var checked = entries[checkedIdx];
     var next = entries.slice(checkedIdx + 1).find(function (entry) { return entry && !entry.skipped && !entry.arrivedAt; });
+    if (!next && entries.slice(checkedIdx + 1).some(function (entry) {
+      return entry && entry.skipped && isPatrolContinuation(entry);
+    })) return changed;
     if (next) {
       if (next.isTempStop || next.isManualExtra || next.entryType === "base" || isPatrolContinuation(next)) return changed;
       var oldDir = dirToLabel(checked.direction || "");
@@ -4748,7 +4838,7 @@
               rerender();
               return;
             }
-            if (e.arrivedAt) {
+            if (e.arrivedAt || e.recheckBadge === "提前归队") {
               sharedExpandedEntryId = e.entryId;
               rerender();
               return;
@@ -4802,14 +4892,22 @@
           skipTopBtn.className = "btn btn-sm btn-ghost-subtle pr-head-mini-btn"; skipTopBtn.textContent = "跳过";
           skipTopBtn.addEventListener("click", function () {
             var nowTs = Date.now();
-            if (nowTs - lastSkipClickTs < 800) return;
-            lastSkipClickTs = nowTs;
-            var res = relocateSkippedEntry(currentRun.entries, idx);
-            currentRun.entries = res.entries;
-            var nextTodo = currentRun.entries.find(function (x) { return x && !x.skipped && !x.arrivedAt; });
+            var continuation = isPatrolContinuation(e);
+            if (!continuation && nowTs - lastSkipClickTs < 800) return;
+            if (!continuation) lastSkipClickTs = nowTs;
+            var res = continuation ? { entries: entries.map(function (item, pos) {
+              return pos === idx ? Object.assign({}, item, { skipped: true }) : item;
+            }) } : relocateSkippedEntry(currentRun.entries, idx);
+            var saved = App.CustomDB.savePatrolRouteRun(Object.assign({}, currentRun, {
+              entries: res.entries, updatedAt: nowTs
+            }));
+            if (!saved) {
+              App.UI.showToast("跳过未能保存，请重试", "error");
+              return;
+            }
+            var nextTodo = saved.entries.find(function (x) { return x && !x.skipped && !x.arrivedAt; });
             sharedExpandedEntryId = nextTodo ? nextTodo.entryId : "";
-            currentRun.updatedAt = nowTs;
-            App.CustomDB.savePatrolRouteRun(currentRun);
+            if (continuation && !nextTodo) App.UI.showToast("已到续巡队列末尾，可选择折返补查或直接归队", "info");
             if (res.relocated) {
               App.UI.showToast(res.mergedIntoExisting ? "已标记返程同名站「补查」" : "已移至掉头后「补查」并翻转方向", "info");
             }
@@ -4831,6 +4929,19 @@
         if (!e.arrivedAt && allowedModes.length && !allowedModes.some(function (mode) { return mode.id === e.actionMode; })) {
           e.actionMode = allowedModes[0].id;
           e.didUturn = allowedModes[0].isUturn;
+        }
+        if (!e.arrivedAt && isPatrolContinuation(e) && !e.didUturn &&
+            (e.entryType === "service_area" || allowedModes.some(function (mode) { return mode.isUturn; }))) {
+          var hintGate = evaluateReturnToBaseGate(currentRun, resolveRunRequiredStopKeys(currentRun, tpls), {});
+          var hintPlan = getPatrolContinuationPlan(currentRun, e, hintGate.pendingStopKeys, tpls);
+          if (hintPlan && hintPlan.reverseStops.length) {
+            var turnHint = document.createElement("p");
+            turnHint.className = "pr-continuation-hint";
+            var reverseLabel = shortDirLabel(hintPlan.reverseDirection).replace(/方向$/, "");
+            turnHint.textContent = "未遍历「" + hintPlan.reverseStops.join("、") + "」在" +
+              reverseLabel + "方向，可在本站选「掉头」折返";
+            card.appendChild(turnHint);
+          }
         }
         var actionTpl = resolveActionTemplate(e);
         var timeModel = Object.assign({ shiftDate: currentRun.shiftDate }, e, {
@@ -5031,11 +5142,12 @@
               var wasUturn = Boolean(e.didUturn);
               var willUturn = m.isUturn;
               var prevEntry = entries.slice(0, idx).reverse().find(function (x) { return x && !x.skipped; });
-              var incomingDir = prevEntry ? dirToLabel(prevEntry.direction || dir) : dirToLabel(dir);
+              var incomingDir = isPatrolContinuation(e) ? getPatrolIncomingDirection(currentRun, e)
+                : (prevEntry ? dirToLabel(prevEntry.direction || dir) : dirToLabel(dir));
               e.actionMode = m.key;
               e.didUturn = willUturn;
-              // 严格基于上一站行驶方向幂等计算，杜绝重复点击造成标题与正文方向矛盾
-              e.direction = willUturn ? oppositeDir(incomingDir) : incomingDir;
+              e.direction = willUturn ? getOppositePatrolDirection(currentRun, incomingDir) : incomingDir;
+              if (willUturn !== wasUturn) updateContinuationTurn(e, willUturn);
               var activeDirNow = dirToLabel(e.direction || dir);
               var oldLast = actionTpl.timeSlots[actionTpl.timeSlots.length - 1].key;
               var newLast = m.timeSlots[m.timeSlots.length - 1].key;
@@ -5081,9 +5193,11 @@
             var previousEntry = Object.assign({}, e);
             var nextUturn = !Boolean(e.didUturn);
             var prevEntry = entries.slice(0, idx).reverse().find(function (x) { return x && !x.skipped; });
-            var incomingDir = prevEntry ? dirToLabel(prevEntry.direction || dir) : dirToLabel(dir);
+            var incomingDir = isPatrolContinuation(e) ? getPatrolIncomingDirection(currentRun, e)
+              : (prevEntry ? dirToLabel(prevEntry.direction || dir) : dirToLabel(dir));
             e.didUturn = nextUturn;
-            e.direction = nextUturn ? oppositeDir(incomingDir) : incomingDir;
+            e.direction = nextUturn ? getOppositePatrolDirection(currentRun, incomingDir) : incomingDir;
+            updateContinuationTurn(e, nextUturn);
             var activeDirNow = dirToLabel(e.direction);
             if (!noteEdited) {
               var serviceTpl = nextUturn ? actionTpl.template.replace(/。$/, "") + "，掉头往{{newDirection}}继续巡查。" : actionTpl.template;
@@ -5180,7 +5294,7 @@
               pruneDuplicatePendingEntries(currentRun);
               var curPos = currentRun.entries.indexOf(e);
               var nextRaw = currentRun.entries.slice(curPos + 1).find(function (x) { return x && !x.skipped && !x.arrivedAt; });
-              if (!isReturnBaseEntry && curPos >= 0 && (!nextRaw || (!nextRaw.isTempStop && !nextRaw.isManualExtra))) {
+              if (!isReturnBaseEntry && curPos >= 0 && (!nextRaw || (!nextRaw.isTempStop && !nextRaw.isManualExtra && !isPatrolContinuation(nextRaw)))) {
                 recomputeDynamicNextEntry(currentRun, curPos, e);
               }
               var nextTodo = currentRun.entries.slice(curPos + 1).find(function (x) { return x && !x.skipped && !x.arrivedAt; });
@@ -5224,7 +5338,7 @@
             doFinish();
           };
           // 若当前为归队回站节点且尚未遍历完所有必巡站点，必须经用户二次确认才允许归队
-          if (isReturnBaseEntry && !e.arrivedAt) {
+          if (isReturnBaseEntry && !e.arrivedAt && e.recheckBadge !== "提前归队") {
             var gRet = evaluateReturnToBaseGate(currentRun, resolveRunRequiredStopKeys(currentRun), {});
             if (!gRet.returnUnlocked) {
               var missNames = gRet.pendingStopKeys.concat(gRet.skippedStopKeys).map(formatStopKeyDisplay);
@@ -5301,6 +5415,7 @@
 
       if (shift) {
         syncTopTripStatusBadge(shift);
+        syncTopPatrolDirection(currentRun);
       }
       // 本趟已结束：直接提供 2 个大按钮快速开启下一趟（往广州 / 往广西），仅按本班趟次计数
       if (isRunFinished) {
@@ -5356,15 +5471,16 @@
         eOpsFb.className = "pr-inline-ops";
 
         if (!fbGate.returnUnlocked) {
-          var missingNames = fbGate.pendingStopKeys.concat(fbGate.skippedStopKeys).map(formatStopKeyDisplay).join("、");
+          var missingStops = fbGate.pendingStopKeys.concat(fbGate.skippedStopKeys).map(formatStopKeyDisplay);
+          var missingNames = missingStops.join("、");
           ent.textContent = fbGate.reason === "has_unwaived_skipped"
-            ? ("尚有 " + fbGate.skippedStopKeys.length + " 站跳过未查（" + missingNames + "），完成后再回站")
-            : ("尚有 " + fbGate.pendingStopKeys.length + " 站未遍历（" + missingNames + "），可继续前行重复过站折返");
+            ? ("尚有 " + missingStops.length + " 站跳过未查（" + missingNames + "），可提前归队")
+            : ("尚有 " + missingStops.length + " 站未遍历（" + missingNames + "），可继续前行重复过站折返");
           enh.appendChild(ent);
           emptyNextCard.appendChild(enh);
 
+          eOpsFb.className += " pr-continue-actions";
           if (fbGate.reason === "has_pending") {
-            eOpsFb.className += " pr-continue-actions";
             var contBtn = document.createElement("button");
             contBtn.type = "button"; contBtn.className = "btn btn-primary pr-continue-action"; contBtn.textContent = "继续巡查下一站（允许重复过站）";
             contBtn.addEventListener("click", function () {
@@ -5382,22 +5498,25 @@
                   return;
                 }
                 var last = fresh.entries.slice().reverse().find(function (entry) {
-                  return entry && !entry.skipped && entry.arrivedAt && isRealStationEntry(entry);
+                   return isRealStationEntry(entry) && (entry.skipped ? isPatrolContinuation(entry) : entry.arrivedAt);
                 });
+                if (last && last.skipped) {
+                  last = Object.assign({}, last, { direction: getPatrolIncomingDirection(fresh, last) });
+                }
                 var required = resolveRunRequiredStopKeys(fresh, tpls);
                 var gate = evaluateReturnToBaseGate(fresh, required, fbRules);
                 if (gate.returnUnlocked) {
                   rerender();
                   return;
                 }
-                var candidate = findPatrolContinuation(fresh, last, buildVisitedSets(fresh.entries), gate.pendingStopKeys, tpls);
-                if (!candidate) {
+                var queue = buildPatrolContinuationQueue(fresh, last, gate.pendingStopKeys, tpls);
+                if (!queue.length) {
                   App.UI.showToast("无法从已配置路线确定下一站，请用「+ 临时下收费站」手动选站", "warning");
                   return;
                 }
-                var next = createPredictedPatrolEntry(candidate, true);
+                var next = queue[0];
                 var saved = App.CustomDB.savePatrolRouteRun(Object.assign({}, fresh, {
-                  entries: fresh.entries.concat(next),
+                  entries: fresh.entries.concat(queue),
                   updatedAt: Date.now()
                 }));
                 if (!saved || !saved.entries.some(function (entry) { return entry.entryId === next.entryId; })) {
@@ -5405,7 +5524,7 @@
                   return;
                 }
                 sharedExpandedEntryId = next.entryId;
-                if (candidate.turnedBack) App.UI.showToast("下一站为折返补查 · " + next.name + "（" + next.direction + "）", "info");
+                if (next.recheckBadge === "折返补查") App.UI.showToast("已安排折返补查 · " + next.name + "（" + next.direction + "）", "info");
                 if (onChanged) onChanged();
                 rerender();
               } catch (error) {
@@ -5414,27 +5533,75 @@
               }
             });
             eOpsFb.appendChild(contBtn);
-          } else if (fbGate.reason === "has_unwaived_skipped") {
-            var waiveBtn = document.createElement("button");
-            waiveBtn.type = "button"; waiveBtn.className = "btn btn-sm btn-outline pr-mini-btn"; waiveBtn.textContent = "确认跳过并回站";
-            waiveBtn.addEventListener("click", function () {
-              App.UI.confirmDialog("确认跳过未查站点并回站？", "以下站点已跳过未查：" + missingNames + "。确认免查并解锁回站吗？", { confirmText: "确认并解锁回站" }).then(function (ok) {
-                if (!ok) return;
-                currentRun.waivedSkipKeys = (currentRun.waivedSkipKeys || []).concat(fbGate.skippedStopKeys);
-                currentRun.updatedAt = Date.now();
-                App.CustomDB.savePatrolRouteRun(currentRun);
-                rerender();
-              });
-            });
-            eOpsFb.appendChild(waiveBtn);
           }
           var tempStopBtnLock = document.createElement("button");
-          tempStopBtnLock.type = "button"; tempStopBtnLock.className = fbGate.reason === "has_pending"
-            ? "btn btn-outline pr-continue-action" : "btn btn-sm btn-outline pr-mini-btn"; tempStopBtnLock.textContent = "+ 临时下收费站";
+          tempStopBtnLock.type = "button"; tempStopBtnLock.className = "btn btn-outline pr-continue-action"; tempStopBtnLock.textContent = "+ 临时下收费站";
           tempStopBtnLock.addEventListener("click", function () {
             openInsertEntryModal(Math.max(0, (currentRun.entries || []).length - 1), currentRun, rerender);
           });
           eOpsFb.appendChild(tempStopBtnLock);
+
+          var exitBtn = document.createElement("button");
+          exitBtn.type = "button";
+          exitBtn.className = "btn btn-outline pr-continue-action pr-continue-exit";
+          exitBtn.textContent = "直接归队 / 结束本趟（跳过未遍历）";
+          exitBtn.addEventListener("click", function () {
+            var body = document.createElement("p");
+            body.textContent = "尚有 " + missingStops.length + " 站未遍历：" + missingNames;
+            var footer = document.createElement("div");
+            footer.className = "pr-continue-actions";
+            var returnBtn = document.createElement("button");
+            returnBtn.type = "button";
+            returnBtn.className = "btn btn-primary pr-continue-action";
+            returnBtn.textContent = "生成归队待办卡";
+            var finishNowBtn = document.createElement("button");
+            finishNowBtn.type = "button";
+            finishNowBtn.className = "btn btn-outline pr-continue-action";
+            finishNowBtn.textContent = "立即结束本趟巡查";
+            footer.appendChild(returnBtn);
+            footer.appendChild(finishNowBtn);
+            var close = App.UI.openModal({ title: "确认提前归队或结束本趟？", bodyEl: body, footerEl: footer });
+
+            function saveEarlyExit(finishNow) {
+              var fresh = loadRuns().find(function (run) { return run.id === currentRun.id; });
+              if (!fresh || fresh.status !== "active" || fresh.entries.some(function (entry) {
+                return entry && !entry.skipped && !entry.arrivedAt;
+              })) {
+                App.UI.showToast("本趟待办已变化，请重新确认", "warning");
+                close();
+                rerender();
+                return;
+              }
+              var latestGate = evaluateReturnToBaseGate(fresh, resolveRunRequiredStopKeys(fresh, tpls), fbRules);
+              var latestMissing = latestGate.pendingStopKeys.concat(latestGate.skippedStopKeys).map(formatStopKeyDisplay);
+              if (latestMissing.join("、") !== missingNames) {
+                App.UI.showToast("未遍历站点已变化，请重新确认", "warning");
+                close();
+                rerender();
+                return;
+              }
+              var base = finishNow ? null : createEarlyReturnEntry(fresh, tpls);
+              var update = Object.assign({}, fresh, { updatedAt: Date.now() });
+              if (base) {
+                update.entries = fresh.entries.concat(base);
+              } else {
+                update.status = "finished";
+                update.finishedAt = formatIsoWithOffset(update.updatedAt);
+              }
+              if (!App.CustomDB.savePatrolRouteRun(update)) {
+                App.UI.showToast("本趟状态未能保存，请重试", "error");
+                return;
+              }
+              sharedExpandedEntryId = base ? base.entryId : "";
+              close();
+              App.UI.showToast(base ? "已生成归队待办" : "已结束本趟巡查", "success");
+              if (onChanged) onChanged();
+              rerender();
+            }
+            returnBtn.addEventListener("click", function () { saveEarlyExit(false); });
+            finishNowBtn.addEventListener("click", function () { saveEarlyExit(true); });
+          });
+          eOpsFb.appendChild(exitBtn);
         } else {
           ent.textContent = "全部必巡站点已完成 · 可回站归队";
           enh.appendChild(ent);
@@ -5947,6 +6114,19 @@
     });
   }
 
+  function syncTopPatrolDirection(run) {
+    var pill = document.querySelector(".shift-locked-main .shift-dir-pill");
+    var direction = getActivePatrolDirection(run);
+    if (!pill || !direction) return;
+    var side = patrolDirectionSide(getPatrolDirectionConfig(run), direction);
+    if (!side) return;
+    var label = shortDirLabel(direction);
+    pill.textContent = label + (side === 1 ? " ↑" : " ↓");
+    pill.classList.toggle("is-gz", side === 1);
+    pill.classList.toggle("is-gx", side === -1);
+    pill.setAttribute("aria-label", "切换本趟出发方向，当前：" + label);
+  }
+
   function syncTopTripStatusBadge(shift) {
     if (!global.document || !global.document.querySelector) return;
     var el = global.document.querySelector("[data-trip-status-badge='1']");
@@ -5985,6 +6165,7 @@
 
   App.PatrolRouteUI = {
     getShiftTripStatusSummary: getShiftTripStatusSummary,
+    getActivePatrolDirection: getActivePatrolDirection,
     BASE_TEMPLATES: BASE_TEMPLATES,
     TOLL_GATE_MODES: TOLL_GATE_MODES,
     SERVICE_AREA_TPL: SERVICE_AREA_TPL,
