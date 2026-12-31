@@ -4893,6 +4893,16 @@
         infoSpan.appendChild(routeSpan);
       }
 
+      // 将「第N趟巡查未开始 / 进行中 / 已结束」上移至「中班 往广州」右侧
+      if (App.PatrolRouteUI && typeof App.PatrolRouteUI.getShiftTripStatusSummary === "function") {
+        const tripSum = App.PatrolRouteUI.getShiftTripStatusSummary(current.shiftId || "");
+        const tripBadge = document.createElement("span");
+        tripBadge.className = "pr-status-tag " + (tripSum.statusKey === "active" ? "is-active" : "is-idle");
+        tripBadge.style.cssText = "font-size:11.5px;padding:2px 8px;border-radius:999px;white-space:nowrap;flex-shrink:0;";
+        tripBadge.textContent = tripSum.label;
+        infoSpan.appendChild(tripBadge);
+      }
+
       // 中间空白处动态提示文字（桌面端完整文案，手机窄屏自动精简）
       const hintSpan = document.createElement("span");
       hintSpan.className = "shift-locked-hint";
@@ -4935,12 +4945,22 @@
             }
           });
         }
+        const dataAllIss = App.getData ? App.getData() : null;
+        const myCrewOpenCount = (dataAllIss && Array.isArray(dataAllIss.issues))
+          ? dataAllIss.issues.filter(function (iss) {
+              if (!iss || iss.deletedAt) return false;
+              if (/已闭环|已修复|已完成|已归档|已取消|已销号/.test(String(iss.status || ""))) return false;
+              const team = String(iss.shiftTeam || "").trim();
+              if (!team) return true;
+              return team === crewText || team.indexOf(crewText) !== -1 || crewText.indexOf(team) !== -1;
+            }).length
+          : activeRouteInfo.eventCount;
         const eBtn = document.createElement("button");
         eBtn.type = "button";
-        eBtn.className = "btn btn-sm " + (activeRouteInfo.eventCount > 0 ? "btn-outline" : "btn-ghost-subtle");
+        eBtn.className = "btn btn-sm " + (myCrewOpenCount > 0 ? "btn-outline" : "btn-ghost-subtle");
         eBtn.style.cssText = chipPillCss;
-        eBtn.textContent = "事件 " + activeRouteInfo.eventCount;
-        eBtn.title = "跳转至底部「事件跟踪」页面";
+        eBtn.textContent = "跟进闭环（" + myCrewOpenCount + "）";
+        eBtn.title = "查看本班组未闭环事件（跳转至「事件跟踪」）";
         eBtn.addEventListener("click", function () {
           if (App && typeof App.switchTab === "function") {
             App.switchTab("issues");

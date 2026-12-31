@@ -376,6 +376,8 @@
     removed.direction = flippedDir;
     removed.skipped = false;
     removed.arrivedAt = "";
+    delete removed.times;
+    delete removed.lockedTimeSlots;
     removed.relocatedFromSkip = true;
     removed.recheckBadge = "补查";
     list.splice(adjustedUturnIdx + 1, 0, removed);
@@ -1087,22 +1089,38 @@
         message: "前面还有「" + (o.priorUncheckedName || "前一站") + "」尚未打卡，确定跳过直接打卡「" + ((targetEntry && targetEntry.name) || "此站") + "」吗？"
       };
     }
-    if (!prevEntry || !prevEntry.arrivedAt) return { ok: true };
+    if (!prevEntry || (!prevEntry.arrivedAt && !prevEntry.leftAt && !prevEntry.subLeftAt)) return { ok: true };
     var pName = String(prevEntry.name || "").trim();
     var tName = String((targetEntry && targetEntry.name) || "").trim();
     if (pName === tName || SAME_LOCATION_PAIRS[pName + "|" + tName]) {
       return { ok: true };
     }
-    var prevMs = parseTimeMs(prevEntry.arrivedAt);
+    var prevMs = parseTimeMs(prevEntry.arrivedAt) || 0;
+    var prevLatestMs = prevMs;
+    var prevLatestLabel = "打卡";
+    function considerPrevTime(rawVal, lbl) {
+      var ms = parseTimeMs(rawVal);
+      if (ms && ms > prevLatestMs) {
+        prevLatestMs = ms;
+        prevLatestLabel = lbl;
+      }
+    }
+    considerPrevTime(prevEntry.subLeftAt, "结束");
+    considerPrevTime(prevEntry.leftAt, "结束");
+    if (prevEntry.times && typeof prevEntry.times === "object") {
+      Object.keys(prevEntry.times).forEach(function (tk) {
+        considerPrevTime(prevEntry.times[tk], tk === "t1" ? "开始" : "结束");
+      });
+    }
     var currMs = parseTimeMs(targetTimeIso);
-    if (!prevMs || !currMs) return { ok: true };
-    var elapsedSec = Math.round((currMs - prevMs) / 1000);
+    if (!prevLatestMs || !currMs) return { ok: true };
+    var elapsedSec = Math.round((currMs - prevLatestMs) / 1000);
     if (elapsedSec < 0) {
       return {
         ok: false,
         kind: "time_backward",
         elapsedSec: elapsedSec,
-        message: "打卡时间早于上一站「" + pName + "」（" + formatCNTime(prevMs) + "），疑似时间倒流，仍要继续吗？"
+        message: "打卡时间早于上一站「" + pName + "」" + prevLatestLabel + "时间（" + formatCNTime(prevLatestMs) + "），疑似时间倒流，仍要继续吗？"
       };
     }
     var distanceKm = Number(o.distanceKm) > 0 ? Number(o.distanceKm) : 0;
@@ -1426,10 +1444,7 @@
     if (App.CustomDB && typeof App.CustomDB.getStationRule === "function") {
       return App.CustomDB.getStationRule(name);
     }
-    var s = String(name || "").trim();
-    var isBoundary = /^(黄田|云东海)/.test(s);
-    var hasPlaza = /^唐家/.test(s);
-    return { name: s, uturnOnly: isBoundary, hasOuterPlaza: hasPlaza, crossHighwayUturn: false, allowUturn: true };
+    return { name: String(name || "").trim(), allowUturn: true };
   }
 
   var TOLL_MODES_BY_SHIFT_KEY = "luzheng_toll_modes_by_shift_v1";
@@ -1452,17 +1467,6 @@
       var clean = Array.isArray(modes) ? modes.map(function (x) { return String(x || ""); }).filter(Boolean) : DEFAULT_TIME_RANGE_MODES.slice();
       global.localStorage && global.localStorage.setItem(TIME_RANGE_MODES_KEY, JSON.stringify(clean));
     } catch (_) {}
-  }
-
-  function needsStartEndTimeRange(entry) {
-    if (!entry) return false;
-    var modes = loadTimeRangeModes();
-    if (entry.entryType === "service_area") return modes.indexOf("service_area") !== -1;
-    if (entry.entryType === "toll_gate") {
-      var mKey = String(entry.actionMode || "pass");
-      return modes.indexOf(mKey) !== -1;
-    }
-    return false;
   }
 
   function normalizeShiftKeyForModes(shiftType) {
@@ -1552,20 +1556,127 @@
 
   function getAllowedTollGateModes(name, shiftType) {
     var rule = getStationRuleSafe(name);
-    if (rule && (rule.uturnOnly || rule.crossHighwayUturn)) {
-      return TOLL_GATE_MODES.filter(function (m) { return m.key === "uturn"; });
-    }
+    var db = App.CustomDB;
+    var stationIds = db.getStationActionIds(rule);
+    var templates = db.getPatrolActionTemplates();
+    var candidates = stationIds.map(function (id) {
+      return templates.find(function (tpl) { return tpl.id === id; });
+    }).filter(Boolean);
     var shiftKey = normalizeShiftKeyForModes(shiftType);
     var cfg = loadTollModesByShift();
-    var allowedSet = cfg[shiftKey] || TOLL_GATE_MODES.map(function (m) { return m.key; });
-    var res = TOLL_GATE_MODES.filter(function (m) {
-      if (m.key === "plaza_and_refuse" && !(rule && rule.hasOuterPlaza)) return false;
-      return allowedSet.indexOf(m.key) !== -1;
+    var allowed = candidates.filter(function (tpl) { return cfg[shiftKey].indexOf(tpl.id) !== -1; });
+    return (allowed.length ? allowed : candidates).map(function (tpl) {
+      return Object.assign({ key: tpl.id, tpl: tpl.template }, tpl);
     });
-    if (res.length === 0) {
-      return TOLL_GATE_MODES.filter(function (m) { return m.key === "pass" || m.key === "uturn"; });
+  }
+
+  /** 按动作 ID 查找模板，服务区旧记录按节点类型兼容。 */
+  function resolveActionTemplate(entry, templates) {
+    var e = entry || {};
+    var db = App.CustomDB;
+    var list = templates || (db && db.getPatrolActionTemplates ? db.getPatrolActionTemplates() : []);
+    var id = e.entryType === "service_area" ? "service_area_check" : e.actionMode;
+    return list.find(function (tpl) { return tpl.id === id; }) ||
+      list.find(function (tpl) { return tpl.id === "pass"; }) ||
+      { id: "pass", timeSlots: [{ key: "t1", label: "到达", offsetFromPrev: 0 }] };
+  }
+
+  /** 优先读取新字段，旧记录按动作槽数映射到达、子项结束与结束。 */
+  function hydrateEntryTimes(entry, tpl) {
+    var slots = tpl.timeSlots;
+    var times = Object.assign({}, entry.times);
+    if (times.t1 === undefined) times.t1 = entry.arrivedAt || "";
+    if (slots.length >= 2) {
+      var last = slots[slots.length - 1].key;
+      if (times[last] === undefined) times[last] = entry.leftAt || "";
     }
-    return res;
+    if (slots.length >= 3 && times.t2 === undefined) times.t2 = entry.subLeftAt || "";
+    return times;
+  }
+
+  /** 返回更新后的副本，保留旧消费者读取的时间字段。 */
+  function syncLegacyTimeFields(entry, tpl) {
+    var slots = tpl.timeSlots;
+    var times = hydrateEntryTimes(entry, tpl);
+    var next = Object.assign({}, entry, { times: times, arrivedAt: times.t1 || "" });
+    if (slots.length >= 2) next.leftAt = times[slots[slots.length - 1].key] || "";
+    if (slots.length >= 3) next.subLeftAt = times.t2 || "";
+    return next;
+  }
+
+  function slotHHMM(value) {
+    var text = String(value || "");
+    var match = text.match(/(?:^|T)(\d{2}:\d{2})(?:$|:)/);
+    return match ? match[1] : "";
+  }
+
+  function slotDate(value) {
+    return (String(value || "").match(/^\d{4}-\d{2}-\d{2}/) || [])[0] || "";
+  }
+
+  function shiftSlotValue(value, delta, baseDate) {
+    var hhmm = slotHHMM(value);
+    if (!hhmm || !App.NumericInputs) return "";
+    var date = slotDate(value) || baseDate;
+    var shifted = App.NumericInputs.shiftTimeMinutes(date || "1970-01-01", hhmm, delta);
+    return shifted ? (date ? shifted.iso : shifted.hhmm) : "";
+  }
+
+  /**
+   * 从被修改的槽向后逐槽顺延；锁定槽不变时停止传播。
+   * 接受 HH:mm，也接受微调产生的带日期 ISO，以保留跨零点的日期。
+   */
+  function applySlotTimeWithCascade(entry, tpl, slotKey, newHHMM, isManual) {
+    var slots = tpl.timeSlots;
+    var index = slots.findIndex(function (slot) { return slot.key === slotKey; });
+    var times = hydrateEntryTimes(entry, tpl);
+    var locks = Object.assign({}, entry.lockedTimeSlots);
+    if (index < 0) return entry;
+    var date = slotDate(times[slotKey]) || (index > 0 && slotDate(times[slots[index - 1].key])) ||
+      slotDate(times.t1) || entry.shiftDate;
+    var value = newHHMM === "" ? "" : (slotDate(newHHMM) && parseTimeMs(newHHMM)
+      ? newHHMM : shiftSlotValue(newHHMM, 0, date));
+    if (newHHMM !== "" && !value) return entry;
+    if (isManual) locks[slotKey] = true;
+    var changed = times[slotKey] !== value;
+    times[slotKey] = value;
+    for (var i = index + 1; changed && i < slots.length; i += 1) {
+      var key = slots[i].key;
+      if (locks[key]) break;
+      var next = shiftSlotValue(times[slots[i - 1].key], slots[i].offsetFromPrev, date);
+      changed = times[key] !== next;
+      times[key] = next;
+    }
+    return syncLegacyTimeFields(Object.assign({}, entry, { times: times, lockedTimeSlots: locks }), tpl);
+  }
+
+  function setPatrolEntryTime(entry, key, value) {
+    return Object.assign(entry, applySlotTimeWithCascade(entry, resolveActionTemplate(entry), key, value, false));
+  }
+
+  function restorePatrolState(entry, previous) {
+    Object.keys(entry).forEach(function (key) {
+      if (!Object.prototype.hasOwnProperty.call(previous, key)) delete entry[key];
+    });
+    Object.assign(entry, previous);
+  }
+
+  function setPatrolEntryEnd(entry, value) {
+    var slots = resolveActionTemplate(entry).timeSlots;
+    if (slots.length >= 2) setPatrolEntryTime(entry, slots[slots.length - 1].key, value);
+    else entry.leftAt = value;
+  }
+
+  function hasReversedTimeSlots(entry, tpl) {
+    var times = hydrateEntryTimes(entry, tpl);
+    function rank(value) {
+      var ms = slotDate(value) ? Date.parse(value) : Date.parse("1970-01-01T" + slotHHMM(value) + ":00+08:00");
+      return Math.floor(ms / 60000);
+    }
+    return tpl.timeSlots.some(function (slot, i, list) {
+      var current = times[slot.key], previous = i && times[list[i - 1].key];
+      return Boolean(previous && current && rank(current) < rank(previous));
+    });
   }
 
   function runWithCheckinGuard(entries, idx, targetEntry, targetTimeIso, onProceed) {
@@ -2190,16 +2301,30 @@
     var saFlags = c.serviceAreaFlags && typeof c.serviceAreaFlags === "object"
       ? c.serviceAreaFlags
       : defaultServiceAreaFlags(c.name || c.node || "");
+    var action = resolveActionTemplate(c);
+    var times = hydrateEntryTimes(c, action);
+    var last = action.timeSlots[action.timeSlots.length - 1].key;
+    var start = formatCNTime(times.t1) || c.startTime;
+    var end = formatCNTime(action.timeSlots.length >= 2 ? times[last] : c.leftAt) || c.endTime;
+    var subEnd = formatCNTime(action.timeSlots.length >= 3 ? times.t2 : c.subLeftAt) || c.subEndTime;
+    var newDirection = c.newDirection || (c.didUturn ? oppositeDir(c.direction) : (c.direction || ""));
+    var slots = {
+      t1: start || "--时--分",
+      t2: formatCNTime(times.t2) || "--时--分",
+      t3: formatCNTime(times.t3) || "--时--分",
+      nodeName: c.name || c.node || "",
+      newDirection: newDirection
+    };
     var map = {
       "日期": c.date || "",
-      "开始时间": c.arrivedAt ? formatCNTime(c.arrivedAt) : (c.startTime || "{开始时间}"),
-      "结束时间": c.leftAt ? formatCNTime(c.leftAt) : (c.endTime || "{结束时间}"),
-      "子项结束时间": c.subLeftAt ? formatCNTime(c.subLeftAt) : (c.subEndTime || "{子项结束时间}"),
+      "开始时间": start || "{开始时间}",
+      "结束时间": end || "{结束时间}",
+      "子项结束时间": subEnd || "{子项结束时间}",
       "接报时间": c.reportAt ? formatCNTime(c.reportAt) : (c.reportTime || "{接报时间}"),
       "节点": c.name || c.node || "",
       "掉头状态": c.didUturn ? "掉头" : "",
       "方向": c.direction || "",
-      "新方向": c.newDirection || (c.didUturn ? oppositeDir(c.direction) : (c.direction || "")),
+      "新方向": newDirection,
       "路段": c.section || "",
       "施工摘要": c.constructionSummary || "",
       "事件摘要": c.issueSummary || "",
@@ -2207,8 +2332,10 @@
       "停放前缀": saFlags.parkPrefix !== undefined ? saFlags.parkPrefix : "",
       "服务区施工句": saFlags.lngConstructionEnclosed ? "，场区正在进行LNG加气站建设施工，现场已做好围蔽" : ""
     };
-    return raw.replace(/\{([^{}]+)\}/g, function (full, key) {
-      return Object.prototype.hasOwnProperty.call(map, key) ? String(map[key]) : full;
+    return raw.replace(/\{\{([^{}]+)\}\}|\{([^{}]+)\}/g, function (full, slotKey, legacyKey) {
+      var values = slotKey ? slots : map;
+      var key = slotKey || legacyKey;
+      return Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : full;
     });
   }
 
@@ -3094,7 +3221,7 @@
           .replace("{施工项目}", projEx)
           .replace("{封闭车道}", String(site.closedLane || site.lanes || "施工车道"))
           .replace("{通行车道}", String(site.passableLane || "其余车道"));
-        run.entries[existingIdx].arrivedAt = nowIso;
+        setPatrolEntryTime(run.entries[existingIdx], "t1", nowIso);
         run.entries[existingIdx].leftAt = nowIso;
         run.entries[existingIdx].note = txtEx;
         run.updatedAt = nowMs;
@@ -3203,26 +3330,12 @@
         App.CustomDB.savePatrolRouteRun(currentRun);
       }
 
-      // 1. 顶部紧凑条（状态徽标不可点 + 闭环跟踪 (N) + 掉头 + 复制整趟 + 更多）
+      // 1. 顶部紧凑条（状态已上移至班组卡片行内，已移除「闭环跟踪」按钮）
       var topBar = document.createElement("div");
       topBar.className = "pr-acc-topbar";
-      var statusBadge = document.createElement("span");
-      statusBadge.className = "pr-status-tag " + (currentRun && currentRun.status === "active" ? "is-active" : "is-idle");
-      statusBadge.textContent = currentRun ? (currentRun.status === "active" ? "进行中" : "已结束") : "未开趟";
       var topLeft = document.createElement("div");
       topLeft.className = "pr-inline-ops";
-      topLeft.appendChild(statusBadge);
-      var trackIssuesOn = loadTrackIssuesOn();
-      var trackBtn = document.createElement("button");
-      trackBtn.type = "button";
-      trackBtn.className = "btn btn-sm " + (trackIssuesOn ? "btn-primary" : "btn-outline") + " pr-mini-btn";
-      trackBtn.textContent = "闭环跟踪 (" + openIssues.length + ")";
-      trackBtn.setAttribute("aria-pressed", trackIssuesOn ? "true" : "false");
-      trackBtn.addEventListener("click", function () {
-        saveTrackIssuesOn(!trackIssuesOn);
-        rerender();
-      });
-      topLeft.appendChild(trackBtn);
+      var trackIssuesOn = false;
       topBar.appendChild(topLeft);
 
       var topOps = document.createElement("div");
@@ -3288,8 +3401,8 @@
           var nowIso = formatIsoWithOffset(Date.now());
           var endGuard = validateEndTimeGuard(targetE, nowIso);
           var doSetEnd = function () {
-            if (!targetE.arrivedAt) targetE.arrivedAt = nowIso;
-            targetE.leftAt = nowIso;
+            if (!targetE.arrivedAt) setPatrolEntryTime(targetE, "t1", nowIso);
+            setPatrolEntryEnd(targetE, nowIso);
             var tDir = dirToLabel(targetE.direction || "广州方向");
             targetE.note = sanitizeNoteForDisplay(renderNodeNoteTemplate(targetE.note || "", Object.assign({}, targetE, { direction: tDir })));
             currentRun.updatedAt = Date.now();
@@ -3785,7 +3898,7 @@
                 var endIso = formatIsoWithOffset(Date.now());
                 var eg = validateEndTimeGuard(de, endIso);
                 var doDotEnd = function () {
-                  de.leftAt = endIso;
+                  setPatrolEntryEnd(de, endIso);
                   de.note = sanitizeNoteForDisplay(renderNodeNoteTemplate(de.note || "", Object.assign({}, de, { direction: dDir })));
                   currentRun.updatedAt = Date.now();
                   App.CustomDB.savePatrolRouteRun(currentRun);
@@ -3845,6 +3958,9 @@
                 }
                 de.arrivedAt = "";
                 de.leftAt = "";
+                de.subLeftAt = "";
+                delete de.times;
+                delete de.lockedTimeSlots;
                 sharedDotDetailKey = "";
                 sharedEditingCheckedId = "";
                 sharedExpandedEntryId = de.entryId;
@@ -4426,15 +4542,26 @@
               rerender();
               return;
             }
-            var nowIso = formatIsoWithOffset(Date.now());
+            var nowIso = e.lockedTimeSlots && e.lockedTimeSlots.t1 && e.times && e.times.t1 ||
+              (e.pinnedArrivedHHMM ? buildShiftTimeIso(currentRun.shiftDate, e.pinnedArrivedHHMM, Date.now()) : formatIsoWithOffset(Date.now()));
             runWithCheckinGuard(entries, idx, e, nowIso, function () {
-              e.arrivedAt = nowIso;
-              e.note = renderNodeNoteTemplate(e.note || "{开始时间}到达{节点}，沿途路况正常。", Object.assign({}, e, { direction: dir }));
+              var previousEntry = Object.assign({}, e);
+              var previousUpdatedAt = currentRun.updatedAt;
+              setPatrolEntryTime(e, "t1", nowIso);
+              var template = e.note || resolveActionTemplate(e).template;
+              e.note = renderNodeNoteTemplate(template, Object.assign({}, e, {
+                direction: dirToLabel(e.direction || dir), newDirection: dirToLabel(e.direction || dir)
+              }));
+              currentRun.updatedAt = Date.now();
+              if (!App.CustomDB.savePatrolRouteRun(currentRun)) {
+                restorePatrolState(e, previousEntry);
+                currentRun.updatedAt = previousUpdatedAt;
+                App.UI.showToast("打卡保存失败，请重试", "error");
+                return;
+              }
               var nextTodo = entries.slice(idx + 1).find(function (x) { return x && !x.skipped && !x.arrivedAt; });
               sharedExpandedEntryId = nextTodo ? nextTodo.entryId : "";
               updateSquadLiveStatusFromEntry(currentRun, e, e.entryType === "service_area" ? "checking" : "passed", dir);
-              currentRun.updatedAt = Date.now();
-              App.CustomDB.savePatrolRouteRun(currentRun);
               App.Utils.copyText(e.note).then(function (ok) {
                 App.UI.showToast(ok ? ("已打卡「" + e.name + "」并复制") : ("已打卡「" + e.name + "」"), "success");
               });
@@ -4489,246 +4616,209 @@
         head.appendChild(headActions);
         card.appendChild(head);
 
-        var tRow = document.createElement("div"); tRow.className = "pr-time-row";
-        var nowHHMM = (function () {
-          var bj = new Date(Date.now() + 8 * 3600 * 1000);
-          return String(bj.getUTCHours()).padStart(2, "0") + ":" + String(bj.getUTCMinutes()).padStart(2, "0");
-        })();
-        var timeInput = document.createElement("input");
-        timeInput.type = "time";
-        timeInput.className = "form-control";
-        timeInput.style.cssText = "width:108px;min-height:34px;height:34px;padding:2px 6px;font-size:13px;";
-        timeInput.setAttribute("aria-label", "到站时间");
-        if (sharedTimeDirtyMap[e.entryId] && sharedTimeDraftMap[e.entryId]) {
-          timeInput.value = sharedTimeDraftMap[e.entryId];
-        } else if (e.arrivedAt) {
-          var bjA = new Date(parseTimeMs(e.arrivedAt) + 8 * 3600 * 1000);
-          timeInput.value = String(bjA.getUTCHours()).padStart(2, "0") + ":" + String(bjA.getUTCMinutes()).padStart(2, "0");
-        } else if (e.pinnedArrivedHHMM) {
-          timeInput.value = String(e.pinnedArrivedHHMM);
-          sharedTimeDirtyMap[e.entryId] = true;
-          sharedTimeDraftMap[e.entryId] = String(e.pinnedArrivedHHMM);
-        } else {
-          timeInput.value = nowHHMM;
+        var allowedModes = e.entryType === "toll_gate" ? getAllowedTollGateModes(e.name, currentRun.shiftType) : [];
+        if (!e.arrivedAt && allowedModes.length && !allowedModes.some(function (mode) { return mode.id === e.actionMode; })) {
+          e.actionMode = allowedModes[0].id;
+          e.didUturn = allowedModes[0].isUturn;
         }
-        function hhmmToCN(hhmm) {
-          var m = String(hhmm || "").trim().match(/^(\d{1,2}):(\d{2})$/);
-          return m ? (String(m[1]).padStart(2, "0") + "时" + m[2] + "分") : "--时--分";
+        var actionTpl = resolveActionTemplate(e);
+        var timeModel = Object.assign({ shiftDate: currentRun.shiftDate }, e, {
+          times: hydrateEntryTimes(e, actionTpl), lockedTimeSlots: Object.assign({}, e.lockedTimeSlots)
+        });
+        if (!timeModel.times.t1) {
+          timeModel = applySlotTimeWithCascade(timeModel, actionTpl, "t1",
+            e.pinnedArrivedHHMM ? buildShiftTimeIso(currentRun.shiftDate, e.pinnedArrivedHHMM, Date.now()) : formatIsoWithOffset(Date.now()), false);
         }
+
         var taRef = null;
         var previewTextRef = null;
-        var baseTplForCard = function () {
-          if (e.entryType === "toll_gate") {
-            var foundM = TOLL_GATE_MODES.find(function (m) { return m.key === e.actionMode; });
-            if (foundM) return foundM.tpl;
-          }
-          if (e.entryType === "service_area") {
-            return e.didUturn
-              ? (SERVICE_AREA_TPL.replace(/。$/, "") + "，掉头往{方向}继续巡查。")
-              : SERVICE_AREA_TPL;
-          }
-          return e.note || "{开始时间}到达{节点}，沿途路况正常。";
-        };
-        function syncTextareaFromTime() {
-          if (!taRef) return;
-          var stCN = hhmmToCN(timeInput.value);
-          var edCN = e.leftAt ? formatCNTime(e.leftAt) : "--时--分";
+        var noteEdited = false;
+        function generatedNote() {
+          var tpl = e.entryType === "toll_gate" || e.entryType === "service_area"
+            ? actionTpl.template : (e.note || actionTpl.template);
+          if (e.entryType === "service_area" && e.didUturn) tpl = tpl.replace(/。$/, "") + "，掉头往{{newDirection}}继续巡查。";
           var activeDir = dirToLabel(e.direction || dir);
-          var saF = defaultServiceAreaFlags(e.name, e.serviceAreaFlags);
-          var rendered = renderNodeNoteTemplate(baseTplForCard(), Object.assign({}, e, {
-            direction: activeDir,
-            newDirection: activeDir,
-            serviceAreaFlags: saF,
-            startTime: stCN,
-            endTime: edCN,
-            subEndTime: e.subLeftAt ? formatCNTime(e.subLeftAt) : edCN,
-            reportTime: e.reportAt ? formatCNTime(e.reportAt) : stCN
-          }));
-          taRef.value = sanitizeNoteForDisplay(rendered);
+          return sanitizeNoteForDisplay(renderNodeNoteTemplate(tpl, Object.assign({}, e, timeModel, {
+            direction: activeDir, newDirection: activeDir
+          })));
+        }
+        function syncTextareaFromTime() {
+          if (!taRef || noteEdited || document.activeElement === taRef) return;
+          taRef.value = generatedNote();
           if (previewTextRef) previewTextRef.textContent = taRef.value || "点击编辑打卡话术…";
           autoSizeTextarea(taRef);
         }
-        function persistEditedArrivalTime(hhmm) {
-          var val = String(hhmm || "").trim();
-          if (!val) return;
-          sharedTimeDirtyMap[e.entryId] = true;
-          sharedTimeDraftMap[e.entryId] = val;
-          e.pinnedArrivedHHMM = val;
-          if (e.arrivedAt) {
-            e.arrivedAt = buildShiftTimeIso(currentRun.shiftDate, val, Date.now());
-          }
-          currentRun.updatedAt = Date.now();
-          App.CustomDB.savePatrolRouteRun(currentRun);
+
+        var panel = document.createElement("div");
+        panel.className = "pr-slot-panel" + (actionTpl.timeSlots.length === 1 ? " is-single" : "");
+        var grid = document.createElement("div");
+        grid.className = "pr-slot-grid";
+        var toolbar = document.createElement("div");
+        toolbar.className = "pr-slot-tools";
+        var warning = document.createElement("span");
+        warning.className = "pr-slot-warning";
+        warning.setAttribute("aria-live", "polite");
+        var activeSlot = actionTpl.timeSlots[0].key;
+        var fields = {};
+        var pendingEdit = null;
+        var timeTimer = null;
+
+        function paintSlots() {
+          actionTpl.timeSlots.forEach(function (slot) {
+            var field = fields[slot.key];
+            field.box.classList.toggle("is-active", activeSlot === slot.key);
+            field.lock.hidden = !timeModel.lockedTimeSlots[slot.key];
+            if (!field.composing && document.activeElement !== field.input) field.input.value = slotHHMM(timeModel.times[slot.key]);
+          });
+          warning.textContent = hasReversedTimeSlots(timeModel, actionTpl) ? "时间顺序有倒置，请核对。" : "";
         }
-        timeInput.addEventListener("input", function () {
-          persistEditedArrivalTime(timeInput.value);
-          syncTextareaFromTime();
-        });
-        timeInput.addEventListener("change", function () {
-          persistEditedArrivalTime(timeInput.value);
-          syncTextareaFromTime();
-        });
-        function nudgeCardTime(deltaMin) {
-          var curVal = String(timeInput.value || "").trim();
-          var m = curVal.match(/^(\d{1,2}):(\d{2})$/);
-          var baseTotal;
-          if (deltaMin === 0 || !m) {
-            var bjN = new Date(Date.now() + 8 * 3600 * 1000);
-            baseTotal = bjN.getUTCHours() * 60 + bjN.getUTCMinutes();
-          } else {
-            baseTotal = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+        function saveSlotTime(key, value) {
+          var next = applySlotTimeWithCascade(timeModel, actionTpl, key, value, true);
+          var before = Object.assign({}, e);
+          var updatedAt = currentRun.updatedAt;
+          e.times = next.times;
+          e.lockedTimeSlots = next.lockedTimeSlots;
+          if (e.arrivedAt) e.arrivedAt = next.arrivedAt;
+          if (actionTpl.timeSlots.length >= 2) e.leftAt = next.leftAt;
+          if (actionTpl.timeSlots.length >= 3) e.subLeftAt = next.subLeftAt;
+          if (key === "t1") e.pinnedArrivedHHMM = slotHHMM(next.times.t1);
+          var prior = timeModel;
+          timeModel = next;
+          if (e.arrivedAt && !noteEdited) e.note = generatedNote();
+          currentRun.updatedAt = Date.now();
+          if (!App.CustomDB.savePatrolRouteRun(currentRun)) {
+            restorePatrolState(e, before);
+            currentRun.updatedAt = updatedAt;
+            timeModel = prior;
+            warning.textContent = "时间保存失败，请重试。";
+            return false;
           }
-          var nextTotal = ((baseTotal + deltaMin) % 1440 + 1440) % 1440;
-          var nextHHMM = String(Math.floor(nextTotal / 60)).padStart(2, "0") + ":" + String(nextTotal % 60).padStart(2, "0");
-          timeInput.value = nextHHMM;
-          persistEditedArrivalTime(nextHHMM);
+          paintSlots();
           syncTextareaFromTime();
+          return true;
+        }
+        function flushSlotEdit() {
+          global.clearTimeout(timeTimer);
+          if (!pendingEdit) return true;
+          var field = pendingEdit;
+          if (field.composing) return false;
+          var raw = field.input.value.trim();
+          var value = raw ? App.NumericInputs.parseCompactTime(raw) : "";
+          if ((raw && !value) || (!raw && field.key === "t1")) {
+            warning.textContent = "请输入有效时间，例如 09:05。";
+            return false;
+          }
+          if (!saveSlotTime(field.key, value)) return false;
+          pendingEdit = null;
+          return true;
+        }
+        actionTpl.timeSlots.forEach(function (slot) {
+          var box = document.createElement("label");
+          box.className = "pr-slot-chip";
+          var label = document.createElement("span");
+          label.className = "pr-slot-label";
+          label.textContent = slot.label;
+          var input = document.createElement("input");
+          input.type = "text";
+          input.inputMode = "numeric";
+          input.maxLength = 5;
+          input.placeholder = "HH:mm";
+          input.className = "pr-slot-value";
+          input.setAttribute("aria-label", slot.label);
+          var lock = document.createElement("span");
+          lock.className = "pr-slot-lock";
+          lock.textContent = "锁";
+          lock.title = "该时间已手动锁定";
+          var field = fields[slot.key] = { key: slot.key, box: box, input: input, lock: lock, composing: false };
+          function stageTime() {
+            pendingEdit = field;
+            global.clearTimeout(timeTimer);
+            timeTimer = global.setTimeout(flushSlotEdit, 800);
+          }
+          input.addEventListener("focus", function () {
+            if (pendingEdit && pendingEdit !== field) flushSlotEdit();
+            activeSlot = slot.key;
+            paintSlots();
+          });
+          input.addEventListener("compositionstart", function () {
+            field.composing = true;
+            global.clearTimeout(timeTimer);
+          });
+          input.addEventListener("compositionend", function () {
+            field.composing = false;
+            stageTime();
+          });
+          input.addEventListener("input", function (event) {
+            if (!event.isComposing && !field.composing) stageTime();
+          });
+          input.addEventListener("focusout", function () {
+            if (pendingEdit === field) flushSlotEdit();
+            if (!pendingEdit) paintSlots();
+          });
+          box.appendChild(label);
+          box.appendChild(lock);
+          box.appendChild(input);
+          grid.appendChild(box);
+        });
+        [{ label: "-5m", delta: -5 }, { label: "-1m", delta: -1 }, { label: "+1m", delta: 1 },
+          { label: "+5m", delta: 5 }, { label: "此刻", delta: 0 }].forEach(function (nudge) {
+          var button = document.createElement("button");
+          button.type = "button";
+          button.className = "btn btn-sm btn-outline pr-time-nudge-btn";
+          button.textContent = nudge.label;
+          button.addEventListener("click", function () {
+            if (Object.keys(fields).some(function (key) { return fields[key].composing; }) || !flushSlotEdit()) return;
+            var now = formatIsoWithOffset(Date.now());
+            var current = timeModel.times[activeSlot] || now;
+            var next = nudge.delta ? shiftSlotValue(current, nudge.delta, currentRun.shiftDate) : now;
+            saveSlotTime(activeSlot, next);
+          });
+          toolbar.appendChild(button);
+        });
+        panel.appendChild(grid);
+        panel.appendChild(toolbar);
+        panel.appendChild(warning);
+        card.appendChild(panel);
+        paintSlots();
+
+        function canChangeCard() {
+          return !Object.keys(fields).some(function (key) { return fields[key].composing; }) && flushSlotEdit();
         }
         function resolveCardCheckinIso() {
-          if ((sharedTimeDirtyMap[e.entryId] && timeInput.value) || e.pinnedArrivedHHMM) {
-            var chosen = timeInput.value || e.pinnedArrivedHHMM;
-            return buildShiftTimeIso(currentRun.shiftDate, chosen, Date.now());
-          }
-          var nowMs = Date.now();
-          var bjNow = new Date(nowMs + 8 * 3600 * 1000);
-          var nowHHMMFresh = String(bjNow.getUTCHours()).padStart(2, "0") + ":" + String(bjNow.getUTCMinutes()).padStart(2, "0");
-          timeInput.value = nowHHMMFresh;
-          syncTextareaFromTime();
-          return formatIsoWithOffset(nowMs);
+          if (!canChangeCard()) return "";
+          if (e.arrivedAt) return timeModel.times.t1;
+          if (timeModel.lockedTimeSlots.t1 || e.pinnedArrivedHHMM) return timeModel.times.t1;
+          return formatIsoWithOffset(Date.now());
         }
-        var showRange = needsStartEndTimeRange(e);
-        tRow.style.flexWrap = "nowrap";
-        tRow.style.gap = "5px";
-        tRow.style.alignItems = "center";
-        if (showRange) {
-          var startLbl = document.createElement("span");
-          startLbl.className = "text-muted";
-          startLbl.style.cssText = "font-size:12px;font-weight:600;white-space:nowrap;flex-shrink:0;";
-          startLbl.textContent = "开始";
-          tRow.appendChild(startLbl);
-        }
-        timeInput.style.width = "88px";
-        timeInput.style.flexShrink = "0";
-        tRow.appendChild(timeInput);
-        [
-          { lbl: "-5m", d: -5 },
-          { lbl: "-1m", d: -1 },
-          { lbl: "此刻", d: 0 }
-        ].forEach(function (nudge) {
-          var nb = document.createElement("button");
-          nb.type = "button";
-          nb.className = "btn btn-sm btn-outline pr-time-nudge-btn";
-          nb.textContent = nudge.lbl;
-          nb.addEventListener("click", function () { nudgeCardTime(nudge.d); });
-          tRow.appendChild(nb);
-        });
         if (e.entryType === "service_area") {
-          var arriveCopyBtn = document.createElement("button");
-          arriveCopyBtn.type = "button";
-          arriveCopyBtn.className = "btn btn-sm btn-outline pr-time-nudge-btn";
-          arriveCopyBtn.textContent = "报到";
-          arriveCopyBtn.title = "保存开始时间并复制「到达服务区开始检查」发群";
-          arriveCopyBtn.addEventListener("click", function () {
-            var chosen = String(timeInput.value || "").trim();
-            if (!chosen) {
-              var bjNowP = new Date(Date.now() + 8 * 3600 * 1000);
-              chosen = String(bjNowP.getUTCHours()).padStart(2, "0") + ":" + String(bjNowP.getUTCMinutes()).padStart(2, "0");
-              timeInput.value = chosen;
-            }
-            persistEditedArrivalTime(chosen);
-            syncTextareaFromTime();
+          var reportButton = document.createElement("button");
+          reportButton.type = "button";
+          reportButton.className = "btn btn-sm btn-outline pr-time-nudge-btn";
+          reportButton.textContent = "报到";
+          reportButton.addEventListener("click", function () {
+            var chosen = resolveCardCheckinIso();
+            if (!chosen || !saveSlotTime("t1", chosen)) return;
             var arriveMsg = "到达" + (e.name || "服务区") + "开始对服务区进行检查。";
             App.Utils.copyText(arriveMsg).then(function (ok) {
-              App.UI.showToast(ok ? ("已记录开始 " + chosen + "，到达描述已复制") : ("已记录开始时间 " + chosen), ok ? "success" : "info");
+              App.UI.showToast(ok ? "已记录开始时间，到达描述已复制" : "已记录开始时间", ok ? "success" : "info");
             });
           });
-          tRow.appendChild(arriveCopyBtn);
-        }
-        card.appendChild(tRow);
-
-        // 服务区或勾选了非直行/非纯掉头（由自定义库配置）时，显示「结束」时间选择行
-        if (showRange) {
-          var endRow = document.createElement("div");
-          endRow.className = "pr-time-row";
-          endRow.style.cssText = "display:flex;flex-wrap:nowrap;gap:5px;align-items:center;";
-          var endLbl = document.createElement("span");
-          endLbl.className = "text-muted";
-          endLbl.style.cssText = "font-size:12px;font-weight:600;white-space:nowrap;flex-shrink:0;";
-          endLbl.textContent = "结束";
-          var endTimeInput = document.createElement("input");
-          endTimeInput.type = "time";
-          endTimeInput.className = "form-control";
-          endTimeInput.style.cssText = "width:88px;min-height:34px;height:34px;padding:2px 6px;font-size:13px;flex-shrink:0;";
-          endTimeInput.setAttribute("aria-label", "结束时间");
-          if (e.leftAt) {
-            var bjL = new Date(parseTimeMs(e.leftAt) + 8 * 3600 * 1000);
-            endTimeInput.value = String(bjL.getUTCHours()).padStart(2, "0") + ":" + String(bjL.getUTCMinutes()).padStart(2, "0");
-          }
-          function applyEndHHMM(hhmm) {
-            var v = String(hhmm || "").trim();
-            if (!v) {
-              e.leftAt = "";
-            } else {
-              e.leftAt = buildShiftTimeIso(currentRun.shiftDate, v, Date.now());
-            }
-            syncTextareaFromTime();
-            e.note = taRef ? taRef.value : e.note;
-            currentRun.updatedAt = Date.now();
-            App.CustomDB.savePatrolRouteRun(currentRun);
-          }
-          endTimeInput.addEventListener("input", function () { applyEndHHMM(endTimeInput.value); });
-          endTimeInput.addEventListener("change", function () { applyEndHHMM(endTimeInput.value); });
-          function nudgeEndTime(deltaMin) {
-            var curVal = String(endTimeInput.value || "").trim();
-            var m = curVal.match(/^(\d{1,2}):(\d{2})$/);
-            var baseTotal;
-            if (deltaMin === 0 || !m) {
-              var bjN2 = new Date(Date.now() + 8 * 3600 * 1000);
-              baseTotal = bjN2.getUTCHours() * 60 + bjN2.getUTCMinutes();
-            } else {
-              baseTotal = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
-            }
-            var nextTotal = ((baseTotal + deltaMin) % 1440 + 1440) % 1440;
-            var nextHHMM = String(Math.floor(nextTotal / 60)).padStart(2, "0") + ":" + String(nextTotal % 60).padStart(2, "0");
-            endTimeInput.value = nextHHMM;
-            applyEndHHMM(nextHHMM);
-          }
-          endRow.appendChild(endLbl);
-          endRow.appendChild(endTimeInput);
-          [
-            { lbl: "-1m", d: -1 },
-            { lbl: "+5m", d: 5 },
-            { lbl: "此刻", d: 0 }
-          ].forEach(function (nudge) {
-            var nb = document.createElement("button");
-            nb.type = "button";
-            nb.className = "btn btn-sm btn-outline pr-time-nudge-btn";
-            nb.textContent = nudge.lbl;
-            nb.addEventListener("click", function () { nudgeEndTime(nudge.d); });
-            endRow.appendChild(nb);
-          });
-          card.appendChild(endRow);
+          card.appendChild(reportButton);
         }
 
         if (e.entryType === "toll_gate") {
-          var allowedModes = getAllowedTollGateModes(e.name, currentRun && currentRun.shiftType);
           var modeRow = document.createElement("div"); modeRow.className = "chip-scroll-x";
-          if (allowedModes.length === 1 && allowedModes[0].key === "uturn" && e.actionMode !== "uturn") {
-            e.actionMode = "uturn";
-            e.didUturn = true;
-          } else if (!allowedModes.some(function (am) { return am.key === e.actionMode; })) {
-            var fallbackMode = allowedModes[0] || TOLL_GATE_MODES[0];
-            e.actionMode = fallbackMode.key;
-            e.didUturn = (fallbackMode.key === "uturn" || fallbackMode.key === "assist_refuse_uturn");
-          }
           allowedModes.forEach(function (m) {
             var mb = document.createElement("button"); mb.type = "button";
-            var isUturnBtn = (m.key === "uturn" || m.key === "assist_refuse_uturn");
+            var isUturnBtn = m.isUturn;
             mb.className = "chip-btn" + (isUturnBtn ? " pr-uturn-chip" : "") + (e.actionMode === m.key ? " is-active" : "");
             mb.textContent = m.label;
             mb.addEventListener("click", function () {
+              if (m.id === e.actionMode || !canChangeCard()) return;
+              var previousRun = Object.assign({}, currentRun);
+              var previousEntry = Object.assign({}, e);
               var wasUturn = Boolean(e.didUturn);
-              var willUturn = (m.key === "uturn" || m.key === "assist_refuse_uturn");
+              var willUturn = m.isUturn;
               var prevEntry = entries.slice(0, idx).reverse().find(function (x) { return x && !x.skipped; });
               var incomingDir = prevEntry ? dirToLabel(prevEntry.direction || dir) : dirToLabel(dir);
               e.actionMode = m.key;
@@ -4736,13 +4826,33 @@
               // 严格基于上一站行驶方向幂等计算，杜绝重复点击造成标题与正文方向矛盾
               e.direction = willUturn ? oppositeDir(incomingDir) : incomingDir;
               var activeDirNow = dirToLabel(e.direction || dir);
-              e.note = renderNodeNoteTemplate(m.tpl, Object.assign({}, e, { direction: activeDirNow, newDirection: activeDirNow }));
+              var oldLast = actionTpl.timeSlots[actionTpl.timeSlots.length - 1].key;
+              var newLast = m.timeSlots[m.timeSlots.length - 1].key;
+              var switched = applySlotTimeWithCascade(Object.assign({}, e, {
+                shiftDate: currentRun.shiftDate, arrivedAt: "", leftAt: "", subLeftAt: "",
+                times: {}, lockedTimeSlots: timeModel.lockedTimeSlots.t1 ? { t1: true } : {}
+              }), m, "t1", timeModel.times.t1, false);
+              if (newLast !== "t1" && oldLast !== "t1" && (e.arrivedAt || timeModel.lockedTimeSlots[oldLast])) {
+                switched = applySlotTimeWithCascade(switched, m, newLast, timeModel.times[oldLast], Boolean(timeModel.lockedTimeSlots[oldLast]));
+              }
+              e.times = switched.times;
+              e.lockedTimeSlots = switched.lockedTimeSlots;
+              e.leftAt = newLast === "t1" ? "" : switched.leftAt;
+              e.subLeftAt = m.timeSlots.length >= 3 ? switched.subLeftAt : "";
+              if (!noteEdited) e.note = renderNodeNoteTemplate(m.template, Object.assign({}, switched, {
+                direction: activeDirNow, newDirection: activeDirNow
+              }));
               // 掉头方向改变后，动态模式下自动重算下一站
               if (willUturn !== wasUturn) {
                 recomputeDynamicNextEntry(currentRun, idx, e);
               }
               currentRun.updatedAt = Date.now();
-              App.CustomDB.savePatrolRouteRun(currentRun);
+              if (!App.CustomDB.savePatrolRouteRun(currentRun)) {
+                restorePatrolState(e, previousEntry);
+                Object.assign(currentRun, previousRun);
+                App.UI.showToast("动作保存失败，请重试", "error");
+                return;
+              }
               rerender();
             });
             modeRow.appendChild(mb);
@@ -4755,21 +4865,29 @@
           saUturnBtn.style.cssText = "flex-shrink:0;white-space:nowrap;padding:3px 9px;min-height:26px;font-size:11.5px;";
           saUturnBtn.textContent = e.didUturn ? ("掉头→" + shortDirLabel(e.direction || dir)) : "掉头";
           saUturnBtn.addEventListener("click", function () {
+            if (!canChangeCard()) return;
+            var previousRun = Object.assign({}, currentRun);
+            var previousEntry = Object.assign({}, e);
             var nextUturn = !Boolean(e.didUturn);
             var prevEntry = entries.slice(0, idx).reverse().find(function (x) { return x && !x.skipped; });
             var incomingDir = prevEntry ? dirToLabel(prevEntry.direction || dir) : dirToLabel(dir);
             e.didUturn = nextUturn;
             e.direction = nextUturn ? oppositeDir(incomingDir) : incomingDir;
             var activeDirNow = dirToLabel(e.direction);
-            var baseNote = renderNodeNoteTemplate(SERVICE_AREA_TPL, Object.assign({}, e, { direction: activeDirNow, newDirection: activeDirNow, serviceAreaFlags: saFlags }));
-            if (nextUturn) {
-              e.note = baseNote.replace(/。$/, "") + "，掉头往" + activeDirNow + "继续巡查。";
-            } else {
-              e.note = baseNote;
+            if (!noteEdited) {
+              var serviceTpl = nextUturn ? actionTpl.template.replace(/。$/, "") + "，掉头往{{newDirection}}继续巡查。" : actionTpl.template;
+              e.note = renderNodeNoteTemplate(serviceTpl, Object.assign({}, e, {
+                direction: activeDirNow, newDirection: activeDirNow, serviceAreaFlags: saFlags
+              }));
             }
             recomputeDynamicNextEntry(currentRun, idx, e);
             currentRun.updatedAt = Date.now();
-            App.CustomDB.savePatrolRouteRun(currentRun);
+            if (!App.CustomDB.savePatrolRouteRun(currentRun)) {
+              restorePatrolState(e, previousEntry);
+              Object.assign(currentRun, previousRun);
+              App.UI.showToast("掉头动作保存失败，请重试", "error");
+              return;
+            }
             rerender();
           });
           headActions.insertBefore(saUturnBtn, headActions.firstChild);
@@ -4794,8 +4912,9 @@
         taRef = ta;
         ta.className = "form-control pr-inline-ta"; ta.rows = 2;
         ta.style.display = isNoteExpanded ? "" : "none";
-        if (e.arrivedAt) {
-          ta.value = sanitizeNoteForDisplay(e.note || "");
+        if (e.note && (e.arrivedAt || !/\{[^{}]+\}/.test(e.note))) {
+          noteEdited = sanitizeNoteForDisplay(e.note) !== generatedNote() && !/\{[^{}]+\}/.test(e.note);
+          ta.value = noteEdited ? sanitizeNoteForDisplay(e.note) : generatedNote();
           previewTextEl.textContent = ta.value || "点击编辑打卡话术…";
         } else {
           syncTextareaFromTime();
@@ -4812,6 +4931,7 @@
           }
         });
         ta.addEventListener("input", function () {
+          noteEdited = true;
           previewTextEl.textContent = ta.value || "点击编辑打卡话术…";
           autoSizeTextarea(ta);
         });
@@ -4832,14 +4952,20 @@
         finishBtn.textContent = e.arrivedAt ? "保存并收起" : (isReturnBaseBtn ? "确认归队并复制" : "确认到达并复制");
         finishBtn.addEventListener("click", function () {
           var targetIso = resolveCardCheckinIso();
+          if (!targetIso) return;
           var isReturnBaseEntry = e.entryType === "base" && (e.baseRole === "end" || e.actionMode === "return_standby" || idx > 0);
           var doFinish = function () {
             var commitAndRender = function () {
-              if (!e.arrivedAt) e.arrivedAt = targetIso;
-              sharedEditingCheckedId = "";
-              sharedTimeDirtyMap[e.entryId] = false;
-              sharedTimeDraftMap[e.entryId] = "";
-              e.note = sanitizeNoteForDisplay(renderNodeNoteTemplate(ta.value || e.note || "{开始时间}到达{节点}，沿途路况正常。", Object.assign({}, e, { direction: dir })));
+              var previousEntry = Object.assign({}, e);
+              var previousRun = Object.assign({}, currentRun, { entries: currentRun.entries.slice() });
+              if (!e.arrivedAt) timeModel = applySlotTimeWithCascade(timeModel, actionTpl, "t1", targetIso, false);
+              var synchronized = syncLegacyTimeFields(timeModel, actionTpl);
+              e.times = synchronized.times;
+              e.lockedTimeSlots = synchronized.lockedTimeSlots;
+              e.arrivedAt = synchronized.arrivedAt;
+              if (actionTpl.timeSlots.length >= 2) e.leftAt = synchronized.leftAt;
+              if (actionTpl.timeSlots.length >= 3) e.subLeftAt = synchronized.subLeftAt;
+              e.note = noteEdited ? sanitizeNoteForDisplay(ta.value) : generatedNote();
               pruneDuplicatePendingEntries(currentRun);
               var curPos = currentRun.entries.indexOf(e);
               var nextRaw = currentRun.entries.slice(curPos + 1).find(function (x) { return x && !x.skipped && !x.arrivedAt; });
@@ -4847,13 +4973,27 @@
                 recomputeDynamicNextEntry(currentRun, curPos, e);
               }
               var nextTodo = currentRun.entries.slice(curPos + 1).find(function (x) { return x && !x.skipped && !x.arrivedAt; });
-              sharedExpandedEntryId = nextTodo ? nextTodo.entryId : "";
-              lastJustCheckedEntryId = e.entryId;
+              if (isReturnBaseEntry) {
+                currentRun.status = "finished";
+                currentRun.finishedAt = targetIso;
+              }
               currentRun.updatedAt = Date.now();
-              App.CustomDB.savePatrolRouteRun(currentRun);
+              if (!App.CustomDB.savePatrolRouteRun(currentRun)) {
+                restorePatrolState(e, previousEntry);
+                Object.assign(currentRun, previousRun);
+                card.classList.remove("is-collapsing-to-dot");
+                App.UI.showToast("打卡保存失败，请重试", "error");
+                return;
+              }
+              sharedEditingCheckedId = "";
+              sharedExpandedEntryId = isReturnBaseEntry ? "" : (nextTodo ? nextTodo.entryId : "");
+              lastJustCheckedEntryId = e.entryId;
               updateSquadLiveStatusFromEntry(currentRun, e, isReturnBaseEntry ? "standby" : "passed", dir);
               App.Utils.copyText(e.note).then(function (ok) {
-                App.UI.showToast(ok ? ("已打卡「" + e.name + "」并复制") : ("已打卡「" + e.name + "」"), "success");
+                var toastMsg = isReturnBaseEntry
+                  ? (ok ? "已归队并结束本趟，已复制发群" : "已归队并结束本趟")
+                  : (ok ? ("已打卡「" + e.name + "」并复制") : ("已打卡「" + e.name + "」"));
+                App.UI.showToast(toastMsg, "success");
               });
               if (onChanged) onChanged();
               rerender();
@@ -4927,6 +5067,49 @@
         card.appendChild(ops);
         root.appendChild(card);
       });
+
+      // 本趟已结束：直接提供 2 个大按钮快速开启下一趟（往广州 / 往广西）
+      if (isRunFinished) {
+        var nextTripNo = Math.max(2, (App.CustomDB && typeof App.CustomDB.getPatrolRouteRuns === "function"
+          ? App.CustomDB.getPatrolRouteRuns().filter(function (r) { return r && currentRun && (!currentRun.shiftId || r.shiftId === currentRun.shiftId); }).length + 1
+          : 2));
+        var finBox = document.createElement("div");
+        finBox.style.cssText = "display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2, rgba(148,163,184,0.06));";
+        var finHint = document.createElement("div");
+        finHint.className = "text-muted";
+        finHint.style.cssText = "font-size:12px;text-align:center;";
+        finHint.textContent = "本趟巡查已结束，可一键开始第" + nextTripNo + "趟巡查";
+        var finGrid = document.createElement("div");
+        finGrid.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:8px;";
+        [
+          { kind: "gz_first", lbl: "开始第" + nextTripNo + "趟 · 往广州 ↑" },
+          { kind: "gx_first", lbl: "开始第" + nextTripNo + "趟 · 往广西 ↓" }
+        ].forEach(function (opt) {
+          var b = document.createElement("button");
+          b.type = "button";
+          b.className = "btn btn-primary";
+          b.style.cssText = "min-height:48px;font-size:13.5px;font-weight:700;border-radius:10px;justify-content:center;";
+          b.textContent = opt.lbl;
+          b.addEventListener("click", function () {
+            var nextTpl = (tpls.find(function (t) { return detectRouteKindFromName(t.name) === opt.kind; }) || buildExampleTemplate(opt.kind));
+            var prp = App.Modules && App.Modules["patrol-route-planner"];
+            if (prp && typeof prp.setActiveRouteByKind === "function") prp.setActiveRouteByKind(opt.kind);
+            var newRun = createRunFromTemplate(nextTpl);
+            if (currentRun && currentRun.shiftId) newRun.shiftId = currentRun.shiftId;
+            if (currentRun && currentRun.shiftDate) newRun.shiftDate = currentRun.shiftDate;
+            if (currentRun && currentRun.shiftType) newRun.shiftType = currentRun.shiftType;
+            App.CustomDB.savePatrolRouteRun(newRun);
+            sharedSelectedRunId = newRun.id;
+            sharedExpandedEntryId = (newRun.entries[0] && newRun.entries[0].entryId) || "";
+            if (onChanged) onChanged();
+            rerender();
+          });
+          finGrid.appendChild(b);
+        });
+        finBox.appendChild(finHint);
+        finBox.appendChild(finGrid);
+        root.appendChild(finBox);
+      }
 
       // 存量/空队列活跃趟次兜底：严格受「路线遍历完成门控」约束，未遍历完禁止显示「回四会中心站」与「结束本趟」
       if (!isRunFinished && patrolProg.nextPendingIdx < 0) {
@@ -5507,7 +5690,29 @@
     });
   }
 
+  function getShiftTripStatusSummary(shiftId) {
+    var list = (App.CustomDB && typeof App.CustomDB.getPatrolRouteRuns === "function") ? App.CustomDB.getPatrolRouteRuns() : [];
+    var matched = shiftId
+      ? list.filter(function (r) { return r && r.shiftId === shiftId; })
+      : list.filter(function (r) { return r && r.status === "active"; });
+    if (matched.length === 0) {
+      return { tripNo: 1, statusKey: "idle", label: "第1趟巡查未开始" };
+    }
+    var sorted = matched.slice().sort(function (a, b) {
+      return (Number(a.createdAt || a.updatedAt || 0) - Number(b.createdAt || b.updatedAt || 0));
+    });
+    var activeIdx = -1;
+    for (var i = sorted.length - 1; i >= 0; i--) {
+      if (sorted[i] && sorted[i].status === "active") { activeIdx = i; break; }
+    }
+    if (activeIdx >= 0) {
+      return { tripNo: activeIdx + 1, statusKey: "active", label: "第" + (activeIdx + 1) + "趟巡查进行中" };
+    }
+    return { tripNo: sorted.length, statusKey: "finished", label: "第" + sorted.length + "趟巡查已结束" };
+  }
+
   App.PatrolRouteUI = {
+    getShiftTripStatusSummary: getShiftTripStatusSummary,
     BASE_TEMPLATES: BASE_TEMPLATES,
     TOLL_GATE_MODES: TOLL_GATE_MODES,
     SERVICE_AREA_TPL: SERVICE_AREA_TPL,
@@ -5523,6 +5728,10 @@
     formatIsoWithOffset: formatIsoWithOffset,
     formatCNTime: formatCNTime,
     renderNodeNoteTemplate: renderNodeNoteTemplate,
+    resolveActionTemplate: resolveActionTemplate,
+    hydrateEntryTimes: hydrateEntryTimes,
+    syncLegacyTimeFields: syncLegacyTimeFields,
+    applySlotTimeWithCascade: applySlotTimeWithCascade,
     computeEffectiveDirections: computeEffectiveDirections,
     matchLegRecords: matchLegRecords,
     exportPatrolRunText: exportPatrolRunText,

@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.152";
+  const APP_VERSION = "v2.6.153";
   const CHANGELOG = [
+    {
+      version: "v2.6.153",
+      date: "2026-12-31",
+      type: "minor",
+      major: false,
+      items: [
+        "巡查流程与状态精简：① 移除「闭环跟踪」按钮与清单，班组卡片「事件 N」改为「跟进闭环（N）」（统计本班组未闭环事件）；② 趟次状态上移至班组行右侧显示「第N趟巡查未开始/进行中/已结束」；③ 时序校验改按上一站最晚结束/打卡时间比较，修复结束晚于下一站开始漏报；④ 点击「确认归队并复制」默认结束本趟，并在下方显示「开始第N趟 · 往广州/往广西」两大按钮"
+      ]
+    },
     {
       version: "v2.6.152",
       date: "2026-12-31",
