@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.156";
+  const APP_VERSION = "v2.6.157";
   const CHANGELOG = [
+    {
+      version: "v2.6.157",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "修复「固定工作 → 外业清单」雷达概览条在浅色模式下背景串为深灰且胶囊文字对比度偏低的问题，完成浅色/深色双主题适配"
+      ]
+    },
     {
       version: "v2.6.156",
       date: "2026-12-31",

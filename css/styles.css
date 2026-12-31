@@ -9573,29 +9573,43 @@ body.shd-drawer-open { overflow: hidden; }
 .shd-doc-row { display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
 .shd-copy-main { flex: 1 1 auto; }
 
-/* ==================== 固定工作 · 防遗忘与特别交办雷达 (v2.6.117) ==================== */
-.routine-radar-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(56, 189, 248, 0.28); background: rgba(15, 23, 42, 0.55); margin-bottom: 8px; }
+/* ==================== 固定工作 · 防遗忘与特别交办雷达 (v2.6.157 双主题适配) ==================== */
+.routine-radar-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border, #dbeafe); background: var(--surface, #f8fafc); margin-bottom: 8px; }
 .routine-radar-pills { display: flex; flex-wrap: wrap; gap: 6px; }
-.routine-radar-pill { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; border: 1px solid rgba(148, 163, 184, 0.35); background: transparent; color: var(--text-main); cursor: pointer; white-space: nowrap; }
-.routine-radar-pill.is-red { border-color: rgba(239, 68, 68, 0.6); color: #f87171; }
-.routine-radar-pill.is-orange { border-color: rgba(249, 115, 22, 0.6); color: #fb923c; }
-.routine-radar-pill.is-blue { border-color: rgba(56, 189, 248, 0.6); color: #38bdf8; }
-.routine-radar-pill.is-amber { border-color: rgba(245, 158, 11, 0.6); color: #fbbf24; }
-.routine-radar-pill.is-active { background: rgba(2, 132, 199, 0.32); box-shadow: inset 0 0 0 1px #38bdf8; }
-.routine-radar-pill.is-zero { opacity: 0.42; }
+.routine-radar-pill { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; border: 1px solid rgba(148, 163, 184, 0.45); background: #ffffff; color: var(--text-main, #0f172a); cursor: pointer; white-space: nowrap; }
+.routine-radar-pill.is-red { border-color: rgba(220, 38, 38, 0.45); background: rgba(254, 226, 226, 0.72); color: #b91c1c; }
+.routine-radar-pill.is-orange { border-color: rgba(234, 88, 12, 0.45); background: rgba(255, 237, 213, 0.72); color: #c2410c; }
+.routine-radar-pill.is-blue { border-color: rgba(2, 132, 199, 0.45); background: rgba(224, 242, 254, 0.8); color: #0369a1; }
+.routine-radar-pill.is-amber { border-color: rgba(217, 119, 6, 0.45); background: rgba(254, 243, 199, 0.8); color: #b45309; }
+.routine-radar-pill.is-active { background: rgba(2, 132, 199, 0.16); box-shadow: inset 0 0 0 1px #0284c7; }
+.routine-radar-pill.is-zero { opacity: 0.5; }
 .routine-radar-ops { display: flex; gap: 6px; margin-left: auto; }
 .routine-view-switch { margin-bottom: 8px; }
 .routine-quick-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .routine-item-card.is-radar-overdue { border-left: 4px solid #ef4444; }
 .routine-item-card.is-radar-soon { border-left: 4px solid #f97316; }
-.routine-item-card.is-radar-special { border-left: 4px solid #38bdf8; }
-.routine-item-card.is-radar-cycle { border-left: 4px solid #f59e0b; }
+.routine-item-card.is-radar-special { border-left: 4px solid #0284c7; }
+.routine-item-card.is-radar-cycle { border-left: 4px solid #d97706; }
 .routine-more-btn { font-size: 18px; line-height: 1; padding: 4px 8px; }
 .routine-ms-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.routine-ms-pill { padding: 3px 9px; border-radius: 999px; font-size: 11.5px; border: 1px solid rgba(56, 189, 248, 0.45); background: rgba(14, 116, 144, 0.16); color: #e0f2fe; cursor: pointer; }
-.routine-ms-pill.is-overdue { border-color: rgba(239, 68, 68, 0.65); background: rgba(185, 28, 28, 0.22); color: #fca5a5; font-weight: 700; }
-.routine-ms-pill.is-soon { border-color: rgba(249, 115, 22, 0.65); background: rgba(194, 65, 12, 0.22); color: #fdba74; font-weight: 700; }
+.routine-ms-pill { padding: 3px 9px; border-radius: 999px; font-size: 11.5px; border: 1px solid rgba(2, 132, 199, 0.4); background: rgba(224, 242, 254, 0.75); color: #0369a1; cursor: pointer; }
+.routine-ms-pill.is-overdue { border-color: rgba(220, 38, 38, 0.45); background: rgba(254, 226, 226, 0.85); color: #b91c1c; font-weight: 700; }
+.routine-ms-pill.is-soon { border-color: rgba(234, 88, 12, 0.45); background: rgba(255, 237, 213, 0.85); color: #c2410c; font-weight: 700; }
 .routine-ms-pill.is-done { opacity: 0.55; text-decoration: line-through; }
+
+[data-theme="dark"] .routine-radar-bar { border-color: rgba(56, 189, 248, 0.28); background: rgba(15, 23, 42, 0.55); }
+[data-theme="dark"] .routine-radar-pill { border-color: rgba(148, 163, 184, 0.35); background: transparent; color: var(--text-main); }
+[data-theme="dark"] .routine-radar-pill.is-red { border-color: rgba(239, 68, 68, 0.6); background: transparent; color: #f87171; }
+[data-theme="dark"] .routine-radar-pill.is-orange { border-color: rgba(249, 115, 22, 0.6); background: transparent; color: #fb923c; }
+[data-theme="dark"] .routine-radar-pill.is-blue { border-color: rgba(56, 189, 248, 0.6); background: transparent; color: #38bdf8; }
+[data-theme="dark"] .routine-radar-pill.is-amber { border-color: rgba(245, 158, 11, 0.6); background: transparent; color: #fbbf24; }
+[data-theme="dark"] .routine-radar-pill.is-active { background: rgba(2, 132, 199, 0.32); box-shadow: inset 0 0 0 1px #38bdf8; }
+[data-theme="dark"] .routine-radar-pill.is-zero { opacity: 0.42; }
+[data-theme="dark"] .routine-item-card.is-radar-special { border-left-color: #38bdf8; }
+[data-theme="dark"] .routine-item-card.is-radar-cycle { border-left-color: #f59e0b; }
+[data-theme="dark"] .routine-ms-pill { border-color: rgba(56, 189, 248, 0.45); background: rgba(14, 116, 144, 0.16); color: #e0f2fe; }
+[data-theme="dark"] .routine-ms-pill.is-overdue { border-color: rgba(239, 68, 68, 0.65); background: rgba(185, 28, 28, 0.22); color: #fca5a5; }
+[data-theme="dark"] .routine-ms-pill.is-soon { border-color: rgba(249, 115, 22, 0.65); background: rgba(194, 65, 12, 0.22); color: #fdba74; }
 
 /* ==================== 「当前待接班」单屏紧凑适配 (v2.6.119) ==================== */
 .brand-subtitle {
@@ -9852,4 +9866,85 @@ body:has(.modal-root > *) #global-fab {
   font-weight: 700 !important;
   border-radius: 10px !important;
   justify-content: center;
+}
+
+.pr-slot-panel {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.pr-slot-panel.is-single {
+  grid-template-columns: minmax(65px, 1fr) minmax(0, 2.8fr);
+  align-items: center;
+}
+.pr-slot-grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 5px;
+  min-width: 0;
+}
+.pr-slot-chip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  justify-items: center;
+  min-width: 0;
+  margin: 0;
+  padding: 3px 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  color: var(--text-sub);
+}
+.pr-slot-chip.is-active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.pr-slot-label {
+  grid-column: 1 / -1;
+  font-size: 11px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.pr-slot-value {
+  grid-column: 1;
+  grid-row: 2;
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-main);
+  font: 600 16px/1.2 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.pr-slot-lock {
+  grid-column: 2;
+  grid-row: 2;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+.pr-slot-tools {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
+  min-width: 0;
+}
+.pr-slot-tools > .pr-time-nudge-btn {
+  min-width: 0;
+  padding-inline: 1px !important;
+  font-size: 11px !important;
+  white-space: nowrap;
+}
+.pr-slot-warning {
+  grid-column: 1 / -1;
+  color: var(--text-sub);
+  font-size: 12px;
+}
+.pr-slot-warning:empty {
+  display: none;
 }
