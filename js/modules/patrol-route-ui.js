@@ -2090,9 +2090,83 @@
     var parts = String(k || "").split("|");
     var nm = parts[1] || k;
     var side = parts[2] || "";
-    if (side === "N") return nm + "北区";
-    if (side === "S") return nm + "南区";
-    return nm;
+    var label = { N: "北", S: "南", E: "东", W: "西" }[side];
+    return label && !new RegExp(label + "[区侧]").test(nm) ? nm + label + "区" : nm;
+  }
+
+  // recheckBadge 已由路线存储保留，用它区分有意续巡和意外重复节点。
+  function isPatrolContinuation(entry) {
+    return entry && ["重复过站", "折返补查", "续巡补查"].indexOf(entry.recheckBadge) !== -1;
+  }
+
+  function findPatrolContinuation(run, last, visited, pendingKeys, tpls) {
+    if (!last || !pendingKeys.length) return null;
+    var templates = tpls || loadTemplates();
+    var template = templates.find(function (t) { return t.id === run.templateId; }) ||
+      templates.find(function (t) { return t.name === run.templateName; });
+    var nodes = template && Array.isArray(template.nodes) ? template.nodes : [];
+    var project = App.ProjectConfig;
+    var ctx = project && typeof project.getActiveProjectContext === "function"
+      ? project.getActiveProjectContext(undefined, run.squadId) : null;
+    var fmt = (ctx && ctx.config && ctx.config.stakeFormat) || (project && project.DEFAULT_PROJECT_CONFIG && project.DEFAULT_PROJECT_CONFIG.stakeFormat) || {};
+    var configuredTurns = ctx && ctx.activeSquad && ctx.activeSquad.turnaroundEndpoints;
+    var lastIdx = findCorridorIndexByName(last.name);
+    var outgoing = dirToLabel(last.outgoingDirection || last.direction);
+
+    // 既有走廊按实际离站方向走，端点允许沿相反车道继续。
+    var legacyCorridor = !ctx || (Array.isArray(configuredTurns) && SQUAD3_CORRIDOR.filter(function (station) {
+      return station.isBoundary;
+    }).every(function (station) {
+      return configuredTurns.some(function (turn) {
+        return turn && turn.stakeM === station.stakeM && normalizeStationKey(turn.name) === normalizeStationKey(station.name);
+      });
+    }));
+    if (legacyCorridor && lastIdx >= 0 && (outgoing === dirToLabel("up") || outgoing === dirToLabel("down")) &&
+        nodes.every(function (node) { return !node || node.nodeType === "base" || findCorridorIndexByName(node.name) >= 0; })) {
+      var next = predictNextNode(Object.assign({}, last, { direction: outgoing }), visited, { allowRevisitOnRemaining: true });
+      if (next) return next;
+      if (SQUAD3_CORRIDOR[lastIdx].isBoundary) {
+        var reversed = predictNextNode(Object.assign({}, last, { direction: oppositeDir(outgoing) }), visited, { allowRevisitOnRemaining: true });
+        if (reversed) return Object.assign(reversed, { turnedBack: true });
+      }
+    }
+
+    var planner = App.Modules && App.Modules["patrol-route-planner"];
+    if (!planner || typeof planner.selectPatrolContinuation !== "function" || !fmt.ascendingDir || !fmt.descendingDir) return null;
+    var required = new Set(pendingKeys);
+    var plan = planner.selectPatrolContinuation(last, nodes, {
+      directions: [Object.assign({ step: 1 }, fmt.ascendingDir), Object.assign({ step: -1 }, fmt.descendingDir)],
+      resolveStake: resolveEntryStakeM,
+      isRequired: function (node) { return required.has(normalizeStopKey(node)); },
+      canTurn: function (node) {
+        return node && (node.defaultUturn || (Array.isArray(configuredTurns) && configuredTurns.some(function (turn) {
+          return turn && ((turn.stopKey || normalizeStopKey(turn)) === normalizeStopKey(node) ||
+            (node.nodeType === "toll_gate" && normalizeStationKey(turn.name) === normalizeStationKey(node.name) &&
+              resolveEntryStakeM(turn) === resolveEntryStakeM(node)));
+        })));
+      }
+    });
+    if (!plan) return null;
+    return Object.assign({}, plan.node, {
+      direction: plan.direction,
+      didUturn: Boolean(plan.didUturn),
+      turnedBack: Boolean(plan.turnedBack),
+      actionMode: plan.didUturn ? "uturn" : (plan.node.nodeType === "service_area" ? "service_area" : "pass")
+    });
+  }
+
+  function createPredictedPatrolEntry(predicted, continuation) {
+    return {
+      entryId: "e_dyn_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1000),
+      nodeId: predicted.nodeId || "", entryType: predicted.nodeType, name: predicted.name,
+      stake: predicted.stake, stakeM: predicted.stakeM, lineCode: predicted.lineCode,
+      arrivedAt: "", leftAt: "", subLeftAt: "",
+      direction: predicted.direction, didUturn: Boolean(predicted.didUturn), actionMode: predicted.actionMode,
+      recheckBadge: continuation ? (predicted.turnedBack ? "折返补查" : (predicted.isRevisitPass ? "重复过站" : "续巡补查")) : "",
+      serviceAreaFlags: predicted.nodeType === "service_area" ? defaultServiceAreaFlags(predicted.name) : { hygieneScope: "", parkPrefix: "", lngConstructionEnclosed: false },
+      skipped: false, note: predicted.noteTemplate || "",
+      geo: null, autoMatchedIssueIds: [], linkedIssueIds: [], linkedConstructionIds: [], excludedIds: []
+    };
   }
 
   function recomputeDynamicNextEntry(currentRun, idx, entry, opts) {
@@ -2102,20 +2176,12 @@
     var rules = (App.ProjectConfig && App.ProjectConfig.DEFAULT_PROJECT_CONFIG && App.ProjectConfig.DEFAULT_PROJECT_CONFIG.rules) || {};
     var reqKeys = resolveRunRequiredStopKeys(currentRun);
     var gateBefore = evaluateReturnToBaseGate({ entries: kept, waivedSkipKeys: currentRun.waivedSkipKeys, earlyReturnAuthorized: currentRun.earlyReturnAuthorized }, reqKeys, rules);
-    var predicted = predictNextNode(entry, visited, { allowRevisitOnRemaining: Boolean(o.allowRevisitOnRemaining) });
+    var continuing = gateBefore.pendingStopKeys.length > 0 && (o.allowRevisitOnRemaining || isPatrolContinuation(entry));
+    var predicted = continuing
+      ? findPatrolContinuation(currentRun, entry, visited, gateBefore.pendingStopKeys)
+      : predictNextNode(entry, visited);
     if (predicted) {
-      kept.push({
-        entryId: "e_dyn_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1000),
-        nodeId: "", entryType: predicted.nodeType, name: predicted.name,
-        stake: predicted.stake, stakeM: predicted.stakeM,
-        arrivedAt: "", leftAt: "", subLeftAt: "",
-        direction: predicted.direction, didUturn: Boolean(predicted.didUturn),
-        actionMode: predicted.actionMode,
-        isRevisitPass: Boolean(predicted.isRevisitPass),
-        serviceAreaFlags: predicted.nodeType === "service_area" ? defaultServiceAreaFlags(predicted.name) : { hygieneScope: "", parkPrefix: "", lngConstructionEnclosed: false },
-        skipped: false, note: predicted.noteTemplate || "",
-        geo: null, autoMatchedIssueIds: [], linkedIssueIds: [], linkedConstructionIds: [], excludedIds: []
-      });
+      kept.push(createPredictedPatrolEntry(predicted, continuing));
     }
     var hasPendingBaseAfter = kept.slice(idx + 1).some(function (x) {
       return x && x.entryType === "base" && !x.skipped && !x.arrivedAt;
@@ -3034,7 +3100,7 @@
         return;
       }
       // 待办节点：若同趟已遍历过或前方已存在相同待办，去重移除
-      if (doneSet.has(key) || seenPendingSet.has(key)) {
+      if ((doneSet.has(key) && !isPatrolContinuation(e)) || seenPendingSet.has(key)) {
         changed = true;
         return;
       }
@@ -3411,7 +3477,7 @@
     var checked = entries[checkedIdx];
     var next = entries.slice(checkedIdx + 1).find(function (entry) { return entry && !entry.skipped && !entry.arrivedAt; });
     if (next) {
-      if (next.isTempStop || next.isManualExtra || next.entryType === "base") return changed;
+      if (next.isTempStop || next.isManualExtra || next.entryType === "base" || isPatrolContinuation(next)) return changed;
       var oldDir = dirToLabel(checked.direction || "");
       var nextDir = dirToLabel(next.direction || "");
       var oldIdx = findCorridorIndexByName(checked.name);
@@ -5298,39 +5364,53 @@
           emptyNextCard.appendChild(enh);
 
           if (fbGate.reason === "has_pending") {
+            eOpsFb.className += " pr-continue-actions";
             var contBtn = document.createElement("button");
-            contBtn.type = "button"; contBtn.className = "btn btn-sm btn-primary pr-mini-btn"; contBtn.textContent = "继续巡查下一站（允许重复过站）";
+            contBtn.type = "button"; contBtn.className = "btn btn-primary pr-continue-action"; contBtn.textContent = "继续巡查下一站（允许重复过站）";
             contBtn.addEventListener("click", function () {
-              var lastIdx = patrolProg.lastDoneIdx >= 0 ? patrolProg.lastDoneIdx : Math.max(0, currentRun.entries.length - 1);
-              var lastE = currentRun.entries[lastIdx];
-              if (lastE) {
-                recomputeDynamicNextEntry(currentRun, lastIdx, lastE, { allowRevisitOnRemaining: true });
-                var nextT = currentRun.entries.find(function (x) { return x && !x.skipped && !x.arrivedAt; });
-                if (!nextT && fbGate.pendingStopKeys && fbGate.pendingStopKeys.length > 0) {
-                  var missName = formatStopKeyDisplay(fbGate.pendingStopKeys[0]);
-                  var missEntry = {
-                    entryId: "e_dyn_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1000),
-                    nodeId: "", entryType: /服务区/.test(missName) ? "service_area" : "toll_gate", name: missName,
-                    stake: "", stakeM: KNOWN_STATION_STAKES[missName] || null,
-                    arrivedAt: "", leftAt: "", subLeftAt: "",
-                    direction: dirToLabel(lastE.outgoingDirection || lastE.direction || "广州方向"),
-                    didUturn: false, actionMode: /服务区/.test(missName) ? "service_area" : "pass",
-                    isRevisitPass: false,
-                    serviceAreaFlags: /服务区/.test(missName) ? defaultServiceAreaFlags(missName) : { hygieneScope: "", parkPrefix: "", lngConstructionEnclosed: false },
-                    skipped: false, note: /服务区/.test(missName) ? SERVICE_AREA_TPL : TOLL_GATE_MODES[0].tpl,
-                    geo: null, autoMatchedIssueIds: [], linkedIssueIds: [], linkedConstructionIds: [], excludedIds: []
-                  };
-                  currentRun.entries.push(missEntry);
-                  nextT = missEntry;
+              try {
+                var fresh = loadRuns().find(function (run) { return run.id === currentRun.id; });
+                if (!fresh || fresh.status !== "active") {
+                  App.UI.showToast("本趟状态已变化，请重新打开巡查路线", "warning");
+                  rerender();
+                  return;
                 }
-                if (nextT) {
-                  sharedExpandedEntryId = nextT.entryId;
-                } else {
-                  App.UI.showToast("未找到可继续的站点，请使用「+ 临时下收费站」手动添加", "warning");
+                var existingNext = fresh.entries.find(function (entry) { return entry && !entry.arrivedAt && !entry.skipped; });
+                if (existingNext) {
+                  sharedExpandedEntryId = existingNext.entryId;
+                  rerender();
+                  return;
                 }
-                currentRun.updatedAt = Date.now();
-                App.CustomDB.savePatrolRouteRun(currentRun);
+                var last = fresh.entries.slice().reverse().find(function (entry) {
+                  return entry && !entry.skipped && entry.arrivedAt && isRealStationEntry(entry);
+                });
+                var required = resolveRunRequiredStopKeys(fresh, tpls);
+                var gate = evaluateReturnToBaseGate(fresh, required, fbRules);
+                if (gate.returnUnlocked) {
+                  rerender();
+                  return;
+                }
+                var candidate = findPatrolContinuation(fresh, last, buildVisitedSets(fresh.entries), gate.pendingStopKeys, tpls);
+                if (!candidate) {
+                  App.UI.showToast("无法从已配置路线确定下一站，请用「+ 临时下收费站」手动选站", "warning");
+                  return;
+                }
+                var next = createPredictedPatrolEntry(candidate, true);
+                var saved = App.CustomDB.savePatrolRouteRun(Object.assign({}, fresh, {
+                  entries: fresh.entries.concat(next),
+                  updatedAt: Date.now()
+                }));
+                if (!saved || !saved.entries.some(function (entry) { return entry.entryId === next.entryId; })) {
+                  App.UI.showToast("下一站未能保存，请重试或手动选站", "error");
+                  return;
+                }
+                sharedExpandedEntryId = next.entryId;
+                if (candidate.turnedBack) App.UI.showToast("下一站为折返补查 · " + next.name + "（" + next.direction + "）", "info");
+                if (onChanged) onChanged();
                 rerender();
+              } catch (error) {
+                console.error("[巡查续巡]", error);
+                App.UI.showToast("无法生成下一站，请重试或手动选站", "error");
               }
             });
             eOpsFb.appendChild(contBtn);
@@ -5349,7 +5429,8 @@
             eOpsFb.appendChild(waiveBtn);
           }
           var tempStopBtnLock = document.createElement("button");
-          tempStopBtnLock.type = "button"; tempStopBtnLock.className = "btn btn-sm btn-outline pr-mini-btn"; tempStopBtnLock.textContent = "+ 临时下收费站";
+          tempStopBtnLock.type = "button"; tempStopBtnLock.className = fbGate.reason === "has_pending"
+            ? "btn btn-outline pr-continue-action" : "btn btn-sm btn-outline pr-mini-btn"; tempStopBtnLock.textContent = "+ 临时下收费站";
           tempStopBtnLock.addEventListener("click", function () {
             openInsertEntryModal(Math.max(0, (currentRun.entries || []).length - 1), currentRun, rerender);
           });

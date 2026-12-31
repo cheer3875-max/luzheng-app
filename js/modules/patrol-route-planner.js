@@ -1654,6 +1654,54 @@
     activeRouteId = String(id || "");
   }
 
+  /** 从当前路线模板挑选下一个必巡站，或经已配置的调头位折返。 */
+  function selectPatrolContinuation(last, nodes, options) {
+    const o = options || {};
+    const directions = o.directions || [];
+    const stops = Array.isArray(nodes) ? nodes : [];
+    if (!last || directions.length !== 2 || !o.resolveStake || !o.isRequired) return null;
+    function resolveDirection(value) {
+      const key = String(value || "").trim().toLowerCase();
+      return directions.find(function (direction) {
+        return [direction.code, direction.label].concat(direction.aliases || []).some(function (alias) {
+          return String(alias || "").trim().toLowerCase() === key;
+        });
+      });
+    }
+    const current = stops.find(function (node) { return node && node.name === last.name; });
+    const direction = resolveDirection(last.outgoingDirection || last.direction);
+    const currentStake = o.resolveStake(last) ?? o.resolveStake(current);
+    if (!direction || !Number.isFinite(currentStake)) return null;
+    const opposite = directions.find(function (item) { return item !== direction; });
+    const candidates = stops.filter(function (node) {
+      return node && node.name && (node.nodeType === "toll_gate" || node.nodeType === "service_area");
+    }).map(function (node) { return { node, stake: o.resolveStake(node) }; })
+      .filter(function (item) { return Number.isFinite(item.stake); });
+    function nearest(dir, startStake, filter) {
+      return candidates.reduce(function (best, item) {
+        const distance = (item.stake - startStake) * dir.step;
+        if (distance <= 0 || (best && distance >= best.distance) || !filter(item)) return best;
+        return { node: item.node, stake: item.stake, distance };
+      }, null);
+    }
+    function missingOn(dir, startStake) {
+      return nearest(dir, startStake, function (item) {
+        if (!o.isRequired(item.node)) return false;
+        return item.node.nodeType !== "service_area" ||
+          resolveDirection(item.node.outDirection || item.node.direction) === dir;
+      });
+    }
+    const forward = missingOn(direction, currentStake);
+    if (forward) return { node: forward.node, direction: direction.label };
+    const canTurn = o.canTurn || function (node) { return node && node.defaultUturn; };
+    const turn = nearest(direction, currentStake, function (item) {
+      return canTurn(item.node) && missingOn(opposite, item.stake);
+    });
+    if (turn) return { node: turn.node, direction: opposite.label, didUturn: true };
+    const reverse = canTurn(current) && missingOn(opposite, currentStake);
+    return reverse ? { node: reverse.node, direction: opposite.label, turnedBack: true } : null;
+  }
+
   function getActiveRouteSummary(options) {
     const routes = loadPresetRoutes();
     const activeRoute = routes.find(function (r) { return r.id === activeRouteId; }) || routes[0] || null;
@@ -2264,6 +2312,7 @@
     buildRouteBriefText: buildRouteBriefText,
     openPresetRoutesModal: openPresetRoutesModal,
     planRouteLegs: planRouteLegs,
+    selectPatrolContinuation: selectPatrolContinuation,
     getActiveRouteSummary: getActiveRouteSummary,
     getRoutePlannerTab: function () { return routePlannerTab; },
     setRoutePlannerTab: function (tabKey) {
