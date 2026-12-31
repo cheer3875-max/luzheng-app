@@ -1431,15 +1431,110 @@
     return { name: s, uturnOnly: isBoundary, hasOuterPlaza: hasPlaza, crossHighwayUturn: false, allowUturn: true };
   }
 
-  function getAllowedTollGateModes(name) {
+  var TOLL_MODES_BY_SHIFT_KEY = "luzheng_toll_modes_by_shift_v1";
+  var lastJustCheckedEntryId = "";
+
+  function normalizeShiftKeyForModes(shiftType) {
+    var s = String(shiftType || "").trim();
+    if (/早|08/.test(s)) return "morning";
+    if (/中|16/.test(s)) return "middle";
+    if (/晚|夜|00/.test(s)) return "night";
+    var d = App.Modules && App.Modules["shift-stats"] && App.Modules["shift-stats"].getDraftShiftKey ? App.Modules["shift-stats"].getDraftShiftKey() : "";
+    if (d === "morning" || d === "middle" || d === "night") return d;
+    return "morning";
+  }
+
+  function loadTollModesByShift() {
+    var allKeys = TOLL_GATE_MODES.map(function (m) { return m.key; });
+    var defaults = { morning: allKeys.slice(), middle: allKeys.slice(), night: allKeys.slice() };
+    try {
+      var raw = global.localStorage && global.localStorage.getItem(TOLL_MODES_BY_SHIFT_KEY);
+      if (!raw) return defaults;
+      var parsed = JSON.parse(raw) || {};
+      ["morning", "middle", "night"].forEach(function (k) {
+        if (Array.isArray(parsed[k])) defaults[k] = parsed[k].filter(function (x) { return allKeys.indexOf(x) !== -1; });
+      });
+    } catch (_) {}
+    return defaults;
+  }
+
+  function saveTollModesByShift(cfg) {
+    try {
+      global.localStorage && global.localStorage.setItem(TOLL_MODES_BY_SHIFT_KEY, JSON.stringify(cfg));
+    } catch (_) {}
+  }
+
+  function openTollModesByShiftModal(onSaved) {
+    var cfg = loadTollModesByShift();
+    var body = document.createElement("div");
+    body.className = "section-stack";
+    var checks = {};
+    [
+      { key: "morning", label: "早班（08:00–16:00）" },
+      { key: "middle", label: "中班（16:00–24:00）" },
+      { key: "night", label: "晚班（00:00–08:00）" }
+    ].forEach(function (sh) {
+      var box = document.createElement("div");
+      box.style.cssText = "padding:8px 10px;border-radius:10px;border:1px solid var(--border);display:flex;flex-direction:column;gap:6px;";
+      var ttl = document.createElement("strong");
+      ttl.style.fontSize = "13px";
+      ttl.textContent = sh.label;
+      box.appendChild(ttl);
+      var row = document.createElement("div");
+      row.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;";
+      checks[sh.key] = {};
+      TOLL_GATE_MODES.forEach(function (m) {
+        var lbl = document.createElement("label");
+        lbl.style.cssText = "display:inline-flex;align-items:center;gap:4px;font-size:12.5px;cursor:pointer;";
+        var cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = cfg[sh.key].indexOf(m.key) !== -1;
+        checks[sh.key][m.key] = cb;
+        lbl.appendChild(cb);
+        var sp = document.createElement("span");
+        sp.textContent = m.label;
+        lbl.appendChild(sp);
+        row.appendChild(lbl);
+      });
+      box.appendChild(row);
+      body.appendChild(box);
+    });
+    var saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn btn-primary";
+    saveBtn.textContent = "保存各班次按钮";
+    var closeM = App.UI.openModal({ title: "收费站按钮定制（按班次）", bodyEl: body, footerEl: saveBtn });
+    saveBtn.addEventListener("click", function () {
+      var next = { morning: [], middle: [], night: [] };
+      ["morning", "middle", "night"].forEach(function (sk) {
+        TOLL_GATE_MODES.forEach(function (m) {
+          if (checks[sk][m.key].checked) next[sk].push(m.key);
+        });
+        if (next[sk].length === 0) next[sk] = ["pass", "uturn"];
+      });
+      saveTollModesByShift(next);
+      closeM();
+      App.UI.showToast("已保存各班次收费站按钮配置", "success");
+      if (typeof onSaved === "function") onSaved();
+    });
+  }
+
+  function getAllowedTollGateModes(name, shiftType) {
     var rule = getStationRuleSafe(name);
     if (rule && (rule.uturnOnly || rule.crossHighwayUturn)) {
       return TOLL_GATE_MODES.filter(function (m) { return m.key === "uturn"; });
     }
-    return TOLL_GATE_MODES.filter(function (m) {
+    var shiftKey = normalizeShiftKeyForModes(shiftType);
+    var cfg = loadTollModesByShift();
+    var allowedSet = cfg[shiftKey] || TOLL_GATE_MODES.map(function (m) { return m.key; });
+    var res = TOLL_GATE_MODES.filter(function (m) {
       if (m.key === "plaza_and_refuse" && !(rule && rule.hasOuterPlaza)) return false;
-      return true;
+      return allowedSet.indexOf(m.key) !== -1;
     });
+    if (res.length === 0) {
+      return TOLL_GATE_MODES.filter(function (m) { return m.key === "pass" || m.key === "uturn"; });
+    }
+    return res;
   }
 
   function runWithCheckinGuard(entries, idx, targetEntry, targetTimeIso, onProceed) {
@@ -3129,6 +3224,9 @@
         b.addEventListener("click", function () { moreDet.open = false; fn(); });
         morePanel.appendChild(b);
       }
+      addMoreAction("收费站按钮定制（早/中/晚班）", function () {
+        openTollModesByShiftModal(rerender);
+      });
       addMoreAction("修改班次信息", function () {
         var sm = App.Modules && App.Modules["shift-stats"];
         if (sm && typeof sm.openEditCurrentShift === "function") {
@@ -3809,10 +3907,13 @@
             dBtn.type = "button";
             var isSel = sharedDotDetailKey === ("entry:" + ce.entryId);
             var isUt = isRealUturnNode(ce);
+            var isJustPopped = Boolean(lastJustCheckedEntryId && ce.entryId === lastJustCheckedEntryId);
+            if (isJustPopped) lastJustCheckedEntryId = "";
             dBtn.className = "patrol-dot-btn" +
               (ce.skipped ? " is-skipped" : "") +
               (isNextCe ? " is-next-pending" : (isPendingCe ? " is-pending" : "")) +
               (isUt ? " is-uturn" : "") +
+              (isJustPopped ? " is-dot-pop-in" : "") +
               (isSel ? " is-selected" : "");
             var cDir = dirToLabel(ce.direction || effDirs[ci] || "广州方向");
             var stLabel = ce.skipped ? "已跳过" : (isDoneCe ? "已完成" : (isNextCe ? "下一站" : "待到站"));
@@ -4464,7 +4565,7 @@
         card.appendChild(tRow);
 
         if (e.entryType === "toll_gate") {
-          var allowedModes = getAllowedTollGateModes(e.name);
+          var allowedModes = getAllowedTollGateModes(e.name, currentRun && currentRun.shiftType);
           var modeRow = document.createElement("div"); modeRow.className = "chip-scroll-x";
           if (allowedModes.length === 1 && allowedModes[0].key === "uturn" && e.actionMode !== "uturn") {
             e.actionMode = "uturn";
@@ -4557,28 +4658,36 @@
           var targetIso = resolveCardCheckinIso();
           var isReturnBaseEntry = e.entryType === "base" && (e.baseRole === "end" || e.actionMode === "return_standby" || idx > 0);
           var doFinish = function () {
-            if (!e.arrivedAt) e.arrivedAt = targetIso;
-            sharedEditingCheckedId = "";
-            sharedTimeDirtyMap[e.entryId] = false;
-            sharedTimeDraftMap[e.entryId] = "";
-            e.note = sanitizeNoteForDisplay(renderNodeNoteTemplate(ta.value || e.note || "{开始时间}到达{节点}，沿途路况正常。", Object.assign({}, e, { direction: dir })));
-            // 打卡后清理同趟重复待办，并按本节点实际行驶方向重算下一站（确保掉头后下一站方向 100% 一致）
-            pruneDuplicatePendingEntries(currentRun);
-            var curPos = currentRun.entries.indexOf(e);
-            var nextRaw = currentRun.entries.slice(curPos + 1).find(function (x) { return x && !x.skipped && !x.arrivedAt; });
-            if (!isReturnBaseEntry && curPos >= 0 && (!nextRaw || (!nextRaw.isTempStop && !nextRaw.isManualExtra))) {
-              recomputeDynamicNextEntry(currentRun, curPos, e);
+            var commitAndRender = function () {
+              if (!e.arrivedAt) e.arrivedAt = targetIso;
+              sharedEditingCheckedId = "";
+              sharedTimeDirtyMap[e.entryId] = false;
+              sharedTimeDraftMap[e.entryId] = "";
+              e.note = sanitizeNoteForDisplay(renderNodeNoteTemplate(ta.value || e.note || "{开始时间}到达{节点}，沿途路况正常。", Object.assign({}, e, { direction: dir })));
+              pruneDuplicatePendingEntries(currentRun);
+              var curPos = currentRun.entries.indexOf(e);
+              var nextRaw = currentRun.entries.slice(curPos + 1).find(function (x) { return x && !x.skipped && !x.arrivedAt; });
+              if (!isReturnBaseEntry && curPos >= 0 && (!nextRaw || (!nextRaw.isTempStop && !nextRaw.isManualExtra))) {
+                recomputeDynamicNextEntry(currentRun, curPos, e);
+              }
+              var nextTodo = currentRun.entries.slice(curPos + 1).find(function (x) { return x && !x.skipped && !x.arrivedAt; });
+              sharedExpandedEntryId = nextTodo ? nextTodo.entryId : "";
+              lastJustCheckedEntryId = e.entryId;
+              currentRun.updatedAt = Date.now();
+              App.CustomDB.savePatrolRouteRun(currentRun);
+              updateSquadLiveStatusFromEntry(currentRun, e, isReturnBaseEntry ? "standby" : "passed", dir);
+              App.Utils.copyText(e.note).then(function (ok) {
+                App.UI.showToast(ok ? ("已打卡「" + e.name + "」并复制") : ("已打卡「" + e.name + "」"), "success");
+              });
+              if (onChanged) onChanged();
+              rerender();
+            };
+            if (!e.arrivedAt && card && card.classList) {
+              card.classList.add("is-collapsing-to-dot");
+              global.setTimeout(commitAndRender, 260);
+              return;
             }
-            var nextTodo = currentRun.entries.slice(curPos + 1).find(function (x) { return x && !x.skipped && !x.arrivedAt; });
-            sharedExpandedEntryId = nextTodo ? nextTodo.entryId : "";
-            currentRun.updatedAt = Date.now();
-            App.CustomDB.savePatrolRouteRun(currentRun);
-            updateSquadLiveStatusFromEntry(currentRun, e, isReturnBaseEntry ? "standby" : "passed", dir);
-            App.Utils.copyText(e.note).then(function (ok) {
-              App.UI.showToast(ok ? ("已打卡「" + e.name + "」并复制") : ("已打卡「" + e.name + "」"), "success");
-            });
-            if (onChanged) onChanged();
-            rerender();
+            commitAndRender();
           };
           var proceedWithGuard = function () {
             if (!e.arrivedAt) {

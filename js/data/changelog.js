@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.142";
+  const APP_VERSION = "v2.6.143";
   const CHANGELOG = [
+    {
+      version: "v2.6.143",
+      date: "2026-12-31",
+      type: "minor",
+      major: false,
+      items: [
+        "新增「收费站按钮定制（按班次）」：可在「更多 ▾」内分别勾选早/中/晚班经过收费站时显示的动作按钮（直行/入口拒超/外广场+拒超/掉头/协助拒超）；并为「到达 / 归队」增加卡片收缩成圆点上移汇入上方路线图的过渡动画"
+      ]
+    },
     {
       version: "v2.6.142",
       date: "2026-12-31",
