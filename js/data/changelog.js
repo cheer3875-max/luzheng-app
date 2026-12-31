@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.133";
+  const APP_VERSION = "v2.6.134";
   const CHANGELOG = [
+    {
+      version: "v2.6.134",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "巡查路线「此刻」按钮改为「到达」；在服务区点击「到达」自动保存并固定到达时间，并复制「到达{服务区名称}开始对服务区进行检查。」及弹出提示"
+      ]
+    },
     {
       version: "v2.6.133",
       date: "2026-12-31",

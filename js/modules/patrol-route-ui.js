@@ -4361,14 +4361,27 @@
           syncTextareaFromTime();
         });
         var nowQuickBtn = document.createElement("button");
-        nowQuickBtn.type = "button"; nowQuickBtn.className = "btn btn-sm btn-outline pr-mini-btn"; nowQuickBtn.textContent = "此刻";
+        nowQuickBtn.type = "button"; nowQuickBtn.className = "btn btn-sm btn-outline pr-mini-btn"; nowQuickBtn.textContent = "到达";
         nowQuickBtn.addEventListener("click", function () {
-          var bjN = new Date(Date.now() + 8 * 3600 * 1000);
-          timeInput.value = String(bjN.getUTCHours()).padStart(2, "0") + ":" + String(bjN.getUTCMinutes()).padStart(2, "0");
-          sharedTimeDirtyMap[e.entryId] = false;
-          sharedTimeDraftMap[e.entryId] = "";
-          delete e.pinnedArrivedHHMM;
-          currentRun.updatedAt = Date.now();
+          var nowMs = Date.now();
+          var bjN = new Date(nowMs + 8 * 3600 * 1000);
+          var hhmmNow = String(bjN.getUTCHours()).padStart(2, "0") + ":" + String(bjN.getUTCMinutes()).padStart(2, "0");
+          timeInput.value = hhmmNow;
+          sharedTimeDirtyMap[e.entryId] = true;
+          sharedTimeDraftMap[e.entryId] = hhmmNow;
+          e.pinnedArrivedHHMM = hhmmNow;
+          if (e.entryType === "service_area") {
+            e.arrivedAt = e.arrivedAt || buildShiftTimeIso(currentRun.shiftDate, hhmmNow, nowMs);
+            currentRun.updatedAt = nowMs;
+            App.CustomDB.savePatrolRouteRun(currentRun);
+            syncTextareaFromTime();
+            var arriveMsg = "到达" + (e.name || "服务区") + "开始对服务区进行检查。";
+            App.Utils.copyText(arriveMsg).then(function (ok) {
+              App.UI.showToast(ok ? "到达描述已复制，可直接粘贴发群" : "已保存到达时间（复制失败）", ok ? "success" : "warning");
+            });
+            return;
+          }
+          currentRun.updatedAt = nowMs;
           App.CustomDB.savePatrolRouteRun(currentRun);
           syncTextareaFromTime();
         });
