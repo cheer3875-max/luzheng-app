@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.155";
+  const APP_VERSION = "v2.6.156";
   const CHANGELOG = [
+    {
+      version: "v2.6.156",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "「当班数据统计」顶部恢复「报修缺陷」卡片并与「服务区」并排两列，「检查服务区（自动）」简化为「服务区」"
+      ]
+    },
     {
       version: "v2.6.155",
       date: "2026-12-31",

@@ -6006,7 +6006,7 @@
 
     [
       {
-        label: "检查服务区（自动）",
+        label: "服务区",
         value: saChecksTop + " 次",
         onClick: function () {
           const psa = App.Modules && App.Modules["patrol-service-areas"];
@@ -6020,8 +6020,18 @@
         }
       },
       {
+        label: "报修缺陷",
+        value: sanitizeCount(current.dailySummary.facilityDefects, false) + " 处",
+        onClick: function () {
+          if (App && typeof App.switchTab === "function") {
+            App.switchTab("issues");
+          }
+        }
+      },
+      {
         label: "检查施工点 / 纠正违规",
         value: sanitizeCount(current.dailySummary.constructionChecked, false) + " 处 / " + displayCorrected + " 次",
+        fullRow: true,
         onClick: function () { activeSubTab = "patrolChecks"; App.renderCurrentTab(); global.scrollTo(0, 0); }
       },
       {
