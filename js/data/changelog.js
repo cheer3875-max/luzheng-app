@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.138";
+  const APP_VERSION = "v2.6.139";
   const CHANGELOG = [
+    {
+      version: "v2.6.139",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "「设置」新增「自动更新新版本」开关（默认关闭）：关闭时保留在当前版本，不自动检测更新或弹窗；开启后联网切回前台自动检测，空闲无弹窗时自动刷新升级，填写表单时改为温和提示条"
+      ]
+    },
     {
       version: "v2.6.138",
       date: "2026-12-31",

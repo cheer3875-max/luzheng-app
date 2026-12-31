@@ -1055,6 +1055,28 @@
         exitCfgRow.appendChild(exitTxt);
         syncCard.appendChild(exitCfgRow);
       }
+      // 自动更新开关（关闭时保持当前版本，不自动检测或刷新）
+      {
+        const auRow = document.createElement("label");
+        auRow.className = "inline-check-row";
+        auRow.style.marginTop = "8px";
+        const auCb = document.createElement("input");
+        auCb.type = "checkbox";
+        auCb.className = "routine-checkbox";
+        auCb.style.marginTop = "0";
+        auCb.checked = loadAutoUpdateEnabled();
+        auCb.addEventListener("change", function () {
+          const next = Boolean(auCb.checked);
+          saveAutoUpdateEnabled(next);
+          App.UI.showToast(next ? "已开启：自动检测并更新至新版本" : "已关闭：保留在当前版本，不再自动更新", "info");
+        });
+        const auTxt = document.createElement("span");
+        auTxt.style.fontSize = "12px";
+        auTxt.textContent = "自动更新新版本（关闭则保留当前版本）";
+        auRow.appendChild(auCb);
+        auRow.appendChild(auTxt);
+        syncCard.appendChild(auRow);
+      }
       if (App.ActionBus && typeof App.ActionBus.openAnalytics === "function") {
         const aiAnalyticsBtn = document.createElement("button");
         aiAnalyticsBtn.type = "button";
@@ -1850,6 +1872,22 @@
    * 本地 file:// 直接双击打开时自动跳过，避免控制台报错。
    * @returns {void}
    */
+  const AUTO_UPDATE_KEY = "luzheng_auto_update_enabled_v1";
+
+  function loadAutoUpdateEnabled() {
+    try {
+      return global.localStorage && global.localStorage.getItem(AUTO_UPDATE_KEY) === "true";
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function saveAutoUpdateEnabled(enabled) {
+    try {
+      global.localStorage && global.localStorage.setItem(AUTO_UPDATE_KEY, enabled ? "true" : "false");
+    } catch (_) {}
+  }
+
   function registerServiceWorker() {
     if (!("serviceWorker" in navigator)) {
       return;
@@ -1894,15 +1932,26 @@
     }
 
     navigator.serviceWorker.addEventListener("controllerchange", function () {
+      if (!loadAutoUpdateEnabled()) {
+        return;
+      }
+      const modalRoot = global.document && global.document.getElementById("modal-root");
+      const hasOpenModal = Boolean(modalRoot && modalRoot.children && modalRoot.children.length > 0);
+      const ae = global.document && global.document.activeElement;
+      const isTyping = Boolean(ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName || ""));
+      if (!hasOpenModal && !isTyping) {
+        global.location.reload();
+        return;
+      }
       showSwUpdateBanner();
     });
 
     navigator.serviceWorker
       .register("./sw.js", { updateViaCache: "none" })
       .then(function (registration) {
-        // 手机从后台切回前台时主动检查一次是否有新版本发布
+        // 仅当用户开启「自动更新」且处于联网状态时，切回前台才主动检测新版本
         document.addEventListener("visibilitychange", function () {
-          if (document.visibilityState === "visible") {
+          if (document.visibilityState === "visible" && loadAutoUpdateEnabled() && navigator.onLine !== false) {
             registration.update().catch(function () {});
           }
         });
