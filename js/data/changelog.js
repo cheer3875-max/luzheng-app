@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.137";
+  const APP_VERSION = "v2.6.138";
   const CHANGELOG = [
+    {
+      version: "v2.6.138",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "精简巡查路线最近位置栏为单行「站点-实时方向」（如 云东海站-往广西），移除时间与「上次更新于 X 分钟前」占位行"
+      ]
+    },
     {
       version: "v2.6.137",
       date: "2026-12-31",

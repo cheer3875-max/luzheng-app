@@ -3254,19 +3254,13 @@
           });
         }
       }
-      var liveInfo = formatSquadLiveStatusInfo(liveRaw, Date.now());
-      if (liveInfo) {
+      if (liveRaw && liveRaw.nodeName) {
         var liveBar = document.createElement("div");
-        liveBar.className = "pr-live-bar" + (liveInfo.stale ? " is-stale" : "");
+        liveBar.className = "pr-live-bar";
         var liveMain = document.createElement("span");
-        liveMain.textContent = liveInfo.text;
+        var liveDirTxt = liveRaw.direction ? shortDirLabel(liveRaw.direction) : "";
+        liveMain.textContent = liveRaw.nodeName + (liveDirTxt ? ("-" + liveDirTxt) : "");
         liveBar.appendChild(liveMain);
-        if (liveInfo.stale) {
-          var staleEl = document.createElement("span");
-          staleEl.className = "pr-live-stale";
-          staleEl.textContent = liveInfo.staleText;
-          liveBar.appendChild(staleEl);
-        }
         root.appendChild(liveBar);
       }
 
