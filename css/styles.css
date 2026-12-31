@@ -9711,3 +9711,13 @@ body:has(.comp-sticky-bar:not([hidden])) .fab-btn,
 body:has(.comp-sticky-bar:not([hidden])) #global-fab {
   bottom: 136px !important;
 }
+
+/* ==================== 弹窗打开时安全区留白与隐藏全局 + 悬浮按钮 (v2.6.129) ==================== */
+body:has(.modal-root > *) .fab-btn,
+body:has(.modal-root > *) #global-fab {
+  display: none !important;
+}
+.modal-backdrop,
+.modal-overlay {
+  padding-top: max(14px, env(safe-area-inset-top, 0px)) !important;
+}

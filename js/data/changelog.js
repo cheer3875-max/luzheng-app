@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.128";
+  const APP_VERSION = "v2.6.129";
   const CHANGELOG = [
+    {
+      version: "v2.6.129",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "修复快报弹窗「涉事车牌 / 拯救车牌」在 iOS 中文输入法下拼音变大写乱码无法选字：移除 autocapitalize=\"characters\" 与 input 同步 toUpperCase()，新增 IME 合成态安全绑定 bindImeSafePlateInput() 与 normalizePlateInput()（保留汉字、清理残留撇号、支持多车牌）；并修复弹窗顶部安全区留白与右下角 + 悬浮按钮遮挡问题"
+      ]
+    },
     {
       version: "v2.6.128",
       date: "2026-12-31",

@@ -1789,8 +1789,8 @@
     vehicleWrap.className = "section-stack";
     const plateIn = document.createElement("input");
     plateIn.type = "text";
+    plateIn.inputMode = "text";
     plateIn.className = "form-control";
-    plateIn.setAttribute("autocapitalize", "characters");
     plateIn.setAttribute("autocomplete", "off");
     plateIn.setAttribute("autocorrect", "off");
     plateIn.setAttribute("spellcheck", "false");
@@ -1843,8 +1843,8 @@
     rescueChipRow.style.marginBottom = "6px";
     const rescuePlateIn = document.createElement("input");
     rescuePlateIn.type = "text";
+    rescuePlateIn.inputMode = "text";
     rescuePlateIn.className = "form-control";
-    rescuePlateIn.setAttribute("autocapitalize", "characters");
     rescuePlateIn.setAttribute("autocomplete", "off");
     rescuePlateIn.setAttribute("autocorrect", "off");
     rescuePlateIn.setAttribute("spellcheck", "false");
@@ -1992,7 +1992,7 @@
       }).join("、");
       const pCount = peopleCountIn.value.trim();
       const peopleText = (pCount && Number(pCount) > 0 ? "司乘共" + pCount + "人，" : "") + peopleStatusVal;
-      const cleanPlate = plateIn.value.trim().toUpperCase();
+      const cleanPlate = normalizePlateInput(plateIn.value);
       return {
         时间: tCn,
         方向: dirVal,
@@ -2375,13 +2375,47 @@
         refreshMonitorText();
       });
     }
-    plateIn.addEventListener("input", function () {
-      plateIn.value = plateIn.value.toUpperCase();
+    function normalizePlateInput(val) {
+      return String(val == null ? "" : val)
+        .replace(/['’‘]/g, "")
+        .replace(/[a-z]/g, function (ch) { return ch.toUpperCase(); })
+        .trim();
+    }
+
+    function bindImeSafePlateInput(el, onUpdate) {
+      if (!el) return;
+      let isComposing = false;
+      el.addEventListener("compositionstart", function () {
+        isComposing = true;
+      });
+      el.addEventListener("compositionend", function () {
+        isComposing = false;
+        const norm = normalizePlateInput(el.value);
+        if (el.value !== norm) el.value = norm;
+        if (typeof onUpdate === "function") onUpdate(norm);
+      });
+      el.addEventListener("input", function (ev) {
+        if (isComposing || (ev && ev.isComposing)) {
+          return;
+        }
+        const norm = normalizePlateInput(el.value);
+        if (el.value !== norm) el.value = norm;
+        if (typeof onUpdate === "function") onUpdate(norm);
+      });
+      el.addEventListener("blur", function () {
+        isComposing = false;
+        const norm = normalizePlateInput(el.value);
+        if (el.value !== norm) el.value = norm;
+        if (typeof onUpdate === "function") onUpdate(norm);
+      });
+    }
+
+    bindImeSafePlateInput(plateIn, function () {
       manualEdited = false;
       refreshMonitorText();
     });
-    rescuePlateIn.addEventListener("input", function () {
-      rescuePlateVal = rescuePlateIn.value.toUpperCase();
+    bindImeSafePlateInput(rescuePlateIn, function (val) {
+      rescuePlateVal = val;
       manualEdited = false;
       refreshMonitorText();
     });
@@ -2413,7 +2447,7 @@
         const normStake = App.Utils && App.Utils.normalizeQuickStake ? App.Utils.normalizeQuickStake(stakeIn.value.trim()) : stakeIn.value.trim();
         const meta = getActiveMeta();
         const isVehMode = sendType === "brokenVehicle" || sendType === "accidentInit" || sendType === "accidentEnd";
-        const cleanPlate = plateIn.value.trim().toUpperCase();
+        const cleanPlate = normalizePlateInput(plateIn.value);
         const typeDesc = isVehMode
           ? ((cleanPlate ? cleanPlate + " " : "") + vehicleTypeVal)
           : (itemIn.value.trim() || "障碍物");
