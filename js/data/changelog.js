@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.148";
+  const APP_VERSION = "v2.6.149";
   const CHANGELOG = [
+    {
+      version: "v2.6.149",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "修复安卓新机导入配置后接班选车导致后续输入框无响应的问题：① reloadStateFromStorage 在输入框/下拉框聚焦态跳过全量重绘，避免同步回拉打断输入；② 接班选车回调增加异常兜底与静默暂存，接班公里数改为 type=text + inputMode=numeric（≥16px）"
+      ]
+    },
     {
       version: "v2.6.148",
       date: "2026-12-31",

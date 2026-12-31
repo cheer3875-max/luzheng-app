@@ -410,6 +410,10 @@
       if (modalRoot && modalRoot.children.length > 0) {
         return;
       }
+      const ae = global.document && global.document.activeElement;
+      if (ae && (/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName || "") || ae.isContentEditable)) {
+        return;
+      }
     }
     App.renderCurrentTab();
   };

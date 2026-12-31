@@ -4935,13 +4935,18 @@
       const lastEndKmHint = document.createElement("div");
       lastEndKmHint.className = "km-last-hint";
       function updateLastEndKmHint(vehName, shouldAutoFill) {
-        const lastStr = vehName ? String(findLastEndKmForVehicle(vehName, current.editingId || "") || "").trim() : "";
+        let lastStr = "";
+        try {
+          lastStr = vehName ? String(findLastEndKmForVehicle(vehName, current.editingId || "") || "").trim() : "";
+        } catch (_) {
+          lastStr = "";
+        }
         if (lastStr) {
           lastEndKmHint.textContent = "上次交班：" + lastStr + " km（可按仪表盘手动修改）";
           lastEndKmHint.style.display = "";
           if (shouldAutoFill) {
             quickStartKmInput.value = lastStr;
-            if (!Array.isArray(current.vehicles) || current.vehicles.length === 0) {
+            if (!Array.isArray(current.vehicles) || !current.vehicles[0]) {
               current.vehicles = [createVehicleEntry(vehName, "patrol")];
             }
             current.vehicles[0].startKm = lastStr;
@@ -4957,33 +4962,34 @@
       vehSelectTop.addEventListener("change", function () {
         vehSelectTop.style.borderColor = "";
         vehSelectTop.style.boxShadow = "";
-        if (!Array.isArray(current.vehicles) || current.vehicles.length === 0) {
+        if (!Array.isArray(current.vehicles) || !current.vehicles[0]) {
           current.vehicles = [createVehicleEntry("", "patrol")];
         }
         current.vehicles[0].name = vehSelectTop.value;
         const canFill = !String(quickStartKmInput.value || "").trim() || Boolean(current.vehicles[0]._autoStartKm);
         updateLastEndKmHint(vehSelectTop.value, canFill);
-        persistDraft();
+        persistDraft({ silent: true });
       });
 
       const quickStartKmInput = document.createElement("input");
-      quickStartKmInput.type = "number";
+      quickStartKmInput.type = "text";
       quickStartKmInput.inputMode = "numeric";
-      quickStartKmInput.min = "1";
-      quickStartKmInput.step = "1";
+      quickStartKmInput.setAttribute("pattern", "[0-9]*");
       quickStartKmInput.className = "form-control";
-      quickStartKmInput.style.cssText = "width:100%;height:44px;box-sizing:border-box;font-variant-numeric:tabular-nums;";
+      quickStartKmInput.style.cssText = "width:100%;height:44px;box-sizing:border-box;font-size:16px;font-variant-numeric:tabular-nums;";
       quickStartKmInput.placeholder = "接班公里数（正整数，如 5900）";
       quickStartKmInput.value = patrolVeh0 ? patrolVeh0.startKm || "" : "";
       quickStartKmInput.addEventListener("input", function () {
+        const cleaned = String(quickStartKmInput.value || "").replace(/[^0-9]/g, "");
+        if (quickStartKmInput.value !== cleaned) quickStartKmInput.value = cleaned;
         quickStartKmInput.style.borderColor = "";
         quickStartKmInput.style.boxShadow = "";
-        if (!Array.isArray(current.vehicles) || current.vehicles.length === 0) {
+        if (!Array.isArray(current.vehicles) || !current.vehicles[0]) {
           current.vehicles = [createVehicleEntry("", "patrol")];
         }
-        current.vehicles[0].startKm = quickStartKmInput.value;
+        current.vehicles[0].startKm = cleaned;
         current.vehicles[0]._autoStartKm = false;
-        persistDraft();
+        persistDraft({ silent: true });
       });
 
       const initAutoFill = Boolean(vehNameRaw && !String(quickStartKmInput.value || "").trim());
