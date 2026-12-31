@@ -25,6 +25,7 @@
   var pushTimer = null;
   var pollTimer = null;
   var isSyncingNow = false;
+  var localChangeSeq = 0;
   var suppressMutationHook = false;
   var consecutiveFailures = 0;
   var nextRetryAllowedAt = 0;
@@ -350,11 +351,13 @@
 
       // 合并墓碑并剔除已删除记录
       var mergedTombs = mergeTombstones(loadTombstones(), rawObj.tombstones);
-      writeJsonSafe(TOMBSTONE_KEY, mergedTombs);
       stripTombstonedRecords(merged.data, mergedTombs);
 
-      // 保存合并后的核心数据
-      App.Storage.saveData(merged.data);
+      // 核心数据落盘后才更新墓碑和附属数据，写入失败由同步流程统一处理。
+      if (!App.Storage.saveData(merged.data)) {
+        throw new Error("云端数据未能保存到本机，请检查存储空间或权限后重试同步");
+      }
+      writeJsonSafe(TOMBSTONE_KEY, mergedTombs);
       App.Storage.saveQuickTags(merged.quickTags);
       App.Storage.saveShiftReminders(merged.shiftReminders);
       App.Storage.saveVehicles(merged.vehicles || []);
@@ -641,7 +644,7 @@
     if (global.navigator && global.navigator.onLine === false) {
       if (!readOnly && options.direction !== "pull") setDirtyFlag(true);
       saveSyncState({
-        pendingPush: !readOnly && options.direction !== "pull",
+        pendingPush: loadSyncState().pendingPush || (!readOnly && options.direction !== "pull"),
         lastError: "当前处于离线状态，恢复网络后将自动同步"
       });
       if (!options.silent && App.UI) App.UI.showToast(readOnly ? "当前离线，暂无法拉取云端数据" : "当前离线，改动已进入待同步队列", "warning");
@@ -653,6 +656,14 @@
 
     var mergeStats = { added: 0, updated: 0, skipped: 0 };
     var remoteDevice = "";
+    var syncStartSeq = localChangeSeq;
+    var uploadSeq;
+
+    function pushCurrentSnapshot() {
+      // 遇并发冲突时会重建快照，确认序号必须对应实际上传的版本。
+      uploadSeq = localChangeSeq;
+      return pushRemoteSnapshot(cfg, buildLocalSyncSnapshot());
+    }
 
     return fetchRemoteSnapshot(cfg)
       .then(function (remoteSnap) {
@@ -663,8 +674,7 @@
         if (readOnly || (options.direction === "pull" && !loadSyncState().pendingPush)) {
           return false;
         }
-        var freshSnap = buildLocalSyncSnapshot();
-        return pushRemoteSnapshot(cfg, freshSnap).catch(function (pushErr) {
+        return pushCurrentSnapshot().catch(function (pushErr) {
           var st = pushErr && Number(pushErr.status);
           // 遇 409 / 412 / SHA 并发冲突时，自动执行 1 次 pull -> 按 slotKey LWW 合并 -> push
           if (st === 409 || st === 412) {
@@ -672,7 +682,7 @@
               if (retrySnap && typeof retrySnap === "object") {
                 mergeStats = applyIncomingSyncSnapshot(retrySnap);
               }
-              return pushRemoteSnapshot(cfg, buildLocalSyncSnapshot());
+              return pushCurrentSnapshot();
             });
           }
           throw pushErr;
@@ -682,22 +692,26 @@
         isSyncingNow = false;
         consecutiveFailures = 0;
         nextRetryAllowedAt = 0;
-        if (pushed) setDirtyFlag(false);
+        var currentState = loadSyncState();
+        var hasNewerChanges = pushed && uploadSeq !== localChangeSeq;
+        if (pushed && !hasNewerChanges) setDirtyFlag(false);
         var now = Date.now();
         saveSyncState({
           lastSyncAt: now,
           lastPullAt: now,
-          lastPushAt: pushed ? now : loadSyncState().lastPushAt,
-          pendingPush: false,
+          lastPushAt: pushed ? now : currentState.lastPushAt,
+          pendingPush: pushed ? hasNewerChanges : currentState.pendingPush,
           lastError: "",
           lastDevice: remoteDevice || loadSyncState().lastDevice
         });
+        if (hasNewerChanges) schedulePendingPush();
         broadcastLocalBus("CLOUD_SYNCED");
         if (!options.silent && App.UI) {
           var changeTxt = (mergeStats.added + mergeStats.updated) > 0
             ? "（拉取新增 " + mergeStats.added + " / 更新 " + mergeStats.updated + "）"
             : "";
-          App.UI.showToast((readOnly ? "只读拉取合并成功" : "云端实时同步成功") + changeTxt, "success");
+          App.UI.showToast((readOnly ? "只读拉取合并成功" : "云端实时同步成功") + changeTxt +
+            (hasNewerChanges ? "，新改动待同步" : ""), "success");
         }
         return { ok: true, readOnly: readOnly, stats: mergeStats };
       })
@@ -709,9 +723,10 @@
         var msg = (err && err.message) ? String(err.message) : "网络同步异常";
         if (!readOnly && options.direction !== "pull") setDirtyFlag(true);
         saveSyncState({
-          pendingPush: (!readOnly && options.direction !== "pull") ? true : false,
+          pendingPush: loadSyncState().pendingPush || (!readOnly && options.direction !== "pull"),
           lastError: msg
         });
+        if (localChangeSeq !== syncStartSeq) schedulePendingPush();
         if (!options.silent && App.UI) {
           App.UI.showToast(msg, "warning");
         }
@@ -726,6 +741,16 @@
     } catch (_) {}
   }
 
+  function schedulePendingPush() {
+    if (pushTimer) global.clearTimeout(pushTimer);
+    pushTimer = global.setTimeout(function () {
+      pushTimer = null;
+      if (canWrite(loadConfig()) && loadSyncState().pendingPush) {
+        syncNow({ direction: "both", silent: true });
+      }
+    }, Math.max(1800, nextRetryAllowedAt - Date.now()));
+  }
+
   /**
    * 任意业务写操作后调用：同机多标签页立即广播 + 云端防抖 1.8 秒自动增量同步。
    * @param {string} [source]
@@ -737,13 +762,10 @@
     var cfg = loadConfig();
     if (!canWrite(cfg)) return;
 
+    localChangeSeq += 1;
     setDirtyFlag(true);
     saveSyncState({ pendingPush: true });
-    if (pushTimer) global.clearTimeout(pushTimer);
-    pushTimer = global.setTimeout(function () {
-      pushTimer = null;
-      syncNow({ direction: "both", silent: true });
-    }, 1800);
+    schedulePendingPush();
   }
 
   function restartPolling() {

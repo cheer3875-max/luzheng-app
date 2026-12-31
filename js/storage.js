@@ -63,6 +63,7 @@
       newsIdeas: [],
       studyDocs: [],
       constructionSites: [],
+      constructionActionLogs: [],
       serviceAreaLogs: [],
       underBridgeSites: [],
       emergencyAssets: [],
@@ -413,10 +414,19 @@
         if (!stake && !title) {
           return null;
         }
+        const workType = typeof item.workType === "string" ? item.workType.trim() : "";
+        const workCategory = typeof item.workCategory === "string" ? item.workCategory.trim() : "";
+        // 旧记录可能用中文分类，补齐动作登记所需的分类值，同时保留原字段。
+        const categoryFromType = /^(special|专项)$/i.test(workType) ? "special"
+          : (/^(daily|日常)$/i.test(workType) ? "daily" : workType);
         const rawLogs = normalizeObjectArray(item.rectifyLogs).map(function (log, lIdx) {
           return {
             id: typeof log.id === "string" && log.id.trim() ? log.id.trim() : "crect_" + (lIdx + 1),
             time: typeof log.time === "string" ? log.time.trim() : "",
+            shiftDate: typeof log.shiftDate === "string" ? log.shiftDate.trim() : "",
+            shiftKey: typeof log.shiftKey === "string" ? log.shiftKey.trim() : "",
+            rectifyType: typeof log.rectifyType === "string" ? log.rectifyType.trim() : "",
+            issuedNotice: typeof log.issuedNotice === "boolean" ? log.issuedNotice : undefined,
             problem: typeof log.problem === "string" ? log.problem.trim() : "",
             action: typeof log.action === "string" ? log.action.trim() : "",
             resolved: Boolean(log.resolved),
@@ -467,7 +477,8 @@
           noEntryReason: typeof item.noEntryReason === "string" ? item.noEntryReason.trim() : "",
           isNonLane: Boolean(item.isNonLane),
           jobCategory: typeof item.jobCategory === "string" ? item.jobCategory.trim() : "",
-          workType: typeof item.workType === "string" ? item.workType.trim() : "",
+          workType: workType || workCategory,
+          workCategory: workCategory || categoryFromType,
           lastCheckedAt: typeof item.lastCheckedAt === "string" ? item.lastCheckedAt.trim() : "",
           lastCheckDuration: Number(item.lastCheckDuration) || 0,
           lastCheckShiftDate: typeof item.lastCheckShiftDate === "string" ? item.lastCheckShiftDate.trim() : "",
@@ -1208,36 +1219,41 @@
 
   /**
    * 通用对象数组增量合并：
-   * - 优先按 id 去重；无 id 时使用业务键 fallbackKeyFn 去重
+   * - 优先按 id 去重；未命中时使用业务键 fallbackKeyFn 去重
+   * - 提供 scopeKeyFn 时，两个匹配键都限制在同一作用域
    * - 本地有、备份无：原样保留
    * - 备份有、本地无：追加新增
    * - 两边都有：仅当备份 updatedAt 严格更新时覆盖，否则保留本地
    */
-  function mergeRecordArrays(localArr, incomingArr, fallbackKeyFn, stats, onBothHook) {
+  function mergeRecordArrays(localArr, incomingArr, fallbackKeyFn, stats, onBothHook, scopeKeyFn) {
     const locList = Array.isArray(localArr) ? localArr : [];
     const inList = Array.isArray(incomingArr) ? incomingArr : [];
     const result = locList.slice();
     const idIndex = new Map();
     const bizIndex = new Map();
 
+    function scopedKey(item, key) {
+      return key && scopeKeyFn ? JSON.stringify([scopeKeyFn(item), key]) : key;
+    }
+
     function safeBizKey(item) {
       if (typeof fallbackKeyFn !== "function" || !item || typeof item !== "object") {
         return "";
       }
       const k = String(fallbackKeyFn(item) || "").trim().toLowerCase();
-      return k.replace(/\|+/g, "|") === "|" ? "" : k;
+      return k.replace(/\|+/g, "|") === "|" ? "" : scopedKey(item, k);
     }
 
     result.forEach(function (item, idx) {
       if (!item || typeof item !== "object") return;
-      if (item.id) idIndex.set(String(item.id), idx);
+      if (item.id) idIndex.set(scopedKey(item, String(item.id)), idx);
       const bk = safeBizKey(item);
       if (bk) bizIndex.set(bk, idx);
     });
 
     inList.forEach(function (inItem) {
       if (!inItem || typeof inItem !== "object") return;
-      const inId = inItem.id ? String(inItem.id) : "";
+      const inId = inItem.id ? scopedKey(inItem, String(inItem.id)) : "";
       const bk = safeBizKey(inItem);
       let hitIdx = -1;
       if (inId && idIndex.has(inId)) {
@@ -1328,6 +1344,30 @@
     const locData = normalizeData(loc.data);
     const bakData = normalizeData(bak.data);
     const stats = { added: 0, updated: 0, skipped: 0 };
+    const projectConfig = App.ProjectConfig;
+    const activeScope = (projectConfig && typeof projectConfig.getScopeFilter === "function"
+      ? projectConfig.getScopeFilter() : null) || {};
+
+    // 仅用当前配置补齐旧记录的匹配作用域，保留记录自身的明确归属。
+    function constructionScopeKey(site) {
+      return [
+        site.orgId || activeScope.orgId || "",
+        site.projectId || activeScope.projectId || "",
+        site.squadId || activeScope.squadId || ""
+      ];
+    }
+
+    function keepConstructionActionRevocation(primary, secondary) {
+      // 撤销不一定更新动作时间，不能由记录新旧决定是否恢复。
+      if (!primary.revoked && secondary.revoked) {
+        return Object.assign({}, primary, { revoked: true });
+      }
+      return primary;
+    }
+
+    const localConstructionActions = mergeRecordArrays(
+      [], locData.constructionActionLogs, null, null, keepConstructionActionRevocation
+    );
 
     const mergedShiftLogs = mergeRecordArrays(
       locData.shiftLogs,
@@ -1450,7 +1490,16 @@
         locData.constructionSites,
         bakData.constructionSites,
         function (x) { return [x.schedule, x.direction, x.stake, x.title].join("|"); },
-        stats
+        stats,
+        null,
+        constructionScopeKey
+      ),
+      constructionActionLogs: mergeRecordArrays(
+        localConstructionActions,
+        bakData.constructionActionLogs,
+        null,
+        stats,
+        keepConstructionActionRevocation
       ),
       serviceAreaLogs: mergeRecordArrays(
         locData.serviceAreaLogs,

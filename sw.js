@@ -1,6 +1,7 @@
 // 每次更新静态文件或标准数据时递增版本号，触发客户端平滑清理旧缓存
 const CACHE_NAME = "luzheng-workbench-cache-v2.6.149";
 const LAYOUT_IMG_CACHE = "luzheng-layout-images-v1";
+const OWN_CACHE_PREFIXES = ["luzheng-workbench-cache-v", "luzheng-layout-images-v"];
 const NAV_TIMEOUT_MS = 2000;
 const INSTALL_FETCH_TIMEOUT_MS = 6000;
 
@@ -100,55 +101,85 @@ const CORE_ASSETS = [
   "./js/app.js"
 ];
 
+let installingCoreAssets = false;
+
+async function getCoreCacheStatus() {
+  let cachedCount = 0;
+  let missingAssets = CORE_ASSETS.slice();
+  try {
+    const cache = await caches.open(CACHE_NAME);
+    const [keys, responses] = await Promise.all([
+      cache.keys(),
+      Promise.all(CORE_ASSETS.map(function (assetUrl) { return cache.match(assetUrl); }))
+    ]);
+    cachedCount = keys.length;
+    missingAssets = CORE_ASSETS.filter(function (_, index) {
+      return !responses[index] || !responses[index].ok;
+    });
+  } catch (_) {
+    // 缓存无法查询时按未就绪处理，避免误报可离线使用。
+  }
+  return {
+    cacheName: CACHE_NAME,
+    cachedCount: cachedCount,
+    expectedCount: CORE_ASSETS.length,
+    ready: missingAssets.length === 0,
+    missingAssets: missingAssets
+  };
+}
+
 // 支持前端按需触发 SKIP_WAITING 与查询本地预缓存状态
 self.addEventListener("message", function (event) {
   const data = event && event.data;
   if (!data || typeof data !== "object") return;
   if (data.type === "SKIP_WAITING") {
-    self.skipWaiting();
+    if (!installingCoreAssets) event.waitUntil(self.skipWaiting());
     return;
   }
   if (data.type === "GET_CACHE_STATUS" && event.ports && event.ports[0]) {
-    caches.open(CACHE_NAME).then(function (cache) {
-      return cache.keys();
-    }).then(function (keys) {
-      event.ports[0].postMessage({
-        cacheName: CACHE_NAME,
-        cachedCount: keys.length,
-        expectedCount: CORE_ASSETS.length,
-        ready: keys.length >= CORE_ASSETS.length
-      });
-    }).catch(function () {
-      event.ports[0].postMessage({ cacheName: CACHE_NAME, cachedCount: 0, expectedCount: CORE_ASSETS.length, ready: false });
-    });
+    event.waitUntil(getCoreCacheStatus().then(function (status) {
+      event.ports[0].postMessage(status);
+    }));
   }
 });
 
-// 安装阶段容错预缓存（Promise.allSettled）：单文件弱网超时不导致整个 SW 安装回滚
+/**
+ * 批量预缓存启动资源，失败时保留旧 worker 可能正在使用的同名缓存。
+ * @returns {Promise<void>} 全部必需资源写入成功后才完成
+ */
+async function precacheCoreAssets() {
+  const cacheExisted = await caches.has(CACHE_NAME);
+  const cache = await caches.open(CACHE_NAME);
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = controller
+    ? setTimeout(function () { controller.abort(); }, INSTALL_FETCH_TIMEOUT_MS)
+    : null;
+  try {
+    // addAll 校验每个响应的成功状态并原子写入，单项失败不会覆盖旧资源。
+    await cache.addAll(CORE_ASSETS.map(function (assetUrl) {
+      return new Request(assetUrl, {
+        cache: "no-cache",
+        signal: controller ? controller.signal : undefined
+      });
+    }));
+  } catch (error) {
+    if (!cacheExisted) {
+      try { await caches.delete(CACHE_NAME); } catch (_) {
+        // 清理失败也必须拒绝安装，保留原始异常。
+      }
+    }
+    throw error;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
 self.addEventListener("install", function (event) {
-  event.waitUntil(
-    caches
-      .open(CACHE_NAME)
-      .then(function (cache) {
-        return Promise.allSettled(
-          CORE_ASSETS.map(function (assetUrl) {
-            return fetchWithTimeout(new Request(assetUrl, { cache: "no-cache" }), INSTALL_FETCH_TIMEOUT_MS)
-              .then(function (response) {
-                if (response && response.ok) {
-                  return cache.put(assetUrl, response);
-                }
-                return null;
-              })
-              .catch(function () {
-                return null;
-              });
-          })
-        );
-      })
-      .then(function () {
-        return self.skipWaiting();
-      })
-  );
+  installingCoreAssets = true;
+  event.waitUntil(precacheCoreAssets().then(function () {
+    installingCoreAssets = false;
+    return self.skipWaiting();
+  }));
 });
 
 // 激活阶段清理旧版本缓存并立即接管所有页面，避免手机长期停留在旧版本
@@ -160,7 +191,8 @@ self.addEventListener("activate", function (event) {
         return Promise.all(
           keys
             .filter(function (key) {
-              return key !== CACHE_NAME && key !== LAYOUT_IMG_CACHE;
+              return key !== CACHE_NAME && key !== LAYOUT_IMG_CACHE &&
+                OWN_CACHE_PREFIXES.some(function (prefix) { return key.startsWith(prefix); });
             })
             .map(function (key) {
               return caches.delete(key);

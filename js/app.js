@@ -376,16 +376,18 @@
 
   /**
    * 持久化业务数据并刷新当前页面、紧急角标与备份提醒红点。
-   * @returns {void}
+   * @returns {boolean} 主业务数据是否已保存
    */
   App.commitData = function () {
-    App.Storage.saveData(state.data);
+    // 存储层已显示失败原因，保留当前页面和内存中的编辑供重试。
+    if (!App.Storage.saveData(state.data)) return false;
     updateUrgentBadge();
     updateBackupReminderDot();
     App.renderCurrentTab();
     if (App.Sync && typeof App.Sync.notifyLocalMutation === "function") {
       App.Sync.notifyLocalMutation("commit");
     }
+    return true;
   };
 
   App.reloadStateFromStorage = function (opts) {
@@ -1209,7 +1211,7 @@
           if (App.Storage && typeof App.Storage.stripImageFieldsDeep === "function" && App.getData) {
             const cleaned = App.Storage.stripImageFieldsDeep(App.getData());
             Object.assign(state.data, cleaned);
-            App.commitData();
+            if (!App.commitData()) return;
           }
           const p = (App.ImageStore && typeof App.ImageStore.clearAllImages === "function")
             ? App.ImageStore.clearAllImages()
@@ -1548,7 +1550,7 @@
           closedIssues.forEach(function (item) {
             item.imageIds = [];
           });
-          App.commitData();
+          if (!App.commitData()) return;
           refreshImageStorageStats();
           App.UI.showToast("已清理 " + idsToDelete.length + " 张已闭环记录照片", "success");
         });
@@ -1705,13 +1707,13 @@
                 },
                 parsed
               );
+              if (!App.Storage.saveData(merged.data)) return;
               state.data = merged.data;
               state.quickTags = merged.quickTags;
               state.shiftReminders = merged.shiftReminders;
               state.vehicles = merged.vehicles || [];
               state.serviceAreas = merged.serviceAreas || [];
               state.weekdayReminders = merged.weekdayReminders || App.Storage.createEmptyWeekdayReminders();
-              App.Storage.saveData(state.data);
               App.Storage.saveQuickTags(state.quickTags);
               App.Storage.saveShiftReminders(state.shiftReminders);
               App.Storage.saveVehicles(state.vehicles);
@@ -1747,13 +1749,13 @@
               if (!confirmed) {
                 return;
               }
+              if (!App.Storage.saveData(parsed.data)) return;
               state.data = parsed.data;
               state.quickTags = parsed.quickTags;
               state.shiftReminders = parsed.shiftReminders;
               state.vehicles = parsed.vehicles || [];
               state.serviceAreas = parsed.serviceAreas || [];
               state.weekdayReminders = parsed.weekdayReminders || App.Storage.createEmptyWeekdayReminders();
-              App.Storage.saveData(state.data);
               App.Storage.saveQuickTags(state.quickTags);
               App.Storage.saveShiftReminders(state.shiftReminders);
               App.Storage.saveVehicles(state.vehicles);
