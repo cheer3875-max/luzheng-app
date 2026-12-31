@@ -3144,6 +3144,12 @@
         b.addEventListener("click", function () { moreDet.open = false; fn(); });
         morePanel.appendChild(b);
       }
+      addMoreAction("修改班次信息", function () {
+        var sm = App.Modules && App.Modules["shift-stats"];
+        if (sm && typeof sm.openEditCurrentShift === "function") {
+          sm.openEditCurrentShift();
+        }
+      });
       addMoreAction("开始新一趟（先选方向）", function () {
         openDirectionPickerModal(function (kind, customTpl) {
           var nextTpl = customTpl || (tpls.find(function (t) { return detectRouteKindFromName(t.name) === kind; }) || buildExampleTemplate(kind));

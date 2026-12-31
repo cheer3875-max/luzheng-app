@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.132";
+  const APP_VERSION = "v2.6.133";
   const CHANGELOG = [
+    {
+      version: "v2.6.133",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "优化当班巡查头部与详情区：① 新接班按 shiftId 默认自动展开详情区（本班手动收起后保持尊重不强弹）；② 固定日提醒胶囊始终置顶显示于班次头部与展开路线之间；③ 移除头部「全部施工」与「修改」胶囊，将「修改班次信息」迁入「更多 ▾」菜单"
+      ]
+    },
     {
       version: "v2.6.132",
       date: "2026-12-31",

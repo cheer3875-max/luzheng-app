@@ -74,7 +74,8 @@
   // 已移除「附带未闭环事件清单 / 在施待查施工点」两个勾选项，交班报告保持清爽简洁
   let moreStatsExpanded = false;
   let kmManualOverride = null; // null=自动（有车+接班收起、下班前45分钟展开），true=手动展开，false=手动收起
-  let lockedRouteExpanded = false;
+  let lockedRouteExpanded = true;
+  let lastExpandedShiftId = "";
   let crewEditUnlocked = false;
 
   // 当班三态持久化键名：'idle'（待接班） | 'setup'（开班配置中） | 'active'（执勤中）
@@ -4698,6 +4699,11 @@
       const activeRouteInfo =
         pcMod && typeof pcMod.getActiveRouteSummary === "function" ? pcMod.getActiveRouteSummary() : null;
 
+      const curShiftIdForExp = String(current.shiftId || (current.date + "_" + current.shiftKey) || "");
+      if (curShiftIdForExp && lastExpandedShiftId !== curShiftIdForExp) {
+        lockedRouteExpanded = true;
+        lastExpandedShiftId = curShiftIdForExp;
+      }
       const toggleLeftBtn = document.createElement("button");
       toggleLeftBtn.type = "button";
       toggleLeftBtn.className = "shift-locked-toggle";
@@ -4805,19 +4811,6 @@
             }
           });
         }
-        // 「全部施工 X」胶囊对齐全量有效施工数，点击直接切换到并列「施工」tab
-        const sBtn = document.createElement("button");
-        sBtn.type = "button";
-        sBtn.className = "btn btn-sm " + (activeConstructionCount > 0 ? "btn-secondary" : "btn-ghost-subtle");
-        sBtn.style.cssText = chipPillCss;
-        sBtn.textContent = "全部施工 " + activeConstructionCount;
-        sBtn.title = "点击切换到「施工」tab 查看全部施工";
-        shiftConstPillRef = sBtn;
-        sBtn.addEventListener("click", function () {
-          switchDualTab("construction");
-        });
-        rightWrap.appendChild(sBtn);
-
         const eBtn = document.createElement("button");
         eBtn.type = "button";
         eBtn.className = "btn btn-sm " + (activeRouteInfo.eventCount > 0 ? "btn-outline" : "btn-ghost-subtle");
@@ -4833,21 +4826,6 @@
         });
         rightWrap.appendChild(eBtn);
       }
-
-      const unlockBtn = document.createElement("button");
-      unlockBtn.type = "button";
-      unlockBtn.className = "btn btn-sm btn-ghost-subtle";
-      unlockBtn.style.cssText = chipPillCss;
-      unlockBtn.textContent = "修改";
-      unlockBtn.addEventListener("click", function () {
-        dutySetupFromActive = true;
-        current.shiftLocked = false;
-        lockedRouteExpanded = false;
-        saveDutyStatus("setup");
-        persistDraft();
-        App.renderCurrentTab();
-      });
-      rightWrap.appendChild(unlockBtn);
 
       if (pcMod && typeof pcMod.openKeyStakesModal === "function") {
         const ksCount = typeof pcMod.loadKeyStakes === "function" ? pcMod.loadKeyStakes().length : 0;
@@ -4896,8 +4874,8 @@
       }
     }
 
-    // 固定日提醒改为紧凑胶囊行（按当前班次过滤；点开详情后隐藏，且不再重复显示「固定日设置」按钮）
-    if (fixedDayReminder && !lockedRouteExpanded) {
+    // 固定日提醒胶囊始终置于班次头部与展开路线内容正上方（无论展开或收起均稳居首屏顶部）
+    if (fixedDayReminder) {
       const capRow = document.createElement("div");
       capRow.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;";
       fixedDayReminder.items.forEach(function (txt) {
@@ -7331,6 +7309,14 @@
     parseObstacleClearText: parseObstacleClearText,
     getWeekdayFixedReminder: getWeekdayFixedReminder,
     openWeekdayReminderModal: openWeekdayReminderModal,
+    openEditCurrentShift: function () {
+      const cur = ensureDraft();
+      dutySetupFromActive = true;
+      cur.shiftLocked = false;
+      saveDutyStatus("setup");
+      persistDraft();
+      if (typeof App.renderCurrentTab === "function") App.renderCurrentTab();
+    },
     getFabConfig: getFabConfig,
     getSortedLogs: getSortedLogs,
     sanitizeCount: sanitizeCount,
