@@ -2904,21 +2904,24 @@
               if (draftRow.pricingType === "area") {
                 const len = Math.max(0, Number(draftRow.length) || 0);
                 const wid = Math.max(0, Number(draftRow.width) || 0);
-                const area = App.Utils.roundMoney(len * wid);
+                const area = exactMul(len, wid);
+                const sub = exactMul(p, area);
                 subLine.textContent =
-                  "小计：¥" + App.Utils.formatMoney(App.Utils.roundMoney(p * area)) +
+                  "小计：¥" + formatExactDecimal(sub, 6) +
                   "（" + formatAreaFormula(len, wid, area) + "）";
               } else if (draftRow.pricingType === "volume") {
                 const len = Math.max(0, Number(draftRow.length) || 0);
                 const wid = Math.max(0, Number(draftRow.width) || 0);
                 const hei = Math.max(0, Number(draftRow.height) || 0);
-                const vol = App.Utils.roundMoney(len * wid * hei);
+                const vol = exactMul(exactMul(len, wid), hei);
+                const sub = exactMul(p, vol);
                 subLine.textContent =
-                  "小计：¥" + App.Utils.formatMoney(App.Utils.roundMoney(p * vol)) +
+                  "小计：¥" + formatExactDecimal(sub, 6) +
                   "（" + formatVolumeFormula(len, wid, hei, vol) + "）";
               } else {
                 const q = Math.max(0, Number(draftRow.quantity) || 0);
-                subLine.textContent = "小计：¥" + App.Utils.formatMoney(App.Utils.roundMoney(p * q));
+                const sub = exactMul(p, q);
+                subLine.textContent = "小计：¥" + formatExactDecimal(sub, 6);
               }
               updateTotalDisplay();
               refreshStickyBar();

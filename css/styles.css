@@ -9705,3 +9705,9 @@ body.shd-drawer-open { overflow: hidden; }
 .comp-adjust-chip { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid rgba(148, 163, 184, 0.35); background: transparent; color: var(--text-main); cursor: pointer; }
 .comp-adjust-chip.is-accent { border-color: rgba(56, 189, 248, 0.55); color: #38bdf8; background: rgba(14, 116, 144, 0.16); }
 .comp-adjust-chip.is-reset { border-color: rgba(248, 113, 113, 0.45); color: #fca5a5; }
+
+/* ==================== 赔补偿悬浮栏避让右下角全局 + 按钮 (v2.6.128) ==================== */
+body:has(.comp-sticky-bar:not([hidden])) .fab-btn,
+body:has(.comp-sticky-bar:not([hidden])) #global-fab {
+  bottom: 136px !important;
+}

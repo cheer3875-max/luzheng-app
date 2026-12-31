@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.127";
+  const APP_VERSION = "v2.6.128";
   const CHANGELOG = [
+    {
+      version: "v2.6.128",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "修复赔补偿标准库卡片实时小计与底部合计不一致：移除 refreshEditorSubtotal() 对中间工程量及金额的 roundMoney 舍入，统一改用 BigInt exactMul / formatExactDecimal（如 0.5×0.8×0.06×680 精确显示 0.024m³ 与 ¥16.32，无浮点尾数）；并抬高右下角 + 悬浮按钮避免遮挡赔补偿底部悬浮栏"
+      ]
+    },
     {
       version: "v2.6.127",
       date: "2026-12-31",
