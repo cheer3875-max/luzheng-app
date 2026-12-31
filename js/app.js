@@ -1077,6 +1077,106 @@
         auRow.appendChild(auTxt);
         syncCard.appendChild(auRow);
       }
+      // 本地离线就绪状态卡片（仅操作静态 CacheStorage，严禁清空 IndexedDB/localStorage 业务数据）
+      {
+        const offCard = document.createElement("div");
+        offCard.style.cssText = "margin-top:10px;padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--bg-soft, rgba(148,163,184,0.08));display:flex;flex-direction:column;gap:8px;";
+        const offHead = document.createElement("div");
+        offHead.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;";
+        const offTitle = document.createElement("strong");
+        offTitle.style.fontSize = "13px";
+        offTitle.textContent = "本地离线就绪状态";
+        const offStatus = document.createElement("span");
+        offStatus.style.cssText = "font-size:12px;font-weight:700;color:var(--primary);";
+        offStatus.textContent = ("serviceWorker" in navigator && "caches" in global) ? "正在检测本地缓存…" : "未安装或不支持离线缓存";
+        offHead.appendChild(offTitle);
+        offHead.appendChild(offStatus);
+        offCard.appendChild(offHead);
+
+        const offMeta = document.createElement("div");
+        offMeta.className = "text-muted";
+        offMeta.style.fontSize = "12px";
+        offMeta.textContent = "当前版本：" + APP_VERSION;
+        offCard.appendChild(offMeta);
+
+        function refreshOfflineCardStatus() {
+          if (!("serviceWorker" in navigator) || !("caches" in global)) {
+            offStatus.textContent = "未安装或不支持离线缓存";
+            return;
+          }
+          global.caches.keys().then(function (names) {
+            const curName = names.find(function (n) { return n.indexOf("luzheng-workbench-cache-") === 0; });
+            if (!curName) {
+              offStatus.textContent = "正在后台缓存组件…";
+              return;
+            }
+            return global.caches.open(curName).then(function (c) { return c.keys(); }).then(function (keys) {
+              if (keys.length >= 60) {
+                offStatus.textContent = "已离线就绪（本地秒开）";
+                offMeta.textContent = "当前版本：" + APP_VERSION + " · 已缓存静态资源 " + keys.length + " 项";
+              } else {
+                offStatus.textContent = "正在后台缓存组件…";
+                offMeta.textContent = "当前版本：" + APP_VERSION + " · 已缓存 " + keys.length + " 项";
+              }
+            });
+          }).catch(function () {
+            offStatus.textContent = "未安装或不支持离线缓存";
+          });
+        }
+        refreshOfflineCardStatus();
+
+        const offBtns = document.createElement("div");
+        offBtns.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;";
+        const chkUpdBtn = document.createElement("button");
+        chkUpdBtn.type = "button";
+        chkUpdBtn.className = "btn btn-sm btn-outline";
+        chkUpdBtn.textContent = "检查更新";
+        chkUpdBtn.addEventListener("click", function () {
+          if (!("serviceWorker" in navigator)) {
+            App.UI.showToast("当前浏览器不支持离线更新", "info");
+            return;
+          }
+          navigator.serviceWorker.getRegistration().then(function (reg) {
+            if (!reg) { App.UI.showToast("离线组件尚未注册", "info"); return; }
+            return reg.update().then(function () {
+              App.UI.showToast("已完成检查（如有新版本将在后台缓存）", "success");
+              refreshOfflineCardStatus();
+            });
+          }).catch(function () {
+            App.UI.showToast("当前网络不可用，已保留本地版本", "info");
+          });
+        });
+
+        const rebuildBtn = document.createElement("button");
+        rebuildBtn.type = "button";
+        rebuildBtn.className = "btn btn-sm btn-outline";
+        rebuildBtn.textContent = "重建本地缓存";
+        rebuildBtn.addEventListener("click", function () {
+          App.UI.confirmDialog(
+            "重建本地静态缓存？",
+            "仅清理并重拉网页静态资源缓存，绝不删除 IndexedDB 与本地任何业务/巡查数据。",
+            { confirmText: "确认重建" }
+          ).then(function (ok) {
+            if (!ok || !("caches" in global)) return;
+            global.caches.keys().then(function (keys) {
+              return Promise.all(keys.filter(function (k) { return k.indexOf("luzheng-workbench-cache-") === 0; }).map(function (k) { return global.caches.delete(k); }));
+            }).then(function () {
+              if ("serviceWorker" in navigator) {
+                return navigator.serviceWorker.getRegistration().then(function (reg) { if (reg) return reg.update(); });
+              }
+            }).then(function () {
+              App.UI.showToast("静态缓存已清理并开始后台重建", "success");
+              global.setTimeout(refreshOfflineCardStatus, 800);
+            }).catch(function () {
+              App.UI.showToast("重建缓存失败，请稍后重试", "warning");
+            });
+          });
+        });
+        offBtns.appendChild(chkUpdBtn);
+        offBtns.appendChild(rebuildBtn);
+        offCard.appendChild(offBtns);
+        syncCard.appendChild(offCard);
+      }
       if (App.ActionBus && typeof App.ActionBus.openAnalytics === "function") {
         const aiAnalyticsBtn = document.createElement("button");
         aiAnalyticsBtn.type = "button";
@@ -2133,6 +2233,24 @@
     if (App.ImageStore && typeof App.ImageStore.requestPersistence === "function") {
       App.ImageStore.requestPersistence();
     }
+    if (navigator && navigator.storage && typeof navigator.storage.persist === "function") {
+      navigator.storage.persist().catch(function () {});
+    }
+    // 首屏后浏览器空闲期后台静默预热静态数据（兼容 iOS Safari setTimeout 兜底）
+    const scheduleIdleWarm = function (fn) {
+      if (typeof global.requestIdleCallback === "function") {
+        global.requestIdleCallback(fn, { timeout: 2000 });
+      } else {
+        global.setTimeout(fn, 300);
+      }
+    };
+    scheduleIdleWarm(function () {
+      try {
+        if ("caches" in global && typeof global.fetch === "function") {
+          global.fetch("./data/postcodes.json", { cache: "force-cache" }).catch(function () {});
+        }
+      } catch (_) {}
+    });
     registerServiceWorker();
     global.setTimeout(maybeShowWhatsNewModal, 450);
   }

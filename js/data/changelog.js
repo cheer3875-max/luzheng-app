@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.141";
+  const APP_VERSION = "v2.6.142";
   const CHANGELOG = [
+    {
+      version: "v2.6.142",
+      date: "2026-12-31",
+      type: "minor",
+      major: false,
+      items: [
+        "完善 Offline-First 全量离线就绪体验：SW 支持 SKIP_WAITING 与 GET_CACHE_STATUS 通信，启动期主动申请 navigator.storage.persist() 并以 requestIdleCallback（Safari setTimeout 兜底）后台静默预热静态资源；「设置」新增「本地离线就绪状态」卡片（状态显示 / 检查更新 / 重建本地静态缓存，绝不触碰 IndexedDB 业务数据）"
+      ]
+    },
     {
       version: "v2.6.141",
       date: "2026-12-31",

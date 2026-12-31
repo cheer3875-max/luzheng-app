@@ -1,5 +1,5 @@
 // 每次更新静态文件或标准数据时递增版本号，触发客户端平滑清理旧缓存
-const CACHE_NAME = "luzheng-workbench-cache-v2.6.141";
+const CACHE_NAME = "luzheng-workbench-cache-v2.6.142";
 const LAYOUT_IMG_CACHE = "luzheng-layout-images-v1";
 const NAV_TIMEOUT_MS = 2000;
 const INSTALL_FETCH_TIMEOUT_MS = 6000;
@@ -98,6 +98,30 @@ const CORE_ASSETS = [
   "./js/modules/realtime-dashboard.js",
   "./js/app.js"
 ];
+
+// 支持前端按需触发 SKIP_WAITING 与查询本地预缓存状态
+self.addEventListener("message", function (event) {
+  const data = event && event.data;
+  if (!data || typeof data !== "object") return;
+  if (data.type === "SKIP_WAITING") {
+    self.skipWaiting();
+    return;
+  }
+  if (data.type === "GET_CACHE_STATUS" && event.ports && event.ports[0]) {
+    caches.open(CACHE_NAME).then(function (cache) {
+      return cache.keys();
+    }).then(function (keys) {
+      event.ports[0].postMessage({
+        cacheName: CACHE_NAME,
+        cachedCount: keys.length,
+        expectedCount: CORE_ASSETS.length,
+        ready: keys.length >= CORE_ASSETS.length
+      });
+    }).catch(function () {
+      event.ports[0].postMessage({ cacheName: CACHE_NAME, cachedCount: 0, expectedCount: CORE_ASSETS.length, ready: false });
+    });
+  }
+});
 
 // 安装阶段容错预缓存（Promise.allSettled）：单文件弱网超时不导致整个 SW 安装回滚
 self.addEventListener("install", function (event) {
