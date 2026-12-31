@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.146";
+  const APP_VERSION = "v2.6.147";
   const CHANGELOG = [
+    {
+      version: "v2.6.147",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "精简「当班数据统计」首屏：右上角收拢为「更多 ▾」（含「粘贴统计（清洗）」「复制填报清单」「节假日数据统计」）；将低频的「出动人数」「联合巡查」「+ 疏导拥堵」移入「更多统计项」折叠区内"
+      ]
+    },
     {
       version: "v2.6.146",
       date: "2026-12-31",

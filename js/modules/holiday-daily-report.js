@@ -1125,7 +1125,7 @@
 
     renderPanel();
     App.UI.openModal({
-      title: "节假日 / 专项巡查日报（22:30 报送）",
+      title: "节假日数据统计（22:30 报送）",
       bodyEl: body
     });
   }

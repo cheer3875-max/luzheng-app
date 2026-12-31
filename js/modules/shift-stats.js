@@ -5653,58 +5653,51 @@
     const counterTitle = document.createElement("h2");
     counterTitle.className = "card-title";
     counterTitle.textContent = "当班数据统计";
-    const copyChecklistBtn = document.createElement("button");
-    copyChecklistBtn.type = "button";
-    copyChecklistBtn.className = "btn btn-sm btn-secondary shift-compact-pill-btn";
-    copyChecklistBtn.textContent = "复制填报清单";
-    copyChecklistBtn.addEventListener("click", function () {
+    const moreMenu = document.createElement("details");
+    moreMenu.className = "pr-more-menu";
+    moreMenu.style.marginLeft = "auto";
+    const moreSum = document.createElement("summary");
+    moreSum.className = "btn btn-sm btn-secondary shift-compact-pill-btn";
+    moreSum.style.listStyle = "none";
+    moreSum.textContent = "更多 ▾";
+    const morePanel = document.createElement("div");
+    morePanel.className = "pr-more-panel";
+    function addStatMoreAction(label, onClick) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "pr-more-item";
+      b.textContent = label;
+      b.addEventListener("click", function () {
+        moreMenu.open = false;
+        onClick();
+      });
+      morePanel.appendChild(b);
+    }
+    addStatMoreAction("粘贴统计（清洗）", function () {
+      openObstacleClearModal(current, "input");
+    });
+    addStatMoreAction("复制填报清单", function () {
       const txt = buildNewSystemChecklistText(current);
       App.Utils.copyText(txt).then(function (ok) {
         App.UI.showToast(ok ? "已复制新系统 23 项填报清单" : "复制失败，请检查剪贴板权限", ok ? "success" : "error");
       });
     });
-    const dailyReportBtn = document.createElement("button");
-    dailyReportBtn.type = "button";
-    dailyReportBtn.className = "btn btn-sm btn-primary shift-compact-pill-btn";
-    dailyReportBtn.style.marginLeft = "auto";
-    dailyReportBtn.textContent = "日报/22:30";
-    dailyReportBtn.addEventListener("click", function () {
+    addStatMoreAction("节假日数据统计", function () {
       if (App.HolidayDailyReport && typeof App.HolidayDailyReport.openDailyReportModal === "function") {
         App.HolidayDailyReport.openDailyReportModal(current.date);
       } else {
-        App.UI.showToast("日报模块加载中，请稍后重试", "warning");
+        App.UI.showToast("节假日统计模块加载中，请稍后重试", "warning");
       }
     });
-    const headActions = document.createElement("div");
-    headActions.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
-    headActions.appendChild(dailyReportBtn);
-    headActions.appendChild(copyChecklistBtn);
+    moreMenu.appendChild(moreSum);
+    moreMenu.appendChild(morePanel);
     counterHead.appendChild(counterTitle);
-    counterHead.appendChild(headActions);
+    counterHead.appendChild(moreMenu);
     counterCard.appendChild(counterHead);
 
-    // 独立快捷栏：监控发群已统一上移至右下角悬浮「+」快报器，此处保留「粘贴统计（清洗）」与轻量提示
-    const quickBar = document.createElement("div");
-    quickBar.style.cssText = "display:flex;align-items:center;gap:8px;margin-bottom:8px;";
-    const pasteStatBtn = document.createElement("button");
-    pasteStatBtn.type = "button";
-    pasteStatBtn.className = "btn btn-sm btn-outline";
-    pasteStatBtn.style.cssText = "flex:1;font-weight:700;padding:8px 10px;white-space:nowrap;";
-    pasteStatBtn.textContent = "粘贴统计（清洗）";
-    pasteStatBtn.addEventListener("click", function () {
-      openObstacleClearModal(current, "input");
-    });
-    const fabHint = document.createElement("span");
-    fabHint.className = "text-muted";
-    fabHint.style.cssText = "font-size:11.5px;white-space:nowrap;";
-    fabHint.textContent = "监控发群请点右下角「+」";
-    quickBar.appendChild(pasteStatBtn);
-    quickBar.appendChild(fabHint);
-    counterCard.appendChild(quickBar);
-
-    // 日报快捷录入条：出动人数 / 路警联合巡查 / 疏导拥堵（全部可选字段，兼容旧归档）
+    // 节假日统计低频项容器：稍后挂载至「更多统计项」折叠区内，保持首屏紧凑
     const holidayQuickRow = document.createElement("div");
-    holidayQuickRow.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px;font-size:12px;";
+    holidayQuickRow.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:8px 0 6px;font-size:12px;";
     function makeInlineStepper(label, val, onChange) {
       const box = document.createElement("div");
       box.style.cssText = "display:inline-flex;align-items:center;gap:4px;padding:3px 6px;border:1px solid var(--border);border-radius:8px;";
@@ -5819,7 +5812,6 @@
       });
     });
     holidayQuickRow.appendChild(congBtn);
-    counterCard.appendChild(holidayQuickRow);
 
     // 4.0 顶部核心/自动联动汇总区（展示路产赔补偿、事故、检查服务区及各类通知书）
     const linkedCorrected = computeLinkedConstructionCorrected(current.date, current.shiftKey);
@@ -6145,6 +6137,7 @@
       })
     );
     moreStatsDetails.appendChild(moreGrid);
+    moreStatsDetails.appendChild(holidayQuickRow);
 
     // 4.2 车辆撞障碍物记录（收纳在更多统计项收缩栏内，紧凑排版）
     const obsSection = document.createElement("div");
