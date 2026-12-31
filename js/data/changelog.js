@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.139";
+  const APP_VERSION = "v2.6.140";
   const CHANGELOG = [
+    {
+      version: "v2.6.140",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "重构巡查路线打卡卡片按钮布局：移除顶部「到达」并将「复制本条」上移至时间行同行；底部左侧主按钮改为「到达」（终点回到驻地/中心站时自动显示为「归队」，未手动改时间点击时自动刷新为最新时刻），底部右侧左右对齐放置「插入」与「跳过」"
+      ]
+    },
     {
       version: "v2.6.139",
       date: "2026-12-31",

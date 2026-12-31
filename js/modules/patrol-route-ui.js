@@ -4382,40 +4382,33 @@
           persistEditedArrivalTime(timeInput.value);
           syncTextareaFromTime();
         });
-        var nowQuickBtn = document.createElement("button");
-        nowQuickBtn.type = "button"; nowQuickBtn.className = "btn btn-sm btn-outline pr-mini-btn"; nowQuickBtn.textContent = "到达";
-        nowQuickBtn.addEventListener("click", function () {
-          var nowMs = Date.now();
-          var bjN = new Date(nowMs + 8 * 3600 * 1000);
-          var hhmmNow = String(bjN.getUTCHours()).padStart(2, "0") + ":" + String(bjN.getUTCMinutes()).padStart(2, "0");
-          timeInput.value = hhmmNow;
-          sharedTimeDirtyMap[e.entryId] = true;
-          sharedTimeDraftMap[e.entryId] = hhmmNow;
-          e.pinnedArrivedHHMM = hhmmNow;
-          if (e.entryType === "service_area") {
-            e.arrivedAt = e.arrivedAt || buildShiftTimeIso(currentRun.shiftDate, hhmmNow, nowMs);
-            currentRun.updatedAt = nowMs;
-            App.CustomDB.savePatrolRouteRun(currentRun);
-            syncTextareaFromTime();
-            var arriveMsg = "到达" + (e.name || "服务区") + "开始对服务区进行检查。";
-            App.Utils.copyText(arriveMsg).then(function (ok) {
-              App.UI.showToast(ok ? "到达描述已复制，可直接粘贴发群" : "已保存到达时间（复制失败）", ok ? "success" : "warning");
-            });
-            return;
-          }
-          currentRun.updatedAt = nowMs;
-          App.CustomDB.savePatrolRouteRun(currentRun);
-          syncTextareaFromTime();
+        var cpOne = document.createElement("button"); cpOne.type = "button";
+        cpOne.className = "btn btn-sm btn-outline pr-mini-btn"; cpOne.textContent = "复制本条";
+        cpOne.style.flexShrink = "0";
+        cpOne.addEventListener("click", function () {
+          var txtToCopy = taRef ? taRef.value.trim() : sanitizeNoteForDisplay(e.note || "").trim();
+          App.Utils.copyText(txtToCopy).then(function (ok) {
+            App.UI.showToast(ok ? "已复制本条记录" : "复制失败", ok ? "success" : "warning");
+          });
         });
         function resolveCardCheckinIso() {
           if ((sharedTimeDirtyMap[e.entryId] && timeInput.value) || e.pinnedArrivedHHMM) {
             var chosen = timeInput.value || e.pinnedArrivedHHMM;
             return buildShiftTimeIso(currentRun.shiftDate, chosen, Date.now());
           }
-          return formatIsoWithOffset(Date.now());
+          var nowMs = Date.now();
+          var bjNow = new Date(nowMs + 8 * 3600 * 1000);
+          var nowHHMMFresh = String(bjNow.getUTCHours()).padStart(2, "0") + ":" + String(bjNow.getUTCMinutes()).padStart(2, "0");
+          timeInput.value = nowHHMMFresh;
+          syncTextareaFromTime();
+          return formatIsoWithOffset(nowMs);
         }
+        tRow.style.flexWrap = "nowrap";
+        tRow.style.gap = "6px";
+        timeInput.style.width = "96px";
+        timeInput.style.flexShrink = "0";
         tRow.appendChild(timeInput);
-        tRow.appendChild(nowQuickBtn);
+        tRow.appendChild(cpOne);
 
         if (e.entryType === "service_area" || e.entryType === "toll_gate" || e.entryType === "construction_check") {
           var endBtn = document.createElement("button"); endBtn.type = "button";
@@ -4530,10 +4523,12 @@
         card.appendChild(ta);
         if (global.requestAnimationFrame) global.requestAnimationFrame(function () { autoSizeTextarea(ta); });
 
+        var isReturnBaseBtn = e.entryType === "base" && (e.baseRole === "end" || e.actionMode === "return_standby" || idx > 0);
         var ops = document.createElement("div"); ops.className = "pr-node-ops";
+        ops.style.justifyContent = "space-between";
         var finishBtn = document.createElement("button"); finishBtn.type = "button";
         finishBtn.className = "btn btn-sm btn-primary pr-mini-btn";
-        finishBtn.textContent = e.arrivedAt ? "完成并收起" : "一键打卡并复制";
+        finishBtn.textContent = e.arrivedAt ? "保存并收起" : (isReturnBaseBtn ? "归队" : "到达");
         finishBtn.addEventListener("click", function () {
           var targetIso = resolveCardCheckinIso();
           var isReturnBaseEntry = e.entryType === "base" && (e.baseRole === "end" || e.actionMode === "return_standby" || idx > 0);
@@ -4588,13 +4583,8 @@
           }
           proceedWithGuard();
         });
-        var cpOne = document.createElement("button"); cpOne.type = "button";
-        cpOne.className = "btn btn-sm btn-outline pr-mini-btn"; cpOne.textContent = "复制本条";
-        cpOne.addEventListener("click", function () {
-          App.Utils.copyText(ta.value.trim()).then(function (ok) {
-            App.UI.showToast(ok ? "已复制本条记录" : "复制失败", ok ? "success" : "warning");
-          });
-        });
+        var rightOpsGroup = document.createElement("div");
+        rightOpsGroup.style.cssText = "display:inline-flex;align-items:center;gap:6px;margin-left:auto;";
         var insBtn = document.createElement("button"); insBtn.type = "button";
         insBtn.className = "btn btn-sm btn-outline pr-mini-btn"; insBtn.textContent = "插入";
         insBtn.addEventListener("click", function () { openInsertEntryModal(idx, currentRun, rerender); });
@@ -4615,7 +4605,8 @@
           }
           rerender();
         });
-        ops.appendChild(finishBtn); ops.appendChild(cpOne); ops.appendChild(insBtn); ops.appendChild(skipBtn);
+        rightOpsGroup.appendChild(insBtn); rightOpsGroup.appendChild(skipBtn);
+        ops.appendChild(finishBtn); ops.appendChild(rightOpsGroup);
         if (e.isTempStop) {
           var delTempBtn = document.createElement("button"); delTempBtn.type = "button";
           delTempBtn.className = "btn btn-sm btn-danger-outline pr-mini-btn"; delTempBtn.textContent = "删除临时站";
