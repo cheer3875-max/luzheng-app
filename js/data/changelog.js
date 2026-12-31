@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.149";
+  const APP_VERSION = "v2.6.150";
   const CHANGELOG = [
+    {
+      version: "v2.6.150",
+      date: "2026-12-31",
+      type: "minor",
+      major: false,
+      items: [
+        "取消「当班快速登记」弹窗，恢复原「监控群快发」页面并移除「正式快报（事故）」「简明突发快报」页签；发报类型接入自定义数据库（monitorSendTypes），默认「清障、报修、事故」，支持增删改与排序"
+      ]
+    },
     {
       version: "v2.6.149",
       date: "2026-12-31",

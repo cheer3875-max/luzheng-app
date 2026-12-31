@@ -137,6 +137,13 @@
 
   var SCHEMA = [
     {
+      key: "monitorSendTypes",
+      group: "patrol",
+      title: "监控群发报类型",
+      hint: "联动当班「+ 监控群快发」顶部发报类型胶囊（默认：清障、报修、事故），支持增删改与排序",
+      defaults: ["清障", "报修", "事故"]
+    },
+    {
       key: "issueEventTypes",
       group: "issues",
       title: "事件快捷类型标签",
@@ -298,6 +305,90 @@
       }
     });
     return out;
+  }
+
+  var DUTY_LANE_DEFAULTS = ["第一车道", "第二车道", "第三车道", "第四车道", "紧急停车带", "应急车道"];
+  var DUTY_SETTING_KINDS = ["lanes", "obstacle", "accident", "repair"];
+
+  function dutySettingKey(scope, kind) {
+    if (!scope || DUTY_SETTING_KINDS.indexOf(kind) < 0 ||
+        ![scope.orgId, scope.projectId, scope.squadId].every(function (id) {
+          return typeof id === "string" && id.trim();
+        })) return "";
+    return JSON.stringify([scope.orgId, scope.projectId, scope.squadId, kind]);
+  }
+
+  // 逐项按作用域和类型合并，空值表示恢复默认，须保留时间戳防止旧配置复活。
+  function mergeDutyQuickSettings(local, incoming) {
+    var map = new Map();
+    (Array.isArray(local) ? local : []).concat(Array.isArray(incoming) ? incoming : []).forEach(function (src) {
+      var key = src && dutySettingKey(src, src.kind);
+      if (!key || !Number.isFinite(src.updatedAt) || src.updatedAt <= 0) return;
+      var value = src.value;
+      if (value !== null) {
+        if (src.kind === "lanes" && Array.isArray(value)) value = cleanStringArray(value).slice(0, 80);
+        else if (src.kind !== "lanes" && typeof value === "string" && value.trim()) value = value.slice(0, 4000);
+        else return;
+      }
+      var current = map.get(key);
+      if (!current || src.updatedAt > current.updatedAt ||
+          (src.updatedAt === current.updatedAt && JSON.stringify(value) > JSON.stringify(current.value))) {
+        map.set(key, {
+          orgId: src.orgId, projectId: src.projectId, squadId: src.squadId,
+          kind: src.kind, value: value, updatedAt: src.updatedAt
+        });
+      }
+    });
+    return Array.from(map.values());
+  }
+
+  function getDutyQuickSetting(kind, scope) {
+    var key = dutySettingKey(scope, kind);
+    var item = key && loadRawStore().dutyQuickSettings.find(function (row) {
+      return dutySettingKey(row, row.kind) === key;
+    });
+    return item && item.value !== null ? item.value : (kind === "lanes" ? DUTY_LANE_DEFAULTS.slice() : null);
+  }
+
+  function saveDutyQuickSetting(kind, value, scope) {
+    var currentScope = App.ProjectConfig && App.ProjectConfig.getScopeFilter();
+    var key = dutySettingKey(scope, kind);
+    if (!key || key !== dutySettingKey(currentScope, kind)) return false;
+    var store = loadRawStore();
+    var previous = store.dutyQuickSettings.find(function (row) { return dutySettingKey(row, row.kind) === key; });
+    var record = Object.assign({}, scope, {
+      kind: kind, value: value, updatedAt: Math.max(Date.now(), previous ? previous.updatedAt + 1 : 1)
+    });
+    if (!mergeDutyQuickSettings([], [record]).length) return false;
+    store.dutyQuickSettings = mergeDutyQuickSettings(store.dutyQuickSettings, [record]);
+    return Boolean(saveRawStore(store, { requireWrite: true }));
+  }
+
+  function openDutyLaneManager(scope, onSaved) {
+    var body = document.createElement("div");
+    body.className = "section-stack";
+    var editor = document.createElement("textarea");
+    editor.className = "form-control"; editor.rows = 7; editor.style.fontSize = "16px";
+    editor.value = getDutyQuickSetting("lanes", scope).join("\n");
+    body.appendChild(App.UI.createFormGroup("每行一个车道描述，行序即显示顺序", editor));
+    var footer = document.createDocumentFragment();
+    function addButton(label, style, getValue) {
+      var btn = document.createElement("button");
+      btn.type = "button"; btn.className = style; btn.textContent = label;
+      btn.addEventListener("click", function () {
+        if (!saveDutyQuickSetting("lanes", getValue(), scope)) {
+          App.UI.showToast("车道词库保存失败，请检查存储或当前中队", "error");
+          return;
+        }
+        close();
+        if (onSaved) onSaved();
+        App.UI.showToast("已保存车道词库", "info");
+      });
+      footer.appendChild(btn);
+    }
+    addButton("恢复默认", "btn btn-outline", function () { return null; });
+    addButton("保存词库", "btn btn-primary", function () { return editor.value.split(/\r?\n/); });
+    var close = App.UI.openModal({ title: "管理车道词库", bodyEl: body, footerEl: footer });
   }
 
   function normalizeUserTables(rawTables) {
@@ -482,6 +573,7 @@
       lists: lists,
       tables: normalizeUserTables(base.tables),
       reportTemplates: migratedTpls,
+      dutyQuickSettings: mergeDutyQuickSettings(base.dutyQuickSettings),
       roadTagDefs: tagDefs,
       roadFeatureZones: zones,
       stakeAnchors: anchors,
@@ -503,6 +595,7 @@
       lists: {},
       tables: normalizeUserTables(store && store.tables),
       reportTemplates: ensureBuiltinTemplates(store && store.reportTemplates),
+      dutyQuickSettings: mergeDutyQuickSettings(store && store.dutyQuickSettings),
       roadTagDefs: rf ? rf.ensureBuiltinRoadTags(store && store.roadTagDefs) : (Array.isArray(store && store.roadTagDefs) ? store.roadTagDefs : []),
       roadFeatureZones: Array.isArray(store && store.roadFeatureZones)
         ? (rf ? store.roadFeatureZones.map(rf.normalizeRoadZone).filter(Boolean) : store.roadFeatureZones)
@@ -532,8 +625,12 @@
     try {
       if (global.localStorage) {
         global.localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+      } else if (opts && opts.requireWrite) {
+        return null;
       }
-    } catch (_) {}
+    } catch (_) {
+      if (opts && opts.requireWrite) return null;
+    }
 
     // 同步旧版独立标签键，确保双向 100% 兼容
     if (Array.isArray(normalized.lists.issueQuickTags)) {
@@ -722,6 +819,7 @@
       lists: fullLists,
       tables: store.tables,
       reportTemplates: store.reportTemplates,
+      dutyQuickSettings: store.dutyQuickSettings,
       roadTagDefs: store.roadTagDefs || [],
       roadFeatureZones: store.roadFeatureZones || [],
       stakeAnchors: store.stakeAnchors || [],
@@ -741,6 +839,7 @@
         lists: incoming.lists || {},
         tables: incoming.tables || [],
         reportTemplates: incoming.reportTemplates || [],
+        dutyQuickSettings: incoming.dutyQuickSettings || [],
         roadTagDefs: incoming.roadTagDefs || [],
         roadFeatureZones: incoming.roadFeatureZones || [],
         stakeAnchors: incoming.stakeAnchors || [],
@@ -753,6 +852,7 @@
       }, { silent: true });
     }
     var local = loadRawStore();
+    local.dutyQuickSettings = mergeDutyQuickSettings(local.dutyQuickSettings, incoming.dutyQuickSettings);
     var inLists = incoming.lists && typeof incoming.lists === "object" ? incoming.lists : {};
     Object.keys(inLists).forEach(function (k) {
       if (!Array.isArray(inLists[k])) return;
@@ -984,6 +1084,13 @@
     intro.textContent =
       "集中管理全站 19 类动态业务标签与自建速查资料表。修改后立即在对应录入弹窗、筛选条、粘贴识别中实时生效，并随云同步与备份流转。";
     body.appendChild(intro);
+    var laneManagerBtn = document.createElement("button");
+    laneManagerBtn.type = "button"; laneManagerBtn.className = "btn btn-sm btn-outline";
+    laneManagerBtn.textContent = "管理车道词库";
+    laneManagerBtn.addEventListener("click", function () {
+      openDutyLaneManager(App.ProjectConfig && App.ProjectConfig.getScopeFilter(), markMutated);
+    });
+    body.appendChild(laneManagerBtn);
 
     // 搜索 + 导出/导入工具行
     var topBar = document.createElement("div");
@@ -2653,6 +2760,9 @@
     saveTables: saveTables,
     getReportTemplates: getReportTemplates,
     saveReportTemplate: saveReportTemplate,
+    getDutyQuickSetting: getDutyQuickSetting,
+    saveDutyQuickSetting: saveDutyQuickSetting,
+    openDutyLaneManager: openDutyLaneManager,
     deleteReportTemplate: deleteReportTemplate,
     restoreBuiltinTemplate: restoreBuiltinTemplate,
     moveReportTemplate: moveReportTemplate,

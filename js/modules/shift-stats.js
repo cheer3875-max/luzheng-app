@@ -310,22 +310,22 @@
   const OBSTACLE_LOGS_KEY = "luzheng_obstacle_logs_v1";
   const BRIDGE_LOGS_KEY = "luzheng_bridge_logs_v1";
 
-  function loadObstacleLogs() {
+  function loadObstacleLogs(strict) {
     try {
       const raw = global.localStorage ? global.localStorage.getItem(OBSTACLE_LOGS_KEY) : null;
       const arr = raw ? JSON.parse(raw) : [];
-      return Array.isArray(arr) ? arr : [];
+      return Array.isArray(arr) ? arr : (strict ? null : []);
     } catch (e) {
-      return [];
+      return strict ? null : [];
     }
   }
 
   function saveObstacleLogs(logs) {
     try {
-      if (global.localStorage) {
-        global.localStorage.setItem(OBSTACLE_LOGS_KEY, JSON.stringify(Array.isArray(logs) ? logs : []));
-      }
-    } catch (e) {}
+      if (!global.localStorage) return false;
+      global.localStorage.setItem(OBSTACLE_LOGS_KEY, JSON.stringify(Array.isArray(logs) ? logs : []));
+      return true;
+    } catch (e) { return false; }
   }
 
   function loadBridgeLogs() {
@@ -695,20 +695,11 @@
     return out;
   }
 
-  /**
-   * 供「监控群快发/回复」一键入账调用：同步更新当班统计与障碍物/桥涵路段台账。
-   * @param {object} payload - {category, direction, stake, position, type, qty, unit, text}
-   * @returns {string} 简短入账提示
-   */
-  function recordPatrolQuickAction(payload) {
-    if (!payload || !payload.category || payload.category === "none") return "";
-    const cur = ensureDraft();
-    cur.dailySummary = normalizeDailySummary(cur);
-    const q = Math.max(1, Number(payload.qty) || 1);
-    const normStake = App.Utils && App.Utils.normalizeQuickStake
+  function buildPatrolQuickLog(payload, cur) {
+    const normStake = !payload.scope && App.Utils && App.Utils.normalizeQuickStake
       ? App.Utils.normalizeQuickStake(payload.stake || "")
       : String(payload.stake || "").trim().toUpperCase();
-    const logItem = {
+    return Object.assign({}, payload.scope || {}, {
       id: "log_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
       category: payload.category,
       direction: payload.direction || "",
@@ -716,12 +707,26 @@
       section: getObstacleSectionBucket(normStake),
       position: payload.position || "",
       type: payload.type || "障碍物",
-      qty: q,
+      qty: Math.max(1, Number(payload.qty) || 1),
       raw: payload.text || "",
       date: cur.date || "",
       shiftKey: cur.shiftKey || "",
-      createdAt: Date.now()
-    };
+      createdAt: Date.now(),
+      handledAt: payload.handledAt || undefined
+    });
+  }
+
+  /**
+   * 供「监控群快发/回复」一键入账调用：同步更新当班统计与障碍物/桥涵路段台账。
+   * @param {object} payload - 快报分类和现场字段
+   * @returns {string} 简短入账提示
+   */
+  function recordPatrolQuickAction(payload) {
+    if (!payload || !payload.category || payload.category === "none") return "";
+    const cur = ensureDraft();
+    cur.dailySummary = normalizeDailySummary(cur);
+    const logItem = buildPatrolQuickLog(payload, cur);
+    const q = logItem.qty;
     let label = "";
     if (payload.category === "obstacle") {
       const logs = loadObstacleLogs();
@@ -746,7 +751,7 @@
       cur.dailySummary.brokenVehicleHelped = sanitizeCount(cur.dailySummary.brokenVehicleHelped, false) + q;
       label = "帮助故障车 +" + q + "次";
     } else if (payload.category === "constructionCheck") {
-      cur.dailySummary.constructionChecked = sanitizeCount(cur.dailySummary.constructionChecked, false) + q;
+      addConstructionSupplement(cur.dailySummary, q);
       label = "检查施工 +" + q + "处";
     }
     persistDraft({ silent: true });
@@ -754,6 +759,80 @@
       App.renderCurrentTab();
     }
     return label;
+  }
+
+  /**
+   * 快速登记同时写入事件、当班草稿与清障台账；失败时撤回本次增量，允许原表单重试。
+   * @returns {boolean} 记录与适用的统计是否全部保存
+   */
+  function commitDutyQuickEntry(issue, action, shift) {
+    const data = App.getData();
+    if (!data || !Array.isArray(data.issues) || !issue) return false;
+    const storage = App.Storage;
+    const obstacle = action && action.category === "obstacle";
+    const repair = action && action.category === "repair";
+    const oldIssues = data.issues;
+    const oldShiftLogs = data.shiftLogs;
+    const cur = obstacle || repair ? ensureDraft() : null;
+    if (cur && (cur.date !== shift.shiftDate || cur.shiftKey !== shift.shiftKey)) {
+      App.UI.showToast("当前班次已切换，请重新打开快速登记", "warning");
+      return false;
+    }
+    const previousDraft = cur ? storage.loadShiftDraft() : null;
+    const previousSummary = cur && cur.dailySummary;
+    const previousUpdatedAt = cur && cur._updatedAt;
+    const previousObstacleLogs = obstacle ? loadObstacleLogs(true) : null;
+    if (obstacle && !previousObstacleLogs) return false;
+    let draftWritten = false;
+    let obstacleWritten = false;
+    let saved = false;
+    try {
+      if (cur) {
+        cur.dailySummary = normalizeDailySummary(cur);
+        if (obstacle) {
+          const log = buildPatrolQuickLog(action, cur);
+          cur.dailySummary.roadObstacles += log.qty;
+          obstacleWritten = saveObstacleLogs(previousObstacleLogs.concat(log));
+          if (!obstacleWritten) return false;
+        } else {
+          cur.dailySummary.facilityDefects += 1;
+          if (Array.isArray(oldShiftLogs)) data.shiftLogs = oldShiftLogs.map(function (log) {
+            if (!log || log.date !== cur.date || log.shiftKey !== cur.shiftKey ||
+                (App.ProjectConfig && !App.ProjectConfig.matchesScope(log, action.scope))) return log;
+            const summary = normalizeDailySummary(log);
+            summary.facilityDefects += 1;
+            return Object.assign({}, log, {
+              dailySummary: summary, repairCount: summary.facilityDefects, updatedAt: Date.now()
+            });
+          });
+        }
+        cur._updatedAt = Date.now();
+        draftWritten = storage.saveShiftDraft(cur);
+        if (!draftWritten) return false;
+      }
+      data.issues = [issue].concat(oldIssues);
+      saved = App.commitData() === true;
+      return saved;
+    } finally {
+      if (!saved) {
+        data.issues = oldIssues;
+        data.shiftLogs = oldShiftLogs;
+        if (cur) {
+          cur.dailySummary = previousSummary;
+          cur._updatedAt = previousUpdatedAt;
+        }
+        let draftRestored = true;
+        if (draftWritten) {
+          if (previousDraft) draftRestored = storage.saveShiftDraft(previousDraft);
+          else {
+            storage.clearShiftDraft();
+            draftRestored = !storage.loadShiftDraft();
+          }
+        }
+        const logsRestored = !obstacleWritten || saveObstacleLogs(previousObstacleLogs);
+        if (!draftRestored || !logsRestored) App.UI.showToast("还原当班暂存失败，请先核对台账再重试", "error");
+      }
+    }
   }
 
   function openObstacleClearModal(targetDraft, initialTab, prefillText) {
@@ -1197,7 +1276,7 @@
         } else if (it.category === "accidentDamage") {
           deltaMap["有路产受损事故(请去赔补登记)"] = (deltaMap["有路产受损事故(请去赔补登记)"] || 0) + q;
         } else if (it.category === "constructionCheck") {
-          targetDraft.dailySummary.constructionChecked = sanitizeCount(targetDraft.dailySummary.constructionChecked, false) + q;
+          addConstructionSupplement(targetDraft.dailySummary, q);
           deltaMap["检查施工"] = (deltaMap["检查施工"] || 0) + q;
         } else if (it.category === "diversion") {
           targetDraft.dailySummary.diversionCount = sanitizeCount(targetDraft.dailySummary.diversionCount, false) + q;
@@ -1686,7 +1765,9 @@
   function createEmptyDailySummary() {
     const out = {
       accidentNoDamageExtra: null,
-      legalDocsManual: null
+      legalDocsManual: null,
+      constructionActionCount: 0,
+      constructionSupplementCount: 0
     };
     STAT_SCHEMA.forEach(function (f) {
       out[f.key] = 0;
@@ -1708,6 +1789,18 @@
     return allowDecimal ? App.Utils.roundMoney(num) : Math.floor(num);
   }
 
+  // 对外只使用合计；动作重算和补录各自维护，避免彼此覆盖。
+  function setConstructionCountParts(summary, actionCount, supplementCount) {
+    summary.constructionActionCount = sanitizeCount(actionCount, false);
+    summary.constructionSupplementCount = sanitizeCount(supplementCount, false);
+    summary.constructionChecked = summary.constructionActionCount + summary.constructionSupplementCount;
+  }
+
+  function addConstructionSupplement(summary, count) {
+    setConstructionCountParts(summary, summary.constructionActionCount,
+      summary.constructionSupplementCount + sanitizeCount(count, false));
+  }
+
   /**
    * 从新旧当班记录或草稿中规范化全部统计字段，确保历史数据向后兼容不报错。
    * @param {object} rec - 当班记录或草稿
@@ -1723,6 +1816,11 @@
       STAT_SCHEMA.forEach(function (f) {
         base[f.key] = sanitizeCount(src[f.key], Boolean(f.decimal));
       });
+      const supplement = sanitizeCount(src.constructionSupplementCount, false);
+      // 旧合计无法反推补录来源，先保留显示值，等待下一次动作流水重算。
+      const actionCount = src.constructionActionCount == null
+        ? Math.max(0, base.constructionChecked - supplement) : src.constructionActionCount;
+      setConstructionCountParts(base, actionCount, supplement);
       base.accidentNoDamageExtra =
         typeof src.accidentNoDamageExtra === "number" && Number.isFinite(src.accidentNoDamageExtra)
           ? Math.max(0, Math.floor(src.accidentNoDamageExtra))
@@ -1736,7 +1834,7 @@
 
     // 兼容更早版本历史记录
     if (rec.constructionChecks) {
-      base.constructionChecked = sanitizeCount(rec.constructionChecks, false);
+      setConstructionCountParts(base, rec.constructionChecks, 0);
     }
     if (rec.repairCount) {
       base.facilityDefects = sanitizeCount(rec.repairCount, false);
@@ -1970,15 +2068,14 @@
    * @returns {boolean} 是否触发同步
    */
   function setConstructionCheckedCount(dateStr, shiftKey, exactCount) {
-    const val = Math.max(0, Math.floor(Number(exactCount) || 0));
     if (!dateStr || !shiftKey) return false;
     const data = App.getData ? App.getData() : null;
     if (data && Array.isArray(data.shiftLogs)) {
       data.shiftLogs.forEach(function (log) {
         if (log && log.date === dateStr && log.shiftKey === shiftKey) {
           log.dailySummary = normalizeDailySummary(log);
-          log.dailySummary.constructionChecked = val;
-          log.constructionChecks = val;
+          setConstructionCountParts(log.dailySummary, exactCount, log.dailySummary.constructionSupplementCount);
+          log.constructionChecks = log.dailySummary.constructionChecked;
           log.updatedAt = Date.now();
         }
       });
@@ -1986,7 +2083,7 @@
     const cur = ensureDraft();
     if (cur.date === dateStr && cur.shiftKey === shiftKey) {
       cur.dailySummary = normalizeDailySummary(cur);
-      cur.dailySummary.constructionChecked = val;
+      setConstructionCountParts(cur.dailySummary, exactCount, cur.dailySummary.constructionSupplementCount);
       persistDraft({ silent: true });
     }
     return true;
@@ -2003,7 +2100,8 @@
       data.shiftLogs.forEach(function (log) {
         if (log && log.date === dateStr && log.shiftKey === shiftKey) {
           log.dailySummary = normalizeDailySummary(log);
-          log.dailySummary.constructionChecked = Math.max(0, log.dailySummary.constructionChecked + chkStep);
+          setConstructionCountParts(log.dailySummary, log.dailySummary.constructionActionCount + chkStep,
+            log.dailySummary.constructionSupplementCount);
           log.dailySummary.constructionCorrected = Math.max(0, log.dailySummary.constructionCorrected + corStep);
           log.constructionChecks = log.dailySummary.constructionChecked;
           log.updatedAt = Date.now();
@@ -2014,7 +2112,8 @@
     const cur = ensureDraft();
     if (cur.date === dateStr && cur.shiftKey === shiftKey) {
       cur.dailySummary = normalizeDailySummary(cur);
-      cur.dailySummary.constructionChecked = Math.max(0, cur.dailySummary.constructionChecked + chkStep);
+      setConstructionCountParts(cur.dailySummary, cur.dailySummary.constructionActionCount + chkStep,
+        cur.dailySummary.constructionSupplementCount);
       cur.dailySummary.constructionCorrected = Math.max(0, cur.dailySummary.constructionCorrected + corStep);
       persistDraft({ silent: true });
     }
@@ -2432,11 +2531,9 @@
       };
     }
     return {
-      label: "当班快速登记（事故 / 清障碍物 / 报修）",
+      label: "监控群快发",
       action: function () {
-        if (App.Modules && App.Modules["quick-report"] && typeof App.Modules["quick-report"].openDutyQuickHubModal === "function") {
-          App.Modules["quick-report"].openDutyQuickHubModal();
-        } else if (App.Modules && App.Modules["quick-report"] && typeof App.Modules["quick-report"].openQuickReportModal === "function") {
+        if (App.Modules && App.Modules["quick-report"] && typeof App.Modules["quick-report"].openQuickReportModal === "function") {
           App.Modules["quick-report"].openQuickReportModal({ mode: "monitor" });
         } else {
           openNewShiftModal();
@@ -3682,10 +3779,12 @@
     minus.textContent = "−";
 
     const input = document.createElement("input");
-    input.type = "number";
+    input.type = cfg.stableCounter ? "text" : "number";
     input.inputMode = "numeric";
-    input.min = "0";
-    input.step = "1";
+    if (!cfg.stableCounter) {
+      input.min = "0";
+      input.step = "1";
+    }
     input.className = "gd-num-input";
     input.setAttribute("aria-label", cfg.label);
     input.value = String(val);
@@ -3702,19 +3801,26 @@
       cfg.onChange(val);
     }
 
-    minus.addEventListener("click", function () {
-      sync(val - 1);
-    });
-    plus.addEventListener("click", function () {
-      sync(val + 1);
-    });
-    input.addEventListener("input", function () {
-      val = input.value === "" ? 0 : sanitizeCount(input.value, false);
-      cfg.onChange(val);
-    });
-    input.addEventListener("blur", function () {
-      sync(val);
-    });
+    if (cfg.stableCounter) {
+      App.NumericInputs.bindCounterField(input, minus, plus, {
+        onChange: cfg.onChange,
+        onCommit: cfg.onChange
+      });
+    } else {
+      minus.addEventListener("click", function () {
+        sync(val - 1);
+      });
+      plus.addEventListener("click", function () {
+        sync(val + 1);
+      });
+      input.addEventListener("input", function () {
+        val = input.value === "" ? 0 : sanitizeCount(input.value, false);
+        cfg.onChange(val);
+      });
+      input.addEventListener("blur", function () {
+        sync(val);
+      });
+    }
 
     ctrl.appendChild(minus);
     ctrl.appendChild(input);
@@ -4979,17 +5085,17 @@
       quickStartKmInput.style.cssText = "width:100%;height:44px;box-sizing:border-box;font-size:16px;font-variant-numeric:tabular-nums;";
       quickStartKmInput.placeholder = "接班公里数（正整数，如 5900）";
       quickStartKmInput.value = patrolVeh0 ? patrolVeh0.startKm || "" : "";
-      quickStartKmInput.addEventListener("input", function () {
-        const cleaned = String(quickStartKmInput.value || "").replace(/[^0-9]/g, "");
-        if (quickStartKmInput.value !== cleaned) quickStartKmInput.value = cleaned;
-        quickStartKmInput.style.borderColor = "";
-        quickStartKmInput.style.boxShadow = "";
-        if (!Array.isArray(current.vehicles) || !current.vehicles[0]) {
-          current.vehicles = [createVehicleEntry("", "patrol")];
-        }
-        current.vehicles[0].startKm = cleaned;
-        current.vehicles[0]._autoStartKm = false;
-        persistDraft({ silent: true });
+      const quickStartKmField = App.NumericInputs.bindOdometerField(quickStartKmInput, {
+        onChange: function (cleaned) {
+          quickStartKmInput.style.borderColor = "";
+          quickStartKmInput.style.boxShadow = "";
+          if (!Array.isArray(current.vehicles) || !current.vehicles[0]) {
+            current.vehicles = [createVehicleEntry("", "patrol")];
+          }
+          current.vehicles[0].startKm = cleaned;
+          current.vehicles[0]._autoStartKm = false;
+        },
+        onCommit: function () { persistDraft({ silent: true }); }
       });
 
       const initAutoFill = Boolean(vehNameRaw && !String(quickStartKmInput.value || "").trim());
@@ -5104,8 +5210,9 @@
           errs.push("请选择本班巡查路线");
         }
 
-        const startKmRaw = String(quickStartKmInput.value || "").trim();
-        const isPosInt = /^\d+$/.test(startKmRaw) && Number(startKmRaw) > 0;
+        const startKmRaw = quickStartKmField.getValue();
+        const isPosInt = !quickStartKmField.isComposing() && /^\d+$/.test(startKmRaw) &&
+          Number.isFinite(Number(startKmRaw)) && Number(startKmRaw) > 0;
         if (!isPosInt) {
           quickStartKmInput.style.borderColor = "#EF4444";
           quickStartKmInput.style.boxShadow = "0 0 0 2px rgba(239,68,68,0.22)";
@@ -5943,9 +6050,14 @@
         label: "检查施工点（微调）",
         unit: "处",
         value: current.dailySummary.constructionChecked,
+        stableCounter: true,
         onChange: function (val) {
-          current.dailySummary.constructionChecked = val;
-          persistDraft();
+          const summary = current.dailySummary;
+          if (summary.constructionChecked === val) return;
+          // 手填的是合计，先调整补录；低于流水数时同步下调当前流水显示值。
+          const actionCount = Math.min(summary.constructionActionCount, val);
+          setConstructionCountParts(summary, actionCount, val - actionCount);
+          persistDraft({ silent: true });
         }
       })
     );
@@ -7460,6 +7572,7 @@
     adjustServiceAreaNotices: adjustServiceAreaNotices,
     adjustBridgeStats: adjustBridgeStats,
     recordPatrolQuickAction: recordPatrolQuickAction,
+    commitDutyQuickEntry: commitDutyQuickEntry,
     parseObstacleClearText: parseObstacleClearText,
     getWeekdayFixedReminder: getWeekdayFixedReminder,
     openWeekdayReminderModal: openWeekdayReminderModal,
