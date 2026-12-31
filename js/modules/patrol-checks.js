@@ -3922,6 +3922,7 @@
     buildStageGroupMsg: buildStageGroupMsg,
     promptCopyStageGroupMsg: promptCopyStageGroupMsg,
     openWithdrawConfirmDialog: openWithdrawConfirmDialog,
+    confirmConstructionEntry: confirmConstructionEntry,
     buildActiveConstructionHandoverBlock: buildActiveConstructionHandoverBlock
   };
 })(window);
