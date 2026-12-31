@@ -4292,6 +4292,10 @@
         } else if (e.arrivedAt) {
           var bjA = new Date(parseTimeMs(e.arrivedAt) + 8 * 3600 * 1000);
           timeInput.value = String(bjA.getUTCHours()).padStart(2, "0") + ":" + String(bjA.getUTCMinutes()).padStart(2, "0");
+        } else if (e.pinnedArrivedHHMM) {
+          timeInput.value = String(e.pinnedArrivedHHMM);
+          sharedTimeDirtyMap[e.entryId] = true;
+          sharedTimeDraftMap[e.entryId] = String(e.pinnedArrivedHHMM);
         } else {
           timeInput.value = nowHHMM;
         }
@@ -4330,14 +4334,24 @@
           taRef.value = sanitizeNoteForDisplay(rendered);
           autoSizeTextarea(taRef);
         }
-        timeInput.addEventListener("input", function () {
+        function persistEditedArrivalTime(hhmm) {
+          var val = String(hhmm || "").trim();
+          if (!val) return;
           sharedTimeDirtyMap[e.entryId] = true;
-          sharedTimeDraftMap[e.entryId] = timeInput.value;
+          sharedTimeDraftMap[e.entryId] = val;
+          e.pinnedArrivedHHMM = val;
+          if (e.arrivedAt) {
+            e.arrivedAt = buildShiftTimeIso(currentRun.shiftDate, val, Date.now());
+          }
+          currentRun.updatedAt = Date.now();
+          App.CustomDB.savePatrolRouteRun(currentRun);
+        }
+        timeInput.addEventListener("input", function () {
+          persistEditedArrivalTime(timeInput.value);
           syncTextareaFromTime();
         });
         timeInput.addEventListener("change", function () {
-          sharedTimeDirtyMap[e.entryId] = true;
-          sharedTimeDraftMap[e.entryId] = timeInput.value;
+          persistEditedArrivalTime(timeInput.value);
           syncTextareaFromTime();
         });
         var nowQuickBtn = document.createElement("button");
@@ -4347,11 +4361,15 @@
           timeInput.value = String(bjN.getUTCHours()).padStart(2, "0") + ":" + String(bjN.getUTCMinutes()).padStart(2, "0");
           sharedTimeDirtyMap[e.entryId] = false;
           sharedTimeDraftMap[e.entryId] = "";
+          delete e.pinnedArrivedHHMM;
+          currentRun.updatedAt = Date.now();
+          App.CustomDB.savePatrolRouteRun(currentRun);
           syncTextareaFromTime();
         });
         function resolveCardCheckinIso() {
-          if (sharedTimeDirtyMap[e.entryId] && timeInput.value) {
-            return buildShiftTimeIso(currentRun.shiftDate, timeInput.value, Date.now());
+          if ((sharedTimeDirtyMap[e.entryId] && timeInput.value) || e.pinnedArrivedHHMM) {
+            var chosen = timeInput.value || e.pinnedArrivedHHMM;
+            return buildShiftTimeIso(currentRun.shiftDate, chosen, Date.now());
           }
           return formatIsoWithOffset(Date.now());
         }
@@ -4366,6 +4384,9 @@
             var nowIso = formatIsoWithOffset(Date.now());
             var endGuard = validateEndTimeGuard(e, nowIso);
             var doSetEnd = function () {
+              if (!e.arrivedAt && (e.pinnedArrivedHHMM || (sharedTimeDirtyMap[e.entryId] && timeInput.value))) {
+                e.arrivedAt = resolveCardCheckinIso();
+              }
               e.leftAt = nowIso;
               e.note = sanitizeNoteForDisplay(renderNodeNoteTemplate(e.note || "", Object.assign({}, e, { direction: dir })));
               currentRun.updatedAt = Date.now();

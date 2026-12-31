@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.130";
+  const APP_VERSION = "v2.6.131";
   const CHANGELOG = [
+    {
+      version: "v2.6.131",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "修复检查服务区及站点的到达时间修改后无法固定保留：修改到站时间立即持久化 pinnedArrivedHHMM（已打卡节点同步更新 arrivedAt），刷新/切换/点记结束时间均保持该到达时间，点「此刻」可恢复当前时间"
+      ]
+    },
     {
       version: "v2.6.130",
       date: "2026-12-31",
