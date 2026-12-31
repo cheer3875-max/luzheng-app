@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.144";
+  const APP_VERSION = "v2.6.145";
   const CHANGELOG = [
+    {
+      version: "v2.6.145",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "修复「继续巡查下一站（允许重复过站）」点击无效：recomputeDynamicNextEntry 补齐 allowRevisitOnRemaining 透传并在边界异常时自动补挂未遍历站点"
+      ]
+    },
     {
       version: "v2.6.144",
       date: "2026-12-31",

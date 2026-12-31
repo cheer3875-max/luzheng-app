@@ -1898,13 +1898,14 @@
     return nm;
   }
 
-  function recomputeDynamicNextEntry(currentRun, idx, entry) {
+  function recomputeDynamicNextEntry(currentRun, idx, entry, opts) {
+    var o = opts || {};
     var kept = currentRun.entries.slice(0, idx + 1);
     var visited = buildVisitedSets(kept);
     var rules = (App.ProjectConfig && App.ProjectConfig.DEFAULT_PROJECT_CONFIG && App.ProjectConfig.DEFAULT_PROJECT_CONFIG.rules) || {};
     var reqKeys = resolveRunRequiredStopKeys(currentRun);
     var gateBefore = evaluateReturnToBaseGate({ entries: kept, waivedSkipKeys: currentRun.waivedSkipKeys, earlyReturnAuthorized: currentRun.earlyReturnAuthorized }, reqKeys, rules);
-    var predicted = predictNextNode(entry, visited, { allowRevisitOnRemaining: false });
+    var predicted = predictNextNode(entry, visited, { allowRevisitOnRemaining: Boolean(o.allowRevisitOnRemaining) });
     if (predicted) {
       kept.push({
         entryId: "e_dyn_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1000),
@@ -4796,9 +4797,30 @@
               var lastIdx = patrolProg.lastDoneIdx >= 0 ? patrolProg.lastDoneIdx : Math.max(0, currentRun.entries.length - 1);
               var lastE = currentRun.entries[lastIdx];
               if (lastE) {
-                recomputeDynamicNextEntry(currentRun, lastIdx, lastE);
+                recomputeDynamicNextEntry(currentRun, lastIdx, lastE, { allowRevisitOnRemaining: true });
                 var nextT = currentRun.entries.find(function (x) { return x && !x.skipped && !x.arrivedAt; });
-                if (nextT) sharedExpandedEntryId = nextT.entryId;
+                if (!nextT && fbGate.pendingStopKeys && fbGate.pendingStopKeys.length > 0) {
+                  var missName = formatStopKeyDisplay(fbGate.pendingStopKeys[0]);
+                  var missEntry = {
+                    entryId: "e_dyn_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1000),
+                    nodeId: "", entryType: /服务区/.test(missName) ? "service_area" : "toll_gate", name: missName,
+                    stake: "", stakeM: KNOWN_STATION_STAKES[missName] || null,
+                    arrivedAt: "", leftAt: "", subLeftAt: "",
+                    direction: dirToLabel(lastE.outgoingDirection || lastE.direction || "广州方向"),
+                    didUturn: false, actionMode: /服务区/.test(missName) ? "service_area" : "pass",
+                    isRevisitPass: false,
+                    serviceAreaFlags: /服务区/.test(missName) ? defaultServiceAreaFlags(missName) : { hygieneScope: "", parkPrefix: "", lngConstructionEnclosed: false },
+                    skipped: false, note: /服务区/.test(missName) ? SERVICE_AREA_TPL : TOLL_GATE_MODES[0].tpl,
+                    geo: null, autoMatchedIssueIds: [], linkedIssueIds: [], linkedConstructionIds: [], excludedIds: []
+                  };
+                  currentRun.entries.push(missEntry);
+                  nextT = missEntry;
+                }
+                if (nextT) {
+                  sharedExpandedEntryId = nextT.entryId;
+                } else {
+                  App.UI.showToast("未找到可继续的站点，请使用「+ 临时下收费站」手动添加", "warning");
+                }
                 currentRun.updatedAt = Date.now();
                 App.CustomDB.savePatrolRouteRun(currentRun);
                 rerender();
