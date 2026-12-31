@@ -4840,6 +4840,17 @@
         rightWrap.appendChild(stakeBtn);
       }
 
+      // 固定日提醒胶囊紧贴「桩号(N)」右侧同行显示
+      if (fixedDayReminder && Array.isArray(fixedDayReminder.items) && fixedDayReminder.items.length > 0) {
+        fixedDayReminder.items.forEach(function (txt) {
+          const cap = document.createElement("span");
+          cap.className = "chip-btn";
+          cap.style.cssText = chipPillCss + "border-color:var(--warning-border);background:var(--warning-bg);color:var(--warning);font-weight:600;cursor:default;";
+          cap.textContent = fixedDayReminder.weekdayLabel.replace("星期", "周") + " · " + txt;
+          rightWrap.appendChild(cap);
+        });
+      }
+
       if (current.shiftKey === "middle") {
         const auditInlineBtn = document.createElement("button");
         auditInlineBtn.type = "button";
@@ -4874,8 +4885,8 @@
       }
     }
 
-    // 固定日提醒胶囊收进班组卡片内部作为紧凑次行（无论展开或收起均正常显示，无提醒时不占高度）
-    if (fixedDayReminder && Array.isArray(fixedDayReminder.items) && fixedDayReminder.items.length > 0) {
+    // （非锁定态兜底显示固定日提醒；锁定态已移至「桩号(N)」右侧同行）
+    if (!isShiftLocked && fixedDayReminder && Array.isArray(fixedDayReminder.items) && fixedDayReminder.items.length > 0) {
       const capRow = document.createElement("div");
       capRow.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px;padding-top:6px;border-top:1px dashed var(--border);";
       fixedDayReminder.items.forEach(function (txt) {

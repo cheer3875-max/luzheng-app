@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.136";
+  const APP_VERSION = "v2.6.137";
   const CHANGELOG = [
+    {
+      version: "v2.6.137",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "将当班巡查班组卡片内的固定日提醒胶囊移至「桩号(N)」右侧同行显示，进一步压缩头部垂直高度"
+      ]
+    },
     {
       version: "v2.6.136",
       date: "2026-12-31",
