@@ -3096,33 +3096,11 @@
         rerender();
       });
       topLeft.appendChild(trackBtn);
-      if (currentRun) {
-        var topUturnBtn = document.createElement("button");
-        topUturnBtn.type = "button";
-        topUturnBtn.className = "btn btn-sm btn-outline pr-mini-btn";
-        topUturnBtn.textContent = "掉头";
-        topUturnBtn.addEventListener("click", function () {
-          openUturnOrAlertModal(currentRun, tpls, function () {
-            if (typeof App.renderCurrentTab === "function") App.renderCurrentTab();
-            else rerender();
-          });
-        });
-        topLeft.appendChild(topUturnBtn);
-      }
       topBar.appendChild(topLeft);
 
       var topOps = document.createElement("div");
       topOps.className = "pr-inline-ops";
-      if (currentRun) {
-        var cpBtn = document.createElement("button");
-        cpBtn.type = "button"; cpBtn.className = "btn btn-sm btn-outline pr-mini-btn"; cpBtn.textContent = "复制整趟";
-        cpBtn.addEventListener("click", function () {
-          App.Utils.copyText(exportPatrolRunText(currentRun)).then(function (ok) {
-            App.UI.showToast(ok ? "已复制整趟《巡查记录表》" : "复制失败", ok ? "success" : "warning");
-          });
-        });
-        topOps.appendChild(cpBtn);
-      } else {
+      if (!currentRun) {
         var startBtn = document.createElement("button");
         startBtn.type = "button"; startBtn.className = "btn btn-sm btn-primary pr-mini-btn"; startBtn.textContent = "开始巡查";
         startBtn.addEventListener("click", function () {
@@ -3187,6 +3165,11 @@
             App.CustomDB.savePatrolRouteRun(currentRun);
             App.UI.showToast("已清理 " + res.removedCount + " 个重复跳过节点", "success");
             rerender();
+          });
+        });
+        addMoreAction("复制整趟", function () {
+          App.Utils.copyText(exportPatrolRunText(currentRun)).then(function (ok) {
+            App.UI.showToast(ok ? "已复制整趟《巡查记录表》" : "复制失败", ok ? "success" : "warning");
           });
         });
         addMoreAction("复制整班合并", function () {

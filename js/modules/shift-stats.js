@@ -4874,14 +4874,14 @@
       }
     }
 
-    // 固定日提醒胶囊始终置于班次头部与展开路线内容正上方（无论展开或收起均稳居首屏顶部）
-    if (fixedDayReminder) {
+    // 固定日提醒胶囊收进班组卡片内部作为紧凑次行（无论展开或收起均正常显示，无提醒时不占高度）
+    if (fixedDayReminder && Array.isArray(fixedDayReminder.items) && fixedDayReminder.items.length > 0) {
       const capRow = document.createElement("div");
-      capRow.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;";
+      capRow.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px;padding-top:6px;border-top:1px dashed var(--border);";
       fixedDayReminder.items.forEach(function (txt) {
         const cap = document.createElement("span");
         cap.className = "chip-btn";
-        cap.style.cssText = "font-size:12px;padding:4px 10px;border-color:var(--warning-border);background:var(--warning-bg);color:var(--warning);font-weight:600;cursor:default;";
+        cap.style.cssText = "font-size:12px;padding:3px 9px;border-color:var(--warning-border);background:var(--warning-bg);color:var(--warning);font-weight:600;cursor:default;";
         cap.textContent = fixedDayReminder.weekdayLabel.replace("星期", "周") + " · " + txt;
         capRow.appendChild(cap);
       });

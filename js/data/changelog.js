@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.135";
+  const APP_VERSION = "v2.6.136";
   const CHANGELOG = [
+    {
+      version: "v2.6.136",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "精简当班巡查头部与路线顶部栏：固定日提醒胶囊收进班组卡片内部作为紧凑分隔次行；移除路线顶部栏的「掉头」与「复制整趟」按钮（仅留「进行中 / 闭环跟踪 / 更多 ▾」），并将「复制整趟」保留在「更多 ▾」菜单内"
+      ]
+    },
     {
       version: "v2.6.135",
       date: "2026-12-31",
