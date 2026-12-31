@@ -1433,7 +1433,37 @@
   }
 
   var TOLL_MODES_BY_SHIFT_KEY = "luzheng_toll_modes_by_shift_v1";
+  var TIME_RANGE_MODES_KEY = "luzheng_time_range_modes_v1";
+  var DEFAULT_TIME_RANGE_MODES = ["service_area", "refuse_overload", "plaza_and_refuse", "assist_refuse_uturn"];
   var lastJustCheckedEntryId = "";
+
+  function loadTimeRangeModes() {
+    try {
+      var raw = global.localStorage && global.localStorage.getItem(TIME_RANGE_MODES_KEY);
+      if (!raw) return DEFAULT_TIME_RANGE_MODES.slice();
+      var arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return arr.map(function (x) { return String(x || ""); }).filter(Boolean);
+    } catch (_) {}
+    return DEFAULT_TIME_RANGE_MODES.slice();
+  }
+
+  function saveTimeRangeModes(modes) {
+    try {
+      var clean = Array.isArray(modes) ? modes.map(function (x) { return String(x || ""); }).filter(Boolean) : DEFAULT_TIME_RANGE_MODES.slice();
+      global.localStorage && global.localStorage.setItem(TIME_RANGE_MODES_KEY, JSON.stringify(clean));
+    } catch (_) {}
+  }
+
+  function needsStartEndTimeRange(entry) {
+    if (!entry) return false;
+    var modes = loadTimeRangeModes();
+    if (entry.entryType === "service_area") return modes.indexOf("service_area") !== -1;
+    if (entry.entryType === "toll_gate") {
+      var mKey = String(entry.actionMode || "pass");
+      return modes.indexOf(mKey) !== -1;
+    }
+    return false;
+  }
 
   function normalizeShiftKeyForModes(shiftType) {
     var s = String(shiftType || "").trim();
@@ -4566,9 +4596,17 @@
           syncTextareaFromTime();
           return formatIsoWithOffset(nowMs);
         }
+        var showRange = needsStartEndTimeRange(e);
         tRow.style.flexWrap = "nowrap";
         tRow.style.gap = "5px";
         tRow.style.alignItems = "center";
+        if (showRange) {
+          var startLbl = document.createElement("span");
+          startLbl.className = "text-muted";
+          startLbl.style.cssText = "font-size:12px;font-weight:600;white-space:nowrap;flex-shrink:0;";
+          startLbl.textContent = "开始";
+          tRow.appendChild(startLbl);
+        }
         timeInput.style.width = "88px";
         timeInput.style.flexShrink = "0";
         tRow.appendChild(timeInput);
@@ -4585,12 +4623,12 @@
           tRow.appendChild(nb);
         });
         if (e.entryType === "service_area") {
-          var pinStartBtn = document.createElement("button");
-          pinStartBtn.type = "button";
-          var isPinnedNow = Boolean(e.pinnedArrivedHHMM);
-          pinStartBtn.className = "btn btn-sm btn-outline pr-time-nudge-btn" + (isPinnedNow ? " is-pinned" : "");
-          pinStartBtn.textContent = isPinnedNow ? "已固定" : "固定";
-          pinStartBtn.addEventListener("click", function () {
+          var arriveCopyBtn = document.createElement("button");
+          arriveCopyBtn.type = "button";
+          arriveCopyBtn.className = "btn btn-sm btn-outline pr-time-nudge-btn";
+          arriveCopyBtn.textContent = "报到";
+          arriveCopyBtn.title = "保存开始时间并复制「到达服务区开始检查」发群";
+          arriveCopyBtn.addEventListener("click", function () {
             var chosen = String(timeInput.value || "").trim();
             if (!chosen) {
               var bjNowP = new Date(Date.now() + 8 * 3600 * 1000);
@@ -4601,41 +4639,76 @@
             syncTextareaFromTime();
             var arriveMsg = "到达" + (e.name || "服务区") + "开始对服务区进行检查。";
             App.Utils.copyText(arriveMsg).then(function (ok) {
-              App.UI.showToast(ok ? ("已固定开始时间 " + chosen + "，并复制到达描述") : ("已固定开始时间 " + chosen), ok ? "success" : "info");
+              App.UI.showToast(ok ? ("已记录开始 " + chosen + "，到达描述已复制") : ("已记录开始时间 " + chosen), ok ? "success" : "info");
             });
-            rerender();
           });
-          tRow.appendChild(pinStartBtn);
-        }
-        // 「记结束时间」已收进顶部「更多 ▾」菜单，仅在最后一个站点保留行内入口
-        if (idx === entries.length - 1 && (e.entryType === "service_area" || e.entryType === "toll_gate" || e.entryType === "construction_check")) {
-          var endBtn = document.createElement("button"); endBtn.type = "button";
-          endBtn.className = "btn btn-sm btn-outline pr-time-nudge-btn";
-          endBtn.textContent = e.leftAt ? ("结束" + formatCNTime(e.leftAt)) : "记结束";
-          endBtn.addEventListener("click", function () {
-            var nowIso = formatIsoWithOffset(Date.now());
-            var endGuard = validateEndTimeGuard(e, nowIso);
-            var doSetEnd = function () {
-              if (!e.arrivedAt && (e.pinnedArrivedHHMM || (sharedTimeDirtyMap[e.entryId] && timeInput.value))) {
-                e.arrivedAt = resolveCardCheckinIso();
-              }
-              e.leftAt = nowIso;
-              e.note = sanitizeNoteForDisplay(renderNodeNoteTemplate(e.note || "", Object.assign({}, e, { direction: dir })));
-              currentRun.updatedAt = Date.now();
-              App.CustomDB.savePatrolRouteRun(currentRun);
-              updateSquadLiveStatusFromEntry(currentRun, e, "passed", dir);
-              rerender();
-            };
-            if (!endGuard.ok && App.UI && typeof App.UI.confirmDialog === "function") {
-              App.UI.confirmDialog("行程时序提醒", endGuard.message, { confirmText: "确认补录", cancelText: "取消（误点了）" })
-                .then(function (ok) { if (ok) doSetEnd(); });
-              return;
-            }
-            doSetEnd();
-          });
-          tRow.appendChild(endBtn);
+          tRow.appendChild(arriveCopyBtn);
         }
         card.appendChild(tRow);
+
+        // 服务区或勾选了非直行/非纯掉头（由自定义库配置）时，显示「结束」时间选择行
+        if (showRange) {
+          var endRow = document.createElement("div");
+          endRow.className = "pr-time-row";
+          endRow.style.cssText = "display:flex;flex-wrap:nowrap;gap:5px;align-items:center;";
+          var endLbl = document.createElement("span");
+          endLbl.className = "text-muted";
+          endLbl.style.cssText = "font-size:12px;font-weight:600;white-space:nowrap;flex-shrink:0;";
+          endLbl.textContent = "结束";
+          var endTimeInput = document.createElement("input");
+          endTimeInput.type = "time";
+          endTimeInput.className = "form-control";
+          endTimeInput.style.cssText = "width:88px;min-height:34px;height:34px;padding:2px 6px;font-size:13px;flex-shrink:0;";
+          endTimeInput.setAttribute("aria-label", "结束时间");
+          if (e.leftAt) {
+            var bjL = new Date(parseTimeMs(e.leftAt) + 8 * 3600 * 1000);
+            endTimeInput.value = String(bjL.getUTCHours()).padStart(2, "0") + ":" + String(bjL.getUTCMinutes()).padStart(2, "0");
+          }
+          function applyEndHHMM(hhmm) {
+            var v = String(hhmm || "").trim();
+            if (!v) {
+              e.leftAt = "";
+            } else {
+              e.leftAt = buildShiftTimeIso(currentRun.shiftDate, v, Date.now());
+            }
+            syncTextareaFromTime();
+            e.note = taRef ? taRef.value : e.note;
+            currentRun.updatedAt = Date.now();
+            App.CustomDB.savePatrolRouteRun(currentRun);
+          }
+          endTimeInput.addEventListener("input", function () { applyEndHHMM(endTimeInput.value); });
+          endTimeInput.addEventListener("change", function () { applyEndHHMM(endTimeInput.value); });
+          function nudgeEndTime(deltaMin) {
+            var curVal = String(endTimeInput.value || "").trim();
+            var m = curVal.match(/^(\d{1,2}):(\d{2})$/);
+            var baseTotal;
+            if (deltaMin === 0 || !m) {
+              var bjN2 = new Date(Date.now() + 8 * 3600 * 1000);
+              baseTotal = bjN2.getUTCHours() * 60 + bjN2.getUTCMinutes();
+            } else {
+              baseTotal = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+            }
+            var nextTotal = ((baseTotal + deltaMin) % 1440 + 1440) % 1440;
+            var nextHHMM = String(Math.floor(nextTotal / 60)).padStart(2, "0") + ":" + String(nextTotal % 60).padStart(2, "0");
+            endTimeInput.value = nextHHMM;
+            applyEndHHMM(nextHHMM);
+          }
+          endRow.appendChild(endLbl);
+          endRow.appendChild(endTimeInput);
+          [
+            { lbl: "-1m", d: -1 },
+            { lbl: "+5m", d: 5 },
+            { lbl: "此刻", d: 0 }
+          ].forEach(function (nudge) {
+            var nb = document.createElement("button");
+            nb.type = "button";
+            nb.className = "btn btn-sm btn-outline pr-time-nudge-btn";
+            nb.textContent = nudge.lbl;
+            nb.addEventListener("click", function () { nudgeEndTime(nudge.d); });
+            endRow.appendChild(nb);
+          });
+          card.appendChild(endRow);
+        }
 
         if (e.entryType === "toll_gate") {
           var allowedModes = getAllowedTollGateModes(e.name, currentRun && currentRun.shiftType);
@@ -5494,6 +5567,8 @@
     getAllowedTollGateModes: getAllowedTollGateModes,
     loadTollModesByShift: loadTollModesByShift,
     saveTollModesByShift: saveTollModesByShift,
+    loadTimeRangeModes: loadTimeRangeModes,
+    saveTimeRangeModes: saveTimeRangeModes,
     openTollModesByShiftModal: openTollModesByShiftModal,
     predictNextNode: predictNextNode,
     buildVisitedSets: buildVisitedSets,

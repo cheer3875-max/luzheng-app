@@ -2153,6 +2153,45 @@
           smBox.appendChild(sRow);
         });
         card.appendChild(smBox);
+
+        if (typeof shiftMod.loadTimeRangeModes === "function" && typeof shiftMod.saveTimeRangeModes === "function") {
+          var trBox = document.createElement("div");
+          trBox.style.cssText = "margin-top:10px;padding-top:10px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:6px;";
+          var trTitle = document.createElement("div");
+          trTitle.style.cssText = "font-size:13px;font-weight:600;";
+          trTitle.textContent = "需要「开始 + 结束」时间段的检查场景";
+          var trSub = document.createElement("div");
+          trSub.className = "text-muted";
+          trSub.style.cssText = "font-size:12px;";
+          trSub.textContent = "勾选后，打卡卡片自动显示开始与结束双时间选择（默认：服务区与非直行/非纯掉头的收费站检查）。";
+          trBox.appendChild(trTitle);
+          trBox.appendChild(trSub);
+
+          var trCur = shiftMod.loadTimeRangeModes();
+          var trRow = document.createElement("div");
+          trRow.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
+          var trOptions = [{ key: "service_area", label: "服务区检查" }].concat(shiftMod.TOLL_GATE_MODES);
+          trOptions.forEach(function (opt) {
+            var active = trCur.indexOf(opt.key) !== -1;
+            var btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "chip-btn" + (active ? " is-active" : "");
+            btn.style.cssText = "font-size:11.5px;padding:3px 8px;min-height:30px;";
+            btn.textContent = opt.label;
+            btn.addEventListener("click", function () {
+              var nextArr = shiftMod.loadTimeRangeModes().slice();
+              var idx = nextArr.indexOf(opt.key);
+              if (idx !== -1) nextArr.splice(idx, 1);
+              else nextArr.push(opt.key);
+              shiftMod.saveTimeRangeModes(nextArr);
+              renderContent();
+              App.UI.showToast("已更新起止时间段场景配置", "success");
+            });
+            trRow.appendChild(btn);
+          });
+          trBox.appendChild(trRow);
+          card.appendChild(trBox);
+        }
       }
       return card;
     }

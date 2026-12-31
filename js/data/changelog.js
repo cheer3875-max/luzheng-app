@@ -9,8 +9,17 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.151";
+  const APP_VERSION = "v2.6.152";
   const CHANGELOG = [
+    {
+      version: "v2.6.152",
+      date: "2026-12-31",
+      type: "patch",
+      major: false,
+      items: [
+        "巡查打卡支持自定义「开始 + 结束」双时间段场景：服务区与非直行/非纯掉头的收费站检查自动显示开始与结束双时间选择（带快捷微调），移除「固定」按钮改为服务区「报到」；并在自定义库「收费站与调头位规则」中支持自由配置哪些场景显示起止时间段"
+      ]
+    },
     {
       version: "v2.6.151",
       date: "2026-12-31",
