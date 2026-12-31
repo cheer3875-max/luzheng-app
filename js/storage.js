@@ -26,6 +26,8 @@
 
   /** @type {Function | null} */
   let errorListener = null;
+  let mainDataReadState = "unchecked";
+  let damagedMainDataText = null;
 
   /**
    * 创建全新的空业务数据结构，保证空表启动且无任何假数据。
@@ -647,21 +649,59 @@
     try {
       rawText = global.localStorage.getItem(DATA_KEY);
     } catch (error) {
+      mainDataReadState = "unavailable";
+      damagedMainDataText = null;
       reportError("无法读取浏览器本地存储，当前数据仅在本次会话中暂存。", error);
       return createEmptyData();
     }
 
-    if (!rawText) {
+    if (rawText === null) {
+      mainDataReadState = "empty";
+      damagedMainDataText = null;
       return createEmptyData();
     }
 
     try {
       const parsed = JSON.parse(rawText);
-      return normalizeData(parsed);
+      const data = normalizeData(parsed);
+      mainDataReadState = "ok";
+      damagedMainDataText = null;
+      return data;
     } catch (error) {
-      reportError("本地存储的数据已损坏，已暂按空表加载，建议从备份 JSON 恢复。", error);
+      mainDataReadState = "corrupted";
+      damagedMainDataText = rawText;
+      reportError("主业务数据无法读取，已进入只读恢复保护。", error);
       return createEmptyData();
     }
+  }
+
+  function isMainDataProtected() {
+    if (mainDataReadState === "unchecked") loadData();
+    return mainDataReadState === "corrupted" || mainDataReadState === "unavailable";
+  }
+
+  /** 仅供明确确认的恢复入口调用，防止覆盖其他标签页刚恢复的数据。 */
+  function restoreMainData(payload, expectedText) {
+    const raw = payload && (payload.data || payload);
+    const knownFields = createEmptyData();
+    const hasMainData = raw && Object.keys(knownFields).some(function (key) {
+      const expected = knownFields[key];
+      if (Array.isArray(expected)) return Array.isArray(raw[key]);
+      return expected && typeof expected === "object" && raw[key] &&
+        typeof raw[key] === "object" && !Array.isArray(raw[key]);
+    });
+    if (!hasMainData) {
+      throw new Error("备份中没有可识别的主业务数据");
+    }
+    if (mainDataReadState !== "corrupted" || typeof expectedText !== "string" ||
+        expectedText !== damagedMainDataText || global.localStorage.getItem(DATA_KEY) !== expectedText) {
+      throw new Error("原始数据已变化，请重新加载页面后重试");
+    }
+    const data = normalizeData(raw);
+    if (!writeMainData(data)) return false;
+    mainDataReadState = "ok";
+    damagedMainDataText = null;
+    return true;
   }
 
   /**
@@ -670,6 +710,14 @@
    * @returns {boolean} 是否写入成功
    */
   function saveData(data) {
+    if (isMainDataProtected()) {
+      reportError("当前处于只读恢复保护，主业务数据未写入。");
+      return false;
+    }
+    return writeMainData(data);
+  }
+
+  function writeMainData(data) {
     try {
       global.localStorage.setItem(DATA_KEY, JSON.stringify(data));
       return true;
@@ -1880,6 +1928,10 @@
     createEmptyWeekdayReminders: createEmptyWeekdayReminders,
     setErrorListener: setErrorListener,
     loadData: loadData,
+    isMainDataProtected: isMainDataProtected,
+    getMainDataReadState: function () { return mainDataReadState; },
+    getDamagedMainDataText: function () { return damagedMainDataText; },
+    restoreMainData: restoreMainData,
     saveData: saveData,
     loadQuickTags: loadQuickTags,
     saveQuickTags: saveQuickTags,

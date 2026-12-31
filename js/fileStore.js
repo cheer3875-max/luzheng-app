@@ -54,17 +54,38 @@
     if (dbPromise) {
       return dbPromise;
     }
-    dbPromise = new Promise(function (resolve, reject) {
-      let req;
-      try {
-        req = global.indexedDB.open(DB_NAME, DB_VERSION);
-      } catch (err) {
-        dbPromise = null;
-        reject(err);
-        return;
+    let req;
+    try {
+      req = global.indexedDB.open(DB_NAME, DB_VERSION);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    const attempt = new Promise(function (resolve, reject) {
+      let finished = false;
+      const timer = global.setTimeout(function () {
+        const error = new Error("打开本地文件库超时，请关闭其他标签页后重试");
+        error.name = "FileStoreOpenTimeout";
+        fail(error);
+      }, 8000);
+
+      function fail(error) {
+        if (finished) return;
+        finished = true;
+        global.clearTimeout(timer);
+        if (dbPromise === attempt) dbPromise = null;
+        reject(error);
       }
 
+      req.onblocked = function () {
+        const error = new Error("检测到其他标签页占用文件库，请关闭后点击重试");
+        error.name = "FileStoreBlocked";
+        fail(error);
+      };
       req.onupgradeneeded = function (event) {
+        if (finished) {
+          if (req.transaction) req.transaction.abort();
+          return;
+        }
         const db = event.target.result;
         // 保留原有 files 仓库及其旧数据不丢失
         if (!db.objectStoreNames.contains(STORE_NAME)) {
@@ -78,19 +99,25 @@
 
       req.onsuccess = function (event) {
         const db = event.target.result;
+        if (finished) {
+          db.close();
+          return;
+        }
+        finished = true;
+        global.clearTimeout(timer);
         db.onversionchange = function () {
           db.close();
-          dbPromise = null;
+          if (dbPromise === attempt) dbPromise = null;
         };
         resolve(db);
       };
 
       req.onerror = function () {
-        dbPromise = null;
-        reject(req.error || new Error("打开本地文件库失败"));
+        fail(req.error || new Error("打开本地文件库失败"));
       };
     });
-    return dbPromise;
+    dbPromise = attempt;
+    return attempt;
   }
 
   /**
@@ -762,9 +789,6 @@
             readLegacy();
           };
         });
-      })
-      .catch(function () {
-        return {};
       });
   }
 

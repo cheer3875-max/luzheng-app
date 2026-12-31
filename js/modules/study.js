@@ -83,21 +83,22 @@
   /**
    * 异步加载全部已缓存的 pdf_text_index 分页全文索引到内存，供搜索框实时全文检索。
    * @param {Function} [onLoaded] - 加载完成回调
+   * @param {Function} [onError] - 加载失败回调
    * @returns {void}
    */
-  function ensurePdfTextCache(onLoaded) {
+  function ensurePdfTextCache(onLoaded, onError) {
     if (pdfTextLoaded || !App.FileStore) {
       if (typeof onLoaded === "function") onLoaded();
       return;
     }
-    const loader =
-      typeof App.FileStore.getAllPdfTextIndexes === "function"
-        ? App.FileStore.getAllPdfTextIndexes()
-        : Promise.resolve({});
-    loader.then(function (map) {
+    Promise.resolve().then(function () {
+      return typeof App.FileStore.getAllPdfTextIndexes === "function" ? App.FileStore.getAllPdfTextIndexes() : {};
+    }).then(function (map) {
       pdfIndexCache = map || {};
       pdfTextLoaded = true;
       if (typeof onLoaded === "function") onLoaded();
+    }).catch(function (error) {
+      if (typeof onError === "function") onError(error);
     });
   }
 
@@ -1364,13 +1365,26 @@
       searchKeyword = searchInput.value;
       renderList();
     });
-    ensurePdfTextCache(function () {
-      if (searchKeyword.trim()) {
-        renderList();
-      }
-    });
     searchRow.appendChild(searchInput);
     filterCard.appendChild(searchRow);
+    const pdfRetry = document.createElement("button");
+    pdfRetry.type = "button";
+    pdfRetry.className = "btn btn-sm btn-outline";
+    pdfRetry.hidden = true;
+    function loadPdfIndex() {
+      pdfRetry.hidden = true;
+      ensurePdfTextCache(function () {
+        if (searchKeyword.trim()) renderList();
+      }, function (error) {
+        pdfRetry.textContent = error && error.name === "FileStoreBlocked"
+          ? "检测到其他标签页占用文件库，请关闭后点击重试"
+          : ((error && error.message) || "PDF 全文索引暂不可用") + " · 点击重试";
+        pdfRetry.hidden = false;
+      });
+    }
+    pdfRetry.addEventListener("click", loadPdfIndex);
+    filterCard.appendChild(pdfRetry);
+    loadPdfIndex();
 
     const catRow = document.createElement("div");
     catRow.className = "chip-scroll issue-filter-row";

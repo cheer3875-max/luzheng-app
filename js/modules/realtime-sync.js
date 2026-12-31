@@ -325,6 +325,7 @@
    * @returns {{added: number, updated: number, skipped: number}}
    */
   function applyIncomingSyncSnapshot(incomingRaw) {
+    if (isMainDataProtected()) throw new Error("本机处于只读恢复保护，请从恢复横幅手动拉取云备份");
     var rawText = typeof incomingRaw === "string" ? incomingRaw : JSON.stringify(incomingRaw);
     var rawObj = typeof incomingRaw === "object" && incomingRaw ? incomingRaw : JSON.parse(rawText);
     if (!rawObj || typeof rawObj !== "object") {
@@ -489,6 +490,7 @@
   }
 
   function createPrivateGist(token, roomName) {
+    if (isMainDataProtected()) return Promise.reject(new Error("本机处于只读恢复保护，无法用本机数据创建同步库"));
     if (!global.fetch) return Promise.reject(new Error("当前环境不支持网络请求"));
     var initSnap = buildLocalSyncSnapshot();
     var filesObj = {};
@@ -574,7 +576,18 @@
     });
   }
 
+  function isMainDataProtected() {
+    return App.Storage && typeof App.Storage.isMainDataProtected === "function" && App.Storage.isMainDataProtected();
+  }
+
+  function fetchRecoverySnapshot() {
+    var cfg = loadConfig();
+    if (!isMainDataProtected() || !canPull(cfg)) return Promise.reject(new Error("请先配置云同步来源，或选择本地备份"));
+    return fetchRemoteSnapshot(cfg);
+  }
+
   function pushRemoteSnapshot(cfg, snapshot) {
+    if (isMainDataProtected()) return Promise.reject(new Error("本机处于只读恢复保护，已暂停云同步"));
     if (!global.fetch) return Promise.reject(new Error("当前环境不支持 fetch"));
     if (cfg.provider === "gist" && !cfg.gistToken) {
       return Promise.reject(new Error(READONLY_TIP));
@@ -622,6 +635,7 @@
    * @param {{direction?: "both"|"pull", silent?: boolean}} [opts]
    */
   function syncNow(opts) {
+    if (isMainDataProtected()) return Promise.resolve({ ok: false, recoveryRequired: true, error: "本机处于只读恢复保护，已暂停云同步" });
     var options = opts || {};
     var cfg = loadConfig();
     if (!canPull(cfg)) {
@@ -756,7 +770,7 @@
    * @param {string} [source]
    */
   function notifyLocalMutation(source) {
-    if (suppressMutationHook) return;
+    if (suppressMutationHook || isMainDataProtected()) return;
     broadcastLocalBus(source || "MUTATION");
 
     var cfg = loadConfig();
@@ -1370,6 +1384,7 @@
     applyIncomingSyncSnapshot: applyIncomingSyncSnapshot,
     notifyLocalMutation: notifyLocalMutation,
     syncNow: syncNow,
+    fetchRecoverySnapshot: fetchRecoverySnapshot,
     shareDeltaPackage: shareDeltaPackage,
     updateTopBarSyncIndicator: updateTopBarSyncIndicator,
     openSyncModal: openSyncModal,

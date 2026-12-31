@@ -588,7 +588,7 @@
       site.exitStatus = "未进场（已归档）";
       site.noEntryReason = reason;
       site.updatedAt = Date.now();
-      App.commitData();
+      if (!App.commitData()) return;
       close();
       App.UI.showToast(
         reason ? "已标记为未进场归档（" + reason + "）" : "已标记为未进场并归档",
@@ -735,14 +735,14 @@
     if (!csr || !sm || typeof sm.setConstructionCheckedCount !== "function") return 0;
     const shiftId = dateStr + "_" + shiftKey;
     const rule = csr.getActiveRule();
-    const allLogs = getConstructionActionLogs();
+    const allLogs = opts.data ? (opts.data.constructionActionLogs || []) : getConstructionActionLogs();
     const allShiftLogs = allLogs.filter(function (l) { return l && l.shiftId === shiftId; });
     const shiftLogs = allShiftLogs.filter(function (l) { return !l.revoked; });
     // 防误清零：若本班完全没有任何动作流水（如旧版迁移/同步未携带），除非明确要求强制清零，否则保留既有统计数
     if (allShiftLogs.length === 0 && !opts.allowZeroWhenNoLogs) {
       return 0;
     }
-    const evalRes = csr.evaluateConstructionCount(shiftLogs, rule);
+    const evalRes = countConstructionActions(shiftLogs, rule, opts.data);
     const countedSet = {};
     evalRes.countedIds.forEach(function (id) { countedSet[id] = true; });
     shiftLogs.forEach(function (l) { l.isCounted = Boolean(countedSet[l.id]); });
@@ -750,10 +750,120 @@
     return evalRes.count;
   }
 
+  function countConstructionActions(logs, rule, data) {
+    const csr = App.ConstructionStatRules;
+    const state = data || (App.getData && App.getData()) || {};
+    const sites = new Map((Array.isArray(state.constructionSites) ? state.constructionSites : []).filter(Boolean).map(function (site) {
+      return [site.id, site];
+    }));
+    return csr.evaluateConstructionCount(logs.map(function (log) {
+      if (csr.readConstructionWorkType(log) !== "unclassified") return log;
+      const type = csr.readConstructionWorkType(sites.get(log.siteId));
+      return type === "unclassified" ? log : Object.assign({}, log, { workType: type });
+    }), rule);
+  }
+
   function recomputeCurrentShiftConstructionStat() {
     const ctx = getShiftCtx();
     if (!ctx || !ctx.date || !ctx.shiftKey) return 0;
     return recomputeShiftConstructionStat(ctx.date, ctx.shiftKey);
+  }
+
+  /**
+   * 保存纠错删除，保留撤销流水并重算受影响班次。写盘失败时恢复施工、流水和班次草稿。
+   * @returns {boolean} 业务数据是否已保存
+   */
+  function commitConstructionCorrection(data, nextSites, siteIds, reason, save) {
+    const originalSites = data.constructionSites;
+    const originalActions = data.constructionActionLogs;
+    const originalLogs = data.shiftLogs;
+    const originalHistory = data.shiftHistory;
+    const sm = App.Modules && App.Modules["shift-stats"];
+    const oldDraft = sm && sm.getActiveDraft ? sm.getActiveDraft() : null;
+    const oldDraftSummary = oldDraft && oldDraft.dailySummary;
+    const oldDraftUpdatedAt = oldDraft && oldDraft._updatedAt;
+    const storage = App.Storage;
+    const ids = new Set(siteIds);
+    const affected = new Map();
+    const now = Date.now();
+    const actions = Array.isArray(originalActions) ? originalActions : [];
+    const nextActions = actions.map(function (action) {
+      if (!action || action.revoked || !ids.has(action.siteId)) return action;
+      const key = String(action.shiftId || "").match(/^(\d{4}-\d{2}-\d{2})_(.+)$/);
+      if (key) affected.set(action.shiftId, { date: key[1], shiftKey: key[2] });
+      return Object.assign({}, action, {
+        revoked: true, revokedAt: now, revokeReason: reason, isCounted: false,
+        updatedAt: Math.max(now, (Number(action.updatedAt) || 0) + 1)
+      });
+    });
+    if (affected.size && (!App.ConstructionStatRules || !sm ||
+        typeof sm.setConstructionCheckedCount !== "function" || (App.getData && App.getData() !== data))) {
+      if (App.UI) App.UI.showToast("无法重算关联班次，请刷新后重试", "warning");
+      return false;
+    }
+    const savedDraft = affected.size && storage && storage.loadShiftDraft ? storage.loadShiftDraft() : null;
+    const draftBefore = oldDraft || savedDraft;
+    const draftWasAffected = draftBefore && affected.has(draftBefore.date + "_" + draftBefore.shiftKey);
+    const copyAffected = function (item) {
+      return item && affected.has(item.date + "_" + item.shiftKey) ? Object.assign({}, item) : item;
+    };
+    const nextLogs = Array.isArray(originalLogs) ? originalLogs.map(copyAffected) : [];
+    const nextHistory = Array.isArray(originalHistory) ? originalHistory.map(copyAffected) : [];
+    const archiveTargets = nextHistory.filter(function (item, index) { return item !== originalHistory[index]; });
+    let ok = false;
+    try {
+      data.constructionSites = nextSites;
+      if (ids.size) data.constructionActionLogs = nextActions.map(function (action, index) {
+        return action && action === actions[index] && affected.has(action.shiftId)
+          ? Object.assign({}, action) : action;
+      });
+      if (affected.size) {
+        // 归档班次也交由统一统计入口计算，仍保留各记录自己的补录量。
+        data.shiftLogs = nextLogs.concat(archiveTargets);
+        affected.forEach(function (shift) {
+          recomputeShiftConstructionStat(shift.date, shift.shiftKey, { data: data });
+        });
+        archiveTargets.forEach(function (item) {
+          if (item.dailySummary) item.stats23 = Object.assign({}, item.stats23, {
+            检查施工点个: item.dailySummary.constructionChecked
+          });
+        });
+        data.shiftLogs = originalLogs === undefined ? originalLogs : nextLogs;
+        if (Array.isArray(originalHistory)) data.shiftHistory = nextHistory;
+      }
+      ok = save() === true;
+      return ok;
+    } finally {
+      if (!ok) {
+        data.constructionSites = originalSites;
+        data.constructionActionLogs = originalActions;
+        data.shiftLogs = originalLogs;
+        data.shiftHistory = originalHistory;
+        if (draftWasAffected && oldDraft) {
+          oldDraft.dailySummary = oldDraftSummary;
+          oldDraft._updatedAt = oldDraftUpdatedAt;
+        } else if (!oldDraft && affected.size && sm && sm.invalidateDraftCache) {
+          sm.invalidateDraftCache();
+        }
+        if (draftWasAffected && storage) {
+          const restored = savedDraft ? storage.saveShiftDraft(savedDraft) : storage.clearShiftDraft();
+          if (restored === false && App.UI) App.UI.showToast("恢复原班次草稿失败，请核对暂存数据", "error");
+        }
+      }
+    }
+  }
+
+  function deleteConstructionSite(site) {
+    const data = App.getData();
+    const sites = data && data.constructionSites;
+    if (!site.id || !Array.isArray(sites) || sites.filter(function (x) { return x && x.id === site.id; }).length !== 1) {
+      App.UI.showToast("施工记录不存在或编号重复，请刷新后重试", "warning");
+      return false;
+    }
+    const nextSites = sites.filter(function (x) { return !x || x.id !== site.id; });
+    if (!commitConstructionCorrection(data, nextSites, [site.id], "删除施工记录", App.commitData)) return false;
+    if (App.Sync && typeof App.Sync.recordTombstone === "function") App.Sync.recordTombstone(site.id);
+    return true;
   }
 
   function recordConstructionAction(site, actionName) {
@@ -763,12 +873,14 @@
     const shiftId = ctx.date + "_" + ctx.shiftKey;
     const rule = csr ? csr.getActiveRule() : null;
     const logs = getConstructionActionLogs();
-    const prevCount = csr ? csr.evaluateConstructionCount(logs.filter(function (l) { return l && l.shiftId === shiftId && !l.revoked; }), rule).count : 0;
+    const prevCount = csr ? countConstructionActions(logs.filter(function (l) {
+      return l && l.shiftId === shiftId && !l.revoked;
+    }), rule).count : 0;
     const entry = {
       id: (App.Utils && App.Utils.generateId ? App.Utils.generateId("cal") : ("cal_" + Date.now() + "_" + Math.floor(Math.random() * 999))),
       siteId: String(site.id || ""),
       shiftId: shiftId,
-      workType: site.workCategory === "special" ? "special" : (site.workCategory === "daily" ? "daily" : "unclassified"),
+      workType: csr ? csr.readConstructionWorkType(site) : "unclassified",
       action: actionName,
       timestamp: Date.now(),
       isCounted: false,
@@ -891,7 +1003,7 @@
       }
     });
     const rec = recordConstructionAction(site, "enter");
-    App.commitData();
+    if (!App.commitData()) return;
     App.UI.showToast(rec.feedback || "已确认进场", rec.counted ? "success" : "info");
   }
 
@@ -962,7 +1074,7 @@
         recomputeShiftConstructionStat(ctx.date, ctx.shiftKey, { allowZeroWhenNoLogs: true });
       }
       site.updatedAt = Date.now();
-      App.commitData();
+      if (!App.commitData()) return;
       if (shouldCopy) {
         App.Utils.copyText(msg).then(function (copied) {
           App.UI.showToast(copied ? "已撤场并复制发群文案" : "已撤场（复制失败）", copied ? "success" : "warning");
@@ -997,7 +1109,7 @@
       });
       recomputeShiftConstructionStat(ctx.date, ctx.shiftKey);
       site.updatedAt = Date.now();
-      App.commitData();
+      if (!App.commitData()) return;
       promptCopyStageGroupMsg(site, "正在撤场");
       return;
     }
@@ -1013,7 +1125,7 @@
     });
     recomputeShiftConstructionStat(ctx.date, ctx.shiftKey);
     site.updatedAt = Date.now();
-    App.commitData();
+    if (!App.commitData()) return;
   }
 
   /**
@@ -1227,7 +1339,7 @@
         });
       }
 
-      App.commitData();
+      if (!App.commitData()) return;
       close();
       // 单条新增/编辑占道施工后自动校验同方向间距与重叠冲突（常规 ≥5km，抢修 ≥3km）
       const savedSite = isEdit ? existing : sites[0];
@@ -1419,7 +1531,7 @@
       site.updatedAt = Date.now();
 
       // commitData 会持久化至 localStorage 并触发当前视图（含巡查路线分段视图）自动重新计算与刷新
-      App.commitData();
+      if (!App.commitData()) return;
       close();
       App.UI.showToast("已完成转场，已更新为 " + newDir + " " + nextStake, "success");
     });
@@ -1530,7 +1642,7 @@
       }
       site.updatedAt = Date.now();
       const syncRes = syncConstructionCheckToShift(site, 0);
-      App.commitData();
+      if (!App.commitData()) return;
       App.UI.showToast(
         syncRes.checkedAdded > 0
           ? "已记录检查正常（" + pickedTime + "），当班「检查施工点」自动 +1 个"
@@ -1794,9 +1906,9 @@
         });
       }
 
+      if (!App.commitData()) return;
       saved = true;
       imagePicker.commitDeletions();
-      App.commitData();
       close();
       App.UI.showToast(
         isStopWork
@@ -3175,7 +3287,7 @@
                 site.status = "在施";
               }
               site.updatedAt = Date.now();
-              App.commitData();
+              if (!App.commitData()) return;
               App.UI.showToast("已标记该施工问题整改完成", "success");
             });
             rTop.appendChild(resolveBtn);
@@ -3247,14 +3359,18 @@
               danger: true
             }).then(function (ok) {
               if (!ok) return;
-              if (App.FileStore && pm.fileId) {
-                App.FileStore.deleteFile(pm.fileId);
-              }
-              site.rectifyPdfs = getSiteRectifyPdfs(site).filter(function (x) {
+              const previousPdfs = getSiteRectifyPdfs(site);
+              const previousUpdatedAt = site.updatedAt;
+              site.rectifyPdfs = previousPdfs.filter(function (x) {
                 return x.id !== pm.id;
               });
               site.updatedAt = Date.now();
-              App.commitData();
+              if (!App.commitData()) {
+                site.rectifyPdfs = previousPdfs;
+                site.updatedAt = previousUpdatedAt;
+                return;
+              }
+              if (App.FileStore && pm.fileId) App.FileStore.deleteFile(pm.fileId);
               App.UI.showToast("已删除该份整改通知书 PDF", "info");
             });
           });
@@ -3288,7 +3404,7 @@
           site.status = "在施";
           site.exitStatus = "未撤场";
           site.updatedAt = Date.now();
-          App.commitData();
+          if (!App.commitData()) return;
           App.UI.showToast("已恢复为在施未撤场状态", "info");
         });
         leftOps.appendChild(reopenBtn);
@@ -3348,6 +3464,7 @@
           danger: true
         }).then(function (ok) {
           if (!ok) return;
+          if (!deleteConstructionSite(site)) return;
           const imgToDel = [];
           (site.rectifyLogs || []).forEach(function (r) {
             (r.imageIds || []).forEach(function (id) {
@@ -3364,13 +3481,6 @@
               }
             });
           }
-          App.getData().constructionSites = getConstructionSites().filter(function (x) {
-            return x.id !== site.id;
-          });
-          if (site.id && App.Sync && typeof App.Sync.recordTombstone === "function") {
-            App.Sync.recordTombstone(site.id);
-          }
-          App.commitData();
           App.UI.showToast("已删除施工点", "info");
         });
       });
@@ -3609,10 +3719,7 @@
             danger: true
           }).then(function (ok) {
             if (!ok) return;
-            App.getData().constructionSites = getConstructionSites().filter(function (x) {
-              return x.id !== s.id;
-            });
-            App.commitData();
+            if (!deleteConstructionSite(s)) return;
             App.UI.showToast("已删除备查记录", "info");
           });
         });
@@ -3916,6 +4023,7 @@
     isStakeInJurisdiction: isStakeInJurisdiction,
     isNonLaneWork: isNonLaneWork,
     recomputeCurrentShiftConstructionStat: recomputeCurrentShiftConstructionStat,
+    commitConstructionCorrection: commitConstructionCorrection,
     getConstructionActionLogs: getConstructionActionLogs,
     loadExitCountsAsCheck: loadExitCountsAsCheck,
     saveExitCountsAsCheck: saveExitCountsAsCheck,

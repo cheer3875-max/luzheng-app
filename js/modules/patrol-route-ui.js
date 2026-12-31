@@ -1017,11 +1017,11 @@
           var prp = App.Modules && App.Modules["patrol-route-planner"];
           if (prp && typeof prp.setActiveRouteByKind === "function") prp.setActiveRouteByKind(kind);
         }
-        var nextRun = createRunFromTemplate(nextTpl);
+        var nextRun = createRunFromTemplate(nextTpl, getActivePatrolShiftContext() || currentRun);
+        if (!saveNewPatrolRun(nextRun)) return;
         currentRun.status = "finished";
         currentRun.updatedAt = Date.now();
         App.CustomDB.savePatrolRouteRun(currentRun);
-        App.CustomDB.savePatrolRouteRun(nextRun);
         sharedSelectedRunId = nextRun.id;
         sharedExpandedEntryId = (nextRun.entries[0] && nextRun.entries[0].entryId) || "";
         if (typeof onDone === "function") onDone();
@@ -1469,11 +1469,17 @@
     } catch (_) {}
   }
 
+  function normalizePatrolShiftKey(shiftType) {
+    var s = String(shiftType || "").trim().toLowerCase();
+    if (s === "morning" || /^早|^08/.test(s)) return "morning";
+    if (s === "middle" || /^中|^16/.test(s)) return "middle";
+    if (s === "night" || /^[晚夜]|^00/.test(s)) return "night";
+    return "";
+  }
+
   function normalizeShiftKeyForModes(shiftType) {
-    var s = String(shiftType || "").trim();
-    if (/早|08/.test(s)) return "morning";
-    if (/中|16/.test(s)) return "middle";
-    if (/晚|夜|00/.test(s)) return "night";
+    var key = normalizePatrolShiftKey(shiftType);
+    if (key) return key;
     var d = App.Modules && App.Modules["shift-stats"] && App.Modules["shift-stats"].getDraftShiftKey ? App.Modules["shift-stats"].getDraftShiftKey() : "";
     if (d === "morning" || d === "middle" || d === "night") return d;
     return "morning";
@@ -1557,8 +1563,20 @@
   function getAllowedTollGateModes(name, shiftType) {
     var rule = getStationRuleSafe(name);
     var db = App.CustomDB;
-    var stationIds = db.getStationActionIds(rule);
-    var templates = db.getPatrolActionTemplates();
+    var templates = getPatrolActionTemplates();
+    var stationIds;
+    if (db && typeof db.getStationActionIds === "function") {
+      stationIds = db.getStationActionIds(rule);
+    } else if (Array.isArray(rule.actions)) {
+      stationIds = rule.actions;
+    } else if (rule.uturnOnly || rule.crossHighwayUturn) {
+      stationIds = ["uturn"];
+    } else {
+      stationIds = templates.filter(function (tpl) {
+        return tpl.id !== "service_area_check" && (rule.hasOuterPlaza || tpl.id !== "plaza_and_refuse") &&
+          (rule.allowUturn !== false || !tpl.isUturn);
+      }).map(function (tpl) { return tpl.id; });
+    }
     var candidates = stationIds.map(function (id) {
       return templates.find(function (tpl) { return tpl.id === id; });
     }).filter(Boolean);
@@ -1570,11 +1588,37 @@
     });
   }
 
+  function getPatrolActionTemplates() {
+    var db = App.CustomDB;
+    if (db && typeof db.getPatrolActionTemplates === "function") return db.getPatrolActionTemplates();
+    // 已缓存的旧版自定义库不提供模板接口，仍须保留既有打卡动作与时间槽。
+    var slotsByMode = {
+      refuse_overload: [["拒超结束", 10]],
+      plaza_and_refuse: [["外广场结束", 5], ["拒超结束", 10]],
+      assist_refuse_uturn: [["拒超结束", 10]],
+      service_area_check: [["检查结束", 10]]
+    };
+    return TOLL_GATE_MODES.concat({ key: "service_area_check", label: "服务区检查", tpl: SERVICE_AREA_TPL }).map(function (mode) {
+      var tpl = mode.tpl.replace(/\{开始时间\}/g, "{{t1}}")
+        .replace(/\{子项结束时间\}/g, "{{t2}}")
+        .replace(/\{结束时间\}/g, mode.key === "plaza_and_refuse" ? "{{t3}}" : "{{t2}}")
+        .replace(/\{新方向\}/g, "{{newDirection}}");
+      return {
+        id: mode.key,
+        label: mode.label,
+        isUturn: mode.key === "uturn" || mode.key === "assist_refuse_uturn",
+        template: tpl,
+        timeSlots: [[mode.key === "service_area_check" ? "开始" : "到达", 0]].concat(slotsByMode[mode.key] || []).map(function (slot, i) {
+          return { key: "t" + (i + 1), label: slot[0], offsetFromPrev: slot[1] };
+        })
+      };
+    });
+  }
+
   /** 按动作 ID 查找模板，服务区旧记录按节点类型兼容。 */
   function resolveActionTemplate(entry, templates) {
     var e = entry || {};
-    var db = App.CustomDB;
-    var list = templates || (db && db.getPatrolActionTemplates ? db.getPatrolActionTemplates() : []);
+    var list = templates || getPatrolActionTemplates();
     var id = e.entryType === "service_area" ? "service_area_check" : e.actionMode;
     return list.find(function (tpl) { return tpl.id === id; }) ||
       list.find(function (tpl) { return tpl.id === "pass"; }) ||
@@ -2726,29 +2770,79 @@
 
   function loadRuns() {
     if (App.CustomDB && typeof App.CustomDB.getPatrolRouteRuns === "function") {
-      return App.CustomDB.getPatrolRouteRuns().filter(function (r) { return r && !r.deleted; });
+      var config = App.ProjectConfig;
+      var scope = getPatrolRunScope();
+      return App.CustomDB.getPatrolRouteRuns().filter(function (r) {
+        if (!r || r.deleted) return false;
+        if (config && typeof config.matchesScope === "function") return config.matchesScope(r, scope);
+        return !r.squadId || r.squadId === scope.squadId;
+      });
     }
     return [];
+  }
+
+  function getPatrolRunScope() {
+    var config = App.ProjectConfig;
+    return config && typeof config.getScopeFilter === "function" ? config.getScopeFilter() : { squadId: getCurrentSquadId() };
+  }
+
+  function getActivePatrolShiftContext() {
+    var shiftStats = App.Modules && App.Modules["shift-stats"];
+    return shiftStats && typeof shiftStats.getActivePatrolShiftContext === "function" ? shiftStats.getActivePatrolShiftContext() : null;
+  }
+
+  /**
+   * 班次 ID 优先；旧记录仅在日期和班次匹配时进入候选，有接班时间时还须落在接班后。
+   */
+  function selectShiftRuns(runs, shift) {
+    var shiftId = String(shift.shiftId || "").trim();
+    var date = String(shift.shiftDate || "").slice(0, 10);
+    var shiftKey = normalizePatrolShiftKey(shift.shiftType);
+    var acceptedAt = parseTimeMs(shift.acceptedAt);
+    var exact = shiftId ? runs.filter(function (run) { return run.shiftId === shiftId; }) : [];
+    if (exact.length && !acceptedAt) return exact;
+    var legacy = runs.filter(function (run) {
+      if (run.shiftId || !date || !shiftKey) return false;
+      if (String(run.shiftDate || run.startedAt || "").slice(0, 10) !== date) return false;
+      if (normalizePatrolShiftKey(run.shiftType) !== shiftKey) return false;
+      return !acceptedAt || parseTimeMs(run.startedAt) >= acceptedAt;
+    });
+    return exact.concat(legacy);
+  }
+
+  function comparePatrolRunStarts(a, b) {
+    var aStart = parseTimeMs(a.startedAt) || Number(a.createdAt || a.updatedAt || 0);
+    var bStart = parseTimeMs(b.startedAt) || Number(b.createdAt || b.updatedAt || 0);
+    return aStart - bStart || a.id.localeCompare(b.id);
+  }
+
+  function saveNewPatrolRun(run) {
+    if (App.CustomDB && typeof App.CustomDB.savePatrolRouteRun === "function" && App.CustomDB.savePatrolRouteRun(run)) return true;
+    App.UI.showToast("巡查趟次保存失败，请重试", "error");
+    return false;
   }
 
   /**
    * 统一获取当前 active 趟次（主页与弹窗共用唯一数据源，绝不各自维护分叉状态）。
    */
-  function archiveActiveRunsForShift(shiftId) {
+  function archiveActiveRunsForShift(shiftId, shiftContext) {
     var runs = loadRuns();
+    var shift = shiftContext || { shiftId: shiftId };
+    runs = selectShiftRuns(runs, shift);
     var nowIso = formatIsoWithOffset(Date.now());
     var sealed = [];
-    runs.forEach(function (r) {
-      if (!r || r.deleted || r.status !== "active") return;
-      if (shiftId && r.shiftId && String(r.shiftId) !== String(shiftId)) return;
+    for (var i = 0; i < runs.length; i++) {
+      var r = runs[i];
+      if (r.status !== "active") continue;
       r.status = "finished";
       r.finishedAt = r.finishedAt || nowIso;
       r.updatedAt = Date.now();
-      if (App.CustomDB && typeof App.CustomDB.savePatrolRouteRun === "function") {
-        App.CustomDB.savePatrolRouteRun(r);
+      if (!App.CustomDB.savePatrolRouteRun(r)) {
+        App.UI.showToast("巡查趟次归档保存失败，请重试", "error");
+        return null;
       }
       sealed.push(r);
-    });
+    }
     sharedSelectedRunId = "";
     sharedExpandedEntryId = "";
     sharedDotDetailKey = "";
@@ -2766,7 +2860,11 @@
       sharedSelectedRunId = existingSame.id;
       return existingSame;
     }
-    // 封存所有残留旧班次进行中路线（严禁丢弃历史记录）
+    var tpls = loadTemplates();
+    var tpl = findOrBuildTemplateForShift(tpls);
+    var fresh = createRunFromTemplate(tpl, Object.assign({}, m, { shiftId: newShiftId }));
+    if (!saveNewPatrolRun(fresh)) return null;
+    // 封存当前作用域残留的旧活跃趟次。
     runs.forEach(function (r) {
       if (!r || r.deleted || r.status !== "active") return;
       if (!r.shiftId || String(r.shiftId) !== newShiftId) {
@@ -2778,17 +2876,6 @@
         }
       }
     });
-    var tpls = loadTemplates();
-    var tpl = findOrBuildTemplateForShift(tpls);
-    var fresh = createRunFromTemplate(tpl, {
-      shiftId: newShiftId,
-      shiftDate: m.shiftDate || nowIso.slice(0, 10),
-      shiftType: m.shiftType || "",
-      plateNo: m.plateNo || ""
-    });
-    if (App.CustomDB && typeof App.CustomDB.savePatrolRouteRun === "function") {
-      App.CustomDB.savePatrolRouteRun(fresh);
-    }
     sharedSelectedRunId = fresh.id;
     sharedExpandedEntryId = (fresh.entries && fresh.entries[0] && fresh.entries[0].entryId) || "";
     sharedDotDetailKey = "";
@@ -2796,12 +2883,18 @@
   }
 
   function getActiveRun(runsArg) {
-    var runs = Array.isArray(runsArg) ? runsArg : loadRuns();
+    var runs = runsArg;
+    if (!Array.isArray(runs)) {
+      var shift = getActivePatrolShiftContext();
+      runs = loadRuns();
+      if (shift) runs = selectShiftRuns(runs, shift);
+    }
     if (sharedSelectedRunId) {
       var found = runs.find(function (r) { return r.id === sharedSelectedRunId && r.status === "active"; });
       if (found) return found;
     }
-    var active = runs.find(function (r) { return r.status === "active"; });
+    var ordered = runs.slice().sort(comparePatrolRunStarts).reverse();
+    var active = ordered.find(function (r) { return r.status === "active"; });
     if (active) {
       sharedSelectedRunId = active.id;
       return active;
@@ -2810,7 +2903,7 @@
       var sel = runs.find(function (r) { return r.id === sharedSelectedRunId; });
       if (sel) return sel;
     }
-    return runs[0] || null;
+    return ordered[0] || null;
   }
 
   function getActiveRunBadge() {
@@ -2823,6 +2916,7 @@
 
   function createRunFromTemplate(tpl, opts) {
     var o = opts || {};
+    var scope = getPatrolRunScope();
     var nowIso = formatIsoWithOffset(Date.now());
     var rawNodes = Array.isArray(tpl && tpl.nodes) ? tpl.nodes : [];
     var seenStopKeys = new Set();
@@ -2872,12 +2966,14 @@
     return {
       id: "prr_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 10000),
       shiftId: o.shiftId ? String(o.shiftId) : "",
-      squadId: getCurrentSquadId(),
+      orgId: scope.orgId || "",
+      projectId: scope.projectId || "",
+      squadId: scope.squadId,
       templateId: tpl.id || "",
       templateName: cleanTemplateDisplayName(tpl.name || "巡查路线"),
       headerRouteLines: Array.isArray(tpl.headerRouteLines) ? tpl.headerRouteLines.slice() : [],
       shiftDate: o.shiftDate || nowIso.slice(0, 10),
-      shiftType: o.shiftType || "08-16",
+      shiftType: o.shiftType || "",
       weather: o.weather || "",
       plateNo: o.plateNo || "",
       inspectors: o.inspectors || "",
@@ -3298,12 +3394,14 @@
     if (!container) return;
     var o = opts || {};
     var onChanged = typeof o.onChanged === "function" ? o.onChanged : null;
+    var shift = o.shift || getActivePatrolShiftContext();
     var root = document.createElement("div");
     root.className = "pr-acc-root";
 
     function rerender() {
       root.textContent = "";
       var runs = loadRuns();
+      if (shift) runs = selectShiftRuns(runs, shift);
       var tpls = loadTemplates();
       var currentRun = getActiveRun(runs);
       var dAll = App.getData ? App.getData() : {};
@@ -3345,8 +3443,8 @@
         startBtn.type = "button"; startBtn.className = "btn btn-sm btn-primary pr-mini-btn"; startBtn.textContent = "开始巡查";
         startBtn.addEventListener("click", function () {
           var tpl = findOrBuildTemplateForShift(tpls);
-          var run = createRunFromTemplate(tpl);
-          App.CustomDB.savePatrolRouteRun(run);
+          var run = createRunFromTemplate(tpl, shift);
+          if (!saveNewPatrolRun(run)) return;
           sharedSelectedRunId = run.id;
           sharedExpandedEntryId = (run.entries[0] && run.entries[0].entryId) || "";
           if (onChanged) onChanged();
@@ -3380,8 +3478,8 @@
           var nextTpl = customTpl || (tpls.find(function (t) { return detectRouteKindFromName(t.name) === kind; }) || buildExampleTemplate(kind));
           var prp = App.Modules && App.Modules["patrol-route-planner"];
           if (!customTpl && prp && typeof prp.setActiveRouteByKind === "function") prp.setActiveRouteByKind(kind);
-          var run = createRunFromTemplate(nextTpl);
-          App.CustomDB.savePatrolRouteRun(run);
+          var run = createRunFromTemplate(nextTpl, shift || currentRun);
+          if (!saveNewPatrolRun(run)) return;
           sharedSelectedRunId = run.id;
           sharedExpandedEntryId = (run.entries[0] && run.entries[0].entryId) || "";
           if (onChanged) onChanged();
@@ -3442,7 +3540,7 @@
           });
         });
         addMoreAction("复制整班合并", function () {
-          var same = runs.filter(function (r) { return r.shiftDate === currentRun.shiftDate && r.shiftType === currentRun.shiftType; });
+          var same = shift ? runs : selectShiftRuns(runs, currentRun);
           App.Utils.copyText(exportShiftReportText(same)).then(function (ok) {
             App.UI.showToast(ok ? "已复制整班合并记录" : "复制失败", ok ? "success" : "warning");
           });
@@ -3546,11 +3644,11 @@
         swBtn.type = "button"; swBtn.className = "btn btn-sm btn-outline pr-mini-btn"; swBtn.textContent = "切换";
         swBtn.addEventListener("click", function () {
           var nextTpl = findOrBuildTemplateForShift(tpls);
-          var nextRun = createRunFromTemplate(nextTpl);
+          var nextRun = createRunFromTemplate(nextTpl, shift || currentRun);
+          if (!saveNewPatrolRun(nextRun)) return;
           currentRun.status = "finished";
           currentRun.updatedAt = Date.now();
           App.CustomDB.savePatrolRouteRun(currentRun);
-          App.CustomDB.savePatrolRouteRun(nextRun);
           sharedSelectedRunId = nextRun.id;
           sharedExpandedEntryId = (nextRun.entries[0] && nextRun.entries[0].entryId) || "";
           if (onChanged) onChanged();
@@ -4254,11 +4352,11 @@
         if (entries[ds2] && !entries[ds2].skipped) seqBeforePending += 1;
       }
       var seq = useDotChain ? seqBeforePending : 0;
-      entries.forEach(function (e, idx) {
+      function renderTimelineEntry(e, idx) {
+        if (!e) return;
         if (useDotChain && idx < dotRunEnd && e.entryId !== sharedEditingCheckedId) return;
         if (isRunFinished && !e.arrivedAt) return;
         if (!showAllMode && idx > visibleCutoffIdx && !e.arrivedAt) return;
-        if (!e) return;
         if (legAssign.legMap[idx] && legAssign.legMap[idx].length > 0) {
           var legCardBox = document.createElement("div");
           legCardBox.className = "pr-inline-leg-cons";
@@ -5066,18 +5164,34 @@
         }
         card.appendChild(ops);
         root.appendChild(card);
+      }
+
+      entries.forEach(function (entry, idx) {
+        try {
+          renderTimelineEntry(entry, idx);
+        } catch (error) {
+          if (global.console && typeof global.console.error === "function") global.console.error("巡查卡片渲染失败", error);
+          var fallbackCard = document.createElement("article");
+          fallbackCard.className = "card pr-acc-expanded";
+          var fallbackTitle = document.createElement("strong");
+          fallbackTitle.textContent = ((entry && entry.name) || "节点") + " · 卡片加载失败";
+          var retry = document.createElement("button");
+          retry.type = "button";
+          retry.className = "btn btn-sm btn-outline";
+          retry.textContent = "重试";
+          retry.addEventListener("click", rerender);
+          fallbackCard.appendChild(fallbackTitle);
+          fallbackCard.appendChild(retry);
+          root.appendChild(fallbackCard);
+        }
       });
 
-      if (currentRun) {
-        syncTopTripStatusBadge(currentRun.shiftId || "", currentRun.shiftDate || "", currentRun.shiftType || "");
+      if (shift) {
+        syncTopTripStatusBadge(shift);
       }
       // 本趟已结束：直接提供 2 个大按钮快速开启下一趟（往广州 / 往广西），仅按本班趟次计数
       if (isRunFinished) {
-        var finSum = getShiftTripStatusSummary(
-          (currentRun && currentRun.shiftId) || "",
-          (currentRun && currentRun.shiftDate) || "",
-          (currentRun && currentRun.shiftType) || ""
-        );
+        var finSum = getShiftTripStatusSummary(shift || currentRun);
         var nextTripNo = Math.max(2, (finSum.tripNo || 1) + 1);
         var finBox = document.createElement("div");
         finBox.style.cssText = "display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2, rgba(148,163,184,0.06));";
@@ -5100,11 +5214,8 @@
             var nextTpl = (tpls.find(function (t) { return detectRouteKindFromName(t.name) === opt.kind; }) || buildExampleTemplate(opt.kind));
             var prp = App.Modules && App.Modules["patrol-route-planner"];
             if (prp && typeof prp.setActiveRouteByKind === "function") prp.setActiveRouteByKind(opt.kind);
-            var newRun = createRunFromTemplate(nextTpl);
-            if (currentRun && currentRun.shiftId) newRun.shiftId = currentRun.shiftId;
-            if (currentRun && currentRun.shiftDate) newRun.shiftDate = currentRun.shiftDate;
-            if (currentRun && currentRun.shiftType) newRun.shiftType = currentRun.shiftType;
-            App.CustomDB.savePatrolRouteRun(newRun);
+            var newRun = createRunFromTemplate(nextTpl, shift || currentRun);
+            if (!saveNewPatrolRun(newRun)) return;
             sharedSelectedRunId = newRun.id;
             sharedExpandedEntryId = (newRun.entries[0] && newRun.entries[0].entryId) || "";
             if (onChanged) onChanged();
@@ -5578,8 +5689,8 @@
     container.appendChild(root);
   }
 
-  function renderInlineTimeline(container) {
-    renderAccordionTimeline(container, { inModal: false });
+  function renderInlineTimeline(container, shift) {
+    renderAccordionTimeline(container, { inModal: false, shift: shift });
   }
 
   function openPatrolRouteModal() {
@@ -5646,8 +5757,8 @@
         }
         var startBtn = document.createElement("button"); startBtn.type = "button"; startBtn.className = "btn btn-sm btn-primary pr-mini-btn"; startBtn.textContent = "以此开趟";
         startBtn.addEventListener("click", function () {
-          var run = createRunFromTemplate(tpl);
-          App.CustomDB.savePatrolRouteRun(run);
+          var run = createRunFromTemplate(tpl, getActivePatrolShiftContext());
+          if (!saveNewPatrolRun(run)) return;
           sharedSelectedRunId = run.id;
           sharedExpandedEntryId = (run.entries[0] && run.entries[0].entryId) || "";
           switchView("timeline");
@@ -5696,46 +5807,29 @@
     });
   }
 
-  function syncTopTripStatusBadge(shiftId, shiftDate, shiftType) {
+  function syncTopTripStatusBadge(shift) {
     if (!global.document || !global.document.querySelector) return;
     var el = global.document.querySelector("[data-trip-status-badge='1']");
     if (!el) return;
-    var sum = getShiftTripStatusSummary(shiftId, shiftDate, shiftType);
+    var sum = getShiftTripStatusSummary(shift);
     el.textContent = sum.label;
     el.className = "pr-status-tag " + (sum.statusKey === "active" ? "is-active" : "is-idle");
   }
 
-  function getShiftTripStatusSummary(shiftId, shiftDate, shiftType) {
-    var list = (App.CustomDB && typeof App.CustomDB.getPatrolRouteRuns === "function") ? App.CustomDB.getPatrolRouteRuns() : [];
-    var matched = [];
-    if (shiftId) {
-      matched = list.filter(function (r) { return r && r.shiftId === shiftId; });
-    }
-    if (matched.length === 0 && shiftDate) {
-      matched = list.filter(function (r) {
-        if (!r) return false;
-        var rDate = String(r.shiftDate || "").slice(0, 10);
-        if (!rDate && r.startedAt) rDate = String(r.startedAt).slice(0, 10);
-        if (rDate !== String(shiftDate).slice(0, 10)) return false;
-        if (shiftType && r.shiftType && String(r.shiftType).indexOf(String(shiftType).replace(/班$/, "")) === -1 && String(shiftType).indexOf(String(r.shiftType).replace(/班$/, "")) === -1) {
-          return false;
-        }
-        return true;
-      });
-    }
-    if (matched.length === 0) {
-      var curActive = getActiveRun();
-      if (curActive) matched = [curActive];
-    }
+  function getShiftTripStatusSummary(shiftId, shiftDate, shiftType, acceptedAt) {
+    var shift = shiftId && typeof shiftId === "object" ? shiftId : {
+      shiftId: shiftId, shiftDate: shiftDate, shiftType: shiftType, acceptedAt: acceptedAt
+    };
+    var matched = selectShiftRuns(loadRuns(), shift);
     if (matched.length === 0) {
       return { tripNo: 1, statusKey: "idle", label: "第1趟巡查未开始" };
     }
-    var sorted = matched.slice().sort(function (a, b) {
-      return (Number(a.createdAt || a.updatedAt || 0) - Number(b.createdAt || b.updatedAt || 0));
-    });
-    var activeIdx = -1;
-    for (var i = sorted.length - 1; i >= 0; i--) {
-      if (sorted[i] && sorted[i].status === "active") { activeIdx = i; break; }
+    var sorted = matched.slice().sort(comparePatrolRunStarts);
+    var activeIdx = sorted.findIndex(function (run) { return run.status === "active" && run.id === sharedSelectedRunId; });
+    if (activeIdx < 0) {
+      for (var i = sorted.length - 1; i >= 0; i--) {
+        if (sorted[i].status === "active") { activeIdx = i; break; }
+      }
     }
     if (activeIdx >= 0) {
       var actRun = sorted[activeIdx];

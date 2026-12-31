@@ -219,8 +219,10 @@
 
   function writeJsonArray(key, arr) {
     try {
-      if (global.localStorage) global.localStorage.setItem(key, JSON.stringify(arr || []));
-    } catch (_) {}
+      if (!global.localStorage) return false;
+      global.localStorage.setItem(key, JSON.stringify(arr || []));
+      return true;
+    } catch (_) { return false; }
   }
 
   function loadTemplates(options) {
@@ -330,8 +332,7 @@
     };
     var idx = all.findIndex(function (x) { return x && x.id === id; });
     if (idx >= 0) all[idx] = record; else all.unshift(record);
-    writeJsonArray(ITEMS_KEY, all);
-    return record;
+    return writeJsonArray(ITEMS_KEY, all) ? record : null;
   }
 
   function softDeleteHandoverItem(id, options) {
@@ -548,8 +549,18 @@
     if (isEdit && tplOrItem.renderedText) previewTa.value = tplOrItem.renderedText;
     body.appendChild(App.UI.createFormGroup("移交文案预览（可微调）", previewTa));
 
-    var allSites = ((App.getData && App.getData().constructionSites) || []).filter(function (cs) {
-      return cs && !cs.deleted && cs.exitStatus !== "已撤场" && cs.status !== "已结束";
+    var scope = { orgId: ctx.orgId, projectId: ctx.projectId, squadId: ctx.activeSquadId };
+    var project = App.ProjectConfig;
+    var data = App.getData && App.getData();
+    var sites = data && Array.isArray(data.constructionSites) ? data.constructionSites : [];
+    var allSites = sites.filter(function (cs) {
+      return cs && !cs.deleted && !cs.deletedAt && !cs.archived && !cs.archivedAt &&
+        cs.exitStatus !== "已撤场" && cs.status !== "已结束" &&
+        (!project || project.matchesScope(cs, scope));
+    });
+    // 编辑旧移交时，已有的他队引用不能通过旧预览原文再次保存。
+    var crossScopeRefsRemoved = sites.some(function (cs) {
+      return cs && selectedRefIds.has(cs.id) && project && !project.matchesScope(cs, scope);
     });
     function drawConsList() {
       consBox.textContent = "";
@@ -604,7 +615,7 @@
     noteIn.addEventListener("input", updatePreview);
     drawConsList();
     syncFieldsVis();
-    if (!isEdit) updatePreview();
+    if (!isEdit || crossScopeRefsRemoved) updatePreview();
 
     var footer = document.createElement("div"); footer.style.cssText = "display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;width:100%;";
     var saveBtn = document.createElement("button"); saveBtn.type = "button"; saveBtn.className = "btn btn-outline"; saveBtn.textContent = "保存移交项";
@@ -632,6 +643,10 @@
         note: noteIn.value,
         renderedText: previewTa.value.trim()
       }, { projectConfig: ctx.config, squadId: ctx.activeSquadId });
+      if (!rec) {
+        App.UI.showToast("保存移交项失败，请检查本地存储后重试", "error");
+        return;
+      }
       close();
       if (andCopy && App.Utils && typeof App.Utils.copyText === "function") {
         App.Utils.copyText(rec.renderedText).then(function (ok) {

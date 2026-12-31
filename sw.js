@@ -1,5 +1,5 @@
 // 每次更新静态文件或标准数据时递增版本号，触发客户端平滑清理旧缓存
-const CACHE_NAME = "luzheng-workbench-cache-v2.6.157";
+const CACHE_NAME = "luzheng-workbench-cache-v2.6.157-recovery1";
 const LAYOUT_IMG_CACHE = "luzheng-layout-images-v1";
 const OWN_CACHE_PREFIXES = ["luzheng-workbench-cache-v", "luzheng-layout-images-v"];
 const NAV_TIMEOUT_MS = 2000;
@@ -150,20 +150,33 @@ self.addEventListener("message", function (event) {
 async function precacheCoreAssets() {
   const cacheExisted = await caches.has(CACHE_NAME);
   const cache = await caches.open(CACHE_NAME);
+  const canDiscard = !cacheExisted || (await cache.keys()).length === 0;
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const timer = controller
     ? setTimeout(function () { controller.abort(); }, INSTALL_FETCH_TIMEOUT_MS)
     : null;
   try {
-    // addAll 校验每个响应的成功状态并原子写入，单项失败不会覆盖旧资源。
-    await cache.addAll(CORE_ASSETS.map(function (assetUrl) {
-      return new Request(assetUrl, {
+    // 先校验整套响应，避免把错误页写进新版本缓存。
+    const assets = await Promise.all(CORE_ASSETS.map(async function (assetUrl) {
+      const url = new URL(assetUrl, self.registration.scope);
+      const request = new Request(url, {
         cache: "no-cache",
         signal: controller ? controller.signal : undefined
       });
+      const response = await fetch(request);
+      if (!isUsableStaticResponse(response, url, assetUrl === "./" || assetUrl === "./index.html")) {
+        throw new Error("预缓存资源不可用：" + assetUrl);
+      }
+      return { request, response };
     }));
+    const writes = await Promise.allSettled(assets.map(function (asset) {
+      return cache.put(asset.request, asset.response);
+    }));
+    const failure = writes.find(function (result) { return result.status === "rejected"; });
+    if (failure) throw failure.reason;
   } catch (error) {
-    if (!cacheExisted) {
+    if (controller) controller.abort();
+    if (canDiscard) {
       try { await caches.delete(CACHE_NAME); } catch (_) {
         // 清理失败也必须拒绝安装，保留原始异常。
       }
@@ -181,6 +194,54 @@ self.addEventListener("install", function (event) {
     return self.skipWaiting();
   }));
 });
+
+function isUsableStaticResponse(response, url, navigation) {
+  if (!response || !response.ok) return false;
+  const type = (response.headers.get("Content-Type") || "").toLowerCase();
+  if (navigation || /\.html?$/i.test(url.pathname)) return type.includes("text/html");
+  if (/\.m?js$/i.test(url.pathname)) return /(?:javascript|ecmascript)/.test(type);
+  if (/\.css$/i.test(url.pathname)) return type.includes("text/css");
+  if (/\.json$/i.test(url.pathname)) return /(?:\/|\+)json\b/.test(type);
+  if (/\.(?:png|svg)$/i.test(url.pathname)) return type.startsWith("image/");
+  return true;
+}
+
+let coreRepair = null;
+async function serveCurrentAssets(request, url) {
+  const navigation = request.mode === "navigate";
+  try {
+    const cache = await caches.open(CACHE_NAME);
+    const cached = await cache.match(request);
+    if (isUsableStaticResponse(cached, url, navigation)) return cached;
+
+    const core = !url.search && CORE_ASSETS.some(function (path) {
+      return new URL(path, self.registration.scope).href === url.href;
+    });
+    if (core) {
+      // 核心资源按整套发布重拉，避免把单个网络文件混入已有版本。
+      if ((await cache.keys()).length === 0 && !coreRepair) {
+        coreRepair = precacheCoreAssets().finally(function () { coreRepair = null; });
+      }
+      if (!coreRepair) throw new Error("当前版本缓存缺少核心资源");
+      await coreRepair;
+      const refreshed = await cache.match(request);
+      if (isUsableStaticResponse(refreshed, url, navigation)) return refreshed;
+    } else {
+      const response = await fetchWithTimeout(new Request(request.url, { cache: "no-cache" }),
+        navigation ? NAV_TIMEOUT_MS : INSTALL_FETCH_TIMEOUT_MS);
+      if (isUsableStaticResponse(response, url, navigation)) {
+        try { await cache.put(request, response.clone()); } catch (_) {}
+        return response;
+      }
+    }
+  } catch (_) {
+    // 资源未通过校验时返回明确的加载失败，由入口页提供恢复操作。
+  }
+  return new Response("当前版本资源不可用，请联网后重新加载。", {
+    status: 503,
+    headers: { "Content-Type": "text/plain; charset=utf-8" }
+  });
+}
 
 // 激活阶段清理旧版本缓存并立即接管所有页面，避免手机长期停留在旧版本
 self.addEventListener("activate", function (event) {
@@ -207,8 +268,8 @@ self.addEventListener("activate", function (event) {
 
 // Local-First 弱网秒开策略（防隧道 Lie-fi 白屏）：
 // - 外域请求（百度地图/GitHub Gist API 等）直接放行，绝不阻断或缓存
-// - 导航请求（mode === 'navigate'）：Cache-First + ignoreSearch:true，仅本地无缓存时走 <=2s 短超时网络
-// - 同源静态资源：Cache-First（版本升级靠递增 CACHE_NAME 并在 activate 清理旧缓存）
+// - 导航与同源静态请求使用当前版本缓存，保留查询参数。
+// - 同源静态资源：Cache-First，激活时清理本应用旧版本。
 self.addEventListener("fetch", function (event) {
   if (event.request.method !== "GET") {
     return;
@@ -237,66 +298,5 @@ self.addEventListener("fetch", function (event) {
     return;
   }
 
-  if (event.request.mode === "navigate") {
-    event.respondWith(
-      caches.match("./index.html", { ignoreSearch: true }).then(function (cachedIndex) {
-        if (cachedIndex) {
-          return cachedIndex;
-        }
-        return caches.match(event.request, { ignoreSearch: true }).then(function (cachedReq) {
-          if (cachedReq) {
-            return cachedReq;
-          }
-          return fetchWithTimeout(new Request(event.request.url, { cache: "no-cache" }), NAV_TIMEOUT_MS)
-            .then(function (networkResponse) {
-              if (networkResponse && networkResponse.status === 200) {
-                const clone = networkResponse.clone();
-                caches.open(CACHE_NAME).then(function (cache) {
-                  cache.put("./index.html", clone);
-                });
-              }
-              return networkResponse;
-            })
-            .catch(function () {
-              return caches.match("./index.html", { ignoreSearch: true }).then(function (fallback) {
-                return fallback || new Response("当前处于离线状态且未找到本地缓存资源。", {
-                  status: 503,
-                  headers: { "Content-Type": "text/plain; charset=utf-8" }
-                });
-              });
-            });
-        });
-      })
-    );
-    return;
-  }
-
-  event.respondWith(
-    caches.match(event.request).then(function (cached) {
-      if (cached) {
-        return cached;
-      }
-      return caches.match(event.request, { ignoreSearch: true }).then(function (cachedIgnoreSearch) {
-        if (cachedIgnoreSearch) {
-          return cachedIgnoreSearch;
-        }
-        return fetchWithTimeout(new Request(event.request.url, { cache: "no-cache" }), INSTALL_FETCH_TIMEOUT_MS)
-          .then(function (networkResponse) {
-            if (networkResponse && networkResponse.status === 200) {
-              const clone = networkResponse.clone();
-              caches.open(CACHE_NAME).then(function (cache) {
-                cache.put(event.request, clone);
-              });
-            }
-            return networkResponse;
-          })
-          .catch(function () {
-            return new Response("当前处于离线状态且未找到本地缓存资源。", {
-              status: 503,
-              headers: { "Content-Type": "text/plain; charset=utf-8" }
-            });
-          });
-      });
-    })
-  );
+  event.respondWith(serveCurrentAssets(event.request, url));
 });

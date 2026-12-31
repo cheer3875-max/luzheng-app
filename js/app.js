@@ -570,6 +570,119 @@
     }
   };
 
+  function renderMainDataRecovery(main) {
+    const panel = document.createElement("section");
+    panel.className = "card section-stack";
+    panel.setAttribute("role", "alert");
+    panel.style.border = "2px solid var(--danger, #dc2626)";
+    const title = document.createElement("strong");
+    title.textContent = "主业务数据无法读取，已进入只读恢复保护";
+    const note = document.createElement("p");
+    note.textContent = "本地原始记录已保留，自动写盘和云同步已暂停。";
+    panel.append(title, note);
+    const store = App.Storage;
+    const raw = store.getDamagedMainDataText();
+    function action(label, fn, target = panel) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-outline";
+      button.textContent = label;
+      button.addEventListener("click", function () {
+        Promise.resolve().then(fn).catch(function (error) {
+          note.textContent = error && error.message ? error.message : "操作失败，请重试";
+        });
+      });
+      target.appendChild(button);
+    }
+    function restore(payload) {
+      if (store.restoreMainData(payload, raw)) {
+        global.location.reload();
+      }
+    }
+    if (typeof raw === "string") {
+      action("导出原始损坏文本备份", function () {
+        App.Utils.triggerBlobDownload(raw, "luzheng-main-data-damaged.txt", "text/plain;charset=utf-8");
+      });
+      const recovery = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "尝试从云端/备份恢复";
+      recovery.appendChild(summary);
+      action("从云端拉取备份", async function () {
+        if (!App.Sync || typeof App.Sync.fetchRecoverySnapshot !== "function") throw new Error("云恢复功能尚未就绪");
+        const payload = await App.Sync.fetchRecoverySnapshot();
+        if (!payload) throw new Error("云端没有可用备份");
+        if (global.confirm("用这份云备份恢复本地主库？建议先导出原始损坏文本。")) restore(payload);
+      }, recovery);
+      const filePicker = document.createElement("input");
+      filePicker.type = "file";
+      filePicker.accept = ".json,application/json";
+      filePicker.setAttribute("aria-label", "选择本地 JSON 备份");
+      filePicker.addEventListener("change", function () {
+        const file = filePicker.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = function () {
+          try {
+            const payload = JSON.parse(String(reader.result));
+            if (global.confirm("用选中的备份恢复本地主库？建议先导出原始损坏文本。")) restore(payload);
+          } catch (error) {
+            note.textContent = error.message || "备份恢复失败";
+          }
+        };
+        reader.onerror = function () { note.textContent = "无法读取所选文件，请重试。"; };
+        reader.readAsText(file);
+        filePicker.value = "";
+      });
+      recovery.appendChild(filePicker);
+      panel.appendChild(recovery);
+      action("确认风险后手动重置", function () {
+        if (global.confirm("重置会清空当前设备的主业务数据。是否继续？") &&
+            global.confirm("请确认已导出原始文本，并确定现在重置本地主库。")) restore(store.createEmptyData());
+      });
+    } else {
+      action("重新读取本地数据", function () { App.reloadStateFromStorage(); });
+    }
+    main.replaceChildren(panel);
+    const fab = document.getElementById("global-fab");
+    if (fab) fab.hidden = true;
+  }
+
+  function showStartupFailure(message) {
+    if (typeof global.showAppStartupRecovery === "function") {
+      global.showAppStartupRecovery(message);
+      return;
+    }
+    // 兼容已缓存的旧入口页。
+    const main = document.getElementById("main-content");
+    if (main) {
+      main.textContent = message;
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.textContent = "重新加载页面";
+      retry.addEventListener("click", function () { global.location.reload(); });
+      main.appendChild(retry);
+      const repair = document.createElement("button");
+      repair.type = "button";
+      repair.textContent = "仅清静态缓存重拉（不删本地业务数据）";
+      repair.addEventListener("click", async function () {
+        try {
+          if (global.navigator && global.navigator.onLine === false) throw new Error("请联网后再重拉静态资源。");
+          if (global.caches) {
+            const keys = await global.caches.keys();
+            await Promise.all(keys.filter(function (key) {
+              return key.indexOf("luzheng-workbench-cache-v") === 0;
+            }).map(function (key) { return global.caches.delete(key); }));
+          }
+          global.location.reload();
+        } catch (error) {
+          repair.textContent = error.message || "静态缓存清理失败，请重试";
+        }
+      });
+      main.appendChild(repair);
+    }
+    if (typeof global.hideAppSplash === "function") global.hideAppSplash();
+  }
+
   /**
    * 按当前选中的底部 Tab 渲染对应模块内容。
    * @returns {void}
@@ -578,7 +691,12 @@
     const main = document.getElementById("main-content");
     const subtitle = document.getElementById("top-subtitle");
     if (!main) {
-      return;
+      return false;
+    }
+    if (App.Storage && typeof App.Storage.isMainDataProtected === "function" && App.Storage.isMainDataProtected()) {
+      renderMainDataRecovery(main);
+      if (typeof global.markAppRendered === "function") global.markAppRendered();
+      return true;
     }
 
     if (subtitle) {
@@ -610,39 +728,23 @@
       }
     });
 
-    main.textContent = "";
     const mod = App.Modules && App.Modules[state.activeTab];
-    if (mod && typeof mod.render === "function") {
-      try {
-        mod.render(main);
-      } catch (err) {
-        console.error("[renderCurrentTab]", state.activeTab, err);
-        const card = document.createElement("div");
-        card.className = "card";
-        card.style.cssText = "margin:16px;padding:16px;border:1px solid var(--danger,#dc2626);background:rgba(220,38,38,0.06);color:var(--text-primary);";
-        const title = document.createElement("div");
-        title.style.cssText = "font-weight:700;color:var(--danger,#dc2626);margin-bottom:6px;";
-        title.textContent = "页面渲染异常（" + state.activeTab + " · " + APP_VERSION + "）";
-        const msg = document.createElement("div");
-        msg.style.cssText = "font-size:13px;word-break:break-all;margin-bottom:10px;";
-        msg.textContent = (err && err.message) ? String(err.message) : String(err);
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "btn btn-sm btn-primary";
-        btn.textContent = "刷新重试";
-        btn.addEventListener("click", function () {
-          if (global.location && typeof global.location.reload === "function") {
-            global.location.reload();
-          }
-        });
-        card.appendChild(title);
-        card.appendChild(msg);
-        card.appendChild(btn);
-        main.appendChild(card);
-      }
+    if (!mod || typeof mod.render !== "function") {
+      showStartupFailure("当前页面的核心模块未加载，请重新加载页面。");
+      return false;
+    }
+    main.textContent = "";
+    try {
+      mod.render(main);
+    } catch (err) {
+      console.error("[renderCurrentTab]", state.activeTab, err);
+      showStartupFailure("页面渲染异常（" + state.activeTab + " · " + APP_VERSION + "）：" + (err && err.message ? err.message : String(err)));
+      return false;
     }
 
-    App.updateFabState();
+    runOptionalStartupStep("快捷操作", App.updateFabState);
+    if (typeof global.markAppRendered === "function") global.markAppRendered();
+    return true;
   };
 
   /**
@@ -2194,54 +2296,71 @@
    * @returns {void}
    */
   function init() {
+    try {
+      initWorkBench();
+    } catch (error) {
+      console.error("[init]", error);
+      showStartupFailure("启动异常：" + (error && error.message ? error.message : String(error)));
+    }
+  }
+
+  function runOptionalStartupStep(label, fn) {
+    try { fn(); } catch (error) { console.error("[init] " + label, error); }
+  }
+
+  function initWorkBench() {
     App.Storage.setErrorListener(function (message) {
-      App.UI.showGlobalAlert(message);
+      if (App.UI && typeof App.UI.showGlobalAlert === "function") App.UI.showGlobalAlert(message);
     });
 
-    // 捕获安卓浏览器的 PWA 安装事件，供用户在“备份/恢复”中一键安装到桌面
-    global.addEventListener("beforeinstallprompt", function (event) {
-      event.preventDefault();
-      state.deferredInstallPrompt = event;
+    runOptionalStartupStep("安装提示", function () {
+      global.addEventListener("beforeinstallprompt", function (event) {
+        event.preventDefault();
+        state.deferredInstallPrompt = event;
+      });
     });
-
-    state.themeMode = loadThemeMode();
-    applyTheme();
-    applyUiScale(loadUiScale());
+    runOptionalStartupStep("主题与显示缩放", function () {
+      state.themeMode = loadThemeMode();
+      applyTheme();
+      applyUiScale(loadUiScale());
+    });
     state.data = App.Storage.loadData();
-    state.quickTags = App.Storage.loadQuickTags();
-    state.shiftReminders = App.Storage.loadShiftReminders();
-    state.vehicles = App.Storage.loadVehicles();
-    state.serviceAreas = App.Storage.loadServiceAreas ? App.Storage.loadServiceAreas() : [];
-    state.weekdayReminders = App.Storage.loadWeekdayReminders();
+    runOptionalStartupStep("快捷标签", function () { state.quickTags = App.Storage.loadQuickTags(); });
+    runOptionalStartupStep("班次提醒", function () { state.shiftReminders = App.Storage.loadShiftReminders(); });
+    runOptionalStartupStep("车辆配置", function () { state.vehicles = App.Storage.loadVehicles(); });
+    runOptionalStartupStep("服务区配置", function () {
+      state.serviceAreas = App.Storage.loadServiceAreas ? App.Storage.loadServiceAreas() : [];
+    });
+    runOptionalStartupStep("固定日提醒", function () { state.weekdayReminders = App.Storage.loadWeekdayReminders(); });
 
-    // 启动时静默检查固定工作周期变化（跨日/跨自然周/跨自然月自动重置）
-    if (App.Modules && App.Modules.routine && typeof App.Modules.routine.checkAndResetCycles === "function") {
-      App.Modules.routine.checkAndResetCycles({ silent: true });
-    }
+    const protectedData = App.Storage.isMainDataProtected && App.Storage.isMainDataProtected();
+    if (!protectedData) runOptionalStartupStep("固定工作周期检查", function () {
+      if (App.Modules && App.Modules.routine && typeof App.Modules.routine.checkAndResetCycles === "function") {
+        App.Modules.routine.checkAndResetCycles({ silent: true });
+      }
+    });
 
-    bindGlobalEvents();
-    updateUrgentBadge();
-    updateBackupReminderDot();
+    runOptionalStartupStep("全局事件", bindGlobalEvents);
+    if (!protectedData) runOptionalStartupStep("底部角标", updateUrgentBadge);
+    runOptionalStartupStep("备份提醒", updateBackupReminderDot);
     App.renderCurrentTab();
-    // 主视图首次渲染完成后立即平滑隐藏内联启动等待页
-    if (typeof global.hideAppSplash === "function") {
-      global.hideAppSplash();
-    }
+    if (typeof global.hideAppSplash === "function") global.hideAppSplash();
     // 延后启动云同步与只读看板后台轮询，避免与首屏资源抢占带宽
     global.setTimeout(function () {
-      if (App.Sync && typeof App.Sync.init === "function") {
-        App.Sync.init();
-      }
-      if (App.RealtimeDashboard && typeof App.RealtimeDashboard.init === "function") {
-        App.RealtimeDashboard.init();
-      }
+      if (protectedData) return;
+      runOptionalStartupStep("云同步", function () {
+        if (App.Sync && typeof App.Sync.init === "function") App.Sync.init();
+      });
+      runOptionalStartupStep("实时看板", function () {
+        if (App.RealtimeDashboard && typeof App.RealtimeDashboard.init === "function") App.RealtimeDashboard.init();
+      });
     }, 1500);
-    if (App.ImageStore && typeof App.ImageStore.requestPersistence === "function") {
-      App.ImageStore.requestPersistence();
-    }
-    if (navigator && navigator.storage && typeof navigator.storage.persist === "function") {
-      navigator.storage.persist().catch(function () {});
-    }
+    runOptionalStartupStep("存储持久化", function () {
+      if (App.ImageStore && typeof App.ImageStore.requestPersistence === "function") App.ImageStore.requestPersistence();
+      if (navigator && navigator.storage && typeof navigator.storage.persist === "function") {
+        navigator.storage.persist().catch(function () {});
+      }
+    });
     // 首屏后浏览器空闲期后台静默预热静态数据（兼容 iOS Safari setTimeout 兜底）
     const scheduleIdleWarm = function (fn) {
       if (typeof global.requestIdleCallback === "function") {
@@ -2257,8 +2376,10 @@
         }
       } catch (_) {}
     });
-    registerServiceWorker();
-    global.setTimeout(maybeShowWhatsNewModal, 450);
+    runOptionalStartupStep("离线服务", registerServiceWorker);
+    if (!protectedData) global.setTimeout(function () {
+      runOptionalStartupStep("版本提示", maybeShowWhatsNewModal);
+    }, 450);
   }
 
   App.openDataBackupModal = openDataBackupModal;

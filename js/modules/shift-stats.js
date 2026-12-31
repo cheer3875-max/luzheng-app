@@ -2309,11 +2309,11 @@
    * 实时将当前草稿写入 localStorage 独立暂存键（luzheng_shift_draft），
    * 并经 650ms 防抖后弹出 1.5 秒非阻塞轻提示“数据已暂存”。
    * @param {{silent?: boolean}} [options] - silent 为 true 时仅静默写入不弹提示
-   * @returns {void}
+   * @returns {boolean} 草稿是否写入成功
    */
   function persistDraft(options) {
     if (!draft || !App.Storage || typeof App.Storage.saveShiftDraft !== "function") {
-      return;
+      return false;
     }
     draft._updatedAt = Date.now();
     const ok = App.Storage.saveShiftDraft(draft);
@@ -2321,7 +2321,7 @@
       App.Sync.notifyLocalMutation("shift-draft");
     }
     if (!ok || (options && options.silent)) {
-      return;
+      return Boolean(ok);
     }
     cancelDraftToast();
     draftToastTimer = global.setTimeout(function () {
@@ -2330,6 +2330,7 @@
         App.UI.showToast("数据已暂存", "info", { duration: 1500, key: "shift-draft-saved" });
       }
     }, 650);
+    return true;
   }
 
   // 车辆管理、故障报修与里程计算引擎已独立拆至 js/modules/shift-vehicles.js
@@ -2948,6 +2949,7 @@
     return {
       editingId: typeof raw.editingId === "string" && raw.editingId ? raw.editingId : null,
       date: typeof raw.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.date) ? raw.date : base.date,
+      shiftId: typeof raw.shiftId === "string" ? raw.shiftId.trim() : "",
       shiftKey: SHIFT_MAP[raw.shiftKey] ? raw.shiftKey : base.shiftKey,
       shiftLocked: Boolean(raw.shiftLocked),
       vehicles: vehicles,
@@ -2984,6 +2986,15 @@
       draft.dailySummary = normalizeDailySummary(draft);
     }
     return draft;
+  }
+
+  function getPatrolShiftContext(current = ensureDraft()) {
+    return {
+      shiftId: current.shiftId || "",
+      shiftDate: current.date,
+      shiftType: current.shiftKey,
+      acceptedAt: current.acceptedAt
+    };
   }
 
   /**
@@ -4318,6 +4329,7 @@
         dutySetupFromActive = false;
         current.date = App.Utils.formatDateOnly(new Date());
         current.shiftKey = selectedIdleShiftKey || inferDefaultShiftKey();
+        current.shiftId = "";
         current.crewName = selectedIdleCrew;
         current.handoverFromCrew = lastHist ? String(lastHist.crewName || "") : "";
         current.acceptedAt = new Date().toISOString();
@@ -4515,7 +4527,7 @@
         const embHost = patrolPanel.querySelector("#shift-route-embedded-host");
         if (embHost && App.PatrolRouteUI && typeof App.PatrolRouteUI.renderInlineTimeline === "function") {
           embHost.textContent = "";
-          App.PatrolRouteUI.renderInlineTimeline(embHost);
+          App.PatrolRouteUI.renderInlineTimeline(embHost, getPatrolShiftContext(current));
         }
       }
       refreshDualTabBadges();
@@ -4895,7 +4907,8 @@
 
       // 将「第N趟巡查未开始 / 进行中 / 已结束」上移至「中班 往广州」右侧
       if (App.PatrolRouteUI && typeof App.PatrolRouteUI.getShiftTripStatusSummary === "function") {
-        const tripSum = App.PatrolRouteUI.getShiftTripStatusSummary(current.shiftId || "", current.date || "", activeShift.name || "");
+        const shift = getPatrolShiftContext(current);
+        const tripSum = App.PatrolRouteUI.getShiftTripStatusSummary(shift.shiftId, shift.shiftDate, shift.shiftType, shift.acceptedAt);
         const tripBadge = document.createElement("span");
         tripBadge.setAttribute("data-trip-status-badge", "1");
         tripBadge.className = "pr-status-tag " + (tripSum.statusKey === "active" ? "is-active" : "is-idle");
@@ -5264,21 +5277,25 @@
         current.vehicles[0].name = chosenVeh;
         current.vehicles[0].startKm = startKmRaw;
         if (!dutySetupFromActive) {
-          current.shiftId = "sh_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1000);
+          if (!current.shiftId) current.shiftId = "sh_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1000);
           if (App.PatrolRouteUI && typeof App.PatrolRouteUI.startFreshRunForShift === "function") {
-            App.PatrolRouteUI.startFreshRunForShift({
-              shiftId: current.shiftId,
-              shiftDate: current.date || App.Utils.formatDateOnly(new Date()),
-              shiftType: current.shiftKey || "",
+            const run = App.PatrolRouteUI.startFreshRunForShift({
+              ...getPatrolShiftContext(current),
               plateNo: chosenVeh
             });
+            if (!run) return;
           }
         }
-        dutySetupFromActive = false;
+        const wasShiftLocked = current.shiftLocked;
         current.shiftLocked = true;
+        if (!persistDraft({ silent: true })) {
+          current.shiftLocked = wasShiftLocked;
+          App.UI.showToast("当班草稿保存失败，请重试", "error");
+          return;
+        }
+        dutySetupFromActive = false;
         lockedRouteExpanded = true;
         saveDutyStatus("active");
-        persistDraft();
         App.renderCurrentTab();
         App.UI.showToast("已开始巡查，已展开新巡查路线与沿线施工 / 事件", "success");
       });
@@ -5301,7 +5318,7 @@
       routeHost.className = "shift-route-expanded-body";
       // 仅保留统一「巡查路线 + 站间施工/闭环事件跟踪」，移除下方重复的施工/事件双 tab 模块
       if (App.PatrolRouteUI && typeof App.PatrolRouteUI.renderInlineTimeline === "function") {
-        App.PatrolRouteUI.renderInlineTimeline(routeHost);
+        App.PatrolRouteUI.renderInlineTimeline(routeHost, getPatrolShiftContext(current));
       } else {
         App.Modules["patrol-checks"].renderShiftRoutePlanner(routeHost, {
           locked: true,
@@ -7136,7 +7153,8 @@
             };
 
             if (App.PatrolRouteUI && typeof App.PatrolRouteUI.archiveActiveRunsForShift === "function") {
-              App.PatrolRouteUI.archiveActiveRunsForShift(current.shiftId || "");
+              const shift = getPatrolShiftContext(current);
+              if (App.PatrolRouteUI.archiveActiveRunsForShift(shift.shiftId, shift) === null) return;
             }
             if (!Array.isArray(data.shiftHistory)) {
               data.shiftHistory = [];
@@ -7562,6 +7580,10 @@
 
   App.Modules = App.Modules || {};
   App.Modules["shift-stats"] = {
+    getActivePatrolShiftContext: function () {
+      const current = ensureDraft();
+      return current.shiftLocked ? getPatrolShiftContext(current) : null;
+    },
     saveLastCrewName: saveLastCrewName,
     isDutyPhoneLocked: isDutyPhoneLocked,
     persistDraft: persistDraft,

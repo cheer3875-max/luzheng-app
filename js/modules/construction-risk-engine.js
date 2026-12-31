@@ -84,8 +84,8 @@
     if (minM === null || maxM === null) return { laneCount: defCount, spansTransition: false, transitionLabel: "" };
     var lc = String(lineCode || "").toUpperCase();
     var hit4 = rc.laneCountZones.find(function (z) {
-      if (!z || z.laneCount <= defCount) return false;
-      if (z.lineCode && lc && String(z.lineCode).toUpperCase() !== lc) return false;
+      if (!z || !Number.isFinite(z.laneCount) || z.laneCount <= 0) return false;
+      if (z.lineCode && String(z.lineCode).toUpperCase() !== lc) return false;
       return maxM >= z.minM && minM <= z.maxM;
     });
     if (!hit4) return { laneCount: defCount, spansTransition: false, transitionLabel: "" };
@@ -206,7 +206,7 @@
     var laneCountInfo = resolveLaneCount(stake.minM, stake.maxM, cfg, site && site.lineCode);
     var lanesRaw = parseLaneOccupancy(site && site.lanes);
     var lanes = Object.assign({}, lanesRaw, laneCountInfo, {
-      laneOverflow: laneCountInfo.laneCount < 4 && lanesRaw.occupied.indexOf(4) !== -1
+      laneOverflow: lanesRaw.occupied.some(function (lane) { return lane > laneCountInfo.laneCount; })
     });
     var time = parseConstructionTime(site && site.schedule, site, ctx.nowMs, cfg);
     var features = detectFeatureTags(site, stake);
@@ -238,7 +238,7 @@
     if (lanes.emergency && lanes.occupied.length === 0 && !lanes.closure && score === 0) addScore("emergencyOnly", "仅占应急车道", w.emergencyOnly);
 
     if (stake.isReversed) warnings.push("起止桩号反向");
-    if (lanes.laneOverflow) warnings.push("车道数异常（3车道区填4车道）");
+    if (lanes.laneOverflow) warnings.push("车道数异常（填写的车道超出本路段车道数）");
     if (lanes.unparsed && site && site.lanes) warnings.push("未解析车道");
     if (stake.lengthKm > cfg.maxSegmentLengthKm) warnings.push("作业段超长（" + stake.lengthKm + "km）");
     if (!site || !site.direction) warnings.push("缺方向");
@@ -273,63 +273,160 @@
     };
   }
 
-  function directionsConflict(d1, d2) {
-    var a = String(d1 || "").trim();
-    var b = String(d2 || "").trim();
-    if (!a || !b) return true;
-    if (/双向|两侧/.test(a) || /双向|两侧/.test(b)) return true;
-    return a === b;
+  /**
+   * 将明确日期和作业时间整理成半开区间。日期范围加时段表示每天作业；
+   * 两端分别给出日期和时间时表示连续施工。
+   */
+  function parseConflictSchedule(site) {
+    var dateSize = 1440;
+    var datePattern = "\\d{4}[./-]\\d{1,2}[./-]\\d{1,2}";
+    var clockPattern = "\\d{1,2}:\\d{2}(?:[:：]\\d{2})?";
+    var separator = "\\s*[-–—~～至到]\\s*";
+    var text = String(site.schedule || "").replace(/年|月/g, "-").replace(/日/g, " ")
+      .replace(/：/g, ":").replace(/－/g, "-");
+    function day(value) {
+      var parts = value.split(/[./-]/).map(Number);
+      var iso = parts[0] + "-" + String(parts[1]).padStart(2, "0") + "-" + String(parts[2]).padStart(2, "0");
+      var ms = Date.parse(iso + "T00:00:00Z");
+      return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === iso ? ms / 86400000 : null;
+    }
+    function minute(value, end) {
+      var parts = value.split(":").map(Number);
+      var h = parts[0], m = parts[1], seconds = parts[2] || 0;
+      if (end && h === 24 && m === 0 && seconds === 0) return dateSize;
+      return h < 24 && m < 60 && seconds < 60 ? 60 * h + m + seconds / 60 : null;
+    }
+    var explicit = text.trim().match(new RegExp("^(" + datePattern + ")[T\\s]+(" + clockPattern + ")" +
+      separator + "(" + datePattern + ")[T\\s]+(" + clockPattern + ")$"));
+    if (explicit) {
+      var startDay = day(explicit[1]), endDay = day(explicit[3]);
+      var start = minute(explicit[2], false), end = minute(explicit[4], true);
+      if (startDay === null || endDay === null || start === null || end === null) return [];
+      var to = (endDay - startDay) * dateSize + end;
+      return to > start ? [{ first: startDay, last: startDay, from: start, to: to }] : [];
+    }
+
+    var dateHits = Array.from(text.matchAll(new RegExp(datePattern, "g")));
+    var clockIndex = text.search(new RegExp(clockPattern));
+    if (dateHits.length > 1 && clockIndex >= 0 && clockIndex < dateHits[1].index) {
+      if (clockIndex < dateHits[0].index) return [];
+      var byDate = [];
+      for (var i = 0; i < dateHits.length; i += 1) {
+        var endIndex = i + 1 < dateHits.length ? dateHits[i + 1].index : text.length;
+        var daySchedule = parseConflictSchedule({ schedule: text.slice(dateHits[i].index, endIndex) });
+        if (!daySchedule.length) return [];
+        byDate = byDate.concat(daySchedule);
+      }
+      return byDate;
+    }
+    var dates = dateHits.map(function (hit) { return hit[0]; });
+    if (!dates.length) dates = String(site.date || "").match(new RegExp(datePattern, "g")) || [];
+    if (!dates.length || dates.length > 2) return [];
+    var first = day(dates[0]), last = day(dates[dates.length - 1]);
+    if (first === null || last === null || last < first) return [];
+    var clocks = text.match(new RegExp(clockPattern, "g")) || [];
+    var intervals = [];
+    var pair = new RegExp("(" + clockPattern + ")" + separator + "(" + clockPattern + ")", "g");
+    var match;
+    while ((match = pair.exec(text)) !== null) {
+      var lo = minute(match[1], false), hi = minute(match[2], true);
+      if (lo === null || hi === null || lo === hi) return [];
+      intervals.push({ first: first, last: last, from: lo, to: hi < lo ? hi + dateSize : hi });
+    }
+    return intervals.length * 2 === clocks.length ? intervals : [];
   }
 
-  function detectConstructionConflicts(sites, cfg) {
-    var rc = getRiskConfig(cfg);
-    var minGap = Number(rc.conflictMinGapM) || 0;
-    var list = (Array.isArray(sites) ? sites : []).filter(function (s) { return s && !s.deleted; });
+  function schedulesOverlap(left, right) {
+    return left.some(function (a) {
+      return right.some(function (b) {
+        // 对跨夜和重复作业，求两个日期窗内可产生交集的整数日偏移。
+        var earliest = Math.max(b.first - a.last, Math.floor((a.from - b.to) / 1440) + 1);
+        var latest = Math.min(b.last - a.first, Math.ceil((a.to - b.from) / 1440) - 1);
+        return earliest <= latest;
+      });
+    });
+  }
+
+  function collectConstructionConflicts(sites, context) {
+    var ctx = context || {};
+    var project = App.ProjectConfig;
+    var active = project && typeof project.getActiveProjectContext === "function"
+      ? project.getActiveProjectContext(ctx.projectConfig) : null;
+    var config = ctx.projectConfig || (active && active.config);
+    var scope = ctx.scope || (active && { orgId: active.orgId, projectId: active.projectId, squadId: active.activeSquadId }) || {};
+    var groups = new Map();
     var conflicts = [];
-    for (var i = 0; i < list.length; i++) {
-      var a = list[i];
-      var sa = parseStakeInfo(a.stake);
-      if (!sa.valid) continue;
-      for (var j = i + 1; j < list.length; j++) {
-        var b = list[j];
-        var sb = parseStakeInfo(b.stake);
-        if (!sb.valid) continue;
-        if (!directionsConflict(a.direction, b.direction)) continue;
-        var overlapStart = Math.max(sa.minM, sb.minM);
-        var overlapEnd = Math.min(sa.maxM, sb.maxM);
-        var gap = overlapStart <= overlapEnd ? 0 : (overlapStart - overlapEnd);
-        if (gap <= minGap) {
-          var la = parseLaneOccupancy(a.lanes);
-          var lb = parseLaneOccupancy(b.lanes);
-          var sameLane = la.occupied.some(function (ln) { return lb.occupied.indexOf(ln) !== -1; });
+    var confirmed = new Set();
+    var pending = new Set();
+    (Array.isArray(sites) ? sites : []).forEach(function (site) {
+      if (!site || site.deleted || site.deletedAt) return;
+      var hasScopeConfig = (!site.orgId || site.orgId === scope.orgId) &&
+        (!site.projectId || site.projectId === scope.projectId);
+      var line = project && hasScopeConfig && typeof project.resolveConstructionLine === "function"
+        ? project.resolveConstructionLine(site.lineCode, site.stake, config)
+        : String(site.lineCode || "").trim().toUpperCase();
+      var explicitDirection = String(site.directionCode || "").trim().toLowerCase();
+      var direction = project && hasScopeConfig && typeof project.resolveConstructionDirection === "function"
+        ? (project.resolveConstructionDirection(site.directionCode, config) ||
+        project.resolveConstructionDirection(site.direction, config))
+        : (explicitDirection ? { code: explicitDirection, both: false } : null);
+      var stake = parseStakeInfo(site.stake);
+      if (!line || !direction || !stake.valid) return;
+      var key = JSON.stringify([site.orgId || scope.orgId, site.projectId || scope.projectId,
+        site.squadId || scope.squadId, line]);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push({ site: site, direction: direction, stake: stake, time: parseConflictSchedule(site) });
+    });
+    groups.forEach(function (group) {
+      for (var i = 0; i < group.length; i++) {
+        var a = group[i];
+        for (var j = i + 1; j < group.length; j++) {
+          var b = group[j];
+          if (a.direction.code !== b.direction.code && !a.direction.both && !b.direction.both) continue;
+          var overlapStart = Math.max(a.stake.minM, b.stake.minM);
+          var overlapEnd = Math.min(a.stake.maxM, b.stake.maxM);
+          if (overlapStart > overlapEnd) continue;
+          if (!a.time.length || !b.time.length) {
+            pending.add(a.site);
+            pending.add(b.site);
+            continue;
+          }
+          if (!schedulesOverlap(a.time, b.time)) continue;
+          var la = parseLaneOccupancy(a.site.lanes);
+          var lb = parseLaneOccupancy(b.site.lanes);
+          confirmed.add(a.site);
+          confirmed.add(b.site);
           conflicts.push({
-            idA: a.id, idB: b.id,
-            stakeA: a.stake, stakeB: b.stake,
-            type: gap === 0 ? "overlap" : "gap",
-            overlapKm: gap === 0 ? Math.round(((overlapEnd - overlapStart) / 1000) * 100) / 100 : 0,
-            gapM: gap,
-            sameLane: sameLane
+            idA: a.site.id, idB: b.site.id, stakeA: a.site.stake, stakeB: b.site.stake,
+            type: "overlap", overlapKm: Math.round((overlapEnd - overlapStart) / 10) / 100,
+            gapM: 0, sameLane: la.occupied.some(function (lane) { return lb.occupied.indexOf(lane) !== -1; })
           });
         }
       }
-    }
-    return conflicts;
+    });
+    return { conflicts: conflicts, confirmed: confirmed, pending: pending };
+  }
+
+  function detectConstructionConflicts(sites, cfg) {
+    return collectConstructionConflicts(sites, cfg).conflicts;
   }
 
   function analyzeConstructionBatch(sites, context) {
     var list = Array.isArray(sites) ? sites : [];
     var byId = {};
-    var conflicts = detectConstructionConflicts(list, context && context.config);
-    var conflictIds = new Set();
-    conflicts.forEach(function (c) { conflictIds.add(c.idA); conflictIds.add(c.idB); });
+    var pairs = collectConstructionConflicts(list, context);
+    var conflicts = pairs.conflicts;
+    var conflictWeight = getRiskConfig(context && context.config).weights.conflict;
     var summary = { total: list.length, p1: 0, conflicts: conflicts.length, overnight: 0, overdue: 0, warnings: 0, recordOnlyHigh: 0 };
     list.forEach(function (s) {
       if (!s) return;
       var an = analyzeConstruction(s, context);
-      if (conflictIds.has(s.id)) {
+      if (pairs.pending.has(s)) an.warnings.push("时段缺失，冲突待核实");
+      if (pairs.confirmed.has(s)) {
         an.warnings.push("存在时空冲突");
-        an.riskScore = Math.min(100, an.riskScore + 25);
+        an.riskScore = Math.min(100, an.riskScore + conflictWeight);
         an.riskLevel = "P1";
+        an.scoreBreakdown.push({ id: "conflict", label: "存在时空冲突", pts: conflictWeight });
         if (an.riskTagIds.indexOf("conflict") === -1) an.riskTagIds.push("conflict");
       }
       if (an.riskLevel === "P1") summary.p1 += 1;

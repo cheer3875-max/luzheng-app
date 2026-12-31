@@ -210,10 +210,31 @@
   function loadOverviewCache() {
     var raw = readJsonSafe(CACHE_KEY, null);
     if (!raw || typeof raw !== "object") return { updatedAt: 0, squads: {} };
+    var squads = Object.create(null);
+    var cachedSquads = raw.squads && typeof raw.squads === "object" ? raw.squads : {};
+    Object.keys(cachedSquads).forEach(function (id) {
+      var summary = normalizeCachedSummary(cachedSquads[id]);
+      if (summary) squads[id] = summary;
+    });
     return {
       updatedAt: Number(raw.updatedAt) || 0,
-      squads: raw.squads && typeof raw.squads === "object" ? raw.squads : {}
+      squads: squads
     };
+  }
+
+  function normalizeCachedSummary(summary) {
+    if (!summary || typeof summary !== "object" || Array.isArray(summary)) return null;
+    var normalized = Object.assign({}, summary);
+    ["allIssues", "openIssues", "activeSites", "serviceAreas", "stakeSamples"].forEach(function (key) {
+      if (Array.isArray(normalized[key])) {
+        normalized[key] = normalized[key].filter(function (row) {
+          return row && typeof row === "object" && !Array.isArray(row);
+        });
+      } else {
+        delete normalized[key];
+      }
+    });
+    return normalized;
   }
 
   function saveOverviewCache(cache) {
@@ -1706,6 +1727,30 @@
     var overlay = document.createElement("div");
     overlay.id = "rd-cockpit-overlay";
     overlay.className = "rd-cockpit-overlay";
+    var fixedHeader = document.createElement("div");
+    fixedHeader.className = "rd-cockpit-fixed-header";
+    var closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "rd-icon-btn";
+    closeBtn.title = "关闭看板";
+    closeBtn.setAttribute("aria-label", "关闭看板");
+    closeBtn.appendChild(createIconSvg("close"));
+    closeBtn.addEventListener("click", closeCockpit);
+    fixedHeader.appendChild(closeBtn);
+    overlay.appendChild(fixedHeader);
+    var renderError = document.createElement("div");
+    renderError.className = "rd-warn-banner";
+    renderError.setAttribute("role", "alert");
+    renderError.style.display = "none";
+    var renderErrorText = document.createElement("span");
+    renderErrorText.textContent = "看板内容加载失败。";
+    var retryRender = document.createElement("button");
+    retryRender.type = "button";
+    retryRender.className = "btn btn-sm btn-outline";
+    retryRender.textContent = "重试";
+    retryRender.addEventListener("click", render);
+    renderError.append(renderErrorText, retryRender);
+    overlay.appendChild(renderError);
     var scroller = document.createElement("div");
     scroller.className = "rd-cockpit-scroll";
     overlay.appendChild(scroller);
@@ -1833,7 +1878,18 @@
     }
 
     function render() {
-      scroller.textContent = "";
+      try {
+        var next = document.createDocumentFragment();
+        buildContent(next);
+        scroller.replaceChildren(next);
+        renderError.style.display = "none";
+      } catch (error) {
+        console.error("[realtime-dashboard] 看板渲染失败", error);
+        renderError.style.display = "";
+      }
+    }
+
+    function buildContent(next) {
       var cfg = loadConfig();
       var enabled = getEnabledSources(cfg);
       var cache = loadOverviewCache();
@@ -1910,12 +1966,7 @@
       cfgBtn.title = "数据源设置"; cfgBtn.setAttribute("aria-label", "数据源设置");
       cfgBtn.appendChild(createIconSvg("settings"));
       cfgBtn.addEventListener("click", function () { openSourceConfigModal(function () { render(); }); });
-      var closeBtn = document.createElement("button");
-      closeBtn.type = "button"; closeBtn.className = "rd-icon-btn";
-      closeBtn.title = "关闭看板"; closeBtn.setAttribute("aria-label", "关闭看板");
-      closeBtn.appendChild(createIconSvg("close"));
-      closeBtn.addEventListener("click", closeCockpit);
-      topTools.appendChild(refreshBtn); topTools.appendChild(cfgBtn); topTools.appendChild(closeBtn);
+      topTools.appendChild(refreshBtn); topTools.appendChild(cfgBtn);
       heroInner.appendChild(topTools);
 
       if (!isSingle) {
@@ -1978,7 +2029,7 @@
       var curveSvg = svgEl("svg", { class: "rd-hero-curve", viewBox: "0 0 390 36", preserveAspectRatio: "none" });
       curveSvg.appendChild(svgEl("path", { d: "M0,0 Q195,44 390,0 L390,36 L0,36 Z", fill: "var(--rd-canvas)" }));
       hero.appendChild(curveSvg);
-      scroller.appendChild(hero);
+      next.appendChild(hero);
 
       // ===== 12 栅格 Bento 主体容器（V2.0 全部 11 模块 + 闭环漏斗） =====
       var content = document.createElement("div");
@@ -2491,7 +2542,21 @@
       var tbOps = document.createElement("div"); tbOps.className = "rd-table-tools";
       var sIn = document.createElement("input"); sIn.type = "search"; sIn.className = "rd-search-input";
       sIn.placeholder = "搜索路段…"; sIn.value = roadSearch;
-      sIn.addEventListener("input", function () { roadSearch = sIn.value.trim(); render(); });
+      var roadSearchComposing = false;
+      function applyRoadSearch() {
+        var nextSearch = sIn.value.trim();
+        if (nextSearch === roadSearch) return;
+        roadSearch = nextSearch;
+        renderRoadResults();
+      }
+      sIn.addEventListener("compositionstart", function () { roadSearchComposing = true; });
+      sIn.addEventListener("compositionend", function () {
+        roadSearchComposing = false;
+        applyRoadSearch();
+      });
+      sIn.addEventListener("input", function (event) {
+        if (!roadSearchComposing && !event.isComposing) applyRoadSearch();
+      });
       var rSel = document.createElement("select"); rSel.className = "rd-poll-select";
       [{ k: "all", l: "全部等级" }, { k: "high", l: "高风险" }, { k: "medium", l: "中风险" }, { k: "low", l: "低风险" }, { k: "normal", l: "正常" }].forEach(function (o) {
         var op = document.createElement("option"); op.value = o.k; op.textContent = o.l; rSel.appendChild(op);
@@ -2501,11 +2566,6 @@
       tbOps.appendChild(sIn); tbOps.appendChild(rSel);
       tbHead.appendChild(tbTw); tbHead.appendChild(tbOps); tableCard.appendChild(tbHead);
 
-      var filteredSegs = roadSegments.filter(function (seg) {
-        if (roadRiskFilter !== "all" && seg.riskLevel !== roadRiskFilter) return false;
-        if (roadSearch && seg.name.toLowerCase().indexOf(roadSearch.toLowerCase()) === -1) return false;
-        return true;
-      });
       var tbWrap = document.createElement("div"); tbWrap.className = "rd-table-wrap";
       var tbl = document.createElement("table"); tbl.className = "rd-road-table";
       var thead = document.createElement("thead");
@@ -2515,31 +2575,40 @@
       });
       thead.appendChild(hTr); tbl.appendChild(thead);
       var tbody = document.createElement("tbody");
-      if (filteredSegs.length === 0) {
-        var eTr = document.createElement("tr");
-        var eTd = document.createElement("td"); eTd.colSpan = 5; eTd.className = "rd-table-empty";
-        eTd.textContent = roadSegments.length === 0 ? "暂无同步路段数据" : "没有匹配筛选条件的路段";
-        eTr.appendChild(eTd); tbody.appendChild(eTr);
-      } else {
-        filteredSegs.slice(0, 12).forEach(function (seg) {
-          var tr = document.createElement("tr");
-          tr.className = "rd-road-tr";
-          var tdN = document.createElement("td"); tdN.textContent = seg.name;
-          var tdR = document.createElement("td");
-          var rPill = document.createElement("span"); rPill.className = "rd-risk-pill " + seg.riskMeta.pillCls;
-          rPill.textContent = seg.riskMeta.label; tdR.appendChild(rPill);
-          var tdO = document.createElement("td"); tdO.textContent = String(seg.open);
-          var tdOd = document.createElement("td"); tdOd.textContent = String(seg.overdue);
-          if (seg.overdue > 0) tdOd.className = "is-overdue-cell";
-          var tdL = document.createElement("td"); tdL.className = "rd-latest-cell";
-          tdL.textContent = maskSensitiveText(seg.latestEvent || "—", true);
-          tr.appendChild(tdN); tr.appendChild(tdR); tr.appendChild(tdO); tr.appendChild(tdOd); tr.appendChild(tdL);
-          tr.addEventListener("click", function () {
-            openDetailListModal(seg.name + " · 明细（事件 " + seg.total + " / 施工 " + seg.siteCount + "）", seg.items, seg.sites);
-          });
-          tbody.appendChild(tr);
+      function renderRoadResults() {
+        var keyword = roadSearch.toLowerCase();
+        var filteredSegs = roadSegments.filter(function (seg) {
+          return (roadRiskFilter === "all" || seg.riskLevel === roadRiskFilter) &&
+            (!keyword || seg.name.toLowerCase().indexOf(keyword) !== -1);
         });
+        tbody.textContent = "";
+        if (filteredSegs.length === 0) {
+          var eTr = document.createElement("tr");
+          var eTd = document.createElement("td"); eTd.colSpan = 5; eTd.className = "rd-table-empty";
+          eTd.textContent = roadSegments.length === 0 ? "暂无同步路段数据" : "没有匹配筛选条件的路段";
+          eTr.appendChild(eTd); tbody.appendChild(eTr);
+        } else {
+          filteredSegs.slice(0, 12).forEach(function (seg) {
+            var tr = document.createElement("tr");
+            tr.className = "rd-road-tr";
+            var tdN = document.createElement("td"); tdN.textContent = seg.name;
+            var tdR = document.createElement("td");
+            var rPill = document.createElement("span"); rPill.className = "rd-risk-pill " + seg.riskMeta.pillCls;
+            rPill.textContent = seg.riskMeta.label; tdR.appendChild(rPill);
+            var tdO = document.createElement("td"); tdO.textContent = String(seg.open);
+            var tdOd = document.createElement("td"); tdOd.textContent = String(seg.overdue);
+            if (seg.overdue > 0) tdOd.className = "is-overdue-cell";
+            var tdL = document.createElement("td"); tdL.className = "rd-latest-cell";
+            tdL.textContent = maskSensitiveText(seg.latestEvent || "—", true);
+            tr.appendChild(tdN); tr.appendChild(tdR); tr.appendChild(tdO); tr.appendChild(tdOd); tr.appendChild(tdL);
+            tr.addEventListener("click", function () {
+              openDetailListModal(seg.name + " · 明细（事件 " + seg.total + " / 施工 " + seg.siteCount + "）", seg.items, seg.sites);
+            });
+            tbody.appendChild(tr);
+          });
+        }
       }
+      renderRoadResults();
       tbl.appendChild(tbody); tbWrap.appendChild(tbl); tableCard.appendChild(tbWrap);
       content.appendChild(tableCard);
 
@@ -2667,7 +2736,7 @@
           animCards[ai].style.animationDelay = (ai * 60) + "ms";
         }
       }
-      scroller.appendChild(content);
+      next.appendChild(content);
     }
 
     render();

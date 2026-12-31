@@ -214,6 +214,12 @@
    */
   function aggregateDailyReport(opts) {
     const o = opts || {};
+    const project = App.ProjectConfig;
+    const scope = o.scope || (project && project.getScopeFilter());
+    // 旧记录沿用当前作用域，明确标记归属的记录按配置过滤。
+    const inScope = function (record) {
+      return Boolean(record && (!project || project.matchesScope(record, scope)));
+    };
     const date = normalizeDateStr(o.date) || getTodayDateStr();
     const cutoffMode = o.cutoffMode === "2400" ? "2400" : "2230";
     const headcountMode = o.headcountMode === "run" ? "run" : "shift";
@@ -228,7 +234,7 @@
     const shiftOrder = { night: 0, morning: 1, middle: 2 };
 
     shiftHistory.forEach(function (rec) {
-      if (!rec || normalizeDateStr(rec.date) !== date) return;
+      if (!inScope(rec) || normalizeDateStr(rec.date) !== date) return;
       const sid = String(rec.id || rec.shiftId || (rec.date + "_" + rec.shiftKey));
       if (seenIds.has(sid)) return;
       seenIds.add(sid);
@@ -248,7 +254,7 @@
       });
     });
 
-    if (activeDraft && normalizeDateStr(activeDraft.date) === date && activeDraft.shiftLocked !== false) {
+    if (inScope(activeDraft) && normalizeDateStr(activeDraft.date) === date && activeDraft.shiftLocked !== false) {
       const activeId = String(activeDraft.editingId || activeDraft.shiftId || ("active_" + date + "_" + activeDraft.shiftKey));
       const alreadyArchived = shifts.some(function (s) {
         return s.shiftKey === activeDraft.shiftKey && s.crewName && s.crewName === String(activeDraft.crewName || "");
@@ -284,7 +290,7 @@
     // 过滤当天巡查路线趟次
     const shiftIdsSet = new Set(shifts.map(function (s) { return s.shiftId; }).filter(Boolean));
     const dayRuns = patrolRuns.filter(function (r) {
-      if (!r) return false;
+      if (!inScope(r)) return false;
       if (r.shiftId && shiftIdsSet.has(String(r.shiftId))) return true;
       const rDate = normalizeDateStr(r.date || r.startedAt || "");
       return rDate === date && isWithinCutoff(r.startedAt || r.createdAt, date, cutoffMode);
@@ -354,7 +360,7 @@
 
     // 事故/快报事件聚合（基于可选字段 reportedAt / arrivedAt / responseMinutes / assistedPolice / reachedScene）
     const dayAccidents = issues.filter(function (iss) {
-      if (!iss || iss.deletedAt) return false;
+      if (!inScope(iss) || iss.deletedAt) return false;
       if (getIssueDateStr(iss) !== date) return false;
       if (!isWithinCutoff(iss.reportedAt || iss.arrivedAt || iss.createdAt, date, cutoffMode)) return false;
       return isAccidentIssue(iss) || Boolean(iss.assistedPolice);

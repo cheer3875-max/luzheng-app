@@ -1002,8 +1002,15 @@
         if (!exR) {
           local.patrolRouteRuns.push(incR);
           prrMap[incR.id] = incR;
-        } else if ((Number(incR.updatedAt) || 0) > (Number(exR.updatedAt) || 0)) {
-          prrMap[incR.id] = Object.assign(exR, incR);
+        } else {
+          // 旧客户端上传同一趟次时可能省略班次归属，仍保留已知的关联。
+          ["shiftId", "orgId", "projectId"].forEach(function (key) {
+            if (!incR[key]) incR[key] = exR[key];
+            if (!exR[key]) exR[key] = incR[key];
+          });
+          if ((Number(incR.updatedAt) || 0) > (Number(exR.updatedAt) || 0)) {
+            prrMap[incR.id] = Object.assign(exR, incR);
+          }
         }
       });
     }
@@ -2154,44 +2161,17 @@
         });
         card.appendChild(smBox);
 
-        if (typeof shiftMod.loadTimeRangeModes === "function" && typeof shiftMod.saveTimeRangeModes === "function") {
-          var trBox = document.createElement("div");
-          trBox.style.cssText = "margin-top:10px;padding-top:10px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:6px;";
-          var trTitle = document.createElement("div");
-          trTitle.style.cssText = "font-size:13px;font-weight:600;";
-          trTitle.textContent = "需要「开始 + 结束」时间段的检查场景";
-          var trSub = document.createElement("div");
-          trSub.className = "text-muted";
-          trSub.style.cssText = "font-size:12px;";
-          trSub.textContent = "勾选后，打卡卡片自动显示开始与结束双时间选择（默认：服务区与非直行/非纯掉头的收费站检查）。";
-          trBox.appendChild(trTitle);
-          trBox.appendChild(trSub);
-
-          var trCur = shiftMod.loadTimeRangeModes();
-          var trRow = document.createElement("div");
-          trRow.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
-          var trOptions = [{ key: "service_area", label: "服务区检查" }].concat(shiftMod.TOLL_GATE_MODES);
-          trOptions.forEach(function (opt) {
-            var active = trCur.indexOf(opt.key) !== -1;
-            var btn = document.createElement("button");
-            btn.type = "button";
-            btn.className = "chip-btn" + (active ? " is-active" : "");
-            btn.style.cssText = "font-size:11.5px;padding:3px 8px;min-height:30px;";
-            btn.textContent = opt.label;
-            btn.addEventListener("click", function () {
-              var nextArr = shiftMod.loadTimeRangeModes().slice();
-              var idx = nextArr.indexOf(opt.key);
-              if (idx !== -1) nextArr.splice(idx, 1);
-              else nextArr.push(opt.key);
-              shiftMod.saveTimeRangeModes(nextArr);
-              renderContent();
-              App.UI.showToast("已更新起止时间段场景配置", "success");
-            });
-            trRow.appendChild(btn);
-          });
-          trBox.appendChild(trRow);
-          card.appendChild(trBox);
-        }
+        var timeSpec = document.createElement("p");
+        timeSpec.className = "text-muted";
+        timeSpec.textContent = "打卡时间槽按动作模板显示。";
+        card.appendChild(timeSpec);
+        var timeRows = document.createElement("ul");
+        actionTemplates.forEach(function (tpl) {
+          var row = document.createElement("li");
+          row.textContent = tpl.label + "：" + tpl.timeSlots.map(function (slot) { return slot.label; }).join(" → ");
+          timeRows.appendChild(row);
+        });
+        card.appendChild(timeRows);
       }
       return card;
     }
@@ -2433,6 +2413,9 @@
             arrivedAt: String(e.arrivedAt || "").trim(),
             leftAt: String(e.leftAt || "").trim(),
             subLeftAt: String(e.subLeftAt || "").trim(),
+            times: normalizePatrolTimeSlots(e.times, false),
+            lockedTimeSlots: normalizePatrolTimeSlots(e.lockedTimeSlots, true),
+            pinnedArrivedHHMM: typeof e.pinnedArrivedHHMM === "string" ? e.pinnedArrivedHHMM : undefined,
             direction: String(e.direction || "").trim(),
             didUturn: Boolean(e.didUturn),
             actionMode: String(e.actionMode || "pass").trim(),
@@ -2465,12 +2448,15 @@
       : {};
     return {
       id: id,
+      shiftId: String(raw.shiftId || "").trim(),
+      orgId: String(raw.orgId || "").trim(),
+      projectId: String(raw.projectId || "").trim(),
       squadId: String(raw.squadId || "squad_3").trim(),
       templateId: String(raw.templateId || "").trim(),
       templateName: String(raw.templateName || "").trim(),
       headerRouteLines: headerLines,
       shiftDate: String(raw.shiftDate || "").trim(),
-      shiftType: String(raw.shiftType || "08-16").trim(),
+      shiftType: String(raw.shiftType || "").trim(),
       weather: String(raw.weather || "").trim(),
       plateNo: String(raw.plateNo || "").trim(),
       inspectors: String(raw.inspectors || "").trim(),
@@ -2622,8 +2608,7 @@
     if (idx >= 0) list[idx] = norm;
     else list.unshift(norm);
     s.patrolRouteRuns = list;
-    saveRawStore(s);
-    return norm;
+    return saveRawStore(s, { requireWrite: true }) ? norm : null;
   }
   function deletePatrolRouteRun(id) {
     var cleanId = String(id || "").trim();
@@ -2639,6 +2624,48 @@
   }
 
   // ==================== 收费站与调头位规则（tollGateRules，隔离 getSummaryStats） ====================
+
+  function normalizePatrolTimeSlots(value, locks) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+    var out = {};
+    ["t1", "t2", "t3"].forEach(function (key) {
+      if (locks ? value[key] === true : typeof value[key] === "string") out[key] = value[key];
+    });
+    return out;
+  }
+
+  // 模板独立定义槽位及顺延关系，站点仅通过动作 ID 选择模板。
+  var actionTemplates = [
+    { id: "pass", label: "直行", isUturn: false, timeSlots: [["到达", 0]],
+      template: "{{t1}}到达{{nodeName}}，沿途路况正常。" },
+    { id: "refuse_overload", label: "入口拒超", isUturn: false, timeSlots: [["到达", 0], ["拒超结束", 10]],
+      template: "{{t1}}到达{{nodeName}}，沿途路况正常，收费站已落实入口拒超工作，{{t2}}结束检查。" },
+    { id: "plaza_and_refuse", label: "外广场+拒超", isUturn: false,
+      timeSlots: [["到达", 0], ["外广场结束", 5], ["拒超结束", 10]],
+      template: "{{t1}}到达{{nodeName}}，沿途路况正常，外出检查{{nodeName}}外广场连接线，{{t2}}结束检查，收费站已落实入口拒超工作，{{t3}}结束检查。" },
+    { id: "uturn", label: "掉头", isUturn: true, timeSlots: [["到达", 0]],
+      template: "{{t1}}到达{{nodeName}}，沿途路况正常，掉头往{{newDirection}}巡查。" },
+    { id: "assist_refuse_uturn", label: "协助拒超", isUturn: true, timeSlots: [["到达", 0], ["拒超结束", 10]],
+      template: "{{t1}}到达{{nodeName}}，沿途路况正常，当班人员在现场协助开展入口拒超工作，{{t2}}结束拒超工作，掉头往{{newDirection}}巡查。" },
+    { id: "service_area_check", label: "服务区检查", isUturn: false, timeSlots: [["开始", 0], ["检查结束", 10]],
+      template: "{{t1}}开始检查{{nodeName}}，{卫生范围}良好，{停放前缀}车辆停放有序，危运车辆临时停车位秩序正常，值班人员在岗。充电站设施设备外观未发生损毁、故障、场地沉降情况，污水处理设备运行正常，已按要求落实垃圾分类工作。部省站三级调度平台在线情况正常{服务区施工句}。{{t2}}结束检查。" }
+  ].map(function (item) {
+    return Object.freeze(Object.assign({}, item, { timeSlots: Object.freeze(item.timeSlots.map(function (slot, i) {
+      return Object.freeze({ key: "t" + (i + 1), label: slot[0], offsetFromPrev: slot[1] });
+    })) }));
+  });
+  Object.freeze(actionTemplates);
+
+  function getStationActionIds(station) {
+    var rule = station || {};
+    if (Array.isArray(rule.actions)) return rule.actions.slice();
+    if (rule.nodeType === "service_area") return ["service_area_check"];
+    if (rule.uturnOnly || rule.crossHighwayUturn) return ["uturn"];
+    return actionTemplates.filter(function (tpl) {
+      return tpl.id !== "service_area_check" && (rule.hasOuterPlaza || tpl.id !== "plaza_and_refuse") &&
+        (rule.allowUturn !== false || !tpl.isUturn);
+    }).map(function (tpl) { return tpl.id; });
+  }
 
   var BUILTIN_STATION_RULES = Object.freeze([
     Object.freeze({ id: "tgr_ht", name: "黄田站", nodeType: "toll_gate", uturnOnly: true, hasOuterPlaza: false, crossHighwayUturn: false, allowUturn: true, isBuiltin: true }),
@@ -2659,6 +2686,9 @@
       id: builtinMatch ? builtinMatch.id : id,
       name: name || (builtinMatch ? builtinMatch.name : "未命名站"),
       nodeType: String(raw.nodeType || "toll_gate").trim(),
+      actions: Array.isArray(raw.actions) ? Array.from(new Set(raw.actions.filter(function (id) {
+        return actionTemplates.some(function (tpl) { return tpl.id === id; });
+      }))) : undefined,
       uturnOnly: isCross ? true : Boolean(raw.uturnOnly),
       hasOuterPlaza: Boolean(raw.hasOuterPlaza),
       crossHighwayUturn: isCross,
@@ -2761,6 +2791,8 @@
     BUILTIN_STATION_RULES: BUILTIN_STATION_RULES,
     getTollGateRules: getTollGateRules,
     getStationRule: getStationRule,
+    getPatrolActionTemplates: function () { return actionTemplates; },
+    getStationActionIds: getStationActionIds,
     saveTollGateRule: saveTollGateRule,
     deleteTollGateRule: deleteTollGateRule,
     resetTollGateRules: resetTollGateRules,

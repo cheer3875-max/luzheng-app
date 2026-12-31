@@ -94,18 +94,25 @@
         handlers.onCommit();
       }
     }
-    el.addEventListener("compositionstart", function () { composing = true; });
-    el.addEventListener("compositionend", function () {
-      composing = false;
-      if (handlers && typeof handlers.onInput === "function") handlers.onInput();
-    });
-    el.addEventListener("input", function () {
-      if (composing) return;
+    function scheduleInput() {
       if (handlers && typeof handlers.onInput === "function") handlers.onInput();
       if (timer) clearTimeout(timer);
       timer = setTimeout(flush, 800);
+    }
+    el.addEventListener("compositionstart", function () {
+      composing = true;
+      if (timer) { clearTimeout(timer); timer = null; }
+    });
+    el.addEventListener("compositionend", function () {
+      composing = false;
+      scheduleInput();
+    });
+    el.addEventListener("input", function (event) {
+      if (composing || event.isComposing) return;
+      scheduleInput();
     });
     el.addEventListener("focusout", function () {
+      if (composing) return;
       if (handlers && typeof handlers.onBlur === "function") handlers.onBlur();
       flush();
     });
@@ -212,26 +219,47 @@
     return { ok: true, delta: delta };
   }
 
+  function sanitizeIntegerInput(value) {
+    return String(value || "").replace(/[０-９]/g, function (digit) {
+      return String(digit.charCodeAt(0) - 0xFF10);
+    }).replace(/[^\d]/g, "");
+  }
+
   function bindOdometerField(el, options) {
     var o = options || {};
     disableWheelAndEnsureText(el, "numeric");
-    attachStableLifecycle(el, {
+    var dirty = false;
+    function getValue() {
+      return sanitizeIntegerInput(el.value);
+    }
+    var lifecycle = attachStableLifecycle(el, {
       onInput: function () {
-        var cleaned = String(el.value || "").replace(/[^\d]/g, "");
-        if (cleaned !== el.value) el.value = cleaned;
+        dirty = true;
+        var cleaned = getValue();
+        if (typeof o.onChange === "function") o.onChange(cleaned);
         if (o.deltaEl && typeof o.getStartKm === "function") {
-          var res = evaluateOdometerDelta(o.getStartKm(), el.value, o.maxDelta);
+          var res = evaluateOdometerDelta(o.getStartKm(), cleaned, o.maxDelta);
           o.deltaEl.textContent = res.delta === null ? "" : (res.delta >= 0 ? ("本班 +" + res.delta + " km") : ("异常 " + res.delta + " km"));
         }
       },
+      onBlur: function () {
+        // 失焦后才整理显示，输入和静默暂存期间保留用户的光标与原文。
+        var cleaned = getValue();
+        if (cleaned !== el.value) el.value = cleaned;
+      },
       onCommit: function () {
-        if (typeof o.onCommit === "function") o.onCommit(el.value);
+        if (!dirty) return;
+        dirty = false;
+        if (typeof o.onCommit === "function") o.onCommit(getValue());
       }
     });
     return {
+      flush: lifecycle.flush,
+      isComposing: lifecycle.isComposing,
+      getValue: getValue,
       validate: function () {
         var startKm = typeof o.getStartKm === "function" ? o.getStartKm() : o.startKm;
-        return evaluateOdometerDelta(startKm, el.value, o.maxDelta);
+        return evaluateOdometerDelta(startKm, getValue(), o.maxDelta);
       }
     };
   }
@@ -277,7 +305,7 @@
     var throttleMs = isFinite(Number(o.throttleMs)) ? Number(o.throttleMs) : 300;
     disableWheelAndEnsureText(inputEl, "numeric");
     function getVal() {
-      var n = parseInt(String(inputEl.value || "0"), 10);
+      var n = Number(sanitizeIntegerInput(inputEl.value));
       return isFinite(n) && n >= 0 ? n : 0;
     }
     function setVal(n) {
@@ -306,8 +334,6 @@
     }
     attachStableLifecycle(inputEl, {
       onInput: function () {
-        var cleaned = String(inputEl.value || "").replace(/[^\d]/g, "");
-        if (cleaned !== inputEl.value) inputEl.value = cleaned;
         if (minusBtn) minusBtn.disabled = getVal() <= 0;
       },
       onBlur: function () { setVal(getVal()); },

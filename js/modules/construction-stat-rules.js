@@ -65,18 +65,26 @@
     };
   }
 
+  /** 优先读取明确分类，兼容施工记录、动作流水及旧版中文值。 */
+  function readConstructionWorkType(record) {
+    var values = record && typeof record === "object" ? [record.workCategory, record.workType] : [record];
+    for (var i = 0; i < values.length; i += 1) {
+      var type = String(values[i] || "").trim().toLowerCase();
+      if (type === "special" || type === "专项") return "special";
+      if (type === "daily" || type === "日常") return "daily";
+    }
+    return "unclassified";
+  }
+
   function resolveWorkType(rawType, rule) {
-    var t = String(rawType || "").toLowerCase();
-    if (t === "special" || t === "专项") return "special";
-    if (t === "daily" || t === "日常") return "daily";
-    var fb = rule && rule.unclassifiedFallback === "special" ? "special" : "daily";
-    return fb;
+    var type = readConstructionWorkType(rawType);
+    return type !== "unclassified" ? type : (rule && rule.unclassifiedFallback === "special" ? "special" : "daily");
   }
 
   function getWorkTypeLabel(rawType) {
-    var t = String(rawType || "").toLowerCase();
-    if (t === "special" || t === "专项") return "专项";
-    if (t === "daily" || t === "日常") return "日常";
+    var t = readConstructionWorkType(rawType);
+    if (t === "special") return "专项";
+    if (t === "daily") return "日常";
     return "未分类";
   }
 
@@ -96,7 +104,7 @@
   function shouldCountAction(actionObj, rule) {
     if (!actionObj || actionObj.revoked) return false;
     var r = normalizeRule(rule);
-    var wt = resolveWorkType(actionObj.workType, r);
+    var wt = resolveWorkType(actionObj, r);
     var act = String(actionObj.action || "check");
 
     // 1. 类别过滤
@@ -167,7 +175,7 @@
   function getActionFeedbackText(actionObj, rule, counted) {
     var r = normalizeRule(rule);
     var actLbl = getActionLabel(actionObj && actionObj.action);
-    var wt = resolveWorkType(actionObj && actionObj.workType, r);
+    var wt = resolveWorkType(actionObj, r);
     var wtLbl = wt === "special" ? "专项" : "日常";
     if (counted) {
       return "已记录" + actLbl + "，并计入本班统计（" + wtLbl + actLbl + " +1）";
@@ -199,6 +207,7 @@
     DEFAULT_RULES_BY_SQUAD: DEFAULT_RULES_BY_SQUAD,
     getDefaultRuleForSquad: getDefaultRuleForSquad,
     normalizeRule: normalizeRule,
+    readConstructionWorkType: readConstructionWorkType,
     resolveWorkType: resolveWorkType,
     getWorkTypeLabel: getWorkTypeLabel,
     getActionLabel: getActionLabel,

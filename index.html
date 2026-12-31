@@ -166,6 +166,7 @@
   <script>
     (function () {
       var hidden = false;
+      var rendered = false;
       function hideAppSplash() {
         if (hidden) return;
         hidden = true;
@@ -179,8 +180,59 @@
         }, 260);
       }
       window.hideAppSplash = hideAppSplash;
-      // 最长 2 秒兜底自动隐藏，防止极端异常导致遮罩常驻
-      window.setTimeout(hideAppSplash, 2000);
+      window.markAppRendered = function () {
+        rendered = true;
+        var recovery = document.getElementById("app-startup-recovery");
+        if (recovery) recovery.remove();
+        hideAppSplash();
+      };
+      window.showAppStartupRecovery = function (message) {
+        var existing = document.getElementById("app-startup-recovery");
+        if (existing) existing.remove();
+        var panel = document.createElement("section");
+        panel.id = "app-startup-recovery";
+        panel.setAttribute("role", "alert");
+        panel.style.cssText = "margin:16px;padding:16px;border:1px solid #b45309;border-radius:12px;background:#fff7ed;color:#431407";
+        var title = document.createElement("strong");
+        title.textContent = "工作台未能加载";
+        var detail = document.createElement("p");
+        detail.textContent = message;
+        var reload = document.createElement("button");
+        reload.type = "button";
+        reload.textContent = "重新加载页面";
+        reload.addEventListener("click", function () { window.location.reload(); });
+        var repair = document.createElement("button");
+        repair.type = "button";
+        repair.style.margin = "6px";
+        repair.textContent = "仅清静态缓存重拉（不删本地业务数据）";
+        repair.addEventListener("click", function () {
+          if (navigator.onLine === false) {
+            detail.textContent = "请联网后再重拉静态资源。";
+            return;
+          }
+          repair.disabled = true;
+          Promise.resolve().then(function () {
+            if (!window.caches) return;
+            return window.caches.keys().then(function (keys) {
+              return Promise.all(keys.filter(function (key) {
+                return key.indexOf("luzheng-workbench-cache-v") === 0;
+              }).map(function (key) { return window.caches.delete(key); }));
+            });
+          }).then(function () { window.location.reload(); }).catch(function () {
+            repair.disabled = false;
+            detail.textContent = "静态缓存清理失败，请重新加载页面。";
+          });
+        });
+        panel.append(title, detail, reload, repair);
+        var main = document.getElementById("main-content");
+        (main || document.body).appendChild(panel);
+        hideAppSplash();
+      };
+      window.setTimeout(function () {
+        if (!rendered && !document.getElementById("app-startup-recovery")) {
+          window.showAppStartupRecovery("启动超时。若页面仍未加载，请重试。");
+        }
+      }, 2000);
     })();
   </script>
   <div class="app-shell">

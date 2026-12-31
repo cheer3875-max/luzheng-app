@@ -722,6 +722,9 @@
   }
 
   function resolveLineCode(rawLine, stakeRaw, projectConfig) {
+    if (App.ProjectConfig && App.ProjectConfig.resolveConstructionLine) {
+      return App.ProjectConfig.resolveConstructionLine(sanitizeCellText(rawLine), sanitizeCellText(stakeRaw), projectConfig);
+    }
     var lines = Array.isArray(projectConfig && projectConfig.lines) ? projectConfig.lines : [];
     var combined = (sanitizeCellText(rawLine) + " " + sanitizeCellText(stakeRaw)).toUpperCase();
     for (var i = 0; i < lines.length; i++) {
@@ -764,6 +767,9 @@
     }
     if (!stakeRange || stakeRange.minM === null || stakeRange.maxM === null) {
       return { ownershipStatus: "pending_scope", ownerSquadId: activeSquadId, ownerSquadName: activeSq.squadName || activeSquadId, defaultChecked: true, note: "待核实归属（缺少有效桩号）" };
+    }
+    if (!lineCode) {
+      return { ownershipStatus: "pending_scope", ownerSquadId: activeSquadId, ownerSquadName: activeSq.squadName || activeSquadId, defaultChecked: true, note: "待核实归属（缺少线路）" };
     }
     function segRelation(seg) {
       if (seg.lineCode && lineCode && String(seg.lineCode).toUpperCase() !== String(lineCode).toUpperCase()) return "line_mismatch";
@@ -821,10 +827,11 @@
     return da.some(function (d) { return db.indexOf(d) !== -1; });
   }
 
-  function buildDedupeFingerprint(rec) {
+  function buildDedupeFingerprint(rec, scope) {
     return [
-      String(rec.orgId || ""),
-      String(rec.projectId || ""),
+      String(rec.orgId || scope.orgId),
+      String(rec.projectId || scope.projectId),
+      String(rec.squadId || scope.squadId),
       String(rec.lineCode || "").toUpperCase(),
       String(rec.stake || "").replace(/\s+/g, "").toUpperCase(),
       String(rec.directionCode || ""),
@@ -874,7 +881,7 @@
       }
     }
     var dirInfo = resolveDirection(get("direction"), stakeRange, cfg);
-    var lineCode = resolveLineCode(get("lineCode"), stakeRange.display, cfg);
+    var lineCode = resolveLineCode(get("lineCode"), [stakeRaw, stakeStart, stakeEnd].filter(Boolean).join(" "), cfg);
     var ownerInfo = splitOwnerAndPhone(get("owner"));
     var scheduleParts = [get("dateStart"), get("dateEnd"), get("time")].filter(Boolean).map(function (part) {
       return normalizeTimeString(part, Boolean(o.date1904), cfg.timezoneOffset);
@@ -907,7 +914,8 @@
       ownershipNote: ownership.note,
       defaultChecked: Boolean(ownership.defaultChecked)
     };
-    var fp = buildDedupeFingerprint(normalized);
+    var activeScope = { orgId: normalized.orgId, projectId: normalized.projectId, squadId: String(activeSquadId || "") };
+    var fp = buildDedupeFingerprint(normalized, activeScope);
     normalized.dedupeKey = fp;
 
     // 4 态作用域去重：
@@ -920,9 +928,7 @@
       for (var exi = 0; exi < existingRecords.length; exi++) {
         var ex = existingRecords[exi];
         if (!ex || isSoftDeleted(ex)) continue;
-        var exProj = String(ex.projectId || "proj_g55_gz");
-        if (exProj !== normalized.projectId) continue;
-        if (buildDedupeFingerprint(ex) !== fp) continue;
+        if (buildDedupeFingerprint(ex, activeScope) !== fp) continue;
         if (isArchivedOrWithdrawn(ex)) {
           if (!matchedArchived) matchedArchived = ex;
         } else {
@@ -958,13 +964,15 @@
   function loadBatches() {
     try {
       var raw = global.localStorage && global.localStorage.getItem(BATCHES_KEY);
-      return raw ? (JSON.parse(raw) || []) : [];
+      var parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter(Boolean) : [];
     } catch (_) { return []; }
   }
 
   function saveBatches(list) {
     try {
-      if (global.localStorage) global.localStorage.setItem(BATCHES_KEY, JSON.stringify((list || []).slice(0, 30)));
+      if (!global.localStorage) throw new Error("无法保存导入历史，请检查本地存储权限");
+      global.localStorage.setItem(BATCHES_KEY, JSON.stringify(list.slice(0, 30)));
     } catch (err) {
       if (err && err.name === "QuotaExceededError") {
         throw new Error("本地存储空间已满，请先清理旧备份或历史批次");
@@ -973,20 +981,120 @@
     }
   }
 
+  function getImportScope() {
+    return App.ProjectConfig && App.ProjectConfig.getScopeFilter();
+  }
+
+  function hasCompleteImportScope(scope) {
+    return Boolean(scope && [scope.orgId, scope.projectId, scope.squadId].every(function (id) {
+      return typeof id === "string" && id.trim();
+    }));
+  }
+
+  function getBatchScopeBlock(batch, scope) {
+    if (!hasCompleteImportScope(batch)) return "旧批次缺少中队归属，需先确认归属后再操作";
+    if (!hasCompleteImportScope(scope) || !App.ProjectConfig.matchesScope(batch, scope)) {
+      return "该批次不属于当前组织、项目或中队";
+    }
+    return "";
+  }
+
+  function commitImportData(data, options) {
+    if (typeof options.commitFn === "function") return options.commitFn(data) !== false;
+    return typeof App.commitData === "function" && App.commitData() === true;
+  }
+
+  function stableVersion(value) {
+    return JSON.stringify(value, function (_, item) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+      var ordered = Object.create(null);
+      Object.keys(item).sort().forEach(function (key) { ordered[key] = item[key]; });
+      return ordered;
+    });
+  }
+
+  /**
+   * 记录导入后的内容版本和关联动作，使用备份归一化口径兼容刷新补齐的默认字段。
+   * @param {Array<object>} sites - 待比较的施工记录
+   * @param {object} data - 含有关联动作流水的业务数据
+   * @returns {object} 以施工 ID 为键的版本校验值
+   */
+  function getImportRecordVersions(sites, data) {
+    var versions = Object.create(null);
+    if (sites.length === 0) return versions;
+    var normalized = App.Storage && typeof App.Storage.parseBackupPayload === "function"
+      ? App.Storage.parseBackupPayload(JSON.stringify({ data: { constructionSites: sites } })).data.constructionSites
+      : sites;
+    var normalizedById = new Map(normalized.map(function (site) { return [site.id, site]; }));
+    var actionsBySite = new Map();
+    (Array.isArray(data.constructionActionLogs) ? data.constructionActionLogs : []).forEach(function (action) {
+      if (!action || !normalizedById.has(action.siteId)) return;
+      if (!actionsBySite.has(action.siteId)) actionsBySite.set(action.siteId, []);
+      actionsBySite.get(action.siteId).push(stableVersion(action));
+    });
+    sites.forEach(function (site) {
+      var record = normalizedById.get(site.id);
+      if (!record) return;
+      // 巡查页会为未进场记录补写同义状态，无需把该默认值判为现场修改。
+      if (record.status === "未进场" && record.entryStatus === "未进场") {
+        record = Object.assign({}, record, { entryStatus: "" });
+      }
+      // 归档标记不在主数据归一化清单中，现场归档仍须阻止回滚。
+      versions[site.id] = stableVersion([
+        record, Boolean(site.archived), site.archivedAt || "",
+        (actionsBySite.get(site.id) || []).sort()
+      ]);
+    });
+    return versions;
+  }
+
   function commitConstructionImportBatch(selectedRows, options) {
     var o = options || {};
     var d = o.targetData || (App.getData ? App.getData() : null);
     if (!d) throw new Error("业务数据尚未就绪");
-    if (!Array.isArray(d.constructionSites)) d.constructionSites = [];
+    var scope = getImportScope();
+    if (!hasCompleteImportScope(scope) || (o.previewScope && getBatchScopeBlock(o.previewScope, scope))) {
+      throw new Error("当前项目或中队归属已变化，请重新打开导入预览");
+    }
+    var originalSites = d.constructionSites;
+    var sites = Array.isArray(originalSites) ? originalSites.slice() : [];
     var dupStrategy = o.duplicateStrategy || "skip"; // skip | update
     var archivedStrategy = o.archivedStrategy || "create_new"; // create_new | restore | skip
     var batchId = "imp_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1000);
     var createdIds = [];
-    var updatedSnapshots = [];
+    var snapshotsById = new Map();
     var skippedCount = 0;
     var restoredCount = 0;
     var breakdown = { active: 0, planned: 0, withdrawn: 0 };
     var now = Date.now();
+
+    function prepareUpdate(row, fields) {
+      var rowScope = {
+        orgId: row.orgId || scope.orgId, projectId: row.projectId || scope.projectId,
+        squadId: row.squadId || scope.squadId
+      };
+      if (!App.ProjectConfig.matchesScope(rowScope, scope)) return null;
+      var matchingSites = sites.filter(function (site) {
+        return site && !isSoftDeleted(site) && site.id === row.matchedExistingId &&
+          App.ProjectConfig.matchesScope(site, scope);
+      });
+      if (matchingSites.length !== 1) return null;
+      var site = matchingSites[0];
+      var idx = sites.indexOf(site);
+      var snapshot = snapshotsById.get(site.id);
+      if (!snapshot) {
+        snapshot = { id: site.id, prev: {}, missing: [] };
+        snapshotsById.set(site.id, snapshot);
+      }
+      fields.forEach(function (field) {
+        if (Object.prototype.hasOwnProperty.call(snapshot.prev, field) ||
+            snapshot.missing.indexOf(field) !== -1) return;
+        if (site[field] === undefined) snapshot.missing.push(field);
+        else snapshot.prev[field] = site[field];
+      });
+      sites[idx] = Object.assign({}, site);
+      return sites[idx];
+    }
 
     function tallyStatus(st) {
       if (st === "已结束") breakdown.withdrawn += 1;
@@ -1001,16 +1109,9 @@
 
       if (isDupActive) {
         if (dupStrategy === "skip") { skippedCount += 1; return; }
-        var ex = d.constructionSites.find(function (x) { return x && x.id === row.matchedExistingId; });
+        var ex = prepareUpdate(row, ["stake", "direction", "directionCode", "title", "lanes",
+          "schedule", "contractor", "status"]);
         if (ex) {
-          updatedSnapshots.push({
-            id: ex.id,
-            prev: {
-              stake: ex.stake, direction: ex.direction, directionCode: ex.directionCode,
-              title: ex.title, lanes: ex.lanes, schedule: ex.schedule,
-              contractor: ex.contractor, status: ex.status, updatedAt: ex.updatedAt
-            }
-          });
           ex.stake = row.stake || ex.stake;
           ex.direction = row.direction || ex.direction;
           ex.directionCode = row.directionCode || ex.directionCode;
@@ -1019,26 +1120,20 @@
           ex.schedule = row.schedule || ex.schedule;
           ex.contractor = row.contractor || ex.contractor;
           ex.status = row.status || ex.status;
-          ex.updatedAt = now;
+          ex.updatedAt = Math.max(now, (Number(ex.updatedAt) || 0) + 1);
           tallyStatus(ex.status);
           return;
         }
+        skippedCount += 1;
+        return;
       }
 
       if (isMatchedArch) {
         if (archivedStrategy === "skip") { skippedCount += 1; return; }
         if (archivedStrategy === "restore") {
-          var archTarget = d.constructionSites.find(function (x) { return x && x.id === row.matchedExistingId; });
+          var archTarget = prepareUpdate(row, ["archived", "archivedAt", "restoredAt", "exitStatus",
+            "entryStatus", "status", "schedule", "lanes", "contractor"]);
           if (archTarget) {
-            updatedSnapshots.push({
-              id: archTarget.id,
-              prev: {
-                archived: archTarget.archived, archivedAt: archTarget.archivedAt,
-                exitStatus: archTarget.exitStatus, entryStatus: archTarget.entryStatus,
-                status: archTarget.status, schedule: archTarget.schedule,
-                lanes: archTarget.lanes, contractor: archTarget.contractor, updatedAt: archTarget.updatedAt
-              }
-            });
             archTarget.archived = false;
             archTarget.archivedAt = "";
             archTarget.restoredAt = now;
@@ -1048,11 +1143,13 @@
             archTarget.schedule = row.schedule || archTarget.schedule;
             archTarget.lanes = row.lanes || archTarget.lanes;
             archTarget.contractor = row.contractor || archTarget.contractor;
-            archTarget.updatedAt = now;
+            archTarget.updatedAt = Math.max(now, (Number(archTarget.updatedAt) || 0) + 1);
             restoredCount += 1;
             tallyStatus(archTarget.status);
             return;
           }
+          skippedCount += 1;
+          return;
         }
         // archivedStrategy === "create_new" -> fall through and insert fresh active record
       }
@@ -1061,11 +1158,11 @@
         ? App.Utils.generateId("csite")
         : ("csite_" + now.toString(36) + "_" + Math.floor(Math.random() * 10000));
       var nextSt = row.status || "未进场";
-      d.constructionSites.unshift({
+      sites.unshift({
         id: newId,
-        orgId: row.orgId || "",
-        projectId: row.projectId || "",
-        squadId: row.squadId || "",
+        orgId: row.orgId || scope.orgId,
+        projectId: row.projectId || scope.projectId,
+        squadId: row.squadId || scope.squadId,
         ownerSquadName: row.ownerSquadName || "",
         lineCode: row.lineCode || "",
         ownershipStatus: row.ownershipStatus || "",
@@ -1091,51 +1188,161 @@
       tallyStatus(nextSt);
     });
 
-    if (typeof o.commitFn === "function") o.commitFn(d);
-    else if (typeof App.commitData === "function") App.commitData();
-
-    var batchMeta = {
+    var createdSet = new Set(createdIds);
+    var touchedSites = sites.filter(function (site) {
+      return site && (createdSet.has(site.id) || snapshotsById.has(site.id));
+    });
+    var batchMeta = Object.assign({}, scope, {
       batchId: batchId,
       fileName: String(o.fileName || "Excel 导入"),
-      projectId: String((selectedRows[0] && selectedRows[0].projectId) || ""),
       createdAt: now,
       createdIds: createdIds,
-      updatedSnapshots: updatedSnapshots,
+      updatedSnapshots: Array.from(snapshotsById.values()),
+      recordVersions: getImportRecordVersions(touchedSites, d),
       skippedCount: skippedCount,
       restoredCount: restoredCount,
       breakdown: breakdown
-    };
+    });
     var batches = loadBatches();
-    batches.unshift(batchMeta);
-    saveBatches(batches);
+    // 先预留回滚元数据的存储空间，避免导入成功却没有可用的回滚记录。
+    saveBatches([batchMeta].concat(batches));
+    var committed = false;
+    d.constructionSites = sites;
+    try {
+      committed = commitImportData(d, o);
+      if (!committed) throw new Error("保存导入数据失败，施工记录未变更");
+    } finally {
+      if (!committed) {
+        d.constructionSites = originalSites;
+        saveBatches(batches);
+      }
+    }
     return batchMeta;
   }
 
   function rollbackConstructionImportBatch(batchId, options) {
     var o = options || {};
+    var result = { ok: false, removed: 0, restored: 0, conflicts: [] };
     var d = o.targetData || (App.getData ? App.getData() : null);
-    if (!d || !Array.isArray(d.constructionSites)) return { removed: 0, restored: 0 };
     var batches = loadBatches();
     var idx = batches.findIndex(function (b) { return b && b.batchId === batchId; });
-    if (idx < 0) return { removed: 0, restored: 0 };
+    if (idx < 0) return Object.assign(result, { error: "找不到该导入批次" });
     var b = batches[idx];
-    var delSet = new Set(b.createdIds || []);
-    var beforeLen = d.constructionSites.length;
-    d.constructionSites = d.constructionSites.filter(function (x) { return !x || !delSet.has(x.id); });
-    var removed = beforeLen - d.constructionSites.length;
-    var restored = 0;
-    (b.updatedSnapshots || []).forEach(function (snap) {
-      var target = d.constructionSites.find(function (x) { return x && x.id === snap.id; });
-      if (target && snap.prev) {
-        Object.assign(target, snap.prev);
-        restored += 1;
-      }
+    var scope = getImportScope();
+    var blocked = getBatchScopeBlock(b, scope);
+    if (blocked) return Object.assign(result, { error: blocked });
+    if (!d || !Array.isArray(d.constructionSites)) {
+      return Object.assign(result, { error: "施工数据尚未就绪" });
+    }
+
+    var originalSites = d.constructionSites;
+    var targetsById = new Map();
+    originalSites.forEach(function (site) {
+      if (!site) return;
+      // 同一 ID 对应多条记录时，不做可能影响其他记录的删除或恢复。
+      targetsById.set(site.id, targetsById.has(site.id) ? null : site);
     });
-    if (typeof o.commitFn === "function") o.commitFn(d);
-    else if (typeof App.commitData === "function") App.commitData();
-    batches.splice(idx, 1);
-    saveBatches(batches);
-    return { removed: removed, restored: restored };
+    var createdIds = Array.isArray(b.createdIds) ? b.createdIds : [];
+    var snapshots = Array.isArray(b.updatedSnapshots) ? b.updatedSnapshots.filter(Boolean) : [];
+    var touchedIds = Array.from(new Set(createdIds.concat(snapshots.map(function (snap) { return snap.id; }))));
+    var targets = touchedIds.map(function (id) { return targetsById.get(id); }).filter(function (site) {
+      return site && App.ProjectConfig.matchesScope(site, scope);
+    });
+    var versions = getImportRecordVersions(targets, d);
+    var recordedVersions = b.recordVersions || {};
+    var removedIds = new Set();
+    var restoredSites = new Map();
+
+    function mayRollback(id, type) {
+      var site = targetsById.get(id);
+      var inScope = site && App.ProjectConfig.matchesScope(site, scope);
+      var reason = "";
+      if (!inScope) reason = "记录已不存在、ID 重复或不属于当前中队";
+      else if (!Object.prototype.hasOwnProperty.call(recordedVersions, id)) reason = "缺少导入时的记录版本";
+      else if (isSoftDeleted(site) || versions[id] !== recordedVersions[id] ||
+          (type === "新增" && site.importBatchId !== b.batchId)) reason = "导入后记录或检查流水已变化";
+      if (!reason) return true;
+      result.conflicts.push({
+        id: id, type: type, reason: reason,
+        label: inScope ? [site.stake, site.title].filter(Boolean).join(" · ") : ""
+      });
+      return false;
+    }
+
+    createdIds.forEach(function (id) {
+      if (mayRollback(id, "新增")) removedIds.add(id);
+    });
+    snapshots.forEach(function (snap) {
+      if (!mayRollback(snap.id, "更新")) return;
+      if (!snap.prev || typeof snap.prev !== "object") {
+        result.conflicts.push({ id: snap.id, type: "更新", reason: "缺少可恢复的原始字段" });
+        return;
+      }
+      var site = targetsById.get(snap.id);
+      var restored = Object.assign({}, site, snap.prev);
+      (Array.isArray(snap.missing) ? snap.missing : []).forEach(function (key) { delete restored[key]; });
+      // 恢复内容属于一次新修改，以免云合并用旧快照覆盖本次回滚。
+      restored.updatedAt = Math.max(Date.now(), (Number(site.updatedAt) || 0) + 1);
+      restoredSites.set(snap.id, restored);
+    });
+
+    if (removedIds.size || restoredSites.size) {
+      var nextSites = originalSites.filter(function (site) {
+        return !site || !removedIds.has(site.id);
+      }).map(function (site) {
+        return (site && restoredSites.get(site.id)) || site;
+      });
+      var committed = false;
+      var patrol = App.Modules && App.Modules["patrol-checks"];
+      if (removedIds.size && patrol && typeof patrol.commitConstructionCorrection === "function") {
+        committed = patrol.commitConstructionCorrection(d, nextSites, removedIds, "回滚施工导入批次", function () {
+          return commitImportData(d, o);
+        });
+      } else {
+        if (removedIds.size && (d.constructionActionLogs || []).some(function (action) {
+          return action && !action.revoked && removedIds.has(action.siteId);
+        })) return Object.assign(result, { error: "施工统计模块未就绪，无法安全回滚关联流水" });
+        d.constructionSites = nextSites;
+        try {
+          committed = commitImportData(d, o);
+        } finally {
+          if (!committed) d.constructionSites = originalSites;
+        }
+      }
+      if (!committed) return Object.assign(result, { error: "保存回滚失败，施工记录和批次状态未变更" });
+      if (!o.commitFn && App.Sync && typeof App.Sync.recordTombstone === "function") {
+        removedIds.forEach(function (id) { App.Sync.recordTombstone(id); });
+      }
+    }
+
+    result.removed = removedIds.size;
+    result.restored = restoredSites.size;
+    // 保留冲突项的原始版本和备份，只从批次中移除已回滚的记录。
+    if (result.conflicts.length) {
+      var remainingVersions = Object.create(null);
+      result.conflicts.forEach(function (conflict) {
+        if (Object.prototype.hasOwnProperty.call(recordedVersions, conflict.id)) {
+          remainingVersions[conflict.id] = recordedVersions[conflict.id];
+        }
+      });
+      batches[idx] = Object.assign({}, b, {
+        createdIds: createdIds.filter(function (id) { return !removedIds.has(id); }),
+        updatedSnapshots: snapshots.filter(function (snap) { return !restoredSites.has(snap.id); }),
+        recordVersions: remainingVersions,
+        rollbackConflicts: result.conflicts
+      });
+    } else {
+      batches.splice(idx, 1);
+    }
+    try {
+      saveBatches(batches);
+    } catch (err) {
+      result.error = (result.removed || result.restored ? "施工回滚已保存，但导入历史更新失败：" : "导入历史更新失败：") +
+        String((err && err.message) || "请检查本地存储");
+      return result;
+    }
+    result.ok = true;
+    return result;
   }
 
   // ==================== 预览弹窗与导入记录 UI ====================
@@ -1476,11 +1683,14 @@
       confirmBtn.addEventListener("click", function () {
         var picked = parsedRows.filter(function (r) { return Boolean(checkedMap[r._rowKey]); });
         if (picked.length === 0) { App.UI.showToast("请至少勾选 1 条记录", "warning"); return; }
-        if (rememberChk && rememberChk.checked) {
-          saveHeaderProfile(ctx.projectId, curSheet.headerFingerprint, colMap);
-        }
         try {
-          var meta = commitConstructionImportBatch(picked, { fileName: file.name, duplicateStrategy: dupStrategy, archivedStrategy: archivedStrategy });
+          var meta = commitConstructionImportBatch(picked, {
+            fileName: file.name, duplicateStrategy: dupStrategy, archivedStrategy: archivedStrategy,
+            previewScope: { orgId: ctx.orgId, projectId: ctx.projectId, squadId: ctx.activeSquadId }
+          });
+          if (rememberChk && rememberChk.checked) {
+            saveHeaderProfile(ctx.projectId, curSheet.headerFingerprint, colMap);
+          }
           close();
           var bd = meta.breakdown || { active: 0, planned: 0, withdrawn: 0 };
           var totalDone = meta.createdIds.length + meta.updatedSnapshots.length;
@@ -1511,7 +1721,10 @@
     var closeRef = null;
     function draw() {
       body.textContent = "";
-      var batches = loadBatches();
+      var scope = getImportScope();
+      var batches = loadBatches().filter(function (batch) {
+        return !scope ? !hasCompleteImportScope(batch) : App.ProjectConfig.matchesScope(batch, scope);
+      });
       if (batches.length === 0) {
         var empty = document.createElement("div"); empty.className = "text-muted"; empty.style.fontSize = "12.5px";
         empty.textContent = "暂无 Excel 导入记录";
@@ -1527,16 +1740,40 @@
         var sub = document.createElement("div"); sub.className = "text-muted"; sub.style.fontSize = "11px";
         sub.textContent = "新增 " + (b.createdIds ? b.createdIds.length : 0) + " · 更新 " + (b.updatedSnapshots ? b.updatedSnapshots.length : 0) + " · " + new Date(b.createdAt).toLocaleString();
         info.appendChild(t); info.appendChild(sub);
+        var blocked = getBatchScopeBlock(b, scope);
+        if (blocked) {
+          var hint = document.createElement("div");
+          hint.className = "text-muted"; hint.textContent = blocked;
+          info.appendChild(hint);
+        }
+        if (Array.isArray(b.rollbackConflicts) && b.rollbackConflicts.length) {
+          var conflicts = document.createElement("ul");
+          b.rollbackConflicts.forEach(function (conflict) {
+            var item = document.createElement("li");
+            item.textContent = (conflict.label || conflict.id) + "（" + conflict.type + "）：" + conflict.reason;
+            conflicts.appendChild(item);
+          });
+          info.appendChild(conflicts);
+        }
         var rbBtn = document.createElement("button");
         rbBtn.type = "button"; rbBtn.className = "btn btn-sm btn-danger-outline"; rbBtn.textContent = "一键回滚";
+        rbBtn.disabled = Boolean(blocked);
         rbBtn.addEventListener("click", function () {
-          App.UI.confirmDialog("确认回滚该导入批次？", "将撤销「" + sanitizeCellText(b.fileName) + "」新增的 " + (b.createdIds ? b.createdIds.length : 0) + " 条记录并恢复已更新字段，不影响手工登记记录。", { confirmText: "确认回滚", danger: true }).then(function (ok) {
+          App.UI.confirmDialog("确认回滚该导入批次？", "只撤销「" + sanitizeCellText(b.fileName) + "」中导入后未修改的记录。有现场修改或检查流水变化的记录将保留并列出。", { confirmText: "确认回滚", danger: true }).then(function (ok) {
             if (!ok) return;
             var res = rollbackConstructionImportBatch(b.batchId);
-            App.UI.showToast("已回滚：移除 " + res.removed + " 条，恢复 " + res.restored + " 条", "success");
             draw();
+            if (!res.ok) {
+              App.UI.showToast(res.error, "error");
+              return;
+            }
+            var summary = "已移除 " + res.removed + " 条，恢复 " + res.restored + " 条";
+            App.UI.showToast(res.conflicts.length ? summary + "，保留 " + res.conflicts.length + " 条冲突，请查看清单" : summary,
+              res.conflicts.length ? "warning" : "success");
             if (typeof o.onRolledBack === "function") o.onRolledBack(res);
             else if (typeof App.renderCurrentTab === "function") App.renderCurrentTab();
+          }).catch(function (err) {
+            App.UI.showToast(String((err && err.message) || "回滚失败，请重试"), "error");
           });
         });
         card.appendChild(info); card.appendChild(rbBtn);

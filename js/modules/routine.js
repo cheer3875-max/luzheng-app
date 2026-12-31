@@ -896,6 +896,7 @@
    * @returns {string[]} 本次触发自动重置的周期键列表
    */
   function checkAndResetCycles(options) {
+    if (App.Storage && typeof App.Storage.isMainDataProtected === "function" && App.Storage.isMainDataProtected()) return [];
     const opts = options || {};
     const routine = ensureRoutineStore();
     const currentKeys = getCurrentCycleKeys(opts.now);

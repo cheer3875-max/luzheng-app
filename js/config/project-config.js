@@ -195,10 +195,59 @@
     return matchOrg && matchProj && matchSquad;
   }
 
+  /** 解析线路别名；仅在配置有唯一线路时补齐旧记录未填的线路。 */
+  function resolveConstructionLine(lineCode, stake, config) {
+    var cfg = config || DEFAULT_PROJECT_CONFIG;
+    var lines = Array.isArray(cfg.lines) ? cfg.lines : [];
+    var explicit = String(lineCode || "").trim();
+    var text = String(stake || "").trim();
+    var clean = function (value) { return String(value || "").trim().toUpperCase(); };
+    var input = clean(explicit || text);
+    var matchesExactly = lines.find(function (line) {
+      return explicit && line && [line.lineCode, line.lineName].concat(line.aliases || []).some(function (alias) {
+        return clean(alias) === input;
+      });
+    });
+    if (matchesExactly) return clean(matchesExactly.lineCode);
+    var matches = lines.filter(function (line) {
+      return line && [line.lineCode, line.lineName].concat(line.aliases || []).some(function (alias) {
+        var name = clean(alias);
+        if (!name) return false;
+        if (/^[A-Z]+\d+$/.test(name)) {
+          return input.split(/[^A-Z0-9]+/).indexOf(name) !== -1;
+        }
+        return input.indexOf(name) !== -1;
+      });
+    });
+    if (matches.length === 1) return clean(matches[0].lineCode);
+    if (matches.length > 1) return "";
+    if (explicit) return clean(explicit);
+    var encoded = clean(text).match(/^(?!K\d)([A-Z]+\d+)\s*[:：/\-]?\s*K\s*\d+/);
+    if (encoded) return encoded[1];
+    return matches.length === 0 && lines.length === 1 ? clean(lines[0].lineCode) : "";
+  }
+
+  /** 只接受配置声明的方向编码及别名，供审核和冲突判断共用。 */
+  function resolveConstructionDirection(raw, config) {
+    var fmt = (config || DEFAULT_PROJECT_CONFIG).stakeFormat || {};
+    var input = String(raw || "").trim().toLowerCase();
+    if (!input) return null;
+    var group = ["ascendingDir", "descendingDir", "bothDir"].find(function (key) {
+      var dir = fmt[key];
+      return dir && dir.code && [dir.code, dir.label].concat(dir.aliases || []).some(function (alias) {
+        return String(alias || "").trim().toLowerCase() === input;
+      });
+    });
+    var dir = group && fmt[group];
+    return dir ? { code: String(dir.code).trim().toLowerCase(), label: dir.label || dir.code, both: group === "bothDir" } : null;
+  }
+
   App.ProjectConfig = {
     DEFAULT_PROJECT_CONFIG: DEFAULT_PROJECT_CONFIG,
     getActiveProjectContext: getActiveProjectContext,
     getScopeFilter: getScopeFilter,
-    matchesScope: matchesScope
+    matchesScope: matchesScope,
+    resolveConstructionLine: resolveConstructionLine,
+    resolveConstructionDirection: resolveConstructionDirection
   };
 })(window);

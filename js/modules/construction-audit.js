@@ -4,7 +4,6 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
 
   const RANGE_STORAGE_KEY = "luzheng_audit_jurisdiction_v1";
-  const DEFAULT_JURISDICTION = { min: "K2658+639", max: "K2706+000" };
 
   // 三中队默认隧道桩号（用于施工涉及隧道识别兜底）
   const DEFAULT_TUNNEL_STAKES = [
@@ -136,22 +135,14 @@
   }
 
   /**
-   * 规范化方向（结合用户业务规则：广贺高速自北向南桩号递增，南行=广州方向，北行=广西方向）。
+   * 保留原始方向，已配置的别名显示为项目定义的名称。
    * @param {string} raw - 原始方向文本
-   * @returns {"广州方向"|"广西方向"|"双向"} 规范化方向
+   * @returns {string} 方向显示名称
    */
   function normalizeAuditDirection(raw) {
     const s = String(raw || "").trim();
-    if (/双向|双幅|双方向|两侧/.test(s)) {
-      return "双向";
-    }
-    if (/南行|广州|上行|往广州|肇庆/.test(s)) {
-      return "广州方向";
-    }
-    if (/北行|广西|怀集|下行|往广西|贺州/.test(s)) {
-      return "广西方向";
-    }
-    return "双向";
+    const dir = App.ProjectConfig && App.ProjectConfig.resolveConstructionDirection(s);
+    return dir ? dir.label : s;
   }
 
   /**
@@ -220,8 +211,6 @@
     }
     return {
       squadName: "",
-      jurisdictionMin: DEFAULT_JURISDICTION.min,
-      jurisdictionMax: DEFAULT_JURISDICTION.max,
       speedLimit: 120,
       tunnelSpeedLimit: 100,
       gapNormalKm: 5,
@@ -238,6 +227,7 @@
         squadId: String(scopeOverride.squadId),
         squadName: String(scopeOverride.squadName || scopeOverride.squadId),
         activeSquad: scopeOverride.activeSquad || null,
+        config: scopeOverride.config,
         scopeKey: String(scopeOverride.projectId) + "::" + String(scopeOverride.squadId)
       };
     }
@@ -250,6 +240,7 @@
         squadId: String(ctx.activeSquadId || "squad_default"),
         squadName: String(ctx.activeSquadName || ctx.activeSquadId || "默认中队"),
         activeSquad: ctx.activeSquad || null,
+        config: ctx.config,
         scopeKey: String(ctx.projectId || "proj_default") + "::" + String(ctx.activeSquadId || "squad_default")
       };
     }
@@ -268,56 +259,59 @@
     return baseKey + "::" + getActiveAuditScope(scopeOverride).scopeKey;
   }
 
-  /**
-   * 读取或保存中队辖区起止桩号配置（按项目/中队隔离读取，缺失时不静默套用他队硬编码桩号）。
-   * @param {object} [scopeOverride] - 可选作用域
-   * @returns {{min: string, max: string, missing: boolean, source: string, scope: object}} 起止桩号与缺失状态
-   */
+  function resolveAuditLine(lineCode, stake, scope) {
+    const project = App.ProjectConfig;
+    return project ? project.resolveConstructionLine(lineCode, stake, scope.config) : String(lineCode || "").trim().toUpperCase();
+  }
+
+  function buildJurisdictionOverride(min, max, line, scope) {
+    const start = parseStakeKm(min);
+    const end = parseStakeKm(max);
+    const lineCode = resolveAuditLine(line, "", scope);
+    if (start === null || end === null || !lineCode) return null;
+    return { min: min, max: max, lineCode: lineCode, segments: [{
+      lineCode: lineCode, startM: Math.round(Math.min(start, end) * 1000),
+      endM: Math.round(Math.max(start, end) * 1000)
+    }] };
+  }
+
+  // 旧键曾由每次渲染自动写入，无法区分人工覆盖和自动兜底。
+  function getJurisdictionOverrideKey(scope) {
+    return RANGE_STORAGE_KEY + "::manual::" + JSON.stringify([scope.orgId, scope.projectId, scope.squadId]);
+  }
+
+  /** 读取当前作用域的明确人工覆盖或配置中的各独立区段。 */
   function loadJurisdiction(scopeOverride) {
     const scope = getActiveAuditScope(scopeOverride);
     try {
-      const scopedKey = getScopedStorageKey(RANGE_STORAGE_KEY, scope);
-      const rawScoped = global.localStorage && global.localStorage.getItem(scopedKey);
-      if (rawScoped) {
-        const ps = JSON.parse(rawScoped);
-        if (ps && ps.min && ps.max) {
-          return { min: String(ps.min), max: String(ps.max), missing: false, source: "scoped", scope: scope };
-        }
-      }
+      const raw = global.localStorage && global.localStorage.getItem(getJurisdictionOverrideKey(scope));
+      const saved = raw && JSON.parse(raw);
+      const override = saved && buildJurisdictionOverride(saved.min, saved.max, saved.lineCode, scope);
+      if (override) return Object.assign({ scope: scope, source: "scoped", missing: false }, override);
     } catch (_) {}
-    const segs = scope.activeSquad && Array.isArray(scope.activeSquad.segments) ? scope.activeSquad.segments : [];
-    if (segs.length > 0) {
-      let minM = null;
-      let maxM = null;
-      segs.forEach(function (sg) {
-        if (!sg) return;
-        const a = Number(sg.minM);
-        const b = Number(sg.maxM);
-        if (Number.isFinite(a) && (minM === null || a < minM)) minM = a;
-        if (Number.isFinite(b) && (maxM === null || b > maxM)) maxM = b;
-      });
-      if (minM !== null && maxM !== null) {
-        const fmt = function (m) {
-          const km = Math.floor(m / 1000);
-          const rm = Math.round(m % 1000);
-          return "K" + km + "+" + String(rm).padStart(3, "0");
-        };
-        return { min: fmt(minM), max: fmt(maxM), missing: false, source: "project_segments", scope: scope };
-      }
-    }
-    const cfg = getSquadCfg();
-    if (cfg && cfg.jurisdictionMin && cfg.jurisdictionMax) {
-      return { min: String(cfg.jurisdictionMin), max: String(cfg.jurisdictionMax), missing: false, source: "squad_settings", scope: scope };
-    }
-    return { min: "", max: "", missing: true, source: "missing", scope: scope };
+
+    const configured = scope.activeSquad && scope.activeSquad.segments;
+    const segments = (Array.isArray(configured) ? configured : []).reduce(function (out, segment) {
+      if (!segment || !Number.isFinite(segment.startM) || !Number.isFinite(segment.endM)) return out;
+      const lineCode = resolveAuditLine(segment.lineCode, "", scope);
+      if (lineCode) out.push({ lineCode: lineCode, startM: Math.min(segment.startM, segment.endM),
+        endM: Math.max(segment.startM, segment.endM) });
+      return out;
+    }, []);
+    return { min: "", max: "", lineCode: "", segments: segments, scope: scope,
+      missing: !segments.length, source: segments.length ? "project_segments" : "missing" };
   }
 
-  function saveJurisdiction(minStr, maxStr, scopeOverride) {
-    if (!minStr || !maxStr) return;
+  function saveJurisdiction(override, scope) {
     try {
-      const scopedKey = getScopedStorageKey(RANGE_STORAGE_KEY, scopeOverride);
-      global.localStorage && global.localStorage.setItem(scopedKey, JSON.stringify({ min: minStr, max: maxStr }));
-    } catch (_) {}
+      if (!global.localStorage) return false;
+      const key = getJurisdictionOverrideKey(scope);
+      if (override) global.localStorage.setItem(key, JSON.stringify({
+        min: override.min, max: override.max, lineCode: override.lineCode
+      }));
+      else global.localStorage.removeItem(key);
+      return true;
+    } catch (_) { return false; }
   }
 
   /**
@@ -456,7 +450,8 @@
         vehicles: vehicles,
         content: content,
         reporter: reporter,
-        remark: remark
+        remark: remark,
+        lineCode: cols[19] || ""
       });
     });
 
@@ -529,12 +524,13 @@
    * @returns {Array<object>} 附带 riskTags / errors / warnings / inJurisdiction 的审核结果数组
    */
   function auditConstructionItems(items, opts) {
-    const jMinRaw = (opts && opts.minStake) ? String(opts.minStake).trim() : "";
-    const jMaxRaw = (opts && opts.maxStake) ? String(opts.maxStake).trim() : "";
-    const jMin = jMinRaw ? parseStakeKm(jMinRaw) : null;
-    const jMax = jMaxRaw ? parseStakeKm(jMaxRaw) : null;
-    const minBound = jMin !== null && jMax !== null ? Math.min(jMin, jMax) : null;
-    const maxBound = jMin !== null && jMax !== null ? Math.max(jMin, jMax) : null;
+    const o = opts || {};
+    const scope = getActiveAuditScope(o.scope);
+    const project = App.ProjectConfig;
+    const jurisdiction = o.jurisdiction || ((o.minStake || o.maxStake)
+      ? buildJurisdictionOverride(o.minStake, o.maxStake, o.lineCode, scope)
+      : loadJurisdiction(scope));
+    const segments = jurisdiction ? jurisdiction.segments : [];
 
     const results = (items || []).map(function (it) {
       const riskTags = [];
@@ -633,11 +629,20 @@
         warnings.push("日期疑似漏写月份（" + it.date + "）");
       }
 
-      // 5. 辖区判定（不占道且无具体桩号区间但含辖区站名也视为本辖区）
-      let inJurisdiction = true;
-      if (it.range && minBound !== null && maxBound !== null) {
-        inJurisdiction = !(it.range.maxKm < minBound || it.range.minKm > maxBound);
+      const lineCode = resolveAuditLine(it.lineCode, it.stakeArea, scope);
+      const direction = project && project.resolveConstructionDirection(it.rawDirection || it.direction, scope.config);
+      let inJurisdiction = null;
+      if (lineCode && it.range && Number.isFinite(it.range.minKm) &&
+          Number.isFinite(it.range.maxKm) && segments.length) {
+        const minM = Math.round(it.range.minKm * 1000);
+        const maxM = Math.round(it.range.maxKm * 1000);
+        const onLine = segments.filter(function (segment) { return segment.lineCode === lineCode; });
+        const inside = onLine.some(function (segment) { return minM >= segment.startM && maxM <= segment.endM; });
+        const overlaps = onLine.some(function (segment) { return maxM >= segment.startM && minM <= segment.endM; });
+        if (inside) inJurisdiction = true;
+        else if (!overlaps) inJurisdiction = false;
       }
+      if (inJurisdiction === null) warnings.push("辖区待核实");
 
       return Object.assign({}, it, {
         isEmergencyRepair: isEmergencyRepair,
@@ -645,6 +650,10 @@
         isLongTerm: isLongTerm,
         durationMin: durationMin,
         inJurisdiction: inJurisdiction,
+        lineCode: lineCode,
+        direction: direction ? direction.label : it.direction,
+        directionCode: direction ? direction.code : "",
+        bothDirections: Boolean(direction && direction.both),
         riskTags: riskTags,
         errors: errors,
         warnings: warnings
@@ -660,11 +669,12 @@
 
       for (let j = i + 1; j < results.length; j += 1) {
         const b = results[j];
-        if (!b.range || !b.inJurisdiction) continue;
+        if (!b.range || !b.inJurisdiction || a.lineCode !== b.lineCode) continue;
         if (/移动/.test(b.termType) && b.range.maxKm - b.range.minKm > 15) continue;
 
         // 判断是否同方向（含双向）
-        const sameDir = a.direction === b.direction || a.direction === "双向" || b.direction === "双向";
+        const sameDir = a.directionCode && b.directionCode &&
+          (a.directionCode === b.directionCode || a.bothDirections || b.bothDirections);
         if (!sameDir) continue;
 
         // 仅在时段有重叠时才判定间距冲突
@@ -706,6 +716,8 @@
       if (/移动/.test(a.termType) && a.range.maxKm - a.range.minKm > 15) return;
       existingSites.forEach(function (s) {
         if (!s || s.status === "已结束" || s.entryStatus === "不进场") return;
+        if (project && !project.matchesScope(s, scope)) return;
+        if (resolveAuditLine(s.lineCode, s.stake, scope) !== a.lineCode) return;
         if (pcMod && typeof pcMod.isNonLaneWork === "function" && pcMod.isNonLaneWork(s)) return;
         if (s.isNonLane === true || s.jobCategory === "nonLane") return;
         // 跳过自身同一条记录（桩号与内容完全相同）
@@ -716,8 +728,10 @@
         }
         const bRange = parseStakeRange(s.stake || "");
         if (!bRange) return;
-        const bDir = normalizeAuditDirection(s.direction || "");
-        const sameDir = a.direction === bDir || a.direction === "双向" || bDir === "双向";
+        const bDir = project && (project.resolveConstructionDirection(s.directionCode, scope.config) ||
+          project.resolveConstructionDirection(s.direction, scope.config));
+        const sameDir = a.directionCode && bDir &&
+          (a.directionCode === bDir.code || a.bothDirections || bDir.both);
         if (!sameDir) return;
         // 提取已有施工的时段（若有）进行重叠判断
         const bSched = String(s.schedule || "");
@@ -1359,14 +1373,11 @@
 
   function evaluateRiskIntelligence(rawItems, opts) {
     const o = opts || {};
-    const cfg = o.riskConfig || loadRiskConfig();
+    const cfg = o.riskConfig || loadRiskConfig(o.scope);
     const overrides = o.manualOverrides || loadManualOverrides();
     const en = cfg.enabledRules || {};
     const specialLib = getSpecialAreaLibrary();
-    const baseItems = auditConstructionItems(rawItems, {
-      minStake: o.minStake,
-      maxStake: o.maxStake
-    });
+    const baseItems = auditConstructionItems(rawItems, o);
 
     const enriched = baseItems.map(function (it, idx) {
       const key = getItemStableKey(it);
@@ -1377,7 +1388,7 @@
       const autoTags = [];
       const reminders = [];
       const reasons = [];
-      let needsVerification = false;
+      let needsVerification = it.inJurisdiction === null;
       let isNightWork = false;
       let isCrossMidnight = false;
       let isMajorTraffic = false;
@@ -1506,8 +1517,9 @@
       const a = enriched[i];
       for (let j = i + 1; j < enriched.length; j += 1) {
         const b = enriched[j];
-        if (a.lineCode && b.lineCode && a.lineCode !== b.lineCode) continue;
-        const sameDir = a.direction === b.direction || a.direction === "双向" || b.direction === "双向";
+        if (!a.inJurisdiction || !b.inJurisdiction || a.lineCode !== b.lineCode) continue;
+        if (!a.directionCode || !b.directionCode) continue;
+        const sameDir = a.directionCode === b.directionCode || a.bothDirections || b.bothDirections;
         const overlap = calcIntervalOverlap(a.intervals, b.intervals);
         const gapKm = calcStakeGapKm(a.range, b.range);
         const triggers = [];
@@ -1629,7 +1641,7 @@
 
     const levelOrder = { high: 0, medium: 1, normal: 2 };
     enriched.sort(function (a, b) {
-      if (a.inJurisdiction !== b.inJurisdiction) return a.inJurisdiction ? -1 : 1;
+      if (Boolean(a.inJurisdiction) !== Boolean(b.inJurisdiction)) return a.inJurisdiction ? -1 : 1;
       const la = levelOrder[a.finalRiskLevel] != null ? levelOrder[a.finalRiskLevel] : 2;
       const lb = levelOrder[b.finalRiskLevel] != null ? levelOrder[b.finalRiskLevel] : 2;
       return la - lb;
@@ -1759,8 +1771,8 @@
    * @returns {void}
    */
   function openAuditModal() {
-    const j = loadJurisdiction();
     const activeScope = getActiveAuditScope();
+    let jurisdiction = loadJurisdiction(activeScope);
     const rCfgInit = loadRiskConfig(activeScope);
     let latestResults = [];
     let latestIntel = null;
@@ -1769,12 +1781,11 @@
     const body = document.createElement("div");
     body.className = "section-stack";
 
-    if (j.missing || rCfgInit.missingConfig) {
+    if (rCfgInit.missingConfig) {
       const cfgWarn = document.createElement("div");
       cfgWarn.className = "alert-banner";
       cfgWarn.style.fontSize = "12.5px";
       const missParts = [];
-      if (j.missing) missParts.push("辖区起止桩号（已暂停自动辖区过滤）");
       if (rCfgInit.missingConfig) missParts.push("独立风险规则（暂用通用默认）");
       cfgWarn.textContent =
         "⚠ 当前项目/中队「" + (activeScope.projectName ? activeScope.projectName + " / " : "") + activeScope.squadName +
@@ -1830,14 +1841,53 @@
     const jMinInput = document.createElement("input");
     jMinInput.type = "text";
     jMinInput.className = "form-control";
-    jMinInput.value = j.min;
+    jMinInput.value = jurisdiction.min;
     const jMaxInput = document.createElement("input");
     jMaxInput.type = "text";
     jMaxInput.className = "form-control";
-    jMaxInput.value = j.max;
-    jRow.appendChild(App.UI.createFormGroup("本中队起点桩号", jMinInput));
-    jRow.appendChild(App.UI.createFormGroup("本中队终点桩号", jMaxInput));
+    jMaxInput.value = jurisdiction.max;
+    if (App.NumericInputs) {
+      App.NumericInputs.bindStakeField(jMinInput);
+      App.NumericInputs.bindStakeField(jMaxInput);
+    }
+    jRow.appendChild(App.UI.createFormGroup("覆盖起点桩号", jMinInput));
+    jRow.appendChild(App.UI.createFormGroup("覆盖终点桩号", jMaxInput));
     body.appendChild(jRow);
+    const jLineInput = document.createElement("input");
+    jLineInput.type = "text";
+    jLineInput.className = "form-control";
+    jLineInput.value = jurisdiction.lineCode;
+    jLineInput.placeholder = "多线路时必须填写线路编号";
+    body.appendChild(App.UI.createFormGroup("覆盖线路", jLineInput));
+    const jStatus = document.createElement("div");
+    body.appendChild(jStatus);
+    const jActions = document.createElement("div");
+    jActions.className = "badge-row";
+    const jSave = document.createElement("button");
+    jSave.type = "button"; jSave.className = "btn btn-sm btn-secondary"; jSave.textContent = "保存辖区覆盖";
+    const jReset = document.createElement("button");
+    jReset.type = "button"; jReset.className = "btn btn-sm btn-outline"; jReset.textContent = "恢复项目辖区";
+    jActions.appendChild(jSave); jActions.appendChild(jReset); body.appendChild(jActions);
+    function updateJurisdiction(override) {
+      const scopeNow = getActiveAuditScope();
+      if (getJurisdictionOverrideKey(scopeNow) !== getJurisdictionOverrideKey(activeScope)) {
+        App.UI.showToast("当前中队已切换，请重新打开施工审核", "warning");
+        return;
+      }
+      if (!saveJurisdiction(override, activeScope)) {
+        App.UI.showToast("辖区设置保存失败，请检查本地存储后重试", "error");
+        return;
+      }
+      jurisdiction = loadJurisdiction(activeScope);
+      if (!override) { jMinInput.value = ""; jMaxInput.value = ""; jLineInput.value = ""; }
+      renderResults();
+    }
+    jSave.addEventListener("click", function () {
+      const override = buildJurisdictionOverride(jMinInput.value.trim(), jMaxInput.value.trim(), jLineInput.value, activeScope);
+      if (!override) { App.UI.showToast("请填写有效的线路及起止桩号", "warning"); return; }
+      updateJurisdiction(override);
+    });
+    jReset.addEventListener("click", function () { updateJurisdiction(null); });
 
     // 本地 Excel / WPS / CSV 上传审核区（复用 App.ConstructionExcelImport，纯前端离线解析）
     let uploadedWorkbook = null;
@@ -1863,7 +1913,7 @@
           datePart = dm[1];
           timePart = dm[2];
         }
-        const cols = new Array(19).fill("");
+        const cols = new Array(20).fill("");
         cols[0] = String(seq);
         cols[1] = tsvCell(datePart);
         cols[2] = tsvCell(timePart);
@@ -1873,6 +1923,7 @@
         cols[11] = tsvCell(r.lanes);
         cols[13] = tsvCell(officer);
         cols[16] = tsvCell(r.title);
+        cols[19] = tsvCell(r.lineCode);
         lines.push(cols.join("\t"));
         seq += 1;
       }
@@ -1928,11 +1979,8 @@
     function applySheetFromWorkbook(sheetName) {
       const EI = App.ConstructionExcelImport;
       if (!EI || !uploadedWorkbook) return;
-      const ctx = (App.ProjectConfig && App.ProjectConfig.getActiveProjectContext)
-        ? App.ProjectConfig.getActiveProjectContext()
-        : { activeSquadId: "", config: {} };
-      const cfg = (ctx && ctx.config) || {};
-      const activeSquadId = (ctx && ctx.activeSquadId) || "";
+      const cfg = activeScope.config || {};
+      const activeSquadId = activeScope.squadId;
       const det = EI.detectSheetAndHeader(uploadedWorkbook, cfg, sheetName || undefined);
       const sel = det && det.selected;
       if (!sel || !Array.isArray(sel.rows)) {
@@ -2013,7 +2061,7 @@
       const meta = document.createElement("div");
       meta.style.cssText = "font-size:12px;color:var(--text-secondary, #475569);margin-top:4px;";
       const inJurCount = latestResults.filter(function (x) { return x.inJurisdiction; }).length;
-      const outJurCount = Math.max(0, latestResults.length - inJurCount);
+      const outJurCount = latestResults.filter(function (x) { return x.inJurisdiction === false; }).length;
       meta.textContent =
         "已解析 " + validCount + " 条 · 辖区内 " + inJurCount + " 条 · 辖区外 " + outJurCount + " 条 · 未识别 " + uploadedUnrecognized + " 行";
       meta.className = "audit-upload-meta";
@@ -2086,7 +2134,9 @@
 
     function renderResults() {
       resultWrap.textContent = "";
-      saveJurisdiction(jMinInput.value.trim(), jMaxInput.value.trim(), activeScope);
+      jStatus.textContent = jurisdiction.missing ? "辖区待核实：当前中队未配置可用区段" :
+        (jurisdiction.source === "scoped" ? "使用已保存的辖区覆盖 · " + jurisdiction.lineCode :
+          "使用项目配置 · " + jurisdiction.segments.length + " 个独立区段");
       const parsed = parseExcelRows(textarea.value);
       if (parsed.length === 0) {
         latestResults = [];
@@ -2095,18 +2145,19 @@
       }
 
       latestIntel = evaluateRiskIntelligence(parsed, {
-        minStake: jMinInput.value,
-        maxStake: jMaxInput.value
+        scope: activeScope,
+        jurisdiction: jurisdiction
       });
       latestResults = latestIntel.items;
 
       const sum = latestIntel.summary;
       const inJur = latestResults.filter(function (x) { return x.inJurisdiction; });
-      const outJur = latestResults.filter(function (x) { return !x.inJurisdiction; });
+      const outJur = latestResults.filter(function (x) { return x.inJurisdiction === false; });
       const metaEl = statusBar.querySelector(".audit-upload-meta");
       if (metaEl && uploadedWorkbook) {
         metaEl.textContent =
-          "已解析 " + latestResults.length + " 条 · 辖区内 " + inJur.length + " 条 · 辖区外 " + outJur.length + " 条 · 未识别 " + uploadedUnrecognized + " 行";
+          "已解析 " + latestResults.length + " 条 · 辖区内 " + inJur.length + " 条 · 辖区外 " + outJur.length +
+          " 条 · 辖区待核实 " + (latestResults.length - inJur.length - outJur.length) + " 条 · 未识别 " + uploadedUnrecognized + " 行";
       }
 
       const kpiGrid = document.createElement("div");
@@ -2245,7 +2296,7 @@
         card.className =
           "card audit-item-card is-level-" + item.finalRiskLevel +
           (item.errors.length > 0 ? " has-error" : "") +
-          (!item.inJurisdiction ? " is-out" : "");
+          (item.inJurisdiction === false ? " is-out" : "");
 
         const lvlText = item.finalRiskLevel === "high" ? "高风险" : (item.finalRiskLevel === "medium" ? "中风险" : "常规");
         const summaryEl = document.createElement("summary");
@@ -2392,16 +2443,12 @@
       });
     }
 
-    // 粘贴或修改输入、辖区桩号时自动实时审核
+    // 粘贴实时审核，人工辖区须明确保存。
     textarea.addEventListener("input", renderResults);
     textarea.addEventListener("change", renderResults);
     textarea.addEventListener("paste", function () {
       global.setTimeout(renderResults, 60);
     });
-    jMinInput.addEventListener("input", renderResults);
-    jMinInput.addEventListener("change", renderResults);
-    jMaxInput.addEventListener("input", renderResults);
-    jMaxInput.addEventListener("change", renderResults);
     renderResults();
 
     const footer = document.createDocumentFragment();
@@ -2446,24 +2493,35 @@
     importBtn.className = "btn btn-primary";
     importBtn.textContent = "一键导入施工检查";
     importBtn.addEventListener("click", function () {
+      if (getJurisdictionOverrideKey(getActiveAuditScope()) !== getJurisdictionOverrideKey(activeScope)) {
+        App.UI.showToast("当前中队已切换，请重新打开施工审核", "warning");
+        return;
+      }
       const inJur = latestResults.filter(function (x) { return x.inJurisdiction; });
       if (inJur.length === 0) {
         App.UI.showToast("暂无本辖区施工点可导入", "warning");
         return;
       }
       const data = App.getData();
-      if (!Array.isArray(data.constructionSites)) {
-        data.constructionSites = [];
-      }
+      const previous = data.constructionSites;
+      const sites = Array.isArray(previous) ? previous.slice() : [];
       const now = Date.now();
       let added = 0;
       inJur.forEach(function (it) {
-        const exists = data.constructionSites.some(function (ex) {
-          return ex && ex.status !== "已结束" && ex.stake === it.stakeArea && ex.title === it.content;
+        const exists = sites.some(function (ex) {
+          return ex && !ex.deleted && !ex.deletedAt && ex.status !== "已结束" &&
+            (!App.ProjectConfig || App.ProjectConfig.matchesScope(ex, activeScope)) &&
+            resolveAuditLine(ex.lineCode, ex.stake, activeScope) === it.lineCode &&
+            ex.stake === it.stakeArea && ex.title === it.content;
         });
         if (exists) return;
-        data.constructionSites.unshift({
+        sites.unshift({
           id: App.Utils.generateId("csite"),
+          orgId: activeScope.orgId,
+          projectId: activeScope.projectId,
+          squadId: activeScope.squadId,
+          lineCode: it.lineCode,
+          directionCode: it.directionCode,
           stake: it.stakeArea,
           direction: it.direction,
           title: it.content,
@@ -2487,7 +2545,11 @@
         });
         added += 1;
       });
-      App.commitData();
+      data.constructionSites = sites;
+      if (!App.commitData()) {
+        data.constructionSites = previous;
+        return;
+      }
       close();
       App.UI.showToast("已将 " + added + " 处施工点导入「施工检查」待早班核查", "success");
     });
