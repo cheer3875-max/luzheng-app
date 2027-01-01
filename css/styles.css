@@ -10596,8 +10596,7 @@ body:has(.modal-root > *) #global-fab {
   min-width: 0;
 }
 
-.ms-report .ms-report-grid,
-.ms-report .ms-report-switch {
+.ms-report .ms-report-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
@@ -10614,8 +10613,7 @@ body:has(.modal-root > *) #global-fab {
   flex-wrap: wrap;
 }
 
-.ms-report .ms-report-wrap > button,
-.ms-report .ms-report-switch > button {
+.ms-report .ms-report-wrap > button {
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -10657,4 +10655,21 @@ body:has(.modal-root > *) #global-fab {
 .ms-report .ms-report-error {
   color: var(--danger, #d64a48);
   font-weight: 600;
+}
+
+.ms-report .ms-report-wrap > button[aria-pressed="true"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.ms-report-setup {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 10px;
+}
+
+.ms-report-setup > button[hidden] {
+  display: none;
 }

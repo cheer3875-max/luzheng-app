@@ -129,6 +129,7 @@
     { key: "issues", label: "事件与报修" },
     { key: "monitor", label: "发群与处警" },
     { key: "templates", label: "描述库" },
+    { key: "mobile-squad", label: "机动班模板与人员" },
     { key: "patrol", label: "巡查与专项" },
     { key: "compensation", label: "赔补与勘验" },
     { key: "office", label: "资料与分类" },
@@ -1567,7 +1568,7 @@
         var b = document.createElement("button");
         b.type = "button";
         b.className = "chip-btn" + (!searchKw && activeGroup === g.key ? " is-active" : "");
-        b.textContent = g.label + " (" + count + ")";
+        b.textContent = g.key === "mobile-squad" ? g.label : g.label + " (" + count + ")";
         b.addEventListener("click", function () {
           activeGroup = g.key;
           searchKw = "";
@@ -2096,6 +2097,15 @@
     function renderContent() {
       contentWrap.textContent = "";
       var kw = searchKw.trim().toLowerCase();
+      var mobile = App.Modules && App.Modules["mobile-squad"];
+      var mobileHit = mobile && (activeGroup === "mobile-squad" && !kw ||
+        kw && ["机动班模板与人员", "日常机动描述模板", "节假日保畅描述模板", "机动班常用人员"].some(function (label) {
+          return label.indexOf(kw) !== -1;
+        }));
+      if (mobileHit) {
+        mobile.appendSettings(contentWrap, markMutated);
+        if (!kw) return;
+      }
       if (kw) {
         var matchedSchemas = SCHEMA.filter(function (s) {
           if (s.title.toLowerCase().indexOf(kw) !== -1 || s.hint.toLowerCase().indexOf(kw) !== -1) return true;
@@ -2113,7 +2123,7 @@
         if (hasTblHit) {
           renderUserTablesSection();
         }
-        if (matchedSchemas.length === 0 && !hasTblHit) {
+        if (matchedSchemas.length === 0 && !hasTblHit && !mobileHit) {
           contentWrap.appendChild(App.UI.createEmptyState("未找到匹配的标签或资料", "请尝试更换关键词，或切换上方分类直接添加。"));
         }
         return;

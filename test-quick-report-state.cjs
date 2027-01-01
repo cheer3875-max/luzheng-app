@@ -85,6 +85,8 @@ async function verifyModal() {
   open();
   check(button("4车道").getAttribute("aria-pressed") === "true", "项目配置默认四车道");
   button("事故").click();
+  equal([...group("伤亡与路产情况").querySelectorAll("button")].map(node => node.textContent),
+    ["无人员伤亡，无路产损坏", "无人员伤亡，有路产损坏", "有人员受伤，已通知120"], "伤亡和路产选项互斥且无重复");
   button("无人员伤亡，有路产损坏").click();
   const closed = group("封闭 / 占用车道");
   button("第一车道", closed).click();

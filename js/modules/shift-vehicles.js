@@ -26,23 +26,27 @@
     };
   }
 
+  // 车牌、历史车名与下拉标签共用同一匹配口径，保留配置里的车辆简称。
+  function normalizeVehiclePlate(raw) {
+    const text = String(raw ?? "").normalize("NFKC").trim()
+      .replace(/^(?:\s*(?:\[|【|\()(?:存在问题|维修中|待维修|已停用|故障)(?:\]|】|\))\s*)+/, "")
+      .replace(/\s*\((?:未在当前列表|历史记录)\)\s*$/, "").toUpperCase();
+    const name = text.split(/(?:驾驶|车牌\s*[:：]|执勤车辆?\s*[:：]|[、,，。；;\n])/)
+      .map(part => part.trim()).find(Boolean) || "";
+    const compact = name.replace(/[·\s]/g, "");
+    const plate = compact.match(/[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-HJ-NP-Z][A-HJ-NP-Z0-9]{5,6}(?![A-Z0-9])/);
+    return plate ? plate[0] : name;
+  }
+
   /**
    * 根据名称查找常用车辆管理列表中的车辆对象（含待维修状态与故障描述）。
    * @param {string} name - 车辆名称
    * @returns {object | null} 车辆对象或 null
    */
   function findManagedVehicleByName(name) {
-    const target = String(name || "").trim();
-    if (!target || !App.getVehicles) {
-      return null;
-    }
-    const list = App.getVehicles();
-    for (let i = 0; i < list.length; i += 1) {
-      if (list[i] && list[i].name === target) {
-        return list[i];
-      }
-    }
-    return null;
+    const target = normalizeVehiclePlate(name);
+    if (!target || !App.getVehicles) return null;
+    return App.getVehicles().find(item => item && normalizeVehiclePlate(item.name) === target) || null;
   }
 
   // 车辆异常状态常量（向后兼容旧版“待维修”）
@@ -813,14 +817,14 @@
    * @returns {string} 上一班交班公里数字符串；无历史记录返回空字符串
    */
   function findLastEndKmForVehicle(vehicleName, excludeLogId, options) {
-    const target = String(vehicleName || "").trim().toUpperCase();
+    const target = normalizeVehiclePlate(vehicleName);
     return target ? (getVehicleEndReadings([target], excludeLogId, options).get(target) || "") : "";
   }
 
   // 批量扫描交班历史，避免机动弹窗按每辆车重新排序整份台账。
   function getVehicleEndReadings(names, excludeLogId, options) {
     const result = new Map();
-    const remaining = new Set(names.map(name => String(name).trim().toUpperCase()).filter(Boolean));
+    const remaining = new Set(names.map(normalizeVehiclePlate).filter(Boolean));
     if (!remaining.size || !App.getData) return result;
     const dataObj = App.getData() || {};
     const scope = (options && options.scope) || (App.ProjectConfig && App.ProjectConfig.getScopeFilter ? App.ProjectConfig.getScopeFilter() : {});
@@ -847,7 +851,7 @@
       }
       const byName = new Map();
       normalizeVehicles(log).forEach(v => {
-        const name = v.name.toUpperCase();
+        const name = normalizeVehiclePlate(v.name);
         const km = parseOptionalNumber(v.endKm);
         if (!remaining.has(name) || (options && v.id === options.excludeVehicleId) || km === null) return;
         const previous = byName.get(name);
@@ -1343,6 +1347,7 @@
   App.Modules["shift-vehicles"] = {
     createVehicleEntry: createVehicleEntry,
     findManagedVehicleByName: findManagedVehicleByName,
+    normalizeVehiclePlate: normalizeVehiclePlate,
     getAllVehicleFaults: getAllVehicleFaults,
     getVehicleFaults: getVehicleFaults,
     getResolvedVehicleFaults: getResolvedVehicleFaults,

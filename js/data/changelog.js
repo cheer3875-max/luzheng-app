@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.161";
+  const APP_VERSION = "v2.6.162";
   const CHANGELOG = [
+    {
+      version: "v2.6.162",
+      date: "2027-01-01",
+      type: "patch",
+      major: false,
+      items: [
+        "个人模式可在接班时开启机动班填报。模板与常用人员归入自定义库，并联动当前班组成员。",
+        "机动班默认仅保存本班数据，按需同步事件。修复重复车牌提取与带车况标记的车辆匹配。"
+      ]
+    },
     {
       version: "v2.6.161",
       date: "2027-01-01",

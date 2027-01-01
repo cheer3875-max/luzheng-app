@@ -1243,7 +1243,7 @@
    * @param {object} targetDraft - 当前班次草稿
    * @returns {void}
    */
-  function openAddMobileEntryModal(targetDraft, prefillText) {
+  function openAddMobileEntryModal(targetDraft, prefillText, options) {
     if (typeof targetDraft === "string") {
       prefillText = targetDraft;
       targetDraft = null;
@@ -1253,6 +1253,7 @@
     if (mobile) {
       return mobile.openModal(targetDraft, prefillText, {
         parseLegacy: parseMobileTeamReport,
+        generate: Boolean(options && options.generate),
         isCurrent: function () { return ensureDraft() === targetDraft; }
       });
     }
@@ -2358,6 +2359,7 @@
   function _sv() { return (App.Modules && App.Modules["shift-vehicles"]) || {}; }
   function createVehicleEntry() { return _sv().createVehicleEntry ? _sv().createVehicleEntry.apply(null, arguments) : undefined; }
   function findManagedVehicleByName() { return _sv().findManagedVehicleByName ? _sv().findManagedVehicleByName.apply(null, arguments) : undefined; }
+  function normalizeVehiclePlate(value) { return _sv().normalizeVehiclePlate ? _sv().normalizeVehiclePlate(value) : String(value || "").trim(); }
   function getAllVehicleFaults() { return _sv().getAllVehicleFaults ? _sv().getAllVehicleFaults.apply(null, arguments) : undefined; }
   function getVehicleFaults() { return _sv().getVehicleFaults ? _sv().getVehicleFaults.apply(null, arguments) : undefined; }
   function getResolvedVehicleFaults() { return _sv().getResolvedVehicleFaults ? _sv().getResolvedVehicleFaults.apply(null, arguments) : undefined; }
@@ -2991,6 +2993,7 @@
       crewName: typeof raw.crewName === "string" ? raw.crewName : base.crewName,
       shiftLocked: Boolean(raw.shiftLocked),
       vehicles: vehicles,
+      mobileSquadMode: ["daily", "holiday"].includes(raw.mobileSquadMode) ? raw.mobileSquadMode : "",
       mobilePeople: sanitizeCount(raw.mobilePeople, false),
       mobileTrips: raw.mobileTrips == null ? vehicles.filter(function (v) { return v.teamType === "mobile"; }).length
         : sanitizeCount(raw.mobileTrips, false),
@@ -4569,7 +4572,7 @@
         dualTabScrollY.construction = global.scrollY || 0;
       }
       currentDualTab = target;
-      saveDualTab(target);
+      if (!(opts && opts.initial)) saveDualTab(target);
       const isConst = target === "construction";
       dualBtnPatrol.classList.toggle("is-active", !isConst);
       dualBtnPatrol.setAttribute("aria-selected", isConst ? "false" : "true");
@@ -4612,7 +4615,7 @@
         dualBtnPatrol.focus();
       }
     });
-    switchDualTab(currentDualTab, { skipFocus: true });
+    switchDualTab(currentDualTab, { initial: true, skipFocus: true });
 
     const sqCfgHoliday =
       App.Storage && typeof App.Storage.loadSquadSettings === "function"
@@ -4704,7 +4707,6 @@
       (current.crewName === "A班" || current.crewName === "B班" || current.crewName === "C班")
     ) {
       current.crewName = crewPresets[0];
-      saveLastCrewName(current.crewName);
     }
     const crewSelect = document.createElement("select");
     crewSelect.className = "form-control shift-crew-select";
@@ -5212,6 +5214,22 @@
         shiftCard.appendChild(App.UI.createFormGroup("出发方向", departureRow));
       }
 
+      const mobile = App.Modules && App.Modules["mobile-squad"];
+      if (!dutySetupFromActive && !isDutyPhoneLocked() && mobile && mobile.createSetupMode) {
+        shiftCard.appendChild(mobile.createSetupMode(current.mobileSquadMode, function (mode) {
+          const previous = current.mobileSquadMode;
+          const previousStamp = current._updatedAt;
+          current.mobileSquadMode = mode;
+          if (persistDraft({ silent: true })) return true;
+          current.mobileSquadMode = previous;
+          current._updatedAt = previousStamp;
+          App.UI.showToast("机动班模式保存失败，请重试", "error");
+          return false;
+        }, function () {
+          openAddMobileEntryModal(current, "", { generate: true });
+        }));
+      }
+
       const startPatrolGuide = document.createElement("p");
       startPatrolGuide.className = "shift-compact-empty";
       startPatrolGuide.style.marginTop = "6px";
@@ -5567,18 +5585,20 @@
 
       const vehSelect = document.createElement("select");
       vehSelect.className = "form-control";
+      vehSelect.setAttribute("aria-label", isMobile ? "机动班车辆 #" + idx : "巡查班车辆");
+      const shownName = isMobile ? normalizeVehiclePlate(veh.name) : veh.name;
 
       if (managedVehicles.length === 0) {
         const emptyOpt = document.createElement("option");
         emptyOpt.value = "";
         emptyOpt.textContent = "请先在车辆设置中添加车辆";
         vehSelect.appendChild(emptyOpt);
-        if (veh.name) {
+        if (shownName) {
           const histOpt = document.createElement("option");
-          histOpt.value = veh.name;
-          histOpt.textContent = veh.name + "（历史记录）";
+          histOpt.value = shownName;
+          histOpt.textContent = shownName + "（历史记录）";
           vehSelect.appendChild(histOpt);
-          vehSelect.value = veh.name;
+          vehSelect.value = shownName;
         }
       } else {
         const placeholderOpt = document.createElement("option");
@@ -5586,24 +5606,24 @@
         placeholderOpt.textContent = "请选择车辆";
         vehSelect.appendChild(placeholderOpt);
 
-        let foundInManaged = false;
+        const optionValues = new Set();
         managedVehicles.forEach(function (mv) {
+          const value = isMobile ? normalizeVehiclePlate(mv.name) : mv.name;
+          if (!value || optionValues.has(value)) return;
+          optionValues.add(value);
           const opt = document.createElement("option");
-          opt.value = mv.name;
-          opt.textContent = isVehicleFaulty(mv) ? "[存在问题] " + mv.name : mv.name;
+          opt.value = value;
+          opt.textContent = isVehicleFaulty(mv) ? "[存在问题] " + value : value;
           vehSelect.appendChild(opt);
-          if (mv.name === veh.name) {
-            foundInManaged = true;
-          }
         });
 
-        if (veh.name && !foundInManaged) {
+        if (shownName && !optionValues.has(shownName)) {
           const legacyOpt = document.createElement("option");
-          legacyOpt.value = veh.name;
-          legacyOpt.textContent = veh.name + "（未在当前列表）";
+          legacyOpt.value = shownName;
+          legacyOpt.textContent = shownName + "（未在当前列表）";
           vehSelect.appendChild(legacyOpt);
         }
-        vehSelect.value = veh.name || "";
+        vehSelect.value = shownName || "";
       }
 
       selectRow.appendChild(vehSelect);
@@ -5760,6 +5780,13 @@
       }
 
       vehSelect.addEventListener("change", function () {
+        if (isMobile && veh.mobileReport && normalizeVehiclePlate(veh.name) !== vehSelect.value) {
+          // 显式码表属于原车，选另一辆车时不能继承。
+          veh.endKm = "";
+          veh.mobileReport = Object.assign({}, veh.mobileReport, {
+            patrolVehicle: vehSelect.value, endOdometer: "", prevOdometer: "", odometerUpdatedAt: undefined
+          });
+        }
         veh.name = vehSelect.value;
         renderFaultNotice();
         persistDraft();

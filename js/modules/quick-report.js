@@ -1771,7 +1771,7 @@
     let faultReasonVal = "机械故障";
     let peopleStatusVal = "司乘人员已在护栏外";
     let disposalVal = "路政已清理完毕";
-    let accidentImpactVal = "无人员伤亡，有路产损坏（稍后电话上报）";
+    let accidentImpactVal = "无人员伤亡，有路产损坏";
     let bridgeStatusVal = "桥面及附属设施正常";
     let rescuePlates = splitMonitorPlates(loadLastRescuePlate());
     let selectedUnits = new Set(); // "粤运拯救" | "高速交警" | "养护单位" | "120" | "消防"
@@ -1810,9 +1810,8 @@
       brokenVehicle: App.CustomDB ? App.CustomDB.getList("disposalBroken") : ["现场围蔽警戒", "司机自修暂不拖车", "已自行驶离", "已由拯救拖离现场"]
     };
     const ACCIDENT_IMPACTS = [
-      "无人员伤亡，有路产损坏",
-      "无人员伤亡，有路产损坏（稍后电话上报）",
       "无人员伤亡，无路产损坏",
+      "无人员伤亡，有路产损坏",
       "有人员受伤，已通知120"
     ];
     const BRIDGE_STATUSES = [
@@ -2540,7 +2539,8 @@
       faultReasonVal = state.faultReason || faultReasonVal;
       peopleCountIn.value = state.peopleCount || "";
       peopleStatusVal = state.peopleStatus || peopleStatusVal;
-      accidentImpactVal = state.accidentImpact || accidentImpactVal;
+      accidentImpactVal = state.accidentImpact === "无人员伤亡，有路产损坏（稍后电话上报）"
+        ? "无人员伤亡，有路产损坏" : state.accidentImpact || accidentImpactVal;
       disposalVal = terminal && /^brokenVehicle/.test(sendType) ? "已由拯救拖离现场" : (state.disposal || "");
       bridgeStatusVal = state.bridgeStatus || bridgeStatusVal;
       laneControl = normalizeLaneControl(state.laneControl);

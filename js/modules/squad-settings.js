@@ -1400,8 +1400,6 @@
     footer.appendChild(saveBtn);
 
     appendVmsSettings(body);
-    const mobile = App.Modules && App.Modules["mobile-squad"];
-    if (mobile) mobile.appendSettings(body);
 
     const close = App.UI.openModal({
       title: "中队与路段自定义设置",
