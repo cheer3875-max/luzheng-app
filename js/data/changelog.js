@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.165";
+  const APP_VERSION = "v2.6.166";
   const CHANGELOG = [
+    {
+      version: "v2.6.166",
+      date: "2027-01-01",
+      type: "patch",
+      major: false,
+      items: [
+        "监控群快发支持多车协同、车道封控、时效记录和草稿保护。",
+        "个人机动班可从待接班页独立填报驻点和归队汇报，值班机可粘贴识别里程与码表。"
+      ]
+    },
     {
       version: "v2.6.165",
       date: "2027-01-01",
