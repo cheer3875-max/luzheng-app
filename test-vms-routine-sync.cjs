@@ -66,7 +66,7 @@ async function browserTests() {
   check(!mergedTag.completed, "同步旧包不会恢复比其更新的自动勾选");
 
   app.renderCurrentTab();
-  [...host.querySelectorAll("button")].find(node => node.textContent.startsWith("日常参考")).click();
+  [...host.querySelectorAll("button")].find(node => /^(?:日常参考|参考)$/.test(node.textContent.trim())).click();
   const dbBefore = localStorage.getItem(db.STORAGE_KEY);
   card("占位语义登记").click();
   check(task(tagId).completed && task(tagId).vmsCompletion.source === "manual", "手动勾选有独立来源");

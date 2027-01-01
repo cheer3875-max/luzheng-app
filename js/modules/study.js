@@ -1283,23 +1283,19 @@
     heroCard.appendChild(heroTop);
 
     const heroActions = document.createElement("div");
-    heroActions.className = "issue-hero-actions";
+    heroActions.className = "study-hero-actions-grid";
 
     const importPdfHeroBtn = document.createElement("button");
     importPdfHeroBtn.type = "button";
-    importPdfHeroBtn.className = "issue-hero-action-btn";
+    importPdfHeroBtn.className = "study-hero-grid-btn";
     importPdfHeroBtn.textContent = "导入本地 PDF";
     importPdfHeroBtn.addEventListener("click", function () {
       batchPdfInput.click();
     });
 
-    const heroActSep = document.createElement("span");
-    heroActSep.className = "issue-hero-divider";
-    heroActSep.setAttribute("aria-hidden", "true");
-
     const addManualBtn = document.createElement("button");
     addManualBtn.type = "button";
-    addManualBtn.className = "issue-hero-action-btn";
+    addManualBtn.className = "study-hero-grid-btn";
     addManualBtn.textContent = "手动录入 / 共享包";
     addManualBtn.addEventListener("click", function () {
       openStudyToolsModal(function () {
@@ -1307,13 +1303,9 @@
       });
     });
 
-    const heroActSep2 = document.createElement("span");
-    heroActSep2.className = "issue-hero-divider";
-    heroActSep2.setAttribute("aria-hidden", "true");
-
     const lawCardBtn = document.createElement("button");
     lawCardBtn.type = "button";
-    lawCardBtn.className = "issue-hero-action-btn";
+    lawCardBtn.className = "study-hero-grid-btn";
     lawCardBtn.textContent = "执法速查卡";
     lawCardBtn.addEventListener("click", function () {
       if (App.Modules && App.Modules["law-cards"]) {
@@ -1321,13 +1313,9 @@
       }
     });
 
-    const heroActSep3 = document.createElement("span");
-    heroActSep3.className = "issue-hero-divider";
-    heroActSep3.setAttribute("aria-hidden", "true");
-
     const exportSummaryPdfBtn = document.createElement("button");
     exportSummaryPdfBtn.type = "button";
-    exportSummaryPdfBtn.className = "issue-hero-action-btn";
+    exportSummaryPdfBtn.className = "study-hero-grid-btn";
     exportSummaryPdfBtn.textContent = "导出汇总 PDF";
     exportSummaryPdfBtn.addEventListener("click", function () {
       const currentList = filterDocs(getDocs(), {
@@ -1341,38 +1329,53 @@
     });
 
     heroActions.appendChild(importPdfHeroBtn);
-    heroActions.appendChild(heroActSep);
     heroActions.appendChild(addManualBtn);
-    heroActions.appendChild(heroActSep2);
     heroActions.appendChild(exportSummaryPdfBtn);
-    heroActions.appendChild(heroActSep3);
     heroActions.appendChild(lawCardBtn);
     heroCard.appendChild(heroActions);
     wrap.appendChild(heroCard);
 
     // 2. 搜索与分类筛选紧凑卡片
     const filterCard = document.createElement("section");
-    filterCard.className = "card issue-filter-card";
+    filterCard.className = "card study-filter-card";
 
-    const searchRow = document.createElement("div");
-    searchRow.className = "search-row";
+    const searchWrap = document.createElement("div");
+    searchWrap.className = "study-search-wrap";
     const searchInput = document.createElement("input");
-    searchInput.type = "search";
-    searchInput.className = "form-control";
-    searchInput.placeholder = "全文检索 PDF 正文、标题、文号、条款或笔记（支持高亮）...";
+    searchInput.type = "text";
+    searchInput.className = "form-control study-search-input";
+    searchInput.placeholder = "搜索标题、文号、正文或笔记...";
     searchInput.value = searchKeyword;
+    const clearSearchBtn = document.createElement("button");
+    clearSearchBtn.type = "button";
+    clearSearchBtn.className = "study-search-clear";
+    clearSearchBtn.setAttribute("aria-label", "清空搜索");
+    clearSearchBtn.textContent = "×";
+    clearSearchBtn.style.display = searchKeyword ? "inline-flex" : "none";
+    clearSearchBtn.addEventListener("click", function () {
+      searchKeyword = "";
+      searchInput.value = "";
+      clearSearchBtn.style.display = "none";
+      renderList();
+      try { searchInput.focus(); } catch (_) {}
+    });
     searchInput.addEventListener("input", function () {
       searchKeyword = searchInput.value;
+      clearSearchBtn.style.display = searchKeyword ? "inline-flex" : "none";
       renderList();
     });
-    searchRow.appendChild(searchInput);
-    filterCard.appendChild(searchRow);
+    searchWrap.appendChild(searchInput);
+    searchWrap.appendChild(clearSearchBtn);
+    filterCard.appendChild(searchWrap);
+
     const pdfRetry = document.createElement("button");
     pdfRetry.type = "button";
-    pdfRetry.className = "btn btn-sm btn-outline";
+    pdfRetry.className = "btn btn-sm btn-outline study-pdf-retry";
     pdfRetry.hidden = true;
+    pdfRetry.style.display = "none";
     function loadPdfIndex() {
       pdfRetry.hidden = true;
+      pdfRetry.style.display = "none";
       ensurePdfTextCache(function () {
         if (searchKeyword.trim()) renderList();
       }, function (error) {
@@ -1380,6 +1383,7 @@
           ? "检测到其他标签页占用文件库，请关闭后点击重试"
           : ((error && error.message) || "PDF 全文索引暂不可用") + " · 点击重试";
         pdfRetry.hidden = false;
+        pdfRetry.style.display = "inline-flex";
       });
     }
     pdfRetry.addEventListener("click", loadPdfIndex);
@@ -1387,7 +1391,7 @@
     loadPdfIndex();
 
     const catRow = document.createElement("div");
-    catRow.className = "chip-scroll issue-filter-row";
+    catRow.className = "study-cat-strip";
     ["全部"].concat(getStudyCategories()).forEach(function (cat) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -1401,15 +1405,12 @@
     });
     filterCard.appendChild(catRow);
 
-    const statusAndSpaceRow = document.createElement("div");
-    statusAndSpaceRow.className = "study-status-bar";
-
     const stRow = document.createElement("div");
-    stRow.className = "chip-scroll";
+    stRow.className = "study-status-seg";
     ["全部", "未学", "已学", "收藏"].forEach(function (st) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "chip-btn" + (filterStatus === st ? " is-active" : "");
+      btn.className = "study-status-seg-btn" + (filterStatus === st ? " is-active" : "");
       btn.textContent = st;
       btn.addEventListener("click", function () {
         filterStatus = st;
@@ -1417,9 +1418,10 @@
       });
       stRow.appendChild(btn);
     });
+    filterCard.appendChild(stRow);
 
-    const storageBadge = document.createElement("span");
-    storageBadge.className = "text-muted study-storage-text";
+    const storageBadge = document.createElement("div");
+    storageBadge.className = "text-muted study-storage-line";
     storageBadge.textContent = "本机离线 PDF：统计中…";
     if (App.FileStore && App.FileStore.getStorageStats) {
       App.FileStore.getStorageStats().then(function (st) {
@@ -1429,10 +1431,7 @@
     } else {
       storageBadge.textContent = "当前环境不支持离线 PDF 存储";
     }
-
-    statusAndSpaceRow.appendChild(stRow);
-    statusAndSpaceRow.appendChild(storageBadge);
-    filterCard.appendChild(statusAndSpaceRow);
+    filterCard.appendChild(storageBadge);
     wrap.appendChild(filterCard);
 
     // 3. 文件列表容器

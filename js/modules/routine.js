@@ -128,6 +128,7 @@
     const refMonth = ref.getMonth() + 1;
     const out = [];
     let prevMonth = null;
+    let prevYear = null;
     parts.forEach(function (part) {
       const m = part.match(/([^\d·\s]{0,6})\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/);
       if (!m) return;
@@ -136,14 +137,22 @@
       const day = Number(m[3]);
       if (mon < 1 || mon > 12 || day < 1 || day > 31) return;
       let yr = refYear;
-      if (prevMonth !== null && prevMonth >= 10 && mon <= 3) {
-        yr = refYear + 1;
+      if (prevYear !== null) {
+        // 后续节点基于前一个节点的年份递增，防止 2027-01-01 误将「12月27日/1月18日」第二节点算成 2028-01-18（382天）
+        if (prevMonth >= 10 && mon <= 3) {
+          yr = prevYear + 1;
+        } else if (mon < prevMonth && prevMonth - mon >= 6) {
+          yr = prevYear + 1;
+        } else {
+          yr = prevYear;
+        }
       } else if (refMonth >= 11 && mon <= 2) {
         yr = refYear + 1;
       } else if (refMonth <= 2 && mon >= 11) {
         yr = refYear - 1;
       }
       prevMonth = mon;
+      prevYear = yr;
       const dueDate = yr + "-" + String(mon).padStart(2, "0") + "-" + String(day).padStart(2, "0");
       const mmdd = String(mon).padStart(2, "0") + "-" + String(day).padStart(2, "0");
       out.push({
@@ -1592,11 +1601,20 @@
     else if (ev.status === "special") card.classList.add("is-radar-special");
     else if (ev.status === "cycle" || ev.status === "pinned") card.classList.add("is-radar-cycle");
 
-    if (ev.badgeText && ev.status !== "silent") {
+    const hasOverdueMilestone = Array.isArray(ev.milestones) && ev.milestones.some(function (ms) {
+      if (ms.completedAt) return false;
+      const pd = parseYmd(ms.dueDate);
+      return pd !== null && dayDiff(pd, new Date()) < 0;
+    });
+    const showTopStatusBadge = Boolean(ev.badgeText && ev.status !== "silent" && !(hasOverdueMilestone && ev.status === "overdue"));
+    const showSourceBadge = Boolean(item.source && ev.effectiveCycle === "special");
+    if (showTopStatusBadge || showSourceBadge) {
       const bWrap = document.createElement("div");
       bWrap.className = "routine-tag-row";
-      bWrap.appendChild(App.UI.createBadge(ev.badgeText, ev.badgeTone || "neutral"));
-      if (item.source && ev.effectiveCycle === "special") {
+      if (showTopStatusBadge) {
+        bWrap.appendChild(App.UI.createBadge(ev.badgeText, ev.badgeTone || "neutral"));
+      }
+      if (showSourceBadge) {
         bWrap.appendChild(App.UI.createBadge(item.source, "neutral"));
       }
       body.appendChild(bWrap);
@@ -1732,14 +1750,12 @@
     };
 
     const radarCard = document.createElement("div");
-    radarCard.className = "routine-radar-bar";
+    radarCard.className = "routine-radar-bar routine-radar-compact";
     const pillRow = document.createElement("div");
     pillRow.className = "routine-radar-pills";
     [
-      { key: "overdue", label: "已超期", val: radarCnt.overdue, cls: "is-red" },
-      { key: "soon", label: "临期/近期", val: radarCnt.soon, cls: "is-orange" },
-      { key: "special", label: "特别交办", val: radarCnt.special, cls: "is-blue" },
-      { key: "cycle", label: "周/月待办", val: radarCnt.cycle, cls: "is-amber" }
+      { key: "overdue", label: "超期", val: radarCnt.overdue, cls: "is-red" },
+      { key: "soon", label: "临期", val: radarCnt.soon, cls: "is-orange" }
     ].forEach(function (p) {
       const b = document.createElement("button");
       b.type = "button";
@@ -1757,28 +1773,28 @@
     const radarOps = document.createElement("div");
     radarOps.className = "routine-radar-ops";
     const addSpBtn = document.createElement("button");
-    addSpBtn.type = "button"; addSpBtn.className = "btn btn-sm btn-primary"; addSpBtn.textContent = "+ 记交办";
+    addSpBtn.type = "button"; addSpBtn.className = "btn btn-sm btn-primary routine-compact-op-btn"; addSpBtn.textContent = "+ 记交办";
     addSpBtn.addEventListener("click", function () { openRoutineItemModal({ cycle: "special", source: "交办" }); });
     const mngBtn = document.createElement("button");
-    mngBtn.type = "button"; mngBtn.className = "btn btn-sm btn-outline"; mngBtn.textContent = "管理 ▾";
+    mngBtn.type = "button"; mngBtn.className = "btn btn-sm btn-outline routine-compact-op-btn"; mngBtn.textContent = "管理 ▾";
     mngBtn.addEventListener("click", openManageMenu);
     radarOps.appendChild(addSpBtn);
     radarOps.appendChild(mngBtn);
     radarCard.appendChild(radarOps);
     wrap.appendChild(radarCard);
 
-    // 视角切换胶囊（默认落位「当前必盯」）
+    // 单行 4 等分视角切换 Tab（默认落位「必盯」）
     const viewBar = document.createElement("div");
-    viewBar.className = "comp-mode-switch comp-mode-switch-4 routine-view-switch";
+    viewBar.className = "routine-view-tabs-4";
     [
-      { key: "radar", label: "当前必盯 (" + evaluated.filter(function (x) { return x.ev.inRadar; }).length + ")" },
-      { key: "special", label: "专项/交办" },
-      { key: "cycle", label: "周/月周期" },
-      { key: "daily", label: "日常参考" }
+      { key: "radar", label: "必盯(" + evaluated.filter(function (x) { return x.ev.inRadar; }).length + ")" },
+      { key: "special", label: "交办" },
+      { key: "cycle", label: "周期" },
+      { key: "daily", label: "参考" }
     ].forEach(function (v) {
       const vb = document.createElement("button");
       vb.type = "button";
-      vb.className = "comp-mode-btn" + (radarView === v.key ? " is-active" : "");
+      vb.className = "routine-view-tab-btn" + (radarView === v.key ? " is-active" : "");
       vb.textContent = v.label;
       vb.addEventListener("click", function () {
         radarView = v.key;
@@ -1789,11 +1805,11 @@
     });
     wrap.appendChild(viewBar);
 
-    // 紧凑 1 行快捷工具胶囊（应急/潮汐物资 + 隧道专项快查）
+    // 紧凑双列轻量快捷入口条（应急/潮汐物资 + 隧道专项快查）
     const quickToolsRow = document.createElement("div");
-    quickToolsRow.className = "routine-quick-pills";
+    quickToolsRow.className = "routine-quick-grid";
     const eaBtn = document.createElement("button");
-    eaBtn.type = "button"; eaBtn.className = "chip-btn";
+    eaBtn.type = "button"; eaBtn.className = "routine-quick-entry-btn";
     const eaList = (App.getData && Array.isArray(App.getData().emergencyAssets) && App.getData().emergencyAssets) || [];
     const eaMiss = eaList.filter(function (x) { return x && x.status === "缺损报补"; }).length;
     eaBtn.textContent = "应急/潮汐物资" + (eaMiss > 0 ? " (缺" + eaMiss + ")" : eaList.length > 0 ? " (" + eaList.length + ")" : "");
@@ -1801,7 +1817,7 @@
       if (App.Modules && App.Modules["emergency-assets"]) App.Modules["emergency-assets"].openEmergencyAssetsModal();
     });
     const tcBtn = document.createElement("button");
-    tcBtn.type = "button"; tcBtn.className = "chip-btn";
+    tcBtn.type = "button"; tcBtn.className = "routine-quick-entry-btn";
     tcBtn.textContent = "隧道专项快查 (15座)";
     tcBtn.addEventListener("click", function () {
       if (App.Modules && App.Modules["tunnel-check"]) App.Modules["tunnel-check"].openTunnelCheckModal();
@@ -1817,15 +1833,14 @@
 
     if (myTeamTop && allRoutineItems.length > 0) {
       const teamFilterRow = document.createElement("div");
-      teamFilterRow.className = "chip-scroll-x";
-      teamFilterRow.style.marginBottom = "8px";
+      teamFilterRow.className = "routine-team-bar";
       [
         { key: "mine", label: "我的班组 + 通用" },
-        { key: "all", label: "全部班组（" + allRoutineItems.length + "）" }
+        { key: "all", label: "全部班组 (" + allRoutineItems.length + ")" }
       ].forEach(function (opt) {
         const b = document.createElement("button");
         b.type = "button";
-        b.className = "chip-btn" + (effTeamMode === opt.key ? " is-active" : "");
+        b.className = "routine-team-btn" + (effTeamMode === opt.key ? " is-active" : "");
         b.textContent = opt.label;
         b.addEventListener("click", function () { teamFilterMode = opt.key; App.renderCurrentTab(); });
         teamFilterRow.appendChild(b);
