@@ -224,6 +224,14 @@ async function tests() {
   const departure = field("① 出发与驻点报备");
   const handling = field("② 事故与处置描述");
   const returning = field("③ 归队里程与汇报");
+  check(handling.tagName === "DETAILS" && !handling.open, "空草稿的事故卡默认折叠");
+  window.dispatchEvent(new Event("pagehide"));
+  const beforeToggle = writes;
+  handling.querySelector("summary").click();
+  check(handling.open, "可展开事故卡");
+  handling.querySelector("summary").click();
+  await new Promise(resolve => setTimeout(resolve, 830));
+  same(writes, beforeToggle, "外层展开收起零写盘");
   check(departure.nextElementSibling === handling && handling.nextElementSibling === returning,
     "工作台按出发、处置、归队排序");
   check(departure.contains(field("开始公里数（km）")) && !departure.contains(field("归队公里数（km）")) &&
@@ -306,10 +314,41 @@ async function tests() {
   check(!mobile.buildMobileSquadText({ mode: "daily", incidentCount: 0 }, config, false).includes("出发，巡查。"),
     "空驻点省略整段词组");
   const inner = [...generator.querySelectorAll("summary")].find(node => node.textContent === "补充事故或处置快报");
+  handling.open = true;
   inner.parentElement.open = true;
   await new Promise(resolve => setTimeout(resolve, 20));
   const quickNote = inner.parentElement.querySelector('[aria-label="快发正文"]');
   check(quickNote, "独立视图复用结构化快报编辑器");
+  const laneGroup = label => [...inner.parentElement.querySelectorAll(".form-group")]
+    .find(group => group.firstElementChild.textContent === label);
+  const lane = (label, title) => findButton(laneGroup(title), label);
+  const active = button => button.classList.contains("active") && button.getAttribute("aria-pressed") === "true";
+  check(active(lane("3车道", "车道数")) && active(lane("占道管控", "管控模式")), "初始选中两个控制组");
+  lane("4车道", "车道数").click();
+  check(active(lane("4车道", "车道数")) && lane("第四车道", "封闭 / 占用车道"), "切换四车道实时更新");
+  lane("3车道", "车道数").click();
+  check(!lane("第四车道", "封闭 / 占用车道"), "三车道隐藏第四项");
+  lane("已解封恢复", "管控模式").click();
+  check(active(lane("已解封恢复", "管控模式")) && !laneGroup("可通行车道"), "已解封选中并隐藏可通行组");
+  lane("占道管控", "管控模式").click();
+  const order = ["应急车道", "第三车道", "第二车道", "第一车道"];
+  check(db.saveDutyQuickSetting("lanes", order, scope), "保存非默认车道库");
+  const namesOf = label => [...laneGroup(label).querySelectorAll(".qr-lane-choice")].map(node => node.textContent);
+  same(namesOf("车道 / 位置"), order, "打开中的基础车道即时换序");
+  same(namesOf("封闭 / 占用车道"), [...order, "主线全封闭"], "封闭组保持顺序并在末尾补全封闭");
+  same(namesOf("可通行车道"), order, "可通行组保持顺序");
+  lane("第一车道", "封闭 / 占用车道").click();
+  lane("第二车道", "封闭 / 占用车道").click();
+  lane("应急车道", "可通行车道").click();
+  check(active(lane("第一车道", "封闭 / 占用车道")) && lane("第一车道", "可通行车道").disabled &&
+    active(lane("应急车道", "可通行车道")), "选中态、ARIA 与冲突禁用同步");
+  check(quickNote.value.includes("封闭第二车道、第一车道，应急车道、第三车道可通行"), "正文按库序输出");
+  for (const theme of ["light", "dark"]) {
+    document.documentElement.dataset.theme = theme;
+    const selected = getComputedStyle(lane("第一车道", "封闭 / 占用车道"));
+    same([selected.backgroundColor, selected.color], ["rgb(29, 78, 216)", "rgb(255, 255, 255)"], theme + "选中高亮");
+    check(Number(getComputedStyle(lane("第一车道", "可通行车道")).opacity) < 0.6, theme + "冲突半透明");
+  }
   setField(quickNote, "10时10分到达东行方向K123+045，发现测试社会A小型轿车发生交通事故。");
   findButton(generator, "加入本条事故或处置").click();
   check(field("机动班预览").textContent.includes("处理交通事故1宗"), "通过子模块加入事故并更新宗数");
@@ -338,6 +377,8 @@ async function tests() {
   same(resumed.querySelector('[aria-label="巡查里程（km）"]').value, "42", "重入恢复里程");
   same(resumed.querySelector('[aria-label="联系电话"]').value, samplePhone, "重入恢复联系电话");
   same(resumed.querySelector('[aria-label="快发正文"]').value, "未完成的人工快报草稿", "重入恢复未完成快报正文");
+  const resumedHandling = resumed.querySelector(".ms-incidents");
+  check(resumedHandling.open && resumedHandling.querySelector("summary").textContent.includes("已记 1 宗"), "恢复事故草稿展开并显示状态");
   same(writes, beforeResume, "读取和恢复草稿零写盘");
   setField(resumed.querySelector('[aria-label="归队公里数（km）"]'), "");
   setField(resumed.querySelector('[aria-label="巡查里程（km）"]'), "45");
@@ -347,6 +388,7 @@ async function tests() {
   check(copied.includes("巡查里程45公里") && !copied.includes("值班机同步"), "手填里程不会倒推附加码表");
   findButton(resumed, "清空重置").click();
   same(app.Storage.loadMobileWorkspaceDraft(scope), null, "清空重置只清未完成草稿");
+  check(!resumedHandling.open, "清空重置恢复折叠");
   same(app.Storage.loadMobileWorkspaceRecords(scope).length, 1, "清空保留已保存本机记录");
   same(resumed.querySelector('[aria-label="联系电话"]').value, samplePhone, "新草稿仍记忆上次填写的号码");
   same(app.Storage.loadMobileWorkspacePhone(scope), samplePhone, "偏好独立于已清空的工作台草稿");

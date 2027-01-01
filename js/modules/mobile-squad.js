@@ -893,8 +893,13 @@
     } else formDetails.appendChild(jointLabel);
     joint.addEventListener("change", () => { dirty.add("jointPolice"); refresh(); });
 
-    const incidentSection = standalone ? workSection("② 事故与处置描述") : body;
+    const incidentSection = standalone ? element("details", "card ms-workspace-stage ms-incidents") : body;
+    const incidentBadge = element("span", "ms-incidents-status");
     if (standalone) {
+      incidentSection.setAttribute("aria-label", "② 事故与处置描述");
+      const title = element("summary", "ms-incidents-summary");
+      title.append("② 事故与处置描述", incidentBadge);
+      incidentSection.appendChild(title);
       const summary = element("small", "text-muted");
       summary.textContent = "个人填报仅生成汇报并保存本机记录。由值班机接收后确认入账。";
       incidentSection.append(descriptionGroup, summary);
@@ -1140,6 +1145,10 @@
     }
 
     function paintIncidents() {
+      if (standalone) {
+        incidentBadge.textContent = incidents.length ? "已记 " + incidents.length + " 宗"
+          : clean(description.value) ? "已填描述" : editorTouched ? "快报草稿" : "选填 · 无事故可跳过";
+      }
       reports.replaceChildren();
       incidents.forEach((item, index) => {
         const card = element("div", "ms-report-form");
@@ -1397,6 +1406,7 @@
       pendingIncident = saved && saved.incidentDraft || null;
       editorTouched = Boolean(pendingIncident);
       nested.open = editorTouched;
+      incidentSection.open = Boolean(clean(description.value) || incidents.length || pendingIncident);
       if (incidentEditor) {
         incidentEditor.restore(pendingIncident);
         pendingIncident = null;
@@ -1434,7 +1444,7 @@
     }
 
     function scheduleDraft(event) {
-      if (disposed || composing || event.isComposing) return;
+      if (disposed || composing || event.isComposing || event.target.closest("summary")) return;
       if (editor.contains(event.target) && (!event.target.closest("button") || event.target.textContent !== "加入本条事故或处置")) {
         editorTouched = true;
       }
@@ -1515,7 +1525,11 @@
       global.addEventListener("pagehide", flushDraft);
       return {
         body, dispose, inScope: () => sameScope(context.scope, scopeNow()),
-        refreshTemplates: () => { context.config = App.CustomDB.getMobileSquadConfig(); refresh(); }
+        refreshTemplates: () => {
+          context.config = App.CustomDB.getMobileSquadConfig();
+          if (incidentEditor) incidentEditor.refreshLaneLibrary();
+          refresh();
+        }
       };
     }
     renderExisting();

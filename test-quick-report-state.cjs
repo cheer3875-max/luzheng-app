@@ -193,6 +193,19 @@ async function verifyModal() {
   button("关闭").click();
   open();
   check(!field("快发正文").value.includes("旧版测试正文"), "重开不会恢复已清空草稿");
+  const scope = app.ProjectConfig.getScopeFilter();
+  check(app.CustomDB.saveDutyQuickSetting("lanes", [
+    "应急车道", "第一车道", { label: "第二车道", enabled: false }, { label: "主线全封闭", enabled: false }
+  ], scope), "保存启停混合车道");
+  const options = () => [...group("封闭 / 占用车道").querySelectorAll(".qr-lane-choice")].map(node => node.textContent);
+  equal(options(), ["应急车道", "第一车道"], "禁用项不显示或补回");
+  button("管理车道词库").click();
+  const manager = [...document.querySelectorAll(".modal-panel")].pop();
+  button("↑", manager.querySelectorAll(".duty-lane-editor-row")[1]).click();
+  button("保存词库", manager).click();
+  equal(options(), ["第一车道", "应急车道"], "管理面板保存排序后刷新已打开的快发弹窗");
+  check(app.CustomDB.saveDutyQuickSetting("lanes", [{ label: "第二车道", enabled: false }], scope), "保存全停用车道库");
+  check(options().includes("第三车道"), "全停用回退默认");
 }
 
 async function main() {

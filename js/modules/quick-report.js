@@ -1400,23 +1400,39 @@
     return App.NumericInputs.parseCompactTime(String(value || "").trim()) || "";
   }
 
-  function normalizeLaneControl(value, fallbackCount) {
+  function laneOption(label) {
+    const number = String(label).match(/^(?:第)?([一二三四1-4])(?:车道|道)(?!与)/);
+    const id = number ? ("一二三四".includes(number[1]) ? "一二三四".indexOf(number[1]) + 1 : Number(number[1]))
+      : label === "应急车道" ? "emergency" : label === "主线全封闭" ? "full" : label;
+    return { id, label };
+  }
+
+  function availableLaneOptions(order, count) {
+    return order.filter(option => option && !option.disabled && (typeof option.id !== "number" || option.id <= count));
+  }
+
+  function normalizeLaneControl(value, fallbackCount, order) {
     const raw = value || {};
     const laneCount = [3, 4].includes(raw.laneCount) ? raw.laneCount : (fallbackCount === 4 ? 4 : 3);
     const main = Array.from({ length: laneCount }, (_, i) => i + 1);
-    const valid = main.concat("emergency");
+    const laneOrder = order || (Array.isArray(raw.laneOrder) ? raw.laneOrder : null);
+    const valid = laneOrder ? [...new Set(availableLaneOptions(laneOrder, laneCount).map(option => option.id).filter(id => id !== "full"))]
+      : main.concat("emergency");
     const closedLanes = valid.filter(lane => Array.isArray(raw.closedLanes) && raw.closedLanes.includes(lane));
-    const fullClosure = raw.fullClosure === true;
+    const fullClosure = raw.fullClosure === true && !(laneOrder && laneOrder.some(option => option && option.id === "full" && option.disabled));
     const passableLanes = fullClosure ? [] : valid.filter(function (lane) {
       return !closedLanes.includes(lane) && (Array.isArray(raw.passableLanes)
-        ? raw.passableLanes.includes(lane) : (closedLanes.length > 0 && lane !== "emergency"));
+        ? raw.passableLanes.includes(lane) : (closedLanes.length > 0 && typeof lane === "number"));
     });
-    return { laneCount, mode: raw.mode === "reopened" ? "reopened" : "control", closedLanes, passableLanes, fullClosure };
+    return { laneCount, mode: raw.mode === "reopened" ? "reopened" : "control", closedLanes, passableLanes, fullClosure,
+      ...(laneOrder ? { laneOrder } : {}) };
   }
 
   function describeLaneControl(lanes) {
-    const closed = lanes.closedLanes.map(lane => LANE_NAMES[lane]).join("、");
-    const passable = lanes.passableLanes.map(lane => LANE_NAMES[lane]).join("、");
+    const labels = new Map((Array.isArray(lanes.laneOrder) ? lanes.laneOrder : []).filter(Boolean).map(option => [option.id, option.label]));
+    const render = keys => keys.map(key => labels.get(key) || LANE_NAMES[key] || key).join("、");
+    const closed = render(lanes.closedLanes);
+    const passable = render(lanes.passableLanes);
     if (lanes.mode === "reopened") {
       return (lanes.fullClosure ? "解除主线全封闭，" : (closed ? "解封" + closed + "，" : "")) + "现场恢复正常通行";
     }
@@ -1789,16 +1805,25 @@
       return match ? map[match] : null;
     }
 
-    const POS_OPTIONS = [
-      { label: "一道/超车", value: "第一车道" },
-      { label: "二道", value: "第二车道" },
-      { label: "三道/慢车", value: "第三车道" },
-      { label: "三道+紧急带", value: "第三车道与紧急停车带" },
-      { label: "紧急停车带", value: "紧急停车带" },
-      { label: "中分带", value: "中分带" },
-      { label: "匝道", value: "匝道" },
-      { label: "不标车道", value: "" }
-    ];
+    const laneScope = App.ProjectConfig && App.ProjectConfig.getScopeFilter ? App.ProjectConfig.getScopeFilter() : null;
+    function readLaneOrder() {
+      const db = App.CustomDB;
+      const names = db && db.getDutyQuickSetting ? db.getDutyQuickSetting("lanes", laneScope) : Object.values(LANE_NAMES);
+      const ids = new Set();
+      const order = names.map(label => {
+        const option = laneOption(label);
+        if (ids.has(option.id)) option.id = label;
+        ids.add(option.id);
+        return option;
+      });
+      const entries = db && db.getDutyLaneEntries ? db.getDutyLaneEntries(laneScope) : [];
+      if (entries.some(row => row.enabled) && entries.some(row => row.label === "主线全封闭" && !row.enabled)) {
+        order.push({ id: "full", label: "主线全封闭", disabled: true });
+      }
+      return order;
+    }
+    let laneOrder = readLaneOrder();
+    laneControl = normalizeLaneControl(laneControl, undefined, laneOrder);
     const DEBRIS_ITEMS = App.CustomDB ? App.CustomDB.getList("debrisItems") : ["铁块", "轮胎皮", "木方", "纸箱", "塑料袋", "水马", "锥桶", "散落物"];
     const VEHICLE_TYPES = App.CustomDB ? App.CustomDB.getList("vehicleTypes") : ["小型轿车", "小型普通客车", "大型客车", "轻型货车", "重型半挂车"];
     const BRIDGE_ITEMS = ["大桥", "中桥", "小桥", "高架桥", "涵洞", "通道"];
@@ -1936,7 +1961,7 @@
 
     // 4. 车道 / 位置胶囊
     const posChipRow = document.createElement("div");
-    posChipRow.className = "chip-scroll-x";
+    posChipRow.className = "qr-lane-options";
     host.appendChild(App.UI.createFormGroup("车道 / 位置", posChipRow));
 
     // 5A. 清障 / 行人 / 违停 / 桥涵 专属区（物品名称 + 对应类型胶囊 + 数量）
@@ -2042,7 +2067,13 @@
 
     const lanePanel = document.createElement("div");
     lanePanel.className = "qr-monitor-block";
+    lanePanel.setAttribute("data-monitor-lanes", "");
+    lanePanel.addEventListener("dutylaneschange", refreshLaneLibrary);
     const laneGroup = App.UI.createFormGroup("封闭车道 / 可通行车道", lanePanel);
+    if (App.CustomDB && App.CustomDB.openDutyLaneManager && laneScope &&
+        ["orgId", "projectId", "squadId"].every(key => laneScope[key])) {
+      laneGroup.appendChild(makeMonitorButton("管理车道词库", () => App.CustomDB.openDutyLaneManager(laneScope)));
+    }
     host.appendChild(laneGroup);
 
     // 7. 联动单位与各自时效。已挂载的时间输入始终复用。
@@ -2110,6 +2141,7 @@
       manualEdited = true;
       paintBodyGuard();
     });
+    msgTa.addEventListener("blur", refreshMonitorText);
     const statHintBar = document.createElement("div");
     statHintBar.style.cssText = "font-size:12px;color:var(--primary,#1D4ED8);font-weight:600;margin-top:4px;";
 
@@ -2251,28 +2283,44 @@
       paintRescueChips();
     }
 
+    function refreshLaneLibrary() {
+      const next = readLaneOrder();
+      if (JSON.stringify(next) === JSON.stringify(laneOrder)) return;
+      laneOrder = next;
+      setLanes({}, false);
+    }
+
     function setLanes(patch, derive) {
       laneControl = normalizeLaneControl(Object.assign({}, laneControl, patch,
-        derive ? { passableLanes: undefined } : {}));
+        derive ? { passableLanes: undefined } : {}), undefined, laneOrder);
       paintLanes();
+      paintPositions();
       refreshMonitorText();
+    }
+
+    function paintLaneButton(button, active, disabled = false) {
+      button.classList.add("qr-lane-choice");
+      button.addEventListener("mousedown", event => {
+        if (document.activeElement === msgTa) event.preventDefault();
+      });
+      button.classList.toggle("active", active);
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-pressed", String(active));
+      button.disabled = Boolean(disabled);
     }
 
     function paintLanes() {
       lanePanel.textContent = "";
       function group(title, choices) {
         const holder = document.createElement("div");
-        holder.className = "qr-monitor-wrap";
+        holder.className = "qr-lane-options";
         choices.forEach(function ([name, active, action, disabled]) {
           const option = makeMonitorButton(name, action);
-          option.setAttribute("aria-pressed", String(active));
-          option.classList.toggle("is-active", active);
-          option.disabled = Boolean(disabled);
+          paintLaneButton(option, active, disabled);
           holder.appendChild(option);
         });
         lanePanel.appendChild(App.UI.createFormGroup(title, holder));
       }
-      const main = Array.from({ length: laneControl.laneCount }, (_, i) => i + 1);
       group("车道数", [3, 4].map(n => [n + "车道", n === laneControl.laneCount, function () {
         manualLaneCount = true;
         setLanes({ laneCount: n }, true);
@@ -2282,17 +2330,20 @@
           responseActions.prefillRecovery();
           setLanes({ mode: "reopened" });
         }]]);
-      const available = main.concat("emergency");
-      group("封闭 / 占用车道", available.map(lane => [
-        LANE_NAMES[lane], laneControl.closedLanes.includes(lane), function () {
+      const available = availableLaneOptions(laneOrder, laneControl.laneCount);
+      const full = ["主线全封闭", laneControl.fullClosure, () => setLanes({ fullClosure: !laneControl.fullClosure }, true)];
+      const closed = available.map(({ id: lane, label }) => lane === "full" ? full : [
+        label, laneControl.closedLanes.includes(lane), function () {
           const next = laneControl.closedLanes.includes(lane)
             ? laneControl.closedLanes.filter(value => value !== lane) : laneControl.closedLanes.concat(lane);
           setLanes({ closedLanes: next, fullClosure: false }, true);
         }
-      ]).concat([["主线全封闭", laneControl.fullClosure, () => setLanes({ fullClosure: !laneControl.fullClosure }, true)]]));
+      ]);
+      if (!laneOrder.some(option => option.id === "full")) closed.push(full);
+      group("封闭 / 占用车道", closed);
       if (laneControl.mode === "control") {
-        group("可通行车道", available.map(lane => [
-          LANE_NAMES[lane], laneControl.passableLanes.includes(lane), function () {
+        group("可通行车道", available.filter(option => option.id !== "full").map(({ id: lane, label }) => [
+          label, laneControl.passableLanes.includes(lane), function () {
             setLanes({ passableLanes: laneControl.passableLanes.includes(lane)
               ? laneControl.passableLanes.filter(value => value !== lane) : laneControl.passableLanes.concat(lane) });
           }, laneControl.fullClosure || laneControl.closedLanes.includes(lane)
@@ -2543,7 +2594,7 @@
         ? "无人员伤亡，有路产损坏" : state.accidentImpact || accidentImpactVal;
       disposalVal = terminal && /^brokenVehicle/.test(sendType) ? "已由拯救拖离现场" : (state.disposal || "");
       bridgeStatusVal = state.bridgeStatus || bridgeStatusVal;
-      laneControl = normalizeLaneControl(state.laneControl);
+      laneControl = normalizeLaneControl(state.laneControl, undefined, laneOrder);
       manualLaneCount = state.manualLaneCount === true;
       if (terminal) laneControl.mode = "reopened";
       timelineState.clear();
@@ -2618,6 +2669,20 @@
       statHintBar.textContent = "点「复制并记入本班」将同步：" + meta.statDesc.replace("+N", "+" + Math.max(1, Number(qtyVal) || 1));
     }
 
+    function paintPositions() {
+      posChipRow.textContent = "";
+      availableLaneOptions(laneOrder, laneControl.laneCount).forEach(option => {
+        const value = option.label;
+        const button = makeMonitorButton(option.label, () => {
+          posVal = posVal === value ? "" : value;
+          paintPositions();
+          refreshMonitorText();
+        });
+        paintLaneButton(button, posVal === value);
+        posChipRow.appendChild(button);
+      });
+    }
+
     function renderMonitorChips() {
       const isVehMode = sendType === "brokenVehicle" || sendType === "accidentInit" || sendType === "accidentEnd";
       const isBroken = sendType === "brokenVehicle";
@@ -2685,20 +2750,7 @@
         dirChipRow.appendChild(b);
       });
 
-      // 车道
-      posChipRow.textContent = "";
-      POS_OPTIONS.forEach(function (po) {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "chip-btn" + (posVal === po.value ? " is-active" : "");
-        b.textContent = po.label;
-        b.addEventListener("click", function () {
-          posVal = po.value;
-          renderMonitorChips();
-          refreshMonitorText();
-        });
-        posChipRow.appendChild(b);
-      });
+      paintPositions();
 
       // 对应模式下的物品胶囊（不再把铁块/轮胎皮和车型混在一起）
       itemChipRow.textContent = "";
@@ -2967,6 +3019,7 @@
         };
       },
       refreshHistory: renderSendHistory,
+      refreshLaneLibrary,
       setDirection: function (nextDir) {
         if (!nextDir) return;
         const matched = dirs.find(function (d) { return d.indexOf(String(nextDir).replace("方向", "")) !== -1; });
@@ -4239,6 +4292,7 @@
       const initial = capture();
       return {
         capture,
+        refreshLaneLibrary: form.refreshLaneLibrary,
         restore: function (draft) {
           const state = draft || initial;
           fields.forEach((field, key) => { field.input.value = state.times && state.times[key] || ""; });

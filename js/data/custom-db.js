@@ -327,7 +327,7 @@
       if (!key || !Number.isFinite(src.updatedAt) || src.updatedAt <= 0) return;
       var value = src.value;
       if (value !== null) {
-        if (src.kind === "lanes" && Array.isArray(value)) value = cleanStringArray(value).slice(0, 80);
+        if (src.kind === "lanes" && Array.isArray(value)) value = normalizeDutyLaneEntries(value).slice(0, 80);
         else if (src.kind !== "lanes" && typeof value === "string" && value.trim()) value = value.slice(0, 4000);
         else return;
       }
@@ -343,12 +343,45 @@
     return Array.from(map.values());
   }
 
-  function getDutyQuickSetting(kind, scope) {
-    var key = dutySettingKey(scope, kind);
-    var item = key && loadRawStore().dutyQuickSettings.find(function (row) {
-      return dutySettingKey(row, row.kind) === key;
+  function normalizeDutyLaneEntries(list) {
+    var seen = new Set();
+    return list.flatMap(function (item) {
+      var label = String(typeof item === "string" ? item : item && item.label || "").trim().slice(0, 60);
+      if (!label || seen.has(label)) return [];
+      seen.add(label);
+      return [typeof item === "string" ? label : { label: label, enabled: item.enabled !== false }];
     });
-    return item && item.value !== null ? item.value : (kind === "lanes" ? DUTY_LANE_DEFAULTS.slice() : null);
+  }
+
+  function readDutyQuickSetting(kind, scope) {
+    var key = dutySettingKey(scope, kind);
+    return key && readStoreSection("dutyQuickSettings", null, function (raw) {
+      return mergeDutyQuickSettings([], raw);
+    }).find(function (row) { return dutySettingKey(row, row.kind) === key; });
+  }
+
+  function getDutyLaneEntries(scope) {
+    var item = readDutyQuickSetting("lanes", scope);
+    var entries = item && item.value !== null ? item.value : DUTY_LANE_DEFAULTS;
+    return entries.map(function (row) {
+      return typeof row === "string" ? { label: row, enabled: true } : row;
+    });
+  }
+
+  function getDutyQuickSetting(kind, scope) {
+    if (kind === "lanes") {
+      var enabled = getDutyLaneEntries(scope).filter(function (row) { return row.enabled; }).map(function (row) { return row.label; });
+      return enabled.length ? enabled : DUTY_LANE_DEFAULTS.slice();
+    }
+    var item = readDutyQuickSetting(kind, scope);
+    return item ? item.value : null;
+  }
+
+  function refreshOpenLanePanels() {
+    if (!global.document || typeof global.document.querySelectorAll !== "function") return;
+    global.document.querySelectorAll("[data-monitor-lanes]").forEach(function (panel) {
+      panel.dispatchEvent(new Event("dutylaneschange"));
+    });
   }
 
   function saveDutyQuickSetting(kind, value, scope) {
@@ -362,16 +395,57 @@
     });
     if (!mergeDutyQuickSettings([], [record]).length) return false;
     store.dutyQuickSettings = mergeDutyQuickSettings(store.dutyQuickSettings, [record]);
-    return Boolean(saveRawStore(store, { requireWrite: true }));
+    var saved = Boolean(saveRawStore(store, { requireWrite: true, skipLegacyLists: true }));
+    if (saved && kind === "lanes") refreshOpenLanePanels();
+    return saved;
   }
 
   function openDutyLaneManager(scope, onSaved) {
     var body = document.createElement("div");
     body.className = "section-stack";
-    var editor = document.createElement("textarea");
-    editor.className = "form-control"; editor.rows = 7; editor.style.fontSize = "16px";
-    editor.value = getDutyQuickSetting("lanes", scope).join("\n");
-    body.appendChild(App.UI.createFormGroup("每行一个车道描述，行序即显示顺序", editor));
+    var rows = getDutyLaneEntries(scope);
+    var list = document.createElement("div");
+    list.className = "section-stack duty-lane-editor";
+    body.appendChild(list);
+    function action(label, run) {
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-sm btn-outline";
+      button.textContent = label;
+      button.addEventListener("click", run);
+      return button;
+    }
+    function paint() {
+      list.replaceChildren();
+      rows.forEach(function (entry, index) {
+        var row = document.createElement("div");
+        row.className = "duty-lane-editor-row";
+        var name = document.createElement("input");
+        name.className = "form-control";
+        name.value = entry.label;
+        name.setAttribute("aria-label", "车道名称 " + (index + 1));
+        name.addEventListener("input", function () { entry.label = name.value; });
+        var toggle = document.createElement("label");
+        var check = document.createElement("input");
+        check.type = "checkbox";
+        check.checked = entry.enabled;
+        check.addEventListener("change", function () { entry.enabled = check.checked; });
+        toggle.append(check, "启用");
+        function move(delta) {
+          var next = index + delta;
+          [rows[index], rows[next]] = [rows[next], rows[index]];
+          paint();
+        }
+        var up = action("↑", function () { move(-1); });
+        var down = action("↓", function () { move(1); });
+        up.disabled = index === 0;
+        down.disabled = index === rows.length - 1;
+        row.append(name, toggle, up, down, action("删除", function () { rows.splice(index, 1); paint(); }));
+        list.appendChild(row);
+      });
+    }
+    body.appendChild(action("添加车道", function () { rows.push({ label: "", enabled: true }); paint(); }));
+    paint();
     var footer = document.createDocumentFragment();
     function addButton(label, style, getValue) {
       var btn = document.createElement("button");
@@ -388,7 +462,7 @@
       footer.appendChild(btn);
     }
     addButton("恢复默认", "btn btn-outline", function () { return null; });
-    addButton("保存词库", "btn btn-primary", function () { return editor.value.split(/\r?\n/); });
+    addButton("保存词库", "btn btn-primary", function () { return rows; });
     var close = App.UI.openModal({ title: "管理车道词库", bodyEl: body, footerEl: footer });
   }
 
@@ -537,7 +611,10 @@
 
   if (typeof global.addEventListener === "function") {
     global.addEventListener("storage", function (event) {
-      if (event.key === STORAGE_KEY || event.key === null) invalidateStoreReadCache();
+      if (event.key === STORAGE_KEY || event.key === null) {
+        invalidateStoreReadCache();
+        refreshOpenLanePanels();
+      }
     });
   }
 
@@ -3420,6 +3497,7 @@
     getReportTemplates: getReportTemplates,
     saveReportTemplate: saveReportTemplate,
     getDutyQuickSetting: getDutyQuickSetting,
+    getDutyLaneEntries: getDutyLaneEntries,
     saveDutyQuickSetting: saveDutyQuickSetting,
     openDutyLaneManager: openDutyLaneManager,
     deleteReportTemplate: deleteReportTemplate,

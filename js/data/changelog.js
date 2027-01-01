@@ -9,8 +9,15 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.164";
+  const APP_VERSION = "v2.6.165";
   const CHANGELOG = [
+    {
+      version: "v2.6.165",
+      date: "2027-01-01",
+      type: "patch",
+      major: false,
+      items: ["机动班事故处置区默认折叠。快发车道胶囊统一显示选中和禁用状态，并遵循自定义词库排序。"]
+    },
     {
       version: "v2.6.164",
       date: "2027-01-01",
