@@ -1370,7 +1370,10 @@
   function monitorRecord(payload, text, timing, eventId) {
     const { sendType, label, direction, stake, position, plate, vehicleType, rescuePlate, laneControl, unitTimelines } = payload;
     const scope = App.ProjectConfig && App.ProjectConfig.getScopeFilter ? App.ProjectConfig.getScopeFilter() : {};
+    const ss = App.Modules && App.Modules["shift-stats"];
+    const context = ss && ss.getCurrentShiftContext ? ss.getCurrentShiftContext() : {};
     return Object.assign({ sendType, label, direction, stake, position, plate, vehicleType, rescuePlate,
+      shiftDate: context.date || App.Utils.formatDateOnly(new Date()), shiftKey: context.shiftKey || "",
       laneControl, unitTimelines, reportTiming: timing, text,
       monitorState: Object.assign({}, payload.monitorState, { text, eventId, reportTiming: timing, undo: null })
     }, scope);
@@ -2072,7 +2075,7 @@
     tplTitle.textContent = "话术模板（点选切换）";
     const tplOpsWrap = document.createElement("div");
     tplOpsWrap.className = "qr-monitor-wrap";
-    if (App.CustomDB && typeof App.CustomDB.openManagerModal === "function") {
+    if (!pre.mobileIncident && App.CustomDB && typeof App.CustomDB.openManagerModal === "function") {
       const manageDbTagsBtn = document.createElement("button");
       manageDbTagsBtn.type = "button";
       manageDbTagsBtn.className = "btn btn-sm btn-ghost-subtle";
@@ -2088,7 +2091,7 @@
     manageTplBtn.className = "btn btn-sm btn-ghost-subtle";
     manageTplBtn.style.cssText = "min-height:34px;padding:0 10px;font-size:12.5px;color:var(--primary,#1D4ED8);white-space:nowrap;";
     manageTplBtn.textContent = "+ 自定义模板";
-    tplOpsWrap.appendChild(manageTplBtn);
+    if (!pre.mobileIncident) tplOpsWrap.appendChild(manageTplBtn);
     tplHeader.appendChild(tplTitle);
     tplHeader.appendChild(tplOpsWrap);
 
@@ -2318,7 +2321,7 @@
     histListWrap.style.marginTop = "8px";
     histDetails.appendChild(histSummary);
     histDetails.appendChild(histListWrap);
-    host.appendChild(histDetails);
+    if (!pre.mobileIncident) host.appendChild(histDetails);
 
     function renderSendHistory() {
       const project = App.ProjectConfig;
@@ -2927,7 +2930,7 @@
     renderMonitorChips();
     paintLanes();
     refreshMonitorText();
-    renderSendHistory();
+    if (!pre.mobileIncident) renderSendHistory();
 
     return {
       getText: function () { return msgTa.value.trim(); },
@@ -4180,6 +4183,55 @@
     inferSectionAndAreaByStake: inferSectionAndAreaByStake,
     parseBriefReportToFormal: parseBriefReportToFormal,
     parseMonitorDispatchText: parseMonitorDispatchText,
+    normalizeLaneControl: normalizeLaneControl,
+    describeLaneControl: describeLaneControl,
+    describeUnitTimes: describeUnitTimes,
+    normalizeUnitTimelines: normalizeUnitTimelines,
+    getShiftMonitorReports: function (date, shiftKey, scope, acceptedAt) {
+      const project = App.ProjectConfig;
+      const started = Date.parse(acceptedAt || "");
+      return loadMonitorSendHistory().filter(function (item) {
+        if (!item || (scope && project && project.matchesScope && !project.matchesScope(item, scope))) return false;
+        if (item.shiftDate && item.shiftKey) return item.shiftDate === date && item.shiftKey === shiftKey;
+        const sent = Number(String(item.id || "").replace(/^msh_/, ""));
+        return Boolean(item.monitorState && Number.isFinite(started) && sent >= started);
+      });
+    },
+    mountMobileIncidentEditor: function (host, shift, onAdd) {
+      const context = { shiftDate: shift.shiftDate, shiftKey: shift.shiftKey };
+      const fields = new Map();
+      const timing = () => Object.fromEntries([...fields].map(([key, field]) => [key, normalizeMonitorTime(field.input.value)]));
+      const form = renderMonitorGroupPanel(host, context, shift.directions, {
+        sendType: "accidentInit", mobileIncident: true
+      }, {
+        read: timing,
+        restore: () => {},
+        prefillRecovery: () => {
+          const field = fields.get("reopenedAt");
+          if (!field.composing() && !field.input.value.trim()) field.input.value = nowHHMM();
+        }
+      });
+      const grid = document.createElement("div");
+      grid.className = "qr-monitor-two";
+      [["reportedAt", "事故接报"], ["arrivedAt", "我方到场"], ["reopenedAt", "事故恢复通行"], ["departedAt", "我方撤离"]].forEach(([key, label]) => {
+        const field = monitorTimeField(label, shift.shiftDate, form.refreshText);
+        fields.set(key, field);
+        grid.appendChild(field.wrap);
+      });
+      host.appendChild(grid);
+      host.appendChild(makeMonitorButton("加入本条事故快报", function () {
+        const payload = form.getActionPayload();
+        if (!payload.text) return;
+        const parser = App.Modules["mobile-squad"];
+        const inferred = parser && parser.parseQuickReportText(payload.text, { directions: shift.directions }) || {};
+        onAdd(Object.assign({}, inferred, {
+          text: payload.text, direction: payload.direction, stake: payload.stake, plate: payload.plate,
+          vehicleType: payload.vehicleType, laneControl: payload.laneControl, unitTimelines: payload.unitTimelines,
+          reportTiming: Object.assign({}, inferred.reportTiming, Object.fromEntries(Object.entries(timing()).filter(([, value]) => value))),
+          type: "交通事故", manual: true
+        }));
+      }));
+    },
     openDutyQuickHubModal: openDutyQuickHubModal,
     openQuickReportModal: openQuickReportModal
   };

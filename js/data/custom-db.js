@@ -573,9 +573,51 @@
     return cloneStoreValue(section.value);
   }
 
-  function vmsScopeKey() {
+  function scopedConfigKey() {
     var scope = App.ProjectConfig && App.ProjectConfig.getScopeFilter ? App.ProjectConfig.getScopeFilter() : {};
     return JSON.stringify([scope.orgId || "", scope.projectId || "", scope.squadId || ""]);
+  }
+
+  var MOBILE_SQUAD_TEMPLATES = {
+    dailyTemplate: "{departTime}机动班组{members}驾驶{patrolVehicle}从{origin}出发，巡查{destination}。{returnTime}归队，处理交通事故{incidentCount}宗，巡查里程{patrolKm}公里。\n{incidentsText}",
+    holidayTemplate: "{callTime}接电。{departTime}机动班组{members}驾驶{patrolVehicle}从{origin}出发，前往{destination}驻点保畅。{returnTime}归队，处理交通事故{incidentCount}宗，巡查里程{patrolKm}公里。\n{incidentsText}"
+  };
+
+  function normalizeMobileSquadConfig(raw) {
+    var value = vmsObject(raw);
+    return {
+      dailyTemplate: vmsText(value.dailyTemplate).slice(0, 4000) || MOBILE_SQUAD_TEMPLATES.dailyTemplate,
+      holidayTemplate: vmsText(value.holidayTemplate).slice(0, 4000) || MOBILE_SQUAD_TEMPLATES.holidayTemplate,
+      vehicles: cleanStringArray(value.vehicles),
+      destinations: cleanStringArray(value.destinations),
+      members: cleanStringArray(value.members),
+      origin: vmsText(value.origin),
+      updatedAt: vmsStamp(value.updatedAt)
+    };
+  }
+
+  function normalizeMobileSquadConfigs(raw) {
+    return Object.fromEntries(Object.entries(vmsObject(raw))
+      .filter(function (pair) { return vmsObject(pair[1]) === pair[1]; })
+      .map(function (pair) { return [pair[0], normalizeMobileSquadConfig(pair[1])]; }));
+  }
+
+  function getMobileSquadConfig() {
+    var key = scopedConfigKey();
+    return readStoreSection("mobileSquadConfig", key, function (raw) {
+      return normalizeMobileSquadConfig(vmsObject(raw)[key]);
+    });
+  }
+
+  function saveMobileSquadConfig(patch) {
+    if (App.Storage && App.Storage.isMainDataProtected && App.Storage.isMainDataProtected()) return false;
+    var store = loadRawStore();
+    var key = scopedConfigKey();
+    var base = normalizeMobileSquadConfig(store.mobileSquadConfig[key]);
+    store.mobileSquadConfig[key] = normalizeMobileSquadConfig(Object.assign({}, base, patch, {
+      updatedAt: Math.max(Date.now(), base.updatedAt + 1)
+    }));
+    return Boolean(saveRawStore(store, { requireWrite: true, skipLegacyLists: true }));
   }
 
   function vmsText(value) { return typeof value === "string" ? value.trim() : ""; }
@@ -734,7 +776,7 @@
   }
 
   function getVmsConfig() {
-    var key = vmsScopeKey();
+    var key = scopedConfigKey();
     return readStoreSection("vmsConfig", key, function (raw) { return normalizeVmsConfig(vmsObject(raw)[key]); });
   }
 
@@ -754,7 +796,7 @@
 
   function getVmsDay(date) {
     if (!vmsDate(date)) return null;
-    var key = vmsScopeKey();
+    var key = scopedConfigKey();
     return readStoreSection("vmsLogsByDate", key + date, function (raw) {
       var day = normalizeVmsDay(vmsObject(vmsObject(raw)[key])[date], date);
       day.items = Object.fromEntries(Object.entries(day.items).filter(function (pair) { return !pair[1].deleted; }));
@@ -764,7 +806,7 @@
 
   function saveVmsConfig(patch) {
     if (App.Storage && App.Storage.isMainDataProtected && App.Storage.isMainDataProtected()) return false;
-    var key = vmsScopeKey();
+    var key = scopedConfigKey();
     var store = loadRawStore();
     var base = normalizeVmsConfig(store.vmsConfig[key]);
     store.vmsConfig[key] = normalizeVmsConfig(Object.assign({}, base, patch, {
@@ -791,7 +833,7 @@
 
   function updateVmsDay(date, update) {
     if (!vmsDate(date) || (App.Storage && App.Storage.isMainDataProtected && App.Storage.isMainDataProtected())) return false;
-    var key = vmsScopeKey(), store = loadRawStore();
+    var key = scopedConfigKey(), store = loadRawStore();
     var days = store.vmsLogsByDate[key] || {};
     var day = normalizeVmsDay(days[date], date);
     day.updatedAt = Math.max(Date.now(), day.updatedAt + 1);
@@ -900,6 +942,7 @@
       squadLiveStatus: liveSt,
       squadLiveStatuses: liveMap,
       tollGateRules: tgRules,
+      mobileSquadConfig: normalizeMobileSquadConfigs(base.mobileSquadConfig),
       vmsConfig: normalizeVmsConfigs(base.vmsConfig),
       vmsLogsByDate: normalizeVmsLogs(base.vmsLogsByDate)
     };
@@ -935,6 +978,7 @@
       squadLiveStatus: normalizeSquadLiveStatus(store && store.squadLiveStatus),
       squadLiveStatuses: normalizeSquadLiveStatusesMap(store && store.squadLiveStatuses, store && store.squadLiveStatus),
       tollGateRules: ensureBuiltinTollGateRules(store && store.tollGateRules),
+      mobileSquadConfig: normalizeMobileSquadConfigs(store && store.mobileSquadConfig),
       vmsConfig: normalizeVmsConfigs(store && store.vmsConfig),
       vmsLogsByDate: normalizeVmsLogs(store && store.vmsLogsByDate)
     };
@@ -1157,6 +1201,7 @@
       squadLiveStatus: store.squadLiveStatus || null,
       squadLiveStatuses: store.squadLiveStatuses || {},
       tollGateRules: store.tollGateRules || [],
+      mobileSquadConfig: store.mobileSquadConfig,
       vmsConfig: store.vmsConfig,
       vmsLogsByDate: store.vmsLogsByDate
     };
@@ -1179,12 +1224,17 @@
         squadLiveStatus: incoming.squadLiveStatus || null,
         squadLiveStatuses: incoming.squadLiveStatuses || {},
         tollGateRules: incoming.tollGateRules || [],
+        mobileSquadConfig: incoming.mobileSquadConfig ?? readStoreSection("mobileSquadConfig", null, normalizeMobileSquadConfigs),
         vmsConfig: incoming.vmsConfig ?? readStoreSection("vmsConfig", null, normalizeVmsConfigs),
         vmsLogsByDate: incoming.vmsLogsByDate ?? readStoreSection("vmsLogsByDate", null, normalizeVmsLogs)
       }, { silent: true });
     }
     var local = loadRawStore();
     mergeVms(local, incoming);
+    Object.entries(normalizeMobileSquadConfigs(incoming.mobileSquadConfig)).forEach(function ([key, config]) {
+      var existing = local.mobileSquadConfig[key];
+      if (!existing || config.updatedAt > existing.updatedAt) local.mobileSquadConfig[key] = config;
+    });
     local.dutyQuickSettings = mergeDutyQuickSettings(local.dutyQuickSettings, incoming.dutyQuickSettings);
     var inLists = incoming.lists && typeof incoming.lists === "object" ? incoming.lists : {};
     Object.keys(inLists).forEach(function (k) {
@@ -3280,6 +3330,9 @@
   }
 
   App.CustomDB = {
+    getMobileSquadConfig: getMobileSquadConfig,
+    saveMobileSquadConfig: saveMobileSquadConfig,
+    getDefaultMobileTemplates: function () { return Object.assign({}, MOBILE_SQUAD_TEMPLATES); },
     getVmsConfig: getVmsConfig,
     parseVmsStake: parseVmsStake,
     buildVmsBoardFields: buildVmsBoardFields,

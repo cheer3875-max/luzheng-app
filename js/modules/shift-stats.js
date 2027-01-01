@@ -1249,6 +1249,13 @@
       targetDraft = null;
     }
     targetDraft = targetDraft || ensureDraft();
+    const mobile = App.Modules && App.Modules["mobile-squad"];
+    if (mobile) {
+      return mobile.openModal(targetDraft, prefillText, {
+        parseLegacy: parseMobileTeamReport,
+        isCurrent: function () { return ensureDraft() === targetDraft; }
+      });
+    }
     let mode = "paste"; // "paste" | "manual"
     const body = document.createElement("div");
     body.className = "section-stack";
@@ -1273,7 +1280,7 @@
     const pasteInput = document.createElement("textarea");
     pasteInput.className = "form-control";
     pasteInput.rows = 4;
-    pasteInput.placeholder = "粘贴机动班汇报，例如：\n15时40分机动班组黎炳劲、温家诚驾驶粤HDB7966从四会中心站出发，对龙甫至黄田路段开展巡查，期间处理故障车1处，21时00分归队，巡查里程45公里。";
+    pasteInput.placeholder = "粘贴机动班汇报，例如：\n15时40分机动班组队员甲、队员乙驾驶测试车A从示例驻地出发，21时00分归队，巡查里程45公里。";
     pasteWrap.appendChild(App.UI.createFormGroup("粘贴机动班巡查信息", pasteInput));
     const previewCard = document.createElement("div");
     previewCard.className = "card";
@@ -1364,7 +1371,7 @@
     const vehInput = document.createElement("input");
     vehInput.type = "text";
     vehInput.className = "form-control";
-    vehInput.placeholder = "如：粤HDB7966";
+    vehInput.placeholder = "输入执勤车辆名称或车牌";
 
     if (managedVehicles.length > 0) {
       const placeholderOpt = document.createElement("option");

@@ -1,0 +1,1044 @@
+(function (global) {
+  "use strict";
+  const App = global.LuzhengApp = global.LuzhengApp || {};
+  const PLACEHOLDERS = {
+    callTime: "接电时间", departTime: "出发时间", members: "出勤人员", patrolVehicle: "执勤车辆",
+    origin: "出发站", destination: "驻点或巡查路段", returnTime: "归队时间",
+    incidentCount: "事故宗数", patrolKm: "巡查里程", incidentsText: "事故快报"
+  };
+  const UNIT_NAMES = {
+    拯救: "粤运拯救", 交警: "高速交警", 养护: "养护单位", 消防: "消防", 综合执法: "综合执法", "120": "120"
+  };
+  const UNIT_PATTERN = "粤运拯救|高速交警|养护单位|综合执法|拯救|交警|养护|消防|120";
+  const HM_PATTERN = "\\d{1,2}\\s*[:：.时点]\\s*\\d{1,2}\\s*分?";
+  const INCIDENT_KIND = /交通事故|事故|故障车|散落物|障碍物|清障|施工/;
+  const VEHICLE_TYPE = "小型轿车|小型客车|小客车|轿车|重型货车|轻型货车|大货车|货车|牵引车|客车|面包车|摩托车";
+  const STATS = {
+    brokenVehicleHelped: "brokenVehicleHelped", roadObstacles: "roadObstacles", pedestriansRemoved: "pedestriansRemoved",
+    illegalParkingRemoved: "shoulderVehicleRemoved", medianBarrierRestored: "medianBarrierRestored", diversionCount: "diversionCount"
+  };
+  const monitor = () => App.Modules["quick-report"];
+  const vehicles = () => App.Modules["shift-vehicles"];
+  const clean = value => String(value ?? "").trim();
+  const unique = values => [...new Set(values.map(clean).filter(Boolean))];
+  const scopeNow = () => App.ProjectConfig && App.ProjectConfig.getScopeFilter ? App.ProjectConfig.getScopeFilter() : {};
+  const withinScope = (record, scope) => record && ["orgId", "projectId", "squadId"]
+    .every(key => !record[key] || String(record[key]) === String(scope[key] || ""));
+  const sameScope = (a, b) => ["orgId", "projectId", "squadId"].every(key => clean(a[key]) === clean(b[key]));
+  const escapeRegex = value => value.replace(/[.*+?^$\{\}()|[\]\\]/g, "\\$&");
+
+  function timeValue(value) {
+    const hit = clean(value).match(/^(\d{1,2})\s*[:：.时点]\s*(\d{1,2})\s*分?$/);
+    if (!hit) return App.NumericInputs.parseCompactTime(clean(value)) || "";
+    return App.NumericInputs.parseCompactTime(hit[1] + ":" + hit[2].padStart(2, "0")) || "";
+  }
+
+  function displayTime(value) {
+    const time = timeValue(value);
+    return time ? time.slice(0, 2) + "时" + time.slice(3) + "分" : "";
+  }
+
+  function normalizeTimes(text) {
+    return text.replace(new RegExp("(^|[^\\d])(" + HM_PATTERN + ")", "g"), (full, before, raw) => {
+      return before + (displayTime(raw) || raw);
+    });
+  }
+
+  function readTimedAction(text, action) {
+    const before = new RegExp("(" + HM_PATTERN + ")\\s*(?:(?:我方|巡查人员|路政|机动班组|机动班|已|现场)\\s*)*(?:" + action + ")");
+    const after = new RegExp("(?:" + action + ")\\s*[:：]?\\s*(" + HM_PATTERN + ")");
+    const match = text.match(before) || text.match(after);
+    return match ? timeValue(match[1]) : "";
+  }
+
+  function normalizePlate(value) { return clean(value).replace(/[·\s]/g, "").toUpperCase(); }
+
+  function matchPatrolVehicle(raw, catalog) {
+    const plate = normalizePlate(raw);
+    if (!plate) return "";
+    const exact = catalog.find(vehicle => normalizePlate(vehicle) === plate);
+    if (exact) return exact;
+    if (/^[A-Z0-9]{3,4}$/.test(plate)) {
+      const hits = catalog.filter(vehicle => normalizePlate(vehicle).endsWith(plate));
+      return hits.length === 1 ? hits[0] : "";
+    }
+    return "";
+  }
+
+  function readEndOdometer(text) {
+    const range = text.match(/码表\s*[:：]?\s*\d+\s*(?:→|->|至|到)\s*(-?\d+(?:\.\d+)?)/);
+    const end = text.match(/(?:结束码表|最后公里数)\s*[:：]?\s*([^\s，,。；;｜|\]】]+)/);
+    return clean((range || end || [])[1]).replace(/(?:公里|千米|km)$/i, "");
+  }
+
+  function laneNumbers(value) {
+    const names = "一二三四";
+    return unique(Array.from(value.matchAll(/[一二三四1-4]|应急(?:车道)?|紧急停车带/g), hit => {
+      if (hit[0].length > 1) return "emergency";
+      return names.includes(hit[0]) ? String(names.indexOf(hit[0]) + 1) : hit[0];
+    })).map(token => token === "emergency" ? token : Number(token));
+  }
+
+  function readLaneControl(text, defaultCount) {
+    const laneToken = "(?:第?[一二三四1-4](?:车道|道)?|应急(?:车道)?|紧急停车带)";
+    const list = laneToken + "(?:\\s*[、,，和与及]\\s*" + laneToken + ")*";
+    const closed = text.match(new RegExp("(?:封闭|占用|解封|封)\\s*(" + list + ")"));
+    const passable = text.match(new RegExp("(" + list + ")\\s*(?:可通行|可正常通行)"));
+    const fullClosure = /主线(?:临时)?全封闭/.test(text);
+    const reopened = /已解封|解封(?:第|[一二三四1-4])|解除主线全封闭|恢复(?:正常)?通行/.test(text);
+    if (!closed && !passable && !fullClosure && !reopened) return null;
+    const occupied = laneNumbers(closed ? closed[1] : "");
+    const open = passable ? laneNumbers(passable[1]) : undefined;
+    return monitor().normalizeLaneControl({
+      laneCount: occupied.concat(open || []).includes(4) || /4车道|四车道路段/.test(text) ? 4 : defaultCount,
+      mode: reopened ? "reopened" : "control", closedLanes: occupied, passableLanes: open, fullClosure
+    });
+  }
+
+  // 时间与车牌仅在本单位的语句范围内读取，后续同单位通报按字段合并。
+  function readUnits(text) {
+    const rows = new Map();
+    let lastUnit = "";
+    text.split(/[。；;\n]|[，,](?=\s*\d{1,2}\s*[:：.时点])/).forEach(part => {
+      const hits = Array.from(part.matchAll(new RegExp(UNIT_PATTERN, "g"))).filter(hit =>
+        hit[0] !== "120" || (!/[A-Za-z0-9]/.test(part[hit.index - 1] || "") && !/[A-Za-z0-9]/.test(part[hit.index + 3] || "")));
+      hits.forEach((hit, index) => {
+        const key = UNIT_NAMES[hit[0]] || hit[0];
+        const start = index === 0 ? 0 : hits[index - 1].index + hits[index - 1][0].length;
+        const next = hits[index + 1];
+        const between = part.slice(hit.index + hit[0].length, next ? next.index : part.length);
+        const bracket = between.match(/^\s*[（(]([^）)]+)[）)]/);
+        const adjacent = between.replace(/^\s*(?:车牌\s*)?[:：]?\s*/, "")
+          .split(new RegExp(HM_PATTERN + "|已到场|到场|到达|抵达|已离开|离开|撤离|送医"))[0];
+        const plates = (bracket ? bracket[1].split(/[、,，\s]+/) : adjacent.split(/[、,，\s]+/)
+          .filter(value => /[A-Z]/i.test(value) && /[A-Z0-9]$/i.test(value)));
+        const prior = rows.get(key) || { unit: key, plates: [], arrivedAt: "", departedAt: "" };
+        const clauseStart = part.slice(start, hit.index);
+        const lead = Array.from(clauseStart.matchAll(new RegExp(HM_PATTERN, "g"))).pop();
+        const follow = between.match(new RegExp(HM_PATTERN));
+        const current = lead ? timeValue(lead[0]) : follow ? timeValue(follow[0]) : "";
+        if (/到场|到达|抵达/.test(between)) prior.arrivedAt = current || prior.arrivedAt;
+        if (/离开|撤离|送医/.test(between)) prior.departedAt = current || prior.departedAt;
+        prior.plates = unique(prior.plates.concat(plates.map(normalizePlate)));
+        rows.set(key, prior);
+        lastUnit = key;
+      });
+      // 口语续句可能省略单位，只有明确的送医续句才继承医疗单位。
+      if (!hits.length && lastUnit === "120" && /送医/.test(part) && !/我方|路政/.test(part)) {
+        const stamp = part.match(new RegExp(HM_PATTERN));
+        if (stamp) rows.get(lastUnit).departedAt = timeValue(stamp[0]) || rows.get(lastUnit).departedAt;
+      }
+    });
+    return monitor().normalizeUnitTimelines([...rows.values()]);
+  }
+
+  function parseQuickReportText(rawText, context) {
+    const text = clean(rawText).replace(/\r/g, "");
+    const c = context || {};
+    const stakeMatch = text.match(/(?:[KkＫｋ]\s*(\d{1,5})(?:\s*[+＋]\s*(\d{1,3}))?|\b(\d{1,5})\s*[+＋]\s*(\d{1,3}))/);
+    const stakeM = stakeMatch ? Number(stakeMatch[1] || stakeMatch[3]) * 1000 + Number(stakeMatch[2] || stakeMatch[4] || 0) : null;
+    const stake = stakeM === null ? "" : "K" + Math.floor(stakeM / 1000) + "+" + String(stakeM % 1000).padStart(3, "0");
+    const direction = (c.directions || []).find(label => {
+      const name = label.replace(/^往|方向$/g, "");
+      return text.includes(label) || new RegExp("往" + escapeRegex(name) + "(?:方向)?(?=\\s|[KkＫｋ\\d，,。]|$)").test(text);
+    }) || clean((text.match(/(?:^|至|到达|在|[^\u4e00-\u9fff])((?:往[\u4e00-\u9fff]{1,8}|[\u4e00-\u9fff]{1,8}方向))(?=\s*[KkＫｋ\d，,。])/) || [])[1]);
+    const unitTimelines = readUnits(text);
+    const laneControl = readLaneControl(text, c.laneCount);
+    const kind = (text.match(INCIDENT_KIND) || [])[0] || "";
+    if (!(stake && direction) && !(kind && (stake || direction || laneControl || unitTimelines.length) &&
+        (new RegExp(HM_PATTERN).test(text) || stake))) return null;
+    const damage = (text.match(/(?:无|有)路产损坏|(?:造成|未造成)路产损坏/) || [])[0] || "";
+    const casualties = (text.match(/无人员伤亡|无人伤亡|有人员受伤|人员受伤|有人员伤亡/) || [])[0] || "";
+    const vehicle = text.match(new RegExp("发现\\s*([^，,。；;\\n]{0,30}?)(" + VEHICLE_TYPE + ")(?=[^。；;\\n]{0,24}(?:发生|故障|停在|事故))"));
+    const patrolWork = text.replace(new RegExp("(^|[，,。；;\\n])[^，,。；;\\n]*(?:" + UNIT_PATTERN + ")[^，,。；;\\n]*", "g"),
+      clause => /我方|路政|机动班|协助|移交/.test(clause) ? clause : "");
+    const locatedArrival = text.match(new RegExp("(" + HM_PATTERN + ")\\s*(?:到达|到达现场)[^，。\\n]{0,24}[KkＫｋ]"));
+    const times = {
+      reportedAt: readTimedAction(text, "接报|接到报警|接警"),
+      arrivedAt: readTimedAction(patrolWork, "到场|到达现场") || (locatedArrival ? timeValue(locatedArrival[1]) : ""),
+      reopenedAt: readTimedAction(patrolWork, "车辆(?:已)?拖离|车辆(?:已)?拖离现场|拖离|解封|恢复(?:正常)?通行"),
+      departedAt: readTimedAction(patrolWork, "处理完毕|清理完毕|撤离完毕|撤离现场")
+    };
+    const explicitRecovery = readTimedAction(text, "现场(?:已)?解封|主线(?:已)?解封|恢复(?:正常)?通行");
+    if (explicitRecovery) times.reopenedAt = explicitRecovery;
+    if (/协助交警|配合交警/.test(text)) times.assistedPolice = true;
+    return {
+      direction, stake, stakeM, type: /事故/.test(kind) || !kind ? "交通事故" : kind,
+      plate: vehicle ? normalizePlate(vehicle[1].replace(/^(?:一辆|一台|车牌[:：]?)\s*/, "")) : "",
+      vehicleType: vehicle ? vehicle[2] : "",
+      casualties, damage, laneControl, unitTimelines, reportTiming: times, text: normalizeTimes(text)
+    };
+  }
+
+  // 区分外层出勤、事故起句和后续时效句，避免把同一事故的解封句拆成另一宗。
+  function splitMobileText(text, context) {
+    const outer = [];
+    const incidents = [];
+    let current = null;
+    const normalized = text.replace(new RegExp("([。；;])(?=\\s*(?:" + HM_PATTERN + "|\\d+[、.]).{0,28}[KkＫｋ]\\s*\\d+)", "g"), "$1\n");
+    normalized.split(/\r?\n/).forEach(line => {
+      const cleanLine = line.trim();
+      if (!cleanLine) return;
+      const numbered = /^(?:\d+(?:、|\.(?!\d))\s*|【事故[^】]*】\s*)/.test(cleanLine);
+      const part = cleanLine.replace(/^(?:\d+(?:、|\.(?!\d))\s*|【事故[^】]*】\s*)/, "");
+      const candidate = parseQuickReportText(part, context);
+      const outerLine = /(?:机动班|保畅).{0,45}(?:驾驶|出发|驻点)|(?:归队|收队).{0,45}(?:巡查里程|巡查\d)|【值班机同步|^(?:结束码表|最后公里数|码表\s*\d)/.test(part);
+      const newIncident = !outerLine && candidate && (!current || numbered ||
+        (candidate.stake && /发现|发生/.test(part) && (candidate.stake !== current.stake || candidate.direction !== current.direction)));
+      if (newIncident) {
+        current = { stake: candidate.stake, direction: candidate.direction, lines: [part] };
+        incidents.push(current);
+      } else if (current && !outerLine) {
+        current.lines.push(part);
+      } else {
+        outer.push(part);
+      }
+    });
+    return { outer: outer.join("\n"), incidents: incidents.map(block => parseQuickReportText(block.lines.join("\n"), context)) };
+  }
+
+  /**
+   * 从机动班描述推导结构化出勤和事故快报。仅使用文本与调用方传入的配置。
+   */
+  function parseMobileSquadText(rawText, squadContext) {
+    const context = squadContext || {};
+    const raw = clean(rawText);
+    if (!raw) return null;
+    const split = splitMobileText(raw, context);
+    const outer = split.outer;
+    const dutySignal = /机动班|节假日保畅|驻点保畅|【值班机同步|(?:巡查里程|巡查|行驶里程)\s*[:：]?\s*\d+(?:\.\d+)?\s*(?:公里|km)|驾驶.+(?:出发|归队)/i.test(outer);
+    if (!dutySignal && !split.incidents.length) return null;
+    const find = regex => clean((outer.match(regex) || [])[1]);
+    const explicitVehicle = find(/(?:值班机同步\s*[｜|]\s*车牌\s*[:：]\s*)([^｜|】\n]+)/) ||
+      find(/(?:驾驶|执勤车(?:辆)?\s*[:：])\s*([^,，。；;\n\s]+?)(?=\s*(?:从|前往|由|出发|，|,|。|；|[\s]|$))/);
+    const catalog = context.vehicles || [];
+    const foundVehicle = matchPatrolVehicle(explicitVehicle, catalog);
+    const outerVehicle = !explicitVehicle ? catalog.find(value => outer.includes(value)) : "";
+    const rawKm = find(/(?:巡查里程|行驶里程|巡查|行驶)\s*[:：约共]?\s*(\d+(?:\.\d+)?)\s*(?:公里|千米|km)/i);
+    const legacy = context.readLegacy && outer ? context.readLegacy(outer) : {};
+    const membersText = find(/(?:机动班组?|出勤人员\s*[:：])\s*([^，,。\n；;]{1,80}?)\s*(?=驾驶|从[^，。]{1,20}出发)/);
+    const members = unique(membersText.replace(/\d+\s*(?:人次|人)|带交警|含交警/g, "").split(/[、，,+＋&和与\s]+/))
+      .filter(name => !/交警|路警|巡查|执勤/.test(name));
+    const date = find(/(\d{4}-\d{2}-\d{2})(?=\s+\d{1,2}[:时])/);
+    const callTime = readTimedAction(outer, "接电|接到电话");
+    const directDeparture = (outer.match(new RegExp("(" + HM_PATTERN + ")\\s*(?:机动班组?|出勤人员)")) || [])[1];
+    const departTime = timeValue(directDeparture) || readTimedAction(outer, "出发");
+    const returnTime = readTimedAction(outer, "归队|收队|返回驻地");
+    const incidentCount = split.incidents.length ? split.incidents.filter(item => /事故/.test(item.type)).length
+      : Number(find(/处理(?:交通)?事故\s*(\d+)\s*宗/)) || 0;
+    return {
+      mode: /节假日|保畅|驻点/.test(outer) || Boolean(callTime) ? "holiday" : (outer ? "daily" : (context.mode || "daily")),
+      callTime, departTime, returnTime, date, members,
+      patrolVehicle: foundVehicle || outerVehicle || (/^[A-Z0-9]{3,4}$/.test(explicitVehicle) ? "" : explicitVehicle),
+      origin: find(/(?:从|由)\s*([^，,。；;\n]{1,30}?)\s*出发/) || clean(context.origin),
+      destination: find(/(?:前往|赴|在)\s*([^，,。；;\n]{1,40}?)\s*(?:驻点(?:保畅)?|保畅)(?=\s*(?:[，,。；;\n]|$))/) ||
+        find(/(?:对|沿)\s*([^，,。；;\n]{1,40}?)\s*(?:路段)?(?:开展|进行)巡查/) ||
+        find(/(?:出发[，,]\s*)巡查\s*([^，,。；;\n\d]{1,40})/),
+      patrolKm: rawKm, endOdometer: readEndOdometer(outer),
+      incidentCount, incidents: split.incidents, jointPolice: Boolean(legacy.jointPolice),
+      peopleCount: members.length || legacy.peopleCount || 0, legacy
+    };
+  }
+
+  function formatIncident(incident) {
+    const lane = incident.laneControl;
+    let body = withoutOdometer(incident.text);
+    if (lane) {
+      const phrase = monitor().describeLaneControl(lane);
+      body = body.replace(/(?:封闭|占用|封)\s*(?:第?[1-4一二三四](?:车道|道)?(?:[、和与及]\s*)?)+(?:车道|道)(?:[，,][^。；\n]*?可通行)?/g, "");
+      if (phrase && !body.includes(phrase)) body = body.replace(/[，,；;。\s]+$/, "") + "。" + phrase + "。";
+    }
+    [incident.casualties, incident.damage].filter(Boolean).forEach(detail => {
+      if (!body.includes(detail)) body = body.replace(/[，,；;。\s]+$/, "") + "。" + detail + "。";
+    });
+    const retained = new Map(readUnits(body).map(row => [row.unit, row]));
+    const supplements = (incident.unitTimelines || []).flatMap(row => {
+      const current = retained.get(row.unit) || {};
+      return monitor().describeUnitTimes(Object.assign({}, row, {
+        arrivedAt: current.arrivedAt === row.arrivedAt ? "" : row.arrivedAt,
+        departedAt: current.departedAt === row.departedAt ? "" : row.departedAt
+      }));
+    });
+    if (incident.manual || incident.historyId) {
+      const timing = incident.reportTiming || {};
+      [["reportedAt", "接报"], ["arrivedAt", "我方到场"], ["reopenedAt", "恢复通行"], ["departedAt", "我方撤离完毕"]]
+        .forEach(([key, label]) => {
+          const time = displayTime(timing[key]);
+          if (time && !body.includes(time + label)) supplements.push(time + label + "。");
+        });
+    }
+    return [body.replace(/[，,][，,]/g, "，").replace(/，。/g, "。"), ...supplements].filter(Boolean).join("\n");
+  }
+
+  function withoutOdometer(text) {
+    return clean(text).replace(/【值班机同步[^】\n]*】/g, "")
+      .replace(/(?:结束码表|最后公里数)\s*[:：]?\s*-?\d+(?:\.\d+)?(?:\s*(?:公里|km))?/gi, "")
+      .replace(/码表\s*[:：]?\s*\d+\s*(?:→|->|至|到)\s*-?\d+(?:\.\d+)?/g, "")
+      .replace(/[，,；;]+\s*([。！？\n]|$)/g, "$1").trim();
+  }
+
+  function buildMobileSquadText(record, config, dutyCopy) {
+    const tpl = record.mode === "holiday" ? config.holidayTemplate : config.dailyTemplate;
+    const values = Object.assign({}, record, {
+      callTime: displayTime(record.callTime), departTime: displayTime(record.departTime), returnTime: displayTime(record.returnTime),
+      members: (record.members || []).join("、"),
+      incidentsText: (record.incidents || []).map((item, index) => "【事故" + (index + 1) + "】" + formatIncident(item)).join("\n")
+    });
+    // 仅省略默认模板中缺值对应的词组，自定义模板可以自由安排其余文案。
+    const fragments = {
+      callTime: "{callTime}接电。", origin: "从{origin}出发", patrolKm: "，巡查里程{patrolKm}公里",
+      returnTime: "{returnTime}归队，", patrolVehicle: "驾驶{patrolVehicle}"
+    };
+    let body = Object.entries(fragments).reduce((text, [key, fragment]) => {
+      if (clean(values[key])) return text;
+      return text.split(fragment).join(key === "origin" ? "出发" : "");
+    }, tpl || "");
+    body = withoutOdometer(body.replace(/\{([A-Za-z]+)\}/g, (token, name) =>
+      Object.prototype.hasOwnProperty.call(PLACEHOLDERS, name) ? clean(values[name]) : ""));
+    if (dutyCopy && clean(record.patrolVehicle) && /^\d+$/.test(clean(record.endOdometer))) {
+      body += "\n【值班机同步｜车牌：" + clean(record.patrolVehicle) + "｜结束码表：" + record.endOdometer + "】";
+    }
+    return body.trim();
+  }
+
+  function getContext(shift, readLegacy) {
+    const scope = scopeNow();
+    const db = App.CustomDB;
+    const config = db.getMobileSquadConfig();
+    const mapping = App.Utils.getDirectionMapping ? App.Utils.getDirectionMapping() : {};
+    const project = App.ProjectConfig;
+    const projectContext = project && project.getActiveProjectContext ? project.getActiveProjectContext() : null;
+    const active = projectContext && projectContext.activeSquad;
+    const templates = db.getPatrolRouteTemplates().filter(item => !item.deleted && item.squadId === scope.squadId);
+    const configuredNodes = templates.flatMap(item => item.nodes);
+    const activeRun = configuredNodes.some(node => node.nodeType === "base") ? null :
+      db.getPatrolRouteRuns().find(run => withinScope(run, scope) && run.status === "active" &&
+        shift.shiftId && run.shiftId === shift.shiftId);
+    const activeNodes = activeRun && Array.isArray(activeRun.entries) ? activeRun.entries : [];
+    const nodes = configuredNodes.concat(activeNodes);
+    const base = nodes.find(node => node.nodeType === "base" || node.entryType === "base");
+    const managed = (App.getVehicles ? App.getVehicles() : []).filter(item => withinScope(item, scope)).map(item => item.name);
+    const stations = unique(nodes.map(node => node.name).concat(db.getTollGateRules().map(rule => rule.name)));
+    return {
+      scope, config, stations, readLegacy,
+      mode: App.Storage.isHolidayModeActive(App.Storage.loadSquadSettings(), shift.date) ? "holiday" : "daily",
+      vehicles: unique(config.vehicles.concat(managed)),
+      origin: config.origin || clean(active && (active.homeStation || active.baseStation)) || (base ? base.name : ""),
+      destinations: unique(config.destinations.concat(stations)),
+      directions: unique([mapping.ascLabel, mapping.descLabel, "双向"]),
+      laneCount: Number(active && (active.defaultLaneCount || active.laneCount)) === 4 ? 4 : 3
+    };
+  }
+
+  function odometerCheck(record, catalog, prior, existing) {
+    const value = clean(record.endOdometer);
+    if (!value) return { message: "未含结束码表：仅统计巡查里程，不更新车辆码表", eligible: false, error: false };
+    const name = matchPatrolVehicle(record.patrolVehicle, catalog);
+    if (!name) return { message: "结束码表未匹配到本队执勤车辆，请核对车牌", eligible: false, error: true };
+    const previous = Math.max(Number(prior) || 0,
+      existing && normalizePlate(existing.name) === normalizePlate(name) ? Number(existing.mobileReport.prevOdometer) || 0 : 0);
+    const km = Number(value);
+    const error = !/^\d+$/.test(value) || !Number.isSafeInteger(km) || km < previous ||
+      (previous > 0 && km - previous > 1000);
+    return { name, previous, value, error, eligible: !error,
+      message: error ? "码表异常，请核对原码表 " + (previous || "未登记") + " 与新码表 " + value + "，或取消码表同步"
+        : "将更新 " + name + " 结束码表：" + (previous || "未登记") + " → " + value };
+  }
+
+  function sourceIdentity(report, shift, scope, sessionId) {
+    const first = report.incidents[0];
+    const event = first && (first.eventId || [first.direction, first.stake, first.type].join("|"));
+    const outing = report.departTime || report.callTime;
+    const description = normalizeTimes(withoutOdometer(report.description)).replace(/\s+/g, " ");
+    const identifier = outing ? [outing, normalizePlate(report.patrolVehicle)] : event ? [event]
+      : report.returnTime ? [report.returnTime, normalizePlate(report.patrolVehicle)]
+        : description ? [description] : [sessionId];
+    return JSON.stringify([scope.orgId || "", scope.projectId || "", scope.squadId || "",
+      shift.shiftId || "", shift.date, shift.shiftKey, ...identifier]);
+  }
+
+  function mergeIncidentUnits(previous, incoming) {
+    const rows = new Map((previous || []).map(row => [row.unit, row]));
+    (incoming || []).forEach(row => {
+      const old = rows.get(row.unit) || {};
+      rows.set(row.unit, {
+        unit: row.unit, plates: row.plates.length ? row.plates : old.plates || [],
+        arrivedAt: row.arrivedAt || old.arrivedAt || "", departedAt: row.departedAt || old.departedAt || ""
+      });
+    });
+    return [...rows.values()];
+  }
+
+  function setIssueTiming(issue, values, date) {
+    const timing = Object.assign({}, issue.reportTiming);
+    ["reportedAt", "arrivedAt", "reopenedAt", "departedAt"].forEach(key => {
+      const local = timeValue(values[key]);
+      if (!local) return;
+      timing[key] = local;
+      const first = timeValue(values.reportedAt || timing.reportedAt);
+      const afterMidnight = key !== "reportedAt" && first && local < first &&
+        Number(first.slice(0, 2)) - Number(local.slice(0, 2)) >= 12;
+      const next = afterMidnight ? new Date(Date.parse(date + "T00:00:00Z") + 86400000).toISOString().slice(0, 10) : date;
+      issue[key] = next + "T" + local + ":00+08:00";
+    });
+    if (issue.arrivedAt) issue.reachedScene = true;
+    if (typeof values.assistedPolice === "boolean") {
+      issue.assistedPolice = values.assistedPolice;
+      timing.assistedPolice = values.assistedPolice;
+    }
+    if (issue.reportedAt && issue.arrivedAt) {
+      const minutes = (Date.parse(issue.arrivedAt) - Date.parse(issue.reportedAt)) / 60000;
+      if (minutes >= 0 && Number.isFinite(minutes)) issue.responseMinutes = minutes;
+    }
+    issue.reportTiming = timing;
+  }
+
+  function upsertIssues(issues, report, sourceKey, shift, scope, oldEntry, now) {
+    const output = issues.slice();
+    // 从原机动记录恢复关联，即使用户重新排序或修改事故文本也可以更新原事件。
+    const previous = oldEntry && oldEntry.mobileReport.incidents || [];
+    const used = new Set();
+    const identity = item => [item.direction, item.stake, item.type].join("|");
+    const incidentIds = report.incidents.map((incident, index) => {
+      const linked = [incident.eventId, ...previous.filter(item => identity(item) === identity(incident)).map(item => item.eventId),
+        previous[index] && previous[index].eventId].filter(Boolean);
+      const byKey = sourceKey + "::" + index;
+      const eligible = item => withinScope(item, scope) && !item.deletedAt && !item.deleted && !used.has(item.id);
+      let existing = linked.map(id => output.find(item => item && item.id === id && eligible(item))).find(Boolean);
+      existing = existing || output.find(item => eligible(item) && item.mobileSourceKey === byKey);
+      if (!existing && incident.stake) {
+        existing = output.find(item => eligible(item) && item.quickReportDraft && item.quickReportDraft.mode === "monitor" &&
+          normalizeTimes(clean(item.note)) === normalizeTimes(clean(incident.text)) &&
+          ((item.shiftDate || clean(item.reportedAt).slice(0, 10)) === shift.date ||
+            (shift.acceptedAt && item.createdAt >= Date.parse(shift.acceptedAt))));
+      }
+      const where = [incident.direction, incident.stake].filter(Boolean).join("");
+      const item = Object.assign({
+        id: App.Utils.generateId("issue"), source: "机动班快报", status: "跟进中",
+        description: "[" + incident.type + "] " + (where || "待核实位置"),
+        autoTags: [incident.type], eventTypes: [incident.type], shiftTeam: shift.crewName || "",
+        createdAt: Date.parse(shift.date + "T" + (timeValue(report.departTime) || "00:00") + ":00+08:00") || now,
+        shiftDate: shift.date, shiftKey: shift.shiftKey
+      }, existing, scope, { mobileSourceKey: byKey, note: incident.text });
+      ["direction", "stake", "plate", "vehicleType", "casualties", "damage"].forEach(key => {
+        if (incident[key]) item[key] = incident[key];
+      });
+      if (incident.laneControl) {
+        const lanes = incident.laneControl;
+        const oldLanes = item.laneControl;
+        const releaseOnly = oldLanes && lanes.mode === "reopened" && !lanes.closedLanes.length &&
+          !lanes.passableLanes.length && !lanes.fullClosure;
+        item.laneControl = releaseOnly ? Object.assign({}, oldLanes, { mode: "reopened" }) : lanes;
+      }
+      item.unitTimelines = mergeIncidentUnits(item.unitTimelines, incident.unitTimelines);
+      setIssueTiming(item, incident.reportTiming || {}, shift.date);
+      if (item.laneControl && item.laneControl.mode === "reopened") {
+        item.status = "已闭环";
+        item.closedAt = item.closedAt || now;
+      }
+      if (!existing || JSON.stringify(existing) !== JSON.stringify(item)) {
+        item.updatedAt = now;
+        if (existing) output[output.indexOf(existing)] = item;
+        else output.unshift(item);
+      }
+      used.add(item.id);
+      return Object.assign({}, incident, { eventId: item.id });
+    });
+    return { issues: output, incidents: incidentIds };
+  }
+
+  /**
+   * 显式提交一次草稿增量。主库失败时恢复原草稿，避免重试重复计数。
+   */
+  function syncEntry(shift, report, context, options) {
+    const storage = App.Storage;
+    const scope = context.scope;
+    if (!sameScope(scopeNow(), scope) || !withinScope(shift, scope) || storage.isMainDataProtected()) {
+      return { error: "当前班次或中队已切换，或本机数据处于恢复保护状态" };
+    }
+    if (!Number.isFinite(Date.parse(shift.date + "T00:00:00+08:00"))) return { error: "班次日期无效，请先核对班次" };
+    const sourceKey = sourceIdentity(report, shift, scope, options.sessionId);
+    const existing = shift.vehicles.find(item => item && item.mobileReport &&
+      (item.mobileReport.sourceKey === sourceKey || (options.entryId && item.id === options.entryId)));
+    const boundKey = existing ? existing.mobileReport.sourceKey : sourceKey;
+    const matchedName = matchPatrolVehicle(report.patrolVehicle, context.vehicles);
+    const previousMeter = report.endOdometer && matchedName
+      ? vehicles().findLastEndKmForVehicle(matchedName, null, { scope, excludeVehicleId: existing && existing.id }) : "";
+    const meter = odometerCheck(report, context.vehicles, previousMeter, existing);
+    if (options.odometer && meter.error) return { error: meter.message };
+    const data = App.getData();
+    const oldIssues = data.issues;
+    const issues = Array.isArray(oldIssues) ? oldIssues : [];
+    const now = Date.now();
+    const linked = options.events && report.incidents.length ? upsertIssues(issues, report, boundKey, shift, scope, existing, now)
+      : { issues, incidents: report.incidents.map((item, index) => Object.assign({}, existing && existing.mobileReport.incidents[index], item)) };
+    const entry = existing ? Object.assign({}, existing) : vehicles().createVehicleEntry("", "mobile");
+    const previousReport = existing ? existing.mobileReport : {};
+    const patrolKm = clean(report.patrolKm);
+    if (patrolKm && (!/^\d+(?:\.\d+)?$/.test(patrolKm) || !Number.isFinite(Number(patrolKm)))) return { error: "巡查里程格式无效" };
+    const entryName = options.odometer && meter.eligible ? meter.name : clean(report.patrolVehicle);
+    const sameVehicle = normalizePlate(entry.name) === normalizePlate(entryName);
+    if (!sameVehicle) entry.endKm = "";
+    entry.name = entryName;
+    entry.directKm = patrolKm;
+    entry.jointPolice = Boolean(report.jointPolice);
+    if (options.odometer && meter.eligible) entry.endKm = meter.value;
+    entry.mobileReport = Object.assign({}, report, {
+      sourceKey: boundKey, incidents: linked.incidents, patrolKm,
+      prevOdometer: entry.endKm ? (sameVehicle ? previousReport.prevOdometer : undefined) ?? (meter.previous || "") : "",
+      odometerUpdatedAt: entry.endKm ? (sameVehicle && existing && entry.endKm === existing.endKm
+        ? previousReport.odometerUpdatedAt : now) : undefined,
+      appliedPatrolKm: patrolKm ? Number(patrolKm) : 0
+    });
+    const changedIssues = linked.issues.some((item, i) => item !== issues[i]);
+    if (existing && JSON.stringify(existing) === JSON.stringify(entry) && !changedIssues) return { entryId: entry.id };
+    const summary = Object.assign({}, shift.dailySummary);
+    Object.entries(STATS).forEach(([key, stat]) => {
+      const delta = (Number(report.legacy && report.legacy[key]) || 0) - (Number(previousReport.legacy && previousReport.legacy[key]) || 0);
+      if (delta) summary[stat] = Math.max(0, (Number(summary[stat]) || 0) + delta);
+    });
+    const next = Object.assign({}, shift, scope, {
+      vehicles: existing ? shift.vehicles.map(item => item === existing ? entry : item) : shift.vehicles.concat(entry),
+      mobilePeople: Math.max(0, (Number(shift.mobilePeople) || 0) + report.peopleCount - (previousReport.peopleCount || 0)),
+      mobileTrips: Math.max(0, (Number(shift.mobileTrips) || 0) + (existing ? 0 : 1)),
+      dailySummary: summary, _updatedAt: Math.max(now, (Number(shift._updatedAt) || 0) + 1)
+    });
+    const priorDraft = storage.loadShiftDraft();
+    if (!storage.saveShiftDraft(next)) return { error: "机动班保存失败，请重试" };
+    if (changedIssues) {
+      data.issues = linked.issues;
+      if (!App.commitData || App.commitData({ skipRender: true }) !== true) {
+        data.issues = oldIssues;
+        const restored = priorDraft ? storage.saveShiftDraft(priorDraft) : (storage.clearShiftDraft(), !storage.loadShiftDraft());
+        return { error: restored ? "事件同步失败，机动班未保存，请重试" : "事件同步失败，草稿还原失败，请先核对本班记录" };
+      }
+    }
+    Object.assign(shift, next);
+    if (App.Sync && App.Sync.notifyLocalMutation) App.Sync.notifyLocalMutation("shift-draft");
+    return { entryId: entry.id };
+  }
+
+  function button(label, handler) {
+    const node = document.createElement("button");
+    node.type = "button";
+    node.className = "btn btn-sm btn-outline";
+    node.textContent = label;
+    node.addEventListener("click", handler);
+    return node;
+  }
+
+  function element(tag, className) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    return node;
+  }
+
+  function appendSettings(body) {
+    const db = App.CustomDB;
+    const config = db.getMobileSquadConfig();
+    const defaults = db.getDefaultMobileTemplates();
+    const section = element("details", "card section-stack ms-report");
+    const title = element("summary");
+    title.textContent = "机动班模板与快捷配置";
+    section.appendChild(title);
+    const hint = element("small", "text-muted");
+    hint.textContent = Object.entries(PLACEHOLDERS).map(([key, name]) => name + " {" + key + "}").join(" · ");
+    section.appendChild(hint);
+    const fields = {};
+    [["dailyTemplate", "日常机动模板"], ["holidayTemplate", "节假日保畅模板"], ["vehicles", "执勤车辆"],
+      ["destinations", "常用驻点 / 巡查路段"], ["members", "出勤人员简称"], ["origin", "默认出发站"]].forEach(([key, label]) => {
+      const input = element(key === "origin" ? "input" : "textarea", "form-control");
+      input.rows = key.endsWith("Template") ? 4 : 2;
+      input.value = Array.isArray(config[key]) ? config[key].join("\n") : config[key];
+      if (Array.isArray(config[key])) input.placeholder = "每行一项，留空复用已有车辆或站点";
+      fields[key] = input;
+      section.appendChild(App.UI.createFormGroup(label, input));
+      if (defaults[key]) section.appendChild(button("恢复" + label + "默认值", () => { input.value = defaults[key]; }));
+    });
+    section.appendChild(button("保存机动班配置", () => {
+      const patch = Object.fromEntries(Object.entries(fields).map(([key, input]) => [
+        key, Array.isArray(config[key]) ? unique(input.value.split(/[\n、,，]+/)) : input.value
+      ]));
+      const saved = db.saveMobileSquadConfig(patch);
+      App.UI.showToast(saved ? "机动班配置已保存" : "机动班配置保存失败，请重试", saved ? "success" : "error");
+    }));
+    body.appendChild(section);
+  }
+
+  function openModal(shift, prefillText, helpers) {
+    const context = getContext(shift, helpers.parseLegacy);
+    const readKnownMeters = () => vehicles().getVehicleEndReadings(context.vehicles, null, { scope: context.scope });
+    let latestMeters = readKnownMeters();
+    const sessionId = App.Utils.generateId("mobile-report");
+    let mode = context.mode;
+    let modeChosen = false;
+    let composing = false;
+    let entryId = "";
+    let parsed = null;
+    let incidents = [];
+    let undoText = null;
+    let timer;
+    let rawMeterInput = null;
+    const dirty = new Set();
+    const body = element("div", "section-stack ms-report");
+    const modeRow = element("div", "comp-mode-switch ms-report-switch");
+    const modeButtons = ["daily", "holiday"].map((key, index) => button(["日常机动", "节假日保畅"][index], () => {
+      modeChosen = true;
+      mode = key;
+      paintMode();
+      refresh();
+    }));
+    modeButtons.forEach(node => { node.className = "comp-mode-btn"; modeRow.appendChild(node); });
+    body.appendChild(modeRow);
+    const existingRow = element("div", "ms-report-wrap");
+    body.appendChild(existingRow);
+    const description = element("textarea", "form-control");
+    description.rows = 4;
+    description.value = prefillText || "";
+    description.placeholder = "可粘贴机动班汇报或事故快报，也可用下方表单生成";
+    description.setAttribute("aria-label", "机动班描述");
+    body.appendChild(App.UI.createFormGroup("粘贴机动班描述", description));
+
+    const formDetails = element("details", "ms-report-form");
+    const formSummary = element("summary");
+    formSummary.textContent = "生成 / 补录出勤信息";
+    formDetails.appendChild(formSummary);
+    body.appendChild(formDetails);
+    const fields = {};
+    const timingGrid = element("div", "ms-report-grid");
+    const timeBindings = new Map();
+    let activeTime = "departTime";
+    const nudges = element("div", "ms-report-wrap");
+    nudges.setAttribute("aria-label", "当前时间输入微调");
+    formDetails.appendChild(timingGrid);
+    [["callTime", "接电时间"], ["departTime", "出发时间"], ["returnTime", "归队时间"]].forEach(([key, label]) => {
+      const row = element("div", "ms-report-time");
+      const input = element("input", "form-control");
+      input.type = "text";
+      input.placeholder = "HH:mm";
+      input.setAttribute("aria-label", label);
+      fields[key] = input;
+      const binding = App.NumericInputs.bindTimeField(input, { baseDate: shift.date, onChange: refresh });
+      timeBindings.set(key, binding);
+      input.addEventListener("focus", () => { activeTime = key; });
+      row.appendChild(input);
+      row.appendChild(button("此刻", () => {
+        if (composing) return;
+        dirty.add(key);
+        activeTime = key;
+        binding.setNow();
+        refresh();
+      }));
+      timingGrid.appendChild(App.UI.createFormGroup(label, row));
+    });
+    [-5, -1, 1, 5].forEach(delta => nudges.appendChild(button((delta > 0 ? "+" : "") + delta + "m", () => {
+      if (composing) return;
+      dirty.add(activeTime);
+      timeBindings.get(activeTime).nudgeMinutes(delta);
+      refresh();
+    })));
+    formDetails.appendChild(nudges);
+    [
+      ["members", "出勤人员", context.config.members],
+      ["patrolVehicle", "执勤车辆", context.vehicles],
+      ["origin", "出发站", context.stations],
+      ["destination", "驻点 / 巡查路段", context.destinations]
+    ].forEach(([key, label, choices]) => {
+      const input = element("input", "form-control");
+      input.type = "text";
+      input.setAttribute("aria-label", label);
+      fields[key] = input;
+      const group = App.UI.createFormGroup(label, input);
+      if (choices.length && (key === "origin" || key === "destination")) {
+        const list = element("datalist");
+        list.id = sessionId + "_" + key;
+        choices.forEach(choice => {
+          const option = element("option");
+          option.value = choice;
+          list.appendChild(option);
+        });
+        input.setAttribute("list", list.id);
+        group.appendChild(list);
+      } else if (choices.length) {
+        const chips = element("div", "ms-report-wrap");
+        choices.forEach(choice => chips.appendChild(button(choice, () => {
+          if (composing) return;
+          if (key === "members") {
+            const selected = unique(input.value.split(/[、,，\s]+/));
+            input.value = (selected.includes(choice) ? selected.filter(value => value !== choice) : selected.concat(choice)).join("、");
+          } else input.value = choice;
+          if (key === "patrolVehicle") meterChoice = null;
+          dirty.add(key);
+          refresh();
+        })));
+        group.appendChild(chips);
+      }
+      formDetails.appendChild(group);
+    });
+    const mileageGrid = element("div", "ms-report-grid");
+    [["patrolKm", "巡查里程（公里）"], ["endOdometer", "结束码表（选填）"], ["peopleCount", "出动人次"]].forEach(([key, label]) => {
+      const input = element("input", "form-control");
+      input.type = "text";
+      input.inputMode = key === "patrolKm" ? "decimal" : "numeric";
+      input.setAttribute("aria-label", label);
+      fields[key] = input;
+      if (key === "patrolKm") App.NumericInputs.bindDecimalField(input);
+      if (key === "endOdometer") App.NumericInputs.bindOdometerField(input);
+      if (key === "peopleCount") App.NumericInputs.bindCounterField(input);
+      mileageGrid.appendChild(App.UI.createFormGroup(label, input));
+    });
+    formDetails.appendChild(mileageGrid);
+    const joint = element("input");
+    joint.type = "checkbox";
+    const jointLabel = element("label", "inline-check-row");
+    jointLabel.appendChild(joint);
+    jointLabel.append("路警联巡（含交警）");
+    formDetails.appendChild(jointLabel);
+    joint.addEventListener("change", () => { dirty.add("jointPolice"); refresh(); });
+
+    const reports = element("div", "section-stack");
+    body.appendChild(reports);
+    const nested = element("details", "ms-report-form");
+    const nestedSummary = element("summary");
+    nestedSummary.textContent = "补充事故快报";
+    nested.appendChild(nestedSummary);
+    body.appendChild(nested);
+    const editor = element("div", "section-stack");
+    nested.appendChild(editor);
+    let editorMounted = false;
+    nested.addEventListener("toggle", () => {
+      if (!nested.open || editorMounted) return;
+      editorMounted = true;
+      monitor().mountMobileIncidentEditor(editor, { shiftDate: shift.date, shiftKey: shift.shiftKey, directions: context.directions }, report => {
+        incidents = incidents.concat(Object.assign({ manual: true }, report));
+        nested.open = false;
+        paintIncidents();
+        refresh();
+      });
+    });
+
+    const recent = monitor().getShiftMonitorReports(shift.date, shift.shiftKey, context.scope, shift.acceptedAt)
+      .filter(item => /^accident/.test(item.sendType));
+    if (recent.length) {
+      const pick = element("details", "ms-report-form");
+      const title = element("summary");
+      title.textContent = "挂接本班监控群快发";
+      pick.appendChild(title);
+      recent.forEach(item => {
+        const row = element("label", "inline-check-row ms-report-history");
+        const checkbox = element("input");
+        checkbox.type = "checkbox";
+        row.appendChild(checkbox);
+        row.append(item.text);
+        pick.appendChild(row);
+        checkbox.addEventListener("change", () => {
+          if (!checkbox.checked) incidents = incidents.filter(record => record.historyId !== item.id);
+          else {
+            const raw = parseQuickReportText(item.text, context) || {};
+            const eventId = item.monitorState ? item.monitorState.eventId : "";
+            const attached = Object.assign({}, raw, {
+              type: "交通事故", text: item.text, direction: item.direction, stake: item.stake, plate: item.plate,
+              vehicleType: item.vehicleType, laneControl: item.laneControl || raw.laneControl,
+              unitTimelines: item.unitTimelines || raw.unitTimelines || [], reportTiming: item.reportTiming || raw.reportTiming,
+              historyId: item.id, eventId
+            });
+            const openCopy = incidents.find(record => eventId && record.eventId === eventId);
+            if (openCopy) {
+              checkbox.checked = false;
+              App.UI.showToast("本条事件已挂接", "info");
+              return;
+            }
+            incidents.push(attached);
+          }
+          paintIncidents();
+          refresh();
+        });
+      });
+      body.appendChild(pick);
+    }
+
+    const hints = element("div", "ms-report-wrap");
+    body.appendChild(hints);
+    const previewArea = element("pre", "ms-report-preview");
+    previewArea.setAttribute("aria-label", "机动班预览");
+    body.appendChild(previewArea);
+    const controls = element("div", "ms-report-wrap");
+    const undoBtn = button("撤销重排", () => {
+      if (undoText === null || composing) return;
+      description.value = undoText;
+      undoText = null;
+      undoBtn.disabled = true;
+    });
+    undoBtn.disabled = true;
+    controls.appendChild(button("按当前模板规范化重排", () => {
+      if (composing) return;
+      undoText = description.value;
+      description.value = buildMobileSquadText(currentReport(), context.config, false);
+      undoBtn.disabled = false;
+    }));
+    controls.appendChild(undoBtn);
+    body.appendChild(controls);
+
+    const events = checkboxRow("同步事件跟踪与本班日报时效");
+    const odo = checkboxRow("更新对应车辆最后公里数");
+    const meterHint = element("small", "text-muted");
+    meterHint.setAttribute("aria-live", "polite");
+    body.appendChild(meterHint);
+    let meterChoice = null;
+    let previewMeter = null;
+    const skipMeter = button("确认仅保存统计，跳过码表", () => {
+      meterChoice = false;
+      odo.checked = false;
+      refresh();
+    });
+    body.appendChild(skipMeter);
+    odo.addEventListener("change", () => { meterChoice = odo.checked; });
+    function checkboxRow(label) {
+      const check = element("input");
+      check.type = "checkbox";
+      check.checked = true;
+      const row = element("label", "inline-check-row");
+      row.appendChild(check);
+      row.append(label);
+      body.appendChild(row);
+      return check;
+    }
+
+    controls.appendChild(button("复制规范文本", () => copy(false)));
+    controls.appendChild(button("仅发值班机（附码表）", () => copy(true)));
+    body.appendChild(button("立即同步本机", () => submit(false)));
+    const footer = element("div", "modal-footer-actions ms-report-wrap");
+    footer.appendChild(button("取消", () => close()));
+    const saveButton = button("保存机动班记录", () => submit(true));
+    saveButton.className = "btn btn-primary";
+    footer.appendChild(saveButton);
+    const close = App.UI.openModal({
+      title: "添加机动班", bodyEl: body, footerEl: footer, onClose: () => clearTimeout(timer)
+    });
+
+    function paintMode() {
+      modeButtons.forEach((node, index) => {
+        const active = index === (mode === "holiday" ? 1 : 0);
+        node.classList.toggle("is-active", active);
+        node.setAttribute("aria-pressed", String(active));
+      });
+    }
+
+    function currentReport() {
+      const value = Object.fromEntries(Object.entries(fields).map(([key, input]) => [key, clean(input.value)]));
+      const members = unique(value.members.split(/[、,，\s]+/));
+      const people = value.peopleCount === "" ? members.length : Number(value.peopleCount);
+      return Object.assign(value, {
+        mode, members, peopleCount: Number.isSafeInteger(people) && people >= 0 ? people : 0,
+        endOdometer: rawMeterInput === null ? value.endOdometer : rawMeterInput,
+        callTime: timeValue(value.callTime), departTime: timeValue(value.departTime), returnTime: timeValue(value.returnTime),
+        patrolVehicle: matchPatrolVehicle(value.patrolVehicle, context.vehicles) || value.patrolVehicle,
+        incidents, incidentCount: incidents.length ? incidents.filter(item => /事故/.test(item.type)).length : (parsed && parsed.incidentCount) || 0,
+        legacy: parsed && parsed.legacy || {}, jointPolice: joint.checked,
+        description: description.value.trim()
+      });
+    }
+
+    function applyReport(value) {
+      Object.entries(fields).forEach(([key, input]) => {
+        if (dirty.has(key) || document.activeElement === input || composing) return;
+        input.value = key === "members" ? (value.members || []).join("、") : clean(value[key]);
+        if (key === "endOdometer") rawMeterInput = null;
+      });
+      if (!dirty.has("jointPolice")) joint.checked = Boolean(value.jointPolice);
+    }
+
+    function recognize() {
+      if (composing) return;
+      clearTimeout(timer);
+      timer = null;
+      const recognized = parseMobileSquadText(description.value, context);
+      incidents = incidents.filter(item => item.historyId || item.manual);
+      if (recognized) {
+        const attached = new Set(incidents.map(item => item.text));
+        incidents = incidents.concat(recognized.incidents.filter(item => !attached.has(item.text)));
+        if (!modeChosen) mode = recognized.mode;
+      }
+      if ((parsed && parsed.endOdometer) !== (recognized && recognized.endOdometer)) meterChoice = null;
+      parsed = recognized;
+      applyReport(recognized || { origin: context.origin });
+      paintMode();
+      paintIncidents();
+      refresh();
+    }
+
+    function paintIncidents() {
+      reports.replaceChildren();
+      incidents.forEach((item, index) => {
+        const card = element("div", "ms-report-form");
+        const heading = element("strong");
+        heading.textContent = [item.direction, item.stake, item.type].filter(Boolean).join(" · ");
+        card.appendChild(heading);
+        const stats = element("small", "text-muted");
+        stats.textContent = (item.laneControl ? monitor().describeLaneControl(item.laneControl) + " · " : "") +
+          (item.unitTimelines || []).length + " 个联动单位 · " +
+          Object.values(item.reportTiming || {}).filter(value => typeof value === "string" && value).length + " 个时效节点";
+        card.appendChild(stats);
+        const fieldsRow = element("div", "ms-report-wrap");
+        [["casualties", "伤亡说明", ["无人员伤亡", "有人员受伤"]], ["damage", "路产说明", ["无路产损坏", "有路产损坏"]]].forEach(([key, label, choices]) => {
+          const input = element("select", "form-control");
+          input.setAttribute("aria-label", label + " " + (index + 1));
+          [item[key] || ""].concat(choices).filter((value, i, all) => all.indexOf(value) === i).forEach(value => {
+            const opt = element("option");
+            opt.value = value;
+            opt.textContent = value || "补填" + label;
+            input.appendChild(opt);
+          });
+          input.addEventListener("change", () => { item[key] = input.value; refresh(); });
+          fieldsRow.appendChild(input);
+        });
+        fieldsRow.appendChild(button("移除快报", () => {
+          incidents = incidents.filter((value, i) => i !== index);
+          paintIncidents();
+          refresh();
+        }));
+        card.appendChild(fieldsRow);
+        reports.appendChild(card);
+      });
+    }
+
+    let hintSignature = "";
+    function refresh() {
+      if (composing || !previewArea.isConnected) return;
+      const report = currentReport();
+      const identified = parsed || incidents.length || dirty.size;
+      previewArea.textContent = identified ? buildMobileSquadText(report, context.config, false) : "";
+      previewArea.hidden = !identified;
+      const missing = [];
+      if (identified && !report.returnTime) missing.push(["补填归队时间", "returnTime"]);
+      if (identified && report.patrolKm === "") missing.push(["补填巡查里程", "patrolKm"]);
+      incidents.forEach((item, i) => {
+        if (!item.casualties) missing.push(["事故 " + (i + 1) + " 补填伤亡", "伤亡说明 " + (i + 1)]);
+        if (!item.damage) missing.push(["事故 " + (i + 1) + " 补填路产", "路产说明 " + (i + 1)]);
+      });
+      const signature = JSON.stringify(missing);
+      if (signature !== hintSignature) {
+        hintSignature = signature;
+        hints.replaceChildren(...missing.map(([label, key]) => button(label, () => {
+          if (fields[key]) {
+            formDetails.open = true;
+            fields[key].focus();
+          } else {
+            const select = reports.querySelector('[aria-label="' + key + '"]');
+            if (select) select.focus();
+          }
+        })));
+      }
+      const existing = shift.vehicles.find(item => item.id === entryId && item.mobileReport);
+      const meter = odometerCheck(report, context.vehicles, latestMeters.get(normalizePlate(report.patrolVehicle)), existing);
+      previewMeter = meter;
+      meterHint.textContent = meter.error && meterChoice === false ? meter.message + "（已确认跳过）" : meter.message;
+      meterHint.hidden = !identified;
+      meterHint.classList.toggle("ms-report-error", meter.error);
+      skipMeter.hidden = !meter.error || meterChoice === false;
+      odo.disabled = !meter.eligible;
+      if (document.activeElement !== odo) odo.checked = meter.eligible && meterChoice !== false;
+    }
+
+    function copy(duty) {
+      if (composing) return;
+      if (timer) { clearTimeout(timer); timer = null; recognize(); }
+      const report = currentReport();
+      if (!parsed && !incidents.length && !Object.keys(fields).some(key => key !== "origin" && clean(fields[key].value))) {
+        App.UI.showToast("请先填写出勤信息或粘贴快报", "warning");
+        return;
+      }
+      const text = buildMobileSquadText(report, context.config, duty);
+      App.Utils.copyText(text).then(ok => App.UI.showToast(!ok ? "复制失败" :
+        duty && !/^\d+$/.test(report.endOdometer) ? "未填有效码表，已复制正文" :
+          duty && !report.patrolVehicle ? "未填执勤车辆，已复制正文" : "已复制", ok ? "success" : "warning"));
+    }
+
+    function submit(closeAfter) {
+      if (composing) return;
+      if (timer) { clearTimeout(timer); timer = null; recognize(); }
+      if (helpers.isCurrent && !helpers.isCurrent()) {
+        App.UI.showToast("当前班次已切换，请重新打开机动班", "warning");
+        return;
+      }
+      const report = currentReport();
+      if (!parsed && !dirty.size && !incidents.length) {
+        App.UI.showToast("请先填写出勤信息或粘贴有效快报", "warning");
+        return;
+      }
+      if (report.endOdometer && previewMeter && previewMeter.error && meterChoice !== false) {
+        App.UI.showToast(previewMeter.message, "warning");
+        return;
+      }
+      const result = syncEntry(shift, report, context, {
+        sessionId, entryId, events: events.checked, odometer: odo.checked
+      });
+      if (result.error) {
+        App.UI.showToast(result.error, "warning");
+        return;
+      }
+      entryId = result.entryId;
+      latestMeters = readKnownMeters();
+      renderExisting();
+      refresh();
+      if (closeAfter) close();
+      if (App.renderCurrentTab) App.renderCurrentTab();
+      App.UI.showToast("机动班已同步本机", "success");
+    }
+
+    function renderExisting() {
+      existingRow.replaceChildren();
+      shift.vehicles.filter(item => item.mobileReport).forEach((item, index) => {
+        const summary = [item.mobileReport.departTime || "记录 " + (index + 1), item.name].filter(Boolean).join(" · ");
+        existingRow.appendChild(button("编辑 " + summary, () => {
+          if (composing) return;
+          clearTimeout(timer);
+          timer = null;
+          entryId = item.id;
+          const saved = item.mobileReport;
+          mode = saved.mode;
+          modeChosen = true;
+          parsed = saved;
+          incidents = (saved.incidents || []).map(value => Object.assign({}, value));
+          description.value = saved.description || "";
+          dirty.clear();
+          meterChoice = null;
+          applyReport(saved);
+          paintMode();
+          paintIncidents();
+          formDetails.open = true;
+          refresh();
+        }));
+      });
+    }
+
+    description.addEventListener("input", event => {
+      if (event.isComposing || composing) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => { timer = null; recognize(); }, 180);
+    });
+    description.addEventListener("paste", () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => { timer = null; recognize(); }, 180);
+    });
+    body.addEventListener("compositionstart", () => { composing = true; });
+    body.addEventListener("compositionend", event => {
+      composing = false;
+      if (event.target === description) recognize();
+      else refresh();
+    });
+    Object.entries(fields).forEach(([key, input]) => input.addEventListener("input", event => {
+      dirty.add(key);
+      if (key === "endOdometer" || key === "patrolVehicle") meterChoice = null;
+      if (key === "endOdometer" && !event.isComposing) rawMeterInput = clean(input.value);
+      if (!event.isComposing) refresh();
+    }));
+    renderExisting();
+    recognize();
+  }
+
+  App.Modules = App.Modules || {};
+  App.Modules["mobile-squad"] = {
+    parseMobileSquadText, parseQuickReportText, buildMobileSquadText, odometerCheck, syncEntry, openModal, appendSettings
+  };
+})(window);

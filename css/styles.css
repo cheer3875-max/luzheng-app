@@ -10589,3 +10589,72 @@ body:has(.modal-root > *) #global-fab {
 .qr-monitor-fast .qr-monitor-error:not(:empty) {
   color: var(--danger, #da4343);
 }
+
+.ms-report,
+.ms-report .form-group,
+.ms-report .form-control {
+  min-width: 0;
+}
+
+.ms-report .ms-report-grid,
+.ms-report .ms-report-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ms-report .ms-report-wrap,
+.ms-report .ms-report-time {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ms-report .ms-report-wrap {
+  flex-wrap: wrap;
+}
+
+.ms-report .ms-report-wrap > button,
+.ms-report .ms-report-switch > button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.ms-report .ms-report-time > input {
+  flex: 1 1 0;
+  width: 0;
+  padding-inline: 6px;
+}
+
+.ms-report .ms-report-time > button {
+  flex-shrink: 0;
+  padding-inline: 6px;
+}
+
+.ms-report .ms-report-form,
+.ms-report .ms-report-preview {
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.ms-report .ms-report-form > summary {
+  cursor: pointer;
+}
+
+.ms-report .ms-report-preview {
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ms-report .ms-report-history {
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+}
+
+.ms-report .ms-report-error {
+  color: var(--danger, #d64a48);
+  font-weight: 600;
+}

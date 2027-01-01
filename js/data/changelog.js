@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.160";
+  const APP_VERSION = "v2.6.161";
   const CHANGELOG = [
+    {
+      version: "v2.6.161",
+      date: "2027-01-01",
+      type: "patch",
+      major: false,
+      items: [
+        "机动班支持日常、节假日保畅模板和事故快报补录，值班机专用文本可附显式结束码表。",
+        "粘贴机动班描述可识别里程、事故与时效。同步更新原记录，重复粘贴不会重复累加。"
+      ]
+    },
     {
       version: "v2.6.160",
       date: "2027-01-01",
