@@ -10663,13 +10663,45 @@ body:has(.modal-root > *) #global-fab {
   color: #fff;
 }
 
-.ms-report-setup {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-  margin-top: 10px;
+.duty-idle-stage .duty-idle-mobile-btn {
+  min-height: 44px;
+  width: 100%;
+  max-width: 280px;
+  border-radius: 999px;
+  white-space: normal;
 }
 
-.ms-report-setup > button[hidden] {
+.ms-workspace {
+  min-width: 0;
+}
+
+.ms-workspace .ms-workspace-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.ms-workspace .ms-workspace-modes,
+.ms-workspace .ms-workspace-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ms-workspace .ms-workspace-modes > button,
+.ms-workspace .ms-workspace-actions > button {
+  min-height: 44px;
+  min-width: 0;
+  white-space: normal;
+}
+
+.ms-workspace .ms-workspace-modes > button[aria-pressed="true"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.ms-workspace [hidden] {
   display: none;
 }

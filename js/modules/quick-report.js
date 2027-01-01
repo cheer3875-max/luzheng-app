@@ -4219,18 +4219,32 @@
         grid.appendChild(field.wrap);
       });
       host.appendChild(grid);
-      host.appendChild(makeMonitorButton("加入本条事故快报", function () {
+      host.appendChild(makeMonitorButton(shift.standalone ? "加入本条事故或处置" : "加入本条事故快报", function () {
         const payload = form.getActionPayload();
         if (!payload.text) return;
         const parser = App.Modules["mobile-squad"];
         const inferred = parser && parser.parseQuickReportText(payload.text, { directions: shift.directions }) || {};
         onAdd(Object.assign({}, inferred, {
-          text: payload.text, direction: payload.direction, stake: payload.stake, plate: payload.plate,
+          text: payload.text, direction: payload.direction || inferred.direction,
+          stake: payload.stake || inferred.stake, plate: payload.plate || inferred.plate,
           vehicleType: payload.vehicleType, laneControl: payload.laneControl, unitTimelines: payload.unitTimelines,
           reportTiming: Object.assign({}, inferred.reportTiming, Object.fromEntries(Object.entries(timing()).filter(([, value]) => value))),
-          type: "交通事故", manual: true
+          type: !shift.standalone || /^accident/.test(payload.sendType) ? "交通事故" : inferred.type || payload.label,
+          manual: true
         }));
       }));
+      const capture = () => ({
+        form: form.capture(), times: Object.fromEntries([...fields].map(([key, field]) => [key, field.input.value]))
+      });
+      const initial = capture();
+      return {
+        capture,
+        restore: function (draft) {
+          const state = draft || initial;
+          fields.forEach((field, key) => { field.input.value = state.times && state.times[key] || ""; });
+          form.restore(state.form, false);
+        }
+      };
     },
     openDutyQuickHubModal: openDutyQuickHubModal,
     openQuickReportModal: openQuickReportModal

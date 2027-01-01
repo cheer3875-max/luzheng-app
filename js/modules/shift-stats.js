@@ -48,6 +48,7 @@
 
   /** @type {object | null} */
   let draft = null;
+  let mobileWorkspace = null;
   let draftLoadedFromStorage = false;
   let draftToastTimer = null;
   let activeHandoverFlush = null;
@@ -1243,7 +1244,7 @@
    * @param {object} targetDraft - 当前班次草稿
    * @returns {void}
    */
-  function openAddMobileEntryModal(targetDraft, prefillText, options) {
+  function openAddMobileEntryModal(targetDraft, prefillText) {
     if (typeof targetDraft === "string") {
       prefillText = targetDraft;
       targetDraft = null;
@@ -1253,7 +1254,6 @@
     if (mobile) {
       return mobile.openModal(targetDraft, prefillText, {
         parseLegacy: parseMobileTeamReport,
-        generate: Boolean(options && options.generate),
         isCurrent: function () { return ensureDraft() === targetDraft; }
       });
     }
@@ -2529,6 +2529,7 @@
    * @returns {{label: string, action: Function}} FAB 配置
    */
   function getFabConfig() {
+    if (mobileWorkspace) return { hidden: true };
     if (showNewsIdeas) {
       return {
         label: "新增灵感",
@@ -2993,7 +2994,6 @@
       crewName: typeof raw.crewName === "string" ? raw.crewName : base.crewName,
       shiftLocked: Boolean(raw.shiftLocked),
       vehicles: vehicles,
-      mobileSquadMode: ["daily", "holiday"].includes(raw.mobileSquadMode) ? raw.mobileSquadMode : "",
       mobilePeople: sanitizeCount(raw.mobilePeople, false),
       mobileTrips: raw.mobileTrips == null ? vehicles.filter(function (v) { return v.teamType === "mobile"; }).length
         : sanitizeCount(raw.mobileTrips, false),
@@ -3909,6 +3909,14 @@
 
     const current = ensureDraft();
     const dutyStatus = current.editingId ? "active" : loadDutyStatus(current);
+    if (mobileWorkspace) {
+      if (dutyStatus === "idle" && !isDutyPhoneLocked() && mobileWorkspace.inScope()) {
+        container.appendChild(mobileWorkspace.body);
+        return;
+      }
+      mobileWorkspace.dispose();
+      mobileWorkspace = null;
+    }
     const dutyGateActive = isDutyPhoneLocked() && dutyStatus !== "active";
     if (dutyGateActive && activeSubTab !== "shift") {
       activeSubTab = "shift";
@@ -4388,6 +4396,27 @@
         App.renderCurrentTab();
       });
       idleStage.appendChild(startDutyBtn);
+      const mobile = App.Modules && App.Modules["mobile-squad"];
+      if (!dutyModeOn && mobile && mobile.createWorkspace) {
+        const mobileBtn = document.createElement("button");
+        mobileBtn.type = "button";
+        mobileBtn.className = "btn btn-outline duty-idle-mobile-btn";
+        mobileBtn.textContent = "进入机动班模式";
+        mobileBtn.addEventListener("click", function () {
+          if (isDutyPhoneLocked() || loadDutyStatus(current) !== "idle") return;
+          mobileWorkspace = mobile.createWorkspace({
+            date: todayStr, shiftKey: selectedIdleShiftKey, crewName: selectedIdleCrew, vehicles: []
+          }, {
+            parseLegacy: parseMobileTeamReport,
+            onBack: function () {
+              mobileWorkspace = null;
+              App.renderCurrentTab();
+            }
+          });
+          App.renderCurrentTab();
+        });
+        idleStage.appendChild(mobileBtn);
+      }
 
       const linksRow = document.createElement("div");
       linksRow.className = "duty-idle-links";
@@ -5212,22 +5241,6 @@
         }
         updateDepartureButtons();
         shiftCard.appendChild(App.UI.createFormGroup("出发方向", departureRow));
-      }
-
-      const mobile = App.Modules && App.Modules["mobile-squad"];
-      if (!dutySetupFromActive && !isDutyPhoneLocked() && mobile && mobile.createSetupMode) {
-        shiftCard.appendChild(mobile.createSetupMode(current.mobileSquadMode, function (mode) {
-          const previous = current.mobileSquadMode;
-          const previousStamp = current._updatedAt;
-          current.mobileSquadMode = mode;
-          if (persistDraft({ silent: true })) return true;
-          current.mobileSquadMode = previous;
-          current._updatedAt = previousStamp;
-          App.UI.showToast("机动班模式保存失败，请重试", "error");
-          return false;
-        }, function () {
-          openAddMobileEntryModal(current, "", { generate: true });
-        }));
       }
 
       const startPatrolGuide = document.createElement("p");

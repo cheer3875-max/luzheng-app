@@ -180,8 +180,8 @@
     normalized.split(/\r?\n/).forEach(line => {
       const cleanLine = line.trim();
       if (!cleanLine) return;
-      const numbered = /^(?:\d+(?:、|\.(?!\d))\s*|【事故[^】]*】\s*)/.test(cleanLine);
-      const part = cleanLine.replace(/^(?:\d+(?:、|\.(?!\d))\s*|【事故[^】]*】\s*)/, "");
+      const numbered = /^(?:\d+(?:、|\.(?!\d))\s*|【(?:事故|处置)[^】]*】\s*)/.test(cleanLine);
+      const part = cleanLine.replace(/^(?:\d+(?:、|\.(?!\d))\s*|【(?:事故|处置)[^】]*】\s*)/, "");
       const candidate = parseQuickReportText(part, context);
       const outerLine = /(?:机动班|保畅).{0,45}(?:驾驶|出发|驻点)|(?:归队|收队).{0,45}(?:巡查里程|巡查\d)|【值班机同步|^(?:结束码表|最后公里数|码表\s*\d)/.test(part);
       const newIncident = !outerLine && candidate && (!current || numbered ||
@@ -230,7 +230,7 @@
       : Number(find(/处理(?:交通)?事故\s*(\d+)\s*宗/)) || 0;
     return {
       mode: /节假日|保畅|驻点/.test(outer) || Boolean(callTime) ? "holiday" : (outer ? "daily" : (context.mode || "daily")),
-      callTime, departTime, returnTime, date, members,
+      callTime, departTime, returnTime, date, members, text: raw,
       patrolVehicle: foundVehicle || outerVehicle || (/^[A-Z0-9]{3,4}$/.test(identified) ? "" : identified),
       origin: find(/(?:从|由)\s*([^，,。；;\n]{1,30}?)\s*出发/) || clean(context.origin),
       destination: find(/(?:前往|赴|在)\s*([^，,。；;\n]{1,40}?)\s*(?:驻点(?:保畅)?|保畅)(?=\s*(?:[，,。；;\n]|$))/) ||
@@ -284,7 +284,9 @@
     const values = Object.assign({}, record, {
       callTime: displayTime(record.callTime), departTime: displayTime(record.departTime), returnTime: displayTime(record.returnTime),
       members: (record.members || []).join("、"),
-      incidentsText: (record.incidents || []).map((item, index) => "【事故" + (index + 1) + "】" + formatIncident(item)).join("\n")
+      incidentsText: [record.freeDescription].concat((record.incidents || []).filter(item => !record.freeDescription || !item.fromDescription)
+        .map((item, index) => (/事故/.test(item.type) ? "【事故" : "【处置") + (index + 1) + "】" + formatIncident(item)))
+        .filter(Boolean).join("\n")
     });
     // 仅省略默认模板中缺值对应的词组，自定义模板可以自由安排其余文案。
     const fragments = {
@@ -326,7 +328,7 @@
     const active = projectContext && projectContext.activeSquad;
     const templates = db.getPatrolRouteTemplates().filter(item => !item.deleted && item.squadId === scope.squadId);
     const configuredNodes = templates.flatMap(item => item.nodes);
-    const activeRun = configuredNodes.some(node => node.nodeType === "base") ? null :
+    const activeRun = !shift.shiftId || configuredNodes.some(node => node.nodeType === "base") ? null :
       db.getPatrolRouteRuns().find(run => withinScope(run, scope) && run.status === "active" &&
         shift.shiftId && run.shiftId === shift.shiftId);
     const activeNodes = activeRun && Array.isArray(activeRun.entries) ? activeRun.entries : [];
@@ -334,10 +336,9 @@
     const base = nodes.find(node => node.nodeType === "base" || node.entryType === "base");
     const managed = (App.getVehicles ? App.getVehicles() : []).filter(item => withinScope(item, scope)).map(item => item.name);
     const stations = unique(nodes.map(node => node.name).concat(db.getTollGateRules().map(rule => rule.name)));
-    const selectedMode = !settings.dutyPhoneMode && ["daily", "holiday"].includes(shift.mobileSquadMode) ? shift.mobileSquadMode : "";
     return {
-      scope, config, stations, readLegacy, selectedMode,
-      mode: selectedMode || (App.Storage.isHolidayModeActive(settings, shift.date) ? "holiday" : "daily"),
+      scope, config, stations, readLegacy,
+      mode: App.Storage.isHolidayModeActive(settings, shift.date) ? "holiday" : "daily",
       vehicles: unique(config.vehicles.concat(managed).map(dutyPlate)),
       members: unique(getCrewMembers(shift, scope, [settings.squadName, active && active.squadName]).concat(config.members)),
       origin: config.origin || clean(active && (active.homeStation || active.baseStation)) || (base ? base.name : ""),
@@ -594,37 +595,20 @@
     body.appendChild(section);
   }
 
-  function createSetupMode(initialMode, saveMode, openGenerator) {
-    const wrapper = element("div", "ms-report-setup");
-    const select = element("select", "form-control");
-    select.setAttribute("aria-label", "机动班模式");
-    [["", "常规巡查"], ["daily", "日常机动"], ["holiday", "节假日保畅"]].forEach(([value, label]) => {
-      const opt = element("option");
-      opt.value = value;
-      opt.textContent = label;
-      select.appendChild(opt);
-    });
-    let selected = ["daily", "holiday"].includes(initialMode) ? initialMode : "";
-    const open = button("打开机动班填报", openGenerator);
-    open.hidden = !selected;
-    select.value = selected;
-    select.addEventListener("change", () => {
-      if (saveMode(select.value)) selected = select.value;
-      else select.value = selected;
-      open.hidden = !selected;
-    });
-    wrapper.appendChild(App.UI.createFormGroup("机动班模式", select));
-    wrapper.appendChild(open);
-    return wrapper;
+  function createWorkspace(shift, helpers) {
+    return openModal(shift, "", Object.assign({}, helpers, { standalone: true }));
   }
 
+  // 发送端与接收端共用表单。发送端的草稿与保存记录独立于当班台账。
   function openModal(shift, prefillText, helpers) {
     const context = getContext(shift, helpers.parseLegacy);
+    const standalone = Boolean(helpers.standalone);
+    const storage = App.Storage;
     const readKnownMeters = () => vehicles().getVehicleEndReadings(context.vehicles, null, { scope: context.scope });
-    let latestMeters = readKnownMeters();
+    let latestMeters = standalone ? null : readKnownMeters();
     const sessionId = App.Utils.generateId("mobile-report");
     let mode = context.mode;
-    let modeChosen = Boolean(context.selectedMode);
+    let modeChosen = false;
     let composing = false;
     let entryId = "";
     let parsed = null;
@@ -632,25 +616,57 @@
     let undoText = null;
     let timer;
     let rawMeterInput = null;
+    let rawStartInput = null;
     const dirty = new Set();
-    const body = element("div", "section-stack ms-report");
+    const body = element("div", "section-stack ms-report" + (standalone ? " ms-workspace" : ""));
     const modeBadge = element("span", "chip-btn");
     modeBadge.setAttribute("aria-label", "机动班填报类型");
-    body.appendChild(modeBadge);
+    const modeButtons = [];
+    if (standalone) {
+      body.setAttribute("aria-label", "机动班工作视图");
+      const header = element("section", "card section-stack ms-workspace-top");
+      const title = element("h2", "card-title");
+      title.textContent = "机动班工作台";
+      const heading = element("div", "ms-workspace-heading");
+      heading.append(button("返回待接班", () => {
+        if (composing || !flushDraft()) return;
+        dispose();
+        helpers.onBack();
+      }), title);
+      header.appendChild(heading);
+      const modeRow = element("div", "ms-workspace-modes");
+      modeRow.setAttribute("role", "group");
+      modeRow.setAttribute("aria-label", "机动班填报类型");
+      [["daily", "日常机动"], ["holiday", "节假日保畅"]].forEach(([key, label]) => {
+        const choice = button(label, () => {
+          if (composing) return;
+          mode = key;
+          paintMode();
+          refresh();
+        });
+        modeButtons.push([key, choice]);
+        modeRow.appendChild(choice);
+      });
+      header.appendChild(modeRow);
+      body.appendChild(header);
+    } else body.appendChild(modeBadge);
     const existingRow = element("div", "ms-report-wrap");
-    body.appendChild(existingRow);
+    if (!standalone) body.appendChild(existingRow);
+    const core = element("section", "card section-stack");
+    if (standalone) body.appendChild(core);
     const description = element("textarea", "form-control");
     description.rows = 4;
     description.value = prefillText || "";
-    description.placeholder = "可粘贴机动班汇报或事故快报，也可用下方表单生成";
-    description.setAttribute("aria-label", "机动班描述");
-    body.appendChild(App.UI.createFormGroup("粘贴机动班描述", description));
+    description.placeholder = standalone ? "可手写事故或处置经过，也可粘贴快报"
+      : "可粘贴机动班汇报或事故快报，也可用下方表单生成";
+    description.setAttribute("aria-label", standalone ? "事故与处置描述" : "机动班描述");
+    const descriptionGroup = App.UI.createFormGroup(standalone ? "事故与处置描述（选填）" : "粘贴机动班描述", description);
+    if (!standalone) body.appendChild(descriptionGroup);
 
     const formDetails = element("details", "ms-report-form");
     const formSummary = element("summary");
-    formSummary.textContent = "生成 / 补录出勤信息";
+    formSummary.textContent = standalone ? "出勤人员、驻点与时间" : "生成 / 补录出勤信息";
     formDetails.appendChild(formSummary);
-    formDetails.open = Boolean(helpers.generate);
     body.appendChild(formDetails);
     const fields = {};
     const memberChips = new Map();
@@ -727,21 +743,34 @@
         });
         group.appendChild(chips);
       }
-      formDetails.appendChild(group);
+      (standalone && key === "patrolVehicle" ? core : formDetails).appendChild(group);
     });
     const mileageGrid = element("div", "ms-report-grid");
-    [["patrolKm", "巡查里程（公里）"], ["endOdometer", "结束码表（选填）"], ["peopleCount", "出动人次"]].forEach(([key, label]) => {
+    const meterFields = standalone
+      ? [["startOdometer", "出发公里数（km）"], ["endOdometer", "结束公里数（km）"], ["patrolKm", "巡查里程（km）"], ["peopleCount", "出动人次"]]
+      : [["patrolKm", "巡查里程（公里）"], ["endOdometer", "结束码表（选填）"], ["peopleCount", "出动人次"]];
+    meterFields.forEach(([key, label]) => {
       const input = element("input", "form-control");
       input.type = "text";
       input.inputMode = key === "patrolKm" ? "decimal" : "numeric";
       input.setAttribute("aria-label", label);
       fields[key] = input;
       if (key === "patrolKm") App.NumericInputs.bindDecimalField(input);
-      if (key === "endOdometer") App.NumericInputs.bindOdometerField(input);
+      if (key === "endOdometer" || key === "startOdometer") App.NumericInputs.bindOdometerField(input);
       if (key === "peopleCount") App.NumericInputs.bindCounterField(input);
-      mileageGrid.appendChild(App.UI.createFormGroup(label, input));
+      const group = App.UI.createFormGroup(label, input);
+      if (standalone && key === "peopleCount") formDetails.appendChild(group);
+      else mileageGrid.appendChild(group);
     });
-    formDetails.appendChild(mileageGrid);
+    (standalone ? core : formDetails).appendChild(mileageGrid);
+    const rangeHint = element("small", "text-muted");
+    rangeHint.setAttribute("aria-live", "polite");
+    const recalculate = button("按码表重算", () => {
+      if (composing) return;
+      dirty.delete("patrolKm");
+      refresh();
+    });
+    if (standalone) core.append(rangeHint, recalculate);
     const joint = element("input");
     joint.type = "checkbox";
     const jointLabel = element("label", "inline-check-row");
@@ -750,28 +779,47 @@
     formDetails.appendChild(jointLabel);
     joint.addEventListener("change", () => { dirty.add("jointPolice"); refresh(); });
 
+    const incidentSection = standalone ? element("section", "card section-stack") : body;
+    if (standalone) {
+      const summary = element("small", "text-muted");
+      summary.textContent = "个人填报仅生成汇报并保存本机记录。由值班机接收后确认入账。";
+      incidentSection.append(descriptionGroup, summary);
+      body.appendChild(incidentSection);
+    }
     const reports = element("div", "section-stack");
-    body.appendChild(reports);
+    incidentSection.appendChild(reports);
     const nested = element("details", "ms-report-form");
     const nestedSummary = element("summary");
-    nestedSummary.textContent = "补充事故快报";
+    nestedSummary.textContent = standalone ? "补充事故或处置快报" : "补充事故快报";
     nested.appendChild(nestedSummary);
-    body.appendChild(nested);
+    incidentSection.appendChild(nested);
     const editor = element("div", "section-stack");
     nested.appendChild(editor);
-    let editorMounted = false;
+    let incidentEditor = null;
+    let pendingIncident = null;
+    let editorTouched = false;
     nested.addEventListener("toggle", () => {
-      if (!nested.open || editorMounted) return;
-      editorMounted = true;
-      monitor().mountMobileIncidentEditor(editor, { shiftDate: shift.date, shiftKey: shift.shiftKey, directions: context.directions }, report => {
+      if (!nested.open || incidentEditor) return;
+      incidentEditor = monitor().mountMobileIncidentEditor(editor, {
+        shiftDate: shift.date, shiftKey: shift.shiftKey, directions: context.directions, standalone
+      }, report => {
         incidents = incidents.concat(Object.assign({ manual: true }, report));
         nested.open = false;
+        if (standalone) {
+          incidentEditor.restore(null);
+          editorTouched = false;
+        }
         paintIncidents();
         refresh();
       });
+      if (pendingIncident) {
+        incidentEditor.restore(pendingIncident);
+        pendingIncident = null;
+        editorTouched = true;
+      }
     });
 
-    const recent = monitor().getShiftMonitorReports(shift.date, shift.shiftKey, context.scope, shift.acceptedAt)
+    const recent = standalone ? [] : monitor().getShiftMonitorReports(shift.date, shift.shiftKey, context.scope, shift.acceptedAt)
       .filter(item => /^accident/.test(item.sendType));
     if (recent.length) {
       const pick = element("details", "ms-report-form");
@@ -824,20 +872,19 @@
       undoBtn.disabled = true;
     });
     undoBtn.disabled = true;
-    controls.appendChild(button("按当前模板规范化重排", () => {
+    if (!standalone) controls.appendChild(button("按当前模板规范化重排", () => {
       if (composing) return;
       undoText = description.value;
       description.value = buildMobileSquadText(currentReport(), context.config, false);
       undoBtn.disabled = false;
     }));
-    controls.appendChild(undoBtn);
-    body.appendChild(controls);
+    if (!standalone) controls.appendChild(undoBtn);
 
-    const events = checkboxRow("同步事件跟踪与本班日报时效", false);
-    const odo = checkboxRow("更新对应车辆最后公里数", true);
+    const events = standalone ? null : checkboxRow("同步事件跟踪与本班日报时效", false);
+    const odo = standalone ? null : checkboxRow("更新对应车辆最后公里数", true);
     const meterHint = element("small", "text-muted");
     meterHint.setAttribute("aria-live", "polite");
-    body.appendChild(meterHint);
+    if (!standalone) body.appendChild(meterHint);
     let meterChoice = null;
     let previewMeter = null;
     const skipMeter = button("确认仅保存统计，跳过码表", () => {
@@ -845,8 +892,10 @@
       odo.checked = false;
       refresh();
     });
-    body.appendChild(skipMeter);
-    odo.addEventListener("change", () => { meterChoice = odo.checked; });
+    if (!standalone) {
+      body.appendChild(skipMeter);
+      odo.addEventListener("change", () => { meterChoice = odo.checked; });
+    }
     function checkboxRow(label, initial) {
       const check = element("input");
       check.type = "checkbox";
@@ -858,20 +907,54 @@
       return check;
     }
 
-    controls.appendChild(button("复制规范文本", () => copy(false)));
-    controls.appendChild(button("仅发值班机（附码表）", () => copy(true)));
-    body.appendChild(button("立即同步本机", () => submit(false)));
-    const footer = element("div", "modal-footer-actions ms-report-wrap");
-    footer.appendChild(button("取消", () => close()));
-    const saveButton = button("保存机动班记录", () => submit(true));
-    saveButton.className = "btn btn-primary";
-    footer.appendChild(saveButton);
-    const close = App.UI.openModal({
-      title: "添加机动班", bodyEl: body, footerEl: footer, onClose: () => clearTimeout(timer)
-    });
+    const send = button(standalone ? "复制发巡查班" : "复制规范文本", () => copy(false));
+    if (standalone) send.className = "btn btn-primary";
+    controls.append(send, button(standalone ? "复制发值班机（附码表）" : "仅发值班机（附码表）", () => copy(true)));
+    body.appendChild(controls);
+    const savedSection = element("details", "ms-report-form");
+    const savedTitle = element("summary");
+    const savedList = element("div", "ms-report-wrap");
+    savedSection.append(savedTitle, savedList);
+    savedSection.addEventListener("toggle", renderSavedRecords);
+    const draftStatus = element("small", "text-muted");
+    draftStatus.setAttribute("role", "status");
+    let close;
+    if (standalone) {
+      controls.className += " ms-workspace-actions";
+      controls.append(button("保存本机记录", saveLocalRecord), button("清空重置", resetWorkspace));
+      body.append(draftStatus, savedSection);
+    } else {
+      body.appendChild(button("立即同步本机", () => submit(false)));
+      const footer = element("div", "modal-footer-actions ms-report-wrap");
+      footer.appendChild(button("取消", () => close()));
+      const saveButton = button("保存机动班记录", () => submit(true));
+      saveButton.className = "btn btn-primary";
+      footer.appendChild(saveButton);
+      close = App.UI.openModal({
+        title: "添加机动班", bodyEl: body, footerEl: footer, onClose: () => clearTimeout(timer)
+      });
+    }
 
     function paintMode() {
       modeBadge.textContent = mode === "holiday" ? "节假日保畅" : "日常机动";
+      modeButtons.forEach(([key, node]) => node.setAttribute("aria-pressed", String(mode === key)));
+    }
+
+    function meterValue(input, field) {
+      return clean(input === null ? fields[field].value : input).normalize("NFKC");
+    }
+
+    // 仅从两端显式整数码表推导行驶里程。
+    function readMeterRange() {
+      const start = meterValue(rawStartInput, "startOdometer");
+      const end = meterValue(rawMeterInput, "endOdometer");
+      const valid = value => /^\d+$/.test(value) && Number.isSafeInteger(Number(value));
+      if (start && !valid(start) || end && !valid(end)) {
+        return { start, end, error: "请填写有效的整数公里数" };
+      }
+      if (!start || !end) return { start, end };
+      if (Number(end) < Number(start)) return { start, end, error: "结束公里数小于出发公里数，请核对" };
+      return { start, end, distance: String(Number(end) - Number(start)) };
     }
 
     function currentReport() {
@@ -879,9 +962,12 @@
       const members = splitMembers(value.members);
       const people = value.peopleCount === "" || (dirty.has("members") && !dirty.has("peopleCount"))
         ? members.length : Number(value.peopleCount);
+      const range = standalone && readMeterRange();
       return Object.assign(value, {
         mode, members, peopleCount: Number.isSafeInteger(people) && people >= 0 ? people : 0,
-        endOdometer: rawMeterInput === null ? value.endOdometer : rawMeterInput,
+        patrolKm: range && !dirty.has("patrolKm") ? range.distance || "" : value.patrolKm,
+        endOdometer: range ? (range.error ? "" : range.end) : rawMeterInput === null ? value.endOdometer : rawMeterInput,
+        freeDescription: standalone ? description.value : "",
         callTime: timeValue(value.callTime), departTime: timeValue(value.departTime), returnTime: timeValue(value.returnTime),
         patrolVehicle: matchPatrolVehicle(value.patrolVehicle, context.vehicles) || dutyPlate(value.patrolVehicle),
         incidents, incidentCount: incidents.length ? incidents.filter(item => /事故/.test(item.type)).length : (parsed && parsed.incidentCount) || 0,
@@ -908,12 +994,13 @@
       incidents = incidents.filter(item => item.historyId || item.manual);
       if (recognized) {
         const attached = new Set(incidents.map(item => item.text));
-        incidents = incidents.concat(recognized.incidents.filter(item => !attached.has(item.text)));
-        if (!modeChosen) mode = recognized.mode;
+        incidents = incidents.concat(recognized.incidents.filter(item => !attached.has(item.text))
+          .map(item => standalone ? Object.assign({ fromDescription: true }, item) : item));
+        if (!standalone && !modeChosen) mode = recognized.mode;
       }
       if ((parsed && parsed.endOdometer) !== (recognized && recognized.endOdometer)) meterChoice = null;
       parsed = recognized;
-      applyReport(recognized || { origin: context.origin });
+      if (!standalone) applyReport(recognized || { origin: context.origin });
       paintMode();
       paintIncidents();
       refresh();
@@ -931,6 +1018,10 @@
           (item.unitTimelines || []).length + " 个联动单位 · " +
           Object.values(item.reportTiming || {}).filter(value => typeof value === "string" && value).length + " 个时效节点";
         card.appendChild(stats);
+        if (standalone && item.fromDescription) {
+          reports.appendChild(card);
+          return;
+        }
         const fieldsRow = element("div", "ms-report-wrap");
         [["casualties", "伤亡说明", ["无人员伤亡", "有人员受伤"]], ["damage", "路产说明", ["无路产损坏", "有路产损坏"]]].forEach(([key, label, choices]) => {
           const input = element("select", "form-control");
@@ -956,8 +1047,16 @@
 
     let hintSignature = "";
     function refresh() {
-      if (composing || !previewArea.isConnected) return;
+      if (composing) return;
       const report = currentReport();
+      if (standalone) {
+        const range = readMeterRange();
+        if (!dirty.has("patrolKm") && document.activeElement !== fields.patrolKm) fields.patrolKm.value = report.patrolKm;
+        rangeHint.textContent = range.error || (range.distance !== undefined ? "码表差 " + range.distance + " km" :
+          "可直接填巡查里程。结束公里数留空时，值班机只导入里程。");
+        rangeHint.classList.toggle("ms-report-error", Boolean(range.error));
+        recalculate.hidden = range.distance === undefined || !dirty.has("patrolKm");
+      }
       if (dirty.has("members") && !dirty.has("peopleCount") && document.activeElement !== fields.peopleCount) {
         fields.peopleCount.value = String(report.peopleCount);
       }
@@ -967,13 +1066,14 @@
         chip.setAttribute("aria-pressed", String(active));
         chip.classList.toggle("is-active", active);
       });
-      const identified = parsed || incidents.length || dirty.size;
+      const identified = parsed || incidents.length || dirty.size || (standalone && clean(description.value));
       previewArea.textContent = identified ? buildMobileSquadText(report, context.config, false) : "";
       previewArea.hidden = !identified;
       const missing = [];
       if (identified && !report.returnTime) missing.push(["补填归队时间", "returnTime"]);
       if (identified && report.patrolKm === "") missing.push(["补填巡查里程", "patrolKm"]);
       incidents.forEach((item, i) => {
+        if (standalone && item.fromDescription) return;
         if (!item.casualties) missing.push(["事故 " + (i + 1) + " 补填伤亡", "伤亡说明 " + (i + 1)]);
         if (!item.damage) missing.push(["事故 " + (i + 1) + " 补填路产", "路产说明 " + (i + 1)]);
       });
@@ -982,7 +1082,7 @@
         hintSignature = signature;
         hints.replaceChildren(...missing.map(([label, key]) => button(label, () => {
           if (fields[key]) {
-            formDetails.open = true;
+            if (formDetails.contains(fields[key])) formDetails.open = true;
             fields[key].focus();
           } else {
             const select = reports.querySelector('[aria-label="' + key + '"]');
@@ -990,6 +1090,7 @@
           }
         })));
       }
+      if (standalone) return;
       const existing = shift.vehicles.find(item => item.id === entryId && item.mobileReport);
       const meter = odometerCheck(report, context.vehicles, latestMeters.get(dutyPlate(report.patrolVehicle)), existing);
       previewMeter = meter;
@@ -1005,14 +1106,23 @@
       if (composing) return;
       if (timer) { clearTimeout(timer); timer = null; recognize(); }
       const report = currentReport();
-      if (!parsed && !incidents.length && !Object.keys(fields).some(key => key !== "origin" && clean(fields[key].value))) {
+      if (!hasReportContent()) {
         App.UI.showToast("请先填写出勤信息或粘贴快报", "warning");
         return;
       }
-      const text = buildMobileSquadText(report, context.config, duty);
+      if (standalone && duty && readMeterRange().error) {
+        App.UI.showToast(readMeterRange().error, "warning");
+        return;
+      }
+      const text = buildMobileSquadText(report, standalone ? App.CustomDB.getMobileSquadConfig() : context.config, duty);
       App.Utils.copyText(text).then(ok => App.UI.showToast(!ok ? "复制失败" :
         duty && !/^\d+$/.test(report.endOdometer) ? "未填有效码表，已复制正文" :
           duty && !report.patrolVehicle ? "未填执勤车辆，已复制正文" : "已复制", ok ? "success" : "warning"));
+    }
+
+    function hasReportContent() {
+      return parsed || incidents.length || (standalone && clean(description.value)) ||
+        Object.keys(fields).some(key => key !== "origin" && clean(fields[key].value));
     }
 
     function submit(closeAfter) {
@@ -1086,20 +1196,177 @@
     body.addEventListener("compositionend", event => {
       composing = false;
       if (event.target === description) recognize();
-      else refresh();
+      else {
+        const field = Object.entries(fields).find(([, input]) => input === event.target);
+        if (field) updateField(...field);
+        else refresh();
+      }
     });
     Object.entries(fields).forEach(([key, input]) => input.addEventListener("input", event => {
+      if (event.isComposing || composing) return;
+      updateField(key, input);
+    }));
+    function updateField(key, input) {
       dirty.add(key);
       if (key === "endOdometer" || key === "patrolVehicle") meterChoice = null;
-      if (key === "endOdometer" && !event.isComposing) rawMeterInput = clean(input.value);
-      if (!event.isComposing) refresh();
-    }));
+      if (key === "endOdometer") rawMeterInput = clean(input.value);
+      if (key === "startOdometer") rawStartInput = clean(input.value);
+      refresh();
+    }
+
+    let recordId = sessionId;
+    let savedRecords = [];
+    let draftTimer;
+    let pendingDraft = false;
+    let draftSignature = "";
+    let disposed = false;
+
+    function captureWorkspace() {
+      return {
+        id: recordId, date: shift.date, mode, description: description.value,
+        fields: Object.fromEntries(Object.entries(fields).map(([key, input]) => [key, input.value])),
+        dirty: [...dirty], jointPolice: joint.checked, rawStartInput, rawMeterInput,
+        incidents: incidents.filter(item => !item.fromDescription),
+        incidentDraft: incidentEditor && editorTouched ? incidentEditor.capture() : pendingIncident
+      };
+    }
+
+    function restoreWorkspace(saved) {
+      recordId = saved && saved.id || App.Utils.generateId("mobile-report");
+      mode = saved && saved.mode === "holiday" ? "holiday" : saved ? "daily" : context.mode;
+      description.value = saved && saved.description || "";
+      const values = saved && saved.fields || {};
+      Object.entries(fields).forEach(([key, input]) => {
+        input.value = typeof values[key] === "string" ? values[key] : key === "origin" ? context.origin : "";
+      });
+      dirty.clear();
+      if (saved && Array.isArray(saved.dirty)) saved.dirty.forEach(key => dirty.add(key));
+      joint.checked = Boolean(saved && saved.jointPolice);
+      rawStartInput = saved && saved.rawStartInput != null ? saved.rawStartInput : null;
+      rawMeterInput = saved && saved.rawMeterInput != null ? saved.rawMeterInput : null;
+      incidents = saved && Array.isArray(saved.incidents) ? saved.incidents.filter(item => item && typeof item === "object") : [];
+      pendingIncident = saved && saved.incidentDraft || null;
+      editorTouched = Boolean(pendingIncident);
+      nested.open = editorTouched;
+      if (incidentEditor) {
+        incidentEditor.restore(pendingIncident);
+        pendingIncident = null;
+      }
+      recognize();
+    }
+
+    function reportDraftError() {
+      draftStatus.textContent = "草稿暂存失败，当前内容已保留，请重试";
+    }
+
+    function flushDraft() {
+      if (composing) return false;
+      if (!pendingDraft) return true;
+      clearTimeout(draftTimer);
+      const snapshot = captureWorkspace();
+      const signature = JSON.stringify(snapshot);
+      if (signature === draftSignature) {
+        pendingDraft = false;
+        return true;
+      }
+      if (!storage.saveMobileWorkspaceDraft(context.scope, snapshot)) {
+        reportDraftError();
+        return false;
+      }
+      draftSignature = signature;
+      pendingDraft = false;
+      draftStatus.textContent = "草稿已暂存";
+      return true;
+    }
+
+    function scheduleDraft(event) {
+      if (disposed || composing || event.isComposing) return;
+      if (editor.contains(event.target) && (!event.target.closest("button") || event.target.textContent !== "加入本条事故或处置")) {
+        editorTouched = true;
+      }
+      pendingDraft = true;
+      clearTimeout(draftTimer);
+      draftTimer = setTimeout(flushDraft, 800);
+    }
+
+    function renderSavedRecords() {
+      savedSection.hidden = !savedRecords.length;
+      savedTitle.textContent = "本机记录（" + savedRecords.length + "）";
+      if (!savedSection.open) return;
+      savedList.replaceChildren(...savedRecords.map(record => button(
+        [record.date, record.report && record.report.patrolVehicle, record.report && record.report.departTime].filter(Boolean).join(" · "),
+        () => {
+          if (composing) return;
+          restoreWorkspace(record);
+          pendingDraft = true;
+          flushDraft();
+        }
+      )));
+    }
+
+    function saveLocalRecord() {
+      if (composing) return;
+      if (timer) recognize();
+      if (!hasReportContent()) {
+        App.UI.showToast("请先填写机动班信息", "warning");
+        return;
+      }
+      const record = Object.assign(captureWorkspace(), { report: currentReport(), updatedAt: Date.now() });
+      if (!storage.saveMobileWorkspaceRecord(context.scope, record)) {
+        App.UI.showToast("本机记录保存失败，请重试", "error");
+        return;
+      }
+      pendingDraft = true;
+      flushDraft();
+      savedRecords = [record].concat(savedRecords.filter(item => item.id !== record.id));
+      renderSavedRecords();
+      App.UI.showToast("机动班记录已保存本机", "success");
+    }
+
+    function resetWorkspace() {
+      if (composing) return;
+      if (!storage.saveMobileWorkspaceDraft(context.scope, null)) {
+        App.UI.showToast("草稿清空失败，当前内容已保留", "error");
+        return;
+      }
+      clearTimeout(draftTimer);
+      pendingDraft = false;
+      restoreWorkspace(null);
+      draftSignature = JSON.stringify(captureWorkspace());
+      draftStatus.textContent = "";
+    }
+
+    function onVisibilityChange() {
+      if (document.visibilityState === "hidden") flushDraft();
+    }
+
+    function dispose() {
+      disposed = true;
+      clearTimeout(timer);
+      clearTimeout(draftTimer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      global.removeEventListener("pagehide", flushDraft);
+    }
+
+    if (standalone) {
+      const restored = storage.loadMobileWorkspaceDraft(context.scope);
+      restoreWorkspace(restored);
+      draftSignature = JSON.stringify(captureWorkspace());
+      if (restored) draftStatus.textContent = "已恢复机动班草稿";
+      savedRecords = storage.loadMobileWorkspaceRecords(context.scope);
+      renderSavedRecords();
+      ["input", "change", "click", "compositionend"].forEach(type => body.addEventListener(type, scheduleDraft));
+      body.addEventListener("focusout", flushDraft);
+      document.addEventListener("visibilitychange", onVisibilityChange);
+      global.addEventListener("pagehide", flushDraft);
+      return { body, dispose, inScope: () => sameScope(context.scope, scopeNow()) };
+    }
     renderExisting();
     recognize();
   }
 
   App.Modules = App.Modules || {};
   App.Modules["mobile-squad"] = {
-    parseMobileSquadText, parseQuickReportText, buildMobileSquadText, odometerCheck, syncEntry, openModal, appendSettings, createSetupMode
+    parseMobileSquadText, parseQuickReportText, buildMobileSquadText, odometerCheck, syncEntry, openModal, appendSettings, createWorkspace
   };
 })(window);

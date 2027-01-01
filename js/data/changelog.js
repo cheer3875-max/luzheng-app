@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.162";
+  const APP_VERSION = "v2.6.163";
   const CHANGELOG = [
+    {
+      version: "v2.6.163",
+      date: "2027-01-01",
+      type: "patch",
+      major: false,
+      items: [
+        "个人手机可从待接班页直接进入机动班填报，无需开启巡查班次。",
+        "机动班支持按出发与结束码表计算里程、双通道复制，以及独立草稿和本机记录。"
+      ]
+    },
     {
       version: "v2.6.162",
       date: "2027-01-01",

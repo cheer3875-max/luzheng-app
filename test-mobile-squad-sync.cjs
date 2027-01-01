@@ -35,7 +35,7 @@ async function tests() {
     matchesScope: (item, filter) => ["orgId", "projectId", "squadId"].every(k => !item[k] || filter[k] === item[k]),
     getActiveProjectContext: () => ({ activeSquad: { defaultLaneCount: activeScope === scope ? 3 : 4 } })
   };
-  app.Storage.loadSquadSettings = () => ({ dutyPhoneMode, squadName: "测试区域", holidayMode: { enabled: true, endDate: date } });
+  app.Storage.loadSquadSettings = () => ({ dutyPhoneMode, squadName: "测试区域", holidayMode: { enabled: true, endDate: "2099-12-31" } });
   app.Modules.contacts.saveTeamGroups([
     { squad: "测试区域", name: "测试班组", members: ["队员甲", "班组成员丙"] },
     { squad: "测试区域", name: "其他班组", members: ["他班成员"] },
@@ -186,40 +186,114 @@ async function tests() {
   check(db.getMobileSquadConfig().holidayTemplate.startsWith("自定义保畅"), "保畅模板写入");
   library.querySelector('[aria-label="关闭弹窗"]').click();
 
-  localStorage.setItem("dutyStatus", "setup");
+  localStorage.setItem("dutyStatus", "idle");
   const screen = document.createElement("main");
   document.body.appendChild(screen);
-  const beforeSetup = writes;
-  shifts.render(screen);
-  const modeSelector = screen.querySelector('[aria-label="机动班模式"]');
-  check(modeSelector && modeSelector.value === "", "个人接班页面显示机动班模式");
-  same(writes, beforeSetup, "个人接班页渲染零写盘");
-  setField(modeSelector, "daily");
-  same(app.Storage.loadShiftDraft().mobileSquadMode, "daily", "选择个人机动模式后才保存");
-  findButton(screen, "打开机动班填报").click();
-  const generator = latestModal();
-  same(generator.querySelector('[aria-label="机动班填报类型"]').textContent, "日常机动", "个人模式选择传入生成界面");
-  const candidates = [...generator.querySelectorAll('button[aria-pressed]')].map(node => node.textContent);
-  same(candidates, ["队员甲", "班组成员丙", "队员乙"], "只合并本班成员与常用人员并去重");
+  const redraw = () => { screen.replaceChildren(); shifts.render(screen); };
+  app.renderCurrentTab = redraw;
+  const beforeIdle = writes;
+  const patrolDraft = JSON.stringify(app.Storage.loadShiftDraft());
+  redraw();
+  const entry = findButton(screen, "进入机动班模式");
+  check(entry && entry.previousElementSibling.textContent === "开始接班" &&
+    entry.nextElementSibling.classList.contains("duty-idle-links"), "个人入口位于待接班主按钮和辅助链接之间");
+  same(writes, beforeIdle, "个人待接班渲染零写盘");
+  entry.click();
+  const generator = screen.querySelector('[aria-label="机动班工作视图"]');
+  check(generator && !latestModal() && !screen.querySelector(".shift-dual-tabs"), "独立视图无需进入巡查流程");
+  check(shifts.getFabConfig().hidden, "独立视图隐藏巡查快捷入口");
+  same([localStorage.getItem("dutyStatus"), JSON.stringify(app.Storage.loadShiftDraft())], ["idle", patrolDraft], "进入后未改变巡查状态和草稿");
+  same(writes, beforeIdle, "打开机动班零写盘");
+  check(findButton(generator, "节假日保畅").getAttribute("aria-pressed") === "true", "默认联动节假日模式");
+  findButton(generator, "日常机动").click();
+  check(findButton(generator, "日常机动").getAttribute("aria-pressed") === "true", "独立顶栏支持切换模式");
+  const personnel = [...generator.querySelectorAll('button[aria-pressed]')].slice(2).map(node => node.textContent);
+  same(personnel, ["队员甲", "班组成员丙", "队员乙"], "联动本班成员和常用人员");
   const names = generator.querySelector('[aria-label="出勤人员"]');
+  names.closest("details").open = true;
   setField(names, "临时人员");
   findButton(generator, "队员甲").click();
   findButton(generator, "班组成员丙").click();
-  same(names.value, "临时人员、队员甲、班组成员丙", "多选保留手输人员并以顿号连接");
-  check(findButton(generator, "队员甲").getAttribute("aria-pressed") === "true", "多选高亮");
-  findButton(generator, "队员甲").click();
-  same(names.value, "临时人员、班组成员丙", "再次点击取消");
-  findButton(generator, "复制规范文本").click();
+  same(names.value, "临时人员、队员甲、班组成员丙", "人员多选保留手输值");
+  const field = label => generator.querySelector('[aria-label="' + label + '"]');
+  findButton(generator, "测试执勤A4495").click();
+  setField(field("出发公里数（km）"), "10000");
+  setField(field("结束公里数（km）"), "10042");
+  same(field("巡查里程（km）").value, "42", "整数码表自动计算巡查里程");
+  const manual = "手工处置备注，按实际情况补录。";
+  setField(field("事故与处置描述"), manual);
+  findButton(generator, "节假日保畅").click();
+  same(field("事故与处置描述").value, manual, "切换模板不覆盖人工描述");
+  findButton(generator, "日常机动").click();
+  findButton(generator, "复制发巡查班").click();
   await Promise.resolve();
-  check(copied.startsWith("自定义日常"), "日常自定义模板即时用于复制");
-  generator.querySelector('[aria-label="关闭弹窗"]').click();
+  check(copied.startsWith("自定义日常") && copied.includes("巡查里程42公里") && copied.includes(manual) &&
+    !copied.includes("码表"), "巡查班复制按自定义模板输出无尾注");
+  findButton(generator, "复制发值班机（附码表）").click();
+  await Promise.resolve();
+  check(copied.endsWith("【值班机同步｜车牌：测试执勤A4495｜结束码表：10042】"), "值班机复制含独立尾注");
+  const received = mobile.parseMobileSquadText(copied, context);
+  same([received.patrolVehicle, received.patrolKm, received.endOdometer], ["测试执勤A4495", "42", "10042"], "值班机原解析器完整还原");
+  check(received.text.includes(manual), "值班机解析保留人工处置原文");
+  const inner = [...generator.querySelectorAll("summary")].find(node => node.textContent === "补充事故或处置快报");
+  inner.parentElement.open = true;
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const quickNote = inner.parentElement.querySelector('[aria-label="快发正文"]');
+  check(quickNote, "独立视图复用结构化快报编辑器");
+  setField(quickNote, "10时10分到达东行方向K123+045，发现测试社会A小型轿车发生交通事故。");
+  findButton(generator, "加入本条事故或处置").click();
+  check(field("机动班预览").textContent.includes("处理交通事故1宗"), "通过子模块加入事故并更新宗数");
+  inner.parentElement.open = true;
+  await new Promise(resolve => setTimeout(resolve, 20));
+  setField(quickNote, "未完成的人工快报草稿");
+  for (const theme of ["light", "dark"]) {
+    document.documentElement.dataset.theme = theme;
+    check(innerWidth === 390 && innerHeight === 844 && generator.scrollWidth <= generator.clientWidth,
+      theme + " 独立工作视图不横溢");
+  }
+  window.dispatchEvent(new Event("pagehide"));
+  const resumable = app.Storage.loadMobileWorkspaceDraft(scope);
+  check(resumable && resumable.description === manual && resumable.incidentDraft.form.text === quickNote.value,
+    "切到微信前刷盘，包括未添加的快报");
+  const issueCount = state.issues.length;
+  findButton(generator, "保存本机记录").click();
+  same(app.Storage.loadMobileWorkspaceRecords(scope)[0].report.patrolKm, "42", "保存个人记录使用独立台账");
+  same([state.issues.length, JSON.stringify(app.Storage.loadShiftDraft()), localStorage.getItem("dutyStatus")],
+    [issueCount, patrolDraft, "idle"], "个人保存不写事件、巡查草稿或接班状态");
+  findButton(generator, "返回待接班").click();
+  const beforeResume = writes;
+  findButton(screen, "进入机动班模式").click();
+  const resumed = screen.querySelector('[aria-label="机动班工作视图"]');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  same(resumed.querySelector('[aria-label="巡查里程（km）"]').value, "42", "重入恢复里程");
+  same(resumed.querySelector('[aria-label="快发正文"]').value, "未完成的人工快报草稿", "重入恢复未完成快报正文");
+  same(writes, beforeResume, "读取和恢复草稿零写盘");
+  setField(resumed.querySelector('[aria-label="结束公里数（km）"]'), "");
+  setField(resumed.querySelector('[aria-label="巡查里程（km）"]'), "45");
+  findButton(resumed, "复制发值班机（附码表）").click();
+  await Promise.resolve();
+  check(copied.includes("巡查里程45公里") && !copied.includes("值班机同步"), "手填里程不会倒推附加码表");
+  findButton(resumed, "清空重置").click();
+  same(app.Storage.loadMobileWorkspaceDraft(scope), null, "清空重置只清未完成草稿");
+  same(app.Storage.loadMobileWorkspaceRecords(scope).length, 1, "清空保留已保存本机记录");
+  findButton(resumed, "返回待接班").click();
+
   dutyPhoneMode = true;
-  screen.replaceChildren();
-  const beforeDutySetup = writes;
-  shifts.render(screen);
-  check(!screen.querySelector('[aria-label="机动班模式"]'), "值班手机接班页面完全隐藏机动模式");
-  same(writes, beforeDutySetup, "值班手机接班页零写盘");
+  const beforeDutyIdle = writes;
+  redraw();
+  check(!findButton(screen, "进入机动班模式"), "值班手机隐藏待接班个人入口");
+  same(writes, beforeDutyIdle, "值班手机待接班零写盘");
+  localStorage.setItem("dutyStatus", "setup");
+  for (const duty of [false, true]) {
+    dutyPhoneMode = duty;
+    const beforeSetup = writes;
+    redraw();
+    check(!screen.querySelector('[aria-label="机动班模式"]') && !findButton(screen, "打开机动班填报") &&
+      !findButton(screen, "进入机动班模式"), "巡查准备页只保留巡查准备项");
+    same(writes, beforeSetup, "巡查准备页零写盘");
+  }
   screen.remove();
+  app.renderCurrentTab = () => {};
   localStorage.setItem("dutyStatus", "active");
 
   const beforeModal = writes;
@@ -289,7 +363,7 @@ async function tests() {
 
 async function main() {
   const scripts = ["js/utils.js", "js/storage.js", "js/ui.js", "js/data/custom-db.js", "js/modules/numeric-inputs.js",
-    "js/modules/shift-vehicles.js", "js/modules/shift-stats.js", "js/modules/holiday-daily-report.js",
+    "js/modules/shift-vehicles.js", "js/modules/shift-crew.js", "js/modules/shift-stats.js", "js/modules/holiday-daily-report.js",
     "js/modules/quick-report.js", "js/modules/mobile-squad.js", "js/modules/contacts.js"];
   const changed = scripts.filter(file => /custom-db|shift-(?:stats|vehicles)|quick-report|mobile-squad/.test(file))
     .concat("js/modules/squad-settings.js", "js/data/changelog.js", "sw.js", __filename);
@@ -301,7 +375,7 @@ async function main() {
   await runBrowserTest({ scriptPaths: scripts, assets: scripts.concat("css/styles.css"), test: tests,
     viewport: { width: 390, height: 844 }, extraHead: '<link rel="stylesheet" href="/css/styles.css">',
     body: '<div id="modal-root"></div>' });
-  console.log("PASS: 双模式与复制隔离、三类车牌、多事故时效、码表校验与幂等、失败还原、纯读零写盘与双主题");
+  console.log("PASS: 待接班独立机动班、双主题、双通道回填、里程与码表、个人草稿和台账、值班机同步与零写盘");
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });
