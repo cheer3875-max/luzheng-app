@@ -71,7 +71,8 @@ async function engineTests() {
   const complete = [];
   const files = present.map(index => ({
     bytes: Uint8Array.of(255, 216, 255, index, 255, 217),
-    width: index % 2 ? 1600 : 900, height: index % 2 ? 900 : 1600
+    width: [1280, 1600, 900, undefined, 0, -1][index - 1],
+    height: [960, 900, 1200, undefined, 100, 100][index - 1]
   }));
   const pending = panel.compressInOrder(files, file => new Promise(resolve => resolvers.push(() => {
     complete.push(file.bytes[3]);
@@ -101,13 +102,12 @@ async function engineTests() {
   assert.equal(exported.file("_rels/.rels").asText(), source.file("_rels/.rels").asText());
   const restored = xml.replace(/<\/w:t><w:drawing xmlns:w="[^"]+">[\s\S]*?<\/w:drawing><w:t[^>]*>/g, "");
   assert.equal(restored, originalXml.replace("固定字 {", "固定字 ").replace(">photo_1<", "><").replace("} 尾字", " 尾字").replace(/\{photo_[2-6]\}/g, ""));
-  const sizes = [...xml.matchAll(/<wp:extent cx="(\d+)" cy="(\d+)"\/>/g)].slice(1);
-  assert.equal(sizes.length, 6);
-  for (const [i, [, cx, cy]] of sizes.entries()) {
-    assert.ok(Number(cx) <= (i === 0 ? 3000 * 635 - 144000 : 2700000) && Number(cy) <= 1872000);
-    const expected = files[i].width / files[i].height;
-    assert.ok(Math.abs(cx / cy - expected) / expected < 0.005);
-  }
+  const expectedSizes = [1684800, 1263600, 2995200, 1684800, 1684800, 1684800]
+    .map(height => [2246400, height]);
+  const sizes = pattern => [...xml.matchAll(pattern)].slice(1).map(match => match.slice(1).map(Number));
+  assert.deepEqual(sizes(/<wp:extent cx="(\d+)" cy="(\d+)"\/>/g), expectedSizes);
+  assert.deepEqual(sizes(/<a:ext cx="(\d+)" cy="(\d+)"\/>/g), expectedSizes);
+  assert.equal([...xml.matchAll(/<a:picLocks noChangeAspect="1"\/>/g)].length, 6);
 
   for (const fixture of [template(), template(true)]) {
     const input = bytes(fixture);

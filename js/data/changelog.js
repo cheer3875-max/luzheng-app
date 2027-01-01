@@ -9,8 +9,15 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.167";
+  const APP_VERSION = "v2.6.168";
   const CHANGELOG = [
+    {
+      version: "v2.6.168",
+      date: "2027-01-01",
+      type: "patch",
+      major: false,
+      items: ["施工检查表导出照片固定宽度为 6.24 厘米，高度按原图比例计算。"]
+    },
     {
       version: "v2.6.167",
       date: "2027-01-01",

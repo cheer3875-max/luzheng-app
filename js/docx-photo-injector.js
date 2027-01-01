@@ -124,10 +124,10 @@
       const match = is(node, WP, "docPr") && /^photo_([1-6])$/.exec(node.at.descr || "");
       const drawing = match && ancestor(node, W, "drawing");
       if (drawing && ancestor(drawing, W, "body")) {
-        imageAnchors.push({ slot: Number(match[1]), container: drawing, drawing });
+        imageAnchors.push({ slot: Number(match[1]), drawing });
       }
     }
-    for (const [p, parts] of paragraphs) {
+    for (const parts of paragraphs.values()) {
       let joined = "";
       const offsets = [];
       for (const node of parts) {
@@ -154,7 +154,7 @@
           if (range && range.node === pos.node) range.end = pos.end;
           else ranges.push(Object.assign({}, pos));
         }
-        textAnchors.push({ slot: Number(match[1]), container: p, ranges });
+        textAnchors.push({ slot: Number(match[1]), ranges });
       }
     }
     // 文本优先。同一槽既有文本又有占位图时，清理兼容占位图。
@@ -174,25 +174,15 @@
     return describeAnchors(findAnchors(doc.xml, doc.parsed.nodes));
   }
 
-  // 7.5 × 5.2 cm 安全框，窄列按 twip 转 EMU 后留白。
-  function fitImage(width, height, cellWidthTwips) {
-    if (![width, height].every(value => Number.isFinite(value) && value > 0)) throw new Error("照片尺寸无效");
-    const cell = Number(cellWidthTwips) * 635;
-    const limit = cell > 0 ? Math.min(2700000, cell - Math.min(144000, cell / 10)) : 2700000;
-    const scale = Math.min(limit / width, 1872000 / height);
-    return { cx: Math.max(1, Math.floor(width * scale)), cy: Math.max(1, Math.floor(height * scale)) };
-  }
+  const TARGET_WIDTH_CM = 6.24;
+  const EMU_PER_CM = 360000;
 
-  function cellWidth(container) {
-    const cell = ancestor(container, W, "tc");
-    const props = cell && cell.children.find(node => is(node, W, "tcPr"));
-    const width = props && props.children.find(node => is(node, W, "tcW"));
-    if (!width) return 0;
-    const attr = name => Object.keys(width.at).find(key => {
-      const pair = key.split(":");
-      return pair[1] === name && width.ns[pair[0]] === W;
-    });
-    return width.at[attr("type")] === "dxa" ? Number(width.at[attr("w")]) : 0;
+  // 固定打印宽度，按照片比例计算高度；无有效尺寸时按 4:3 排版。
+  function fitImage(width, height) {
+    const cx = Math.round(TARGET_WIDTH_CM * EMU_PER_CM);
+    const valid = [width, height].every(value => Number.isFinite(value) && value > 0);
+    const cy = valid ? Math.round(cx * (height / width)) : 0;
+    return { cx, cy: Number.isSafeInteger(cy) && cy > 0 ? cy : cx * 3 / 4 };
   }
 
   function drawing(id, rid, slot, size) {
@@ -201,7 +191,7 @@
       '<wp:extent ' + extent + '/><wp:docPr id="' + id + '" name="Photo ' + slot + '"/>' +
       '<wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="' + A + '" noChangeAspect="1"/></wp:cNvGraphicFramePr>' +
       '<a:graphic xmlns:a="' + A + '"><a:graphicData uri="' + PIC + '"><pic:pic xmlns:pic="' + PIC + '">' +
-      '<pic:nvPicPr><pic:cNvPr id="' + id + '" name="Photo ' + slot + '"/><pic:cNvPicPr/></pic:nvPicPr>' +
+      '<pic:nvPicPr><pic:cNvPr id="' + id + '" name="Photo ' + slot + '"/><pic:cNvPicPr><a:picLocks noChangeAspect="1"/></pic:cNvPicPr></pic:nvPicPr>' +
       '<pic:blipFill><a:blip xmlns:r="' + R + '" r:embed="' + rid + '"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>' +
       '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext ' + extent + '/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>' +
       '</pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>';
@@ -247,7 +237,7 @@
         doc.zip.file("word/media/" + name, bytes);
         const relId = "rId" + ++rid;
         relationships.push('<Relationship xmlns="' + REL + '" Id="' + relId + '" Type="' + R + '/image" Target="media/' + name + '"/>');
-        image = drawing(++drawingId, relId, anchor.slot, fitImage(photo.width, photo.height, cellWidth(anchor.container)));
+        image = drawing(++drawingId, relId, anchor.slot, fitImage(photo.width, photo.height));
       }
       if (anchor.drawing) edits.push({ start: anchor.drawing.start, end: anchor.drawing.end, text: image });
       else anchor.ranges.forEach((range, index) => edits.push({
