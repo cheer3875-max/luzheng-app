@@ -82,7 +82,8 @@
     }
 
     const backdrop = document.createElement("div");
-    backdrop.className = "modal-backdrop" + (options.fullscreen ? " is-fullscreen" : "");
+    backdrop.className = "modal-backdrop" + (options.fullscreen ? " is-fullscreen" : "") +
+      (options.bottomSheet ? " is-vms-sheet" : "");
 
     const panel = document.createElement("div");
     panel.className = "modal-panel" + (options.fullscreen ? " is-fullscreen" : "");

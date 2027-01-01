@@ -1497,7 +1497,7 @@
     if (!vms || !db || !db.getVmsConfig) return;
 
     const section = document.createElement("details");
-    section.className = "card section-stack";
+    section.className = "card section-stack vms-settings";
     const title = document.createElement("summary");
     title.textContent = "可变情报板配置与模板";
     section.appendChild(title);
@@ -1542,15 +1542,30 @@
       return check;
     });
     content.appendChild(App.UI.createFormGroup("巡查日", weekdays));
+    const shifts = document.createElement("div");
+    shifts.className = "vms-wrap";
+    const shiftOptions = [["morning", "早班"], ["middle", "中班"], ["night", "夜班"]];
+    const shiftChecks = shiftOptions.map(function ([key, name]) {
+      const label = document.createElement("label");
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.checked = !config.shifts.length || config.shifts.includes(key);
+      label.appendChild(check);
+      label.appendChild(document.createTextNode(name));
+      shifts.appendChild(label);
+      return check;
+    });
+    content.appendChild(App.UI.createFormGroup("巡查班次", shifts));
     const phrases = document.createElement("textarea");
     phrases.className = "form-control";
     phrases.rows = 4;
     phrases.value = config.phrases.join("\n");
     content.appendChild(App.UI.createFormGroup("常用标语（每行一条）", phrases));
-    button(content, "保存编号、巡查日和标语", function () {
+    button(content, "保存编号、巡查日、班次和标语", function () {
       save(db.saveVmsConfig({
         formCode: formCode.value,
         weekdays: days.flatMap((check, i) => check.checked ? [i] : []),
+        shifts: shiftChecks.flatMap((check, i) => check.checked ? [shiftOptions[i][0]] : []),
         phrases: phrases.value.split(/\r?\n/)
       }));
     });
@@ -1563,33 +1578,107 @@
     content.appendChild(editor);
     function openBoard(board = {}) {
       editor.textContent = "";
-      const name = input(board.name);
-      const station = input(board.stationName);
+      const modes = document.createElement("div");
+      modes.className = "vms-wrap";
+      editor.appendChild(modes);
+      let mode = board.stationName ? "station" : "stake";
+      const main = document.createElement("div");
+      const stationFields = document.createElement("div");
+      main.className = stationFields.className = "section-stack";
+
+      function select(values, value) {
+        const el = document.createElement("select");
+        el.className = "form-control";
+        values.forEach(function ([key, label]) {
+          const option = document.createElement("option");
+          option.value = key;
+          option.textContent = label;
+          el.appendChild(option);
+        });
+        el.value = value;
+        return el;
+      }
+      const direction = select(["广西方向", "广州方向", "双向"].map(value => [value, value]), board.direction || "双向");
       const stake = input(board.stake);
-      stake.placeholder = "如 K100+500 或 100.5";
+      stake.placeholder = "如 K2666+450、2666+450 或 2666.45";
       if (App.NumericInputs) App.NumericInputs.bindStakeField(stake, { inputMode: "decimal", autoFormat: false });
-      const direction = document.createElement("select");
-      direction.className = "form-control";
-      ["双向", "广州方向", "广西方向"].forEach(function (value) {
-        const opt = document.createElement("option");
-        opt.value = value;
-        opt.textContent = value;
-        direction.appendChild(opt);
+      const parsedStake = document.createElement("small");
+      parsedStake.setAttribute("aria-live", "polite");
+      const stakeGroup = App.UI.createFormGroup("主线桩号（必填）", stake);
+      stakeGroup.appendChild(parsedStake);
+      const oldPrefix = [board.direction, board.stake].filter(Boolean).join(" ");
+      const oldName = board.name || "";
+      const oldMainName = oldName === oldPrefix ? "" : (oldPrefix && oldName.startsWith(oldPrefix + " ") ? oldName.slice(oldPrefix.length + 1) : oldName);
+      const supplement = input(board.stationName ? "" : (board.customLabel ?? oldMainName));
+      supplement.placeholder = "留空自动用方向+桩号；特殊点位可填如 龙门架";
+      main.appendChild(App.UI.createFormGroup("方向", direction));
+      main.appendChild(stakeGroup);
+      main.appendChild(App.UI.createFormGroup("补充名称（选填）", supplement));
+
+      const names = Array.from(new Set(db.getTollGateRules().map(rule => rule.name).concat(board.stationName || [])));
+      const station = select([["", "请选择站点"]].concat(names.map(name => [name, name])), board.stationName || "");
+      stationFields.appendChild(App.UI.createFormGroup("所属站点（必填）", station));
+      const suffixes = document.createElement("div");
+      suffixes.className = "vms-wrap";
+      let suffix = board.stationSuffix || "";
+      const suffixButtons = ["", "收费站", "收费站入口"].map(function (value) {
+        return button(suffixes, value || "原站名", function () {
+          suffix = value;
+          override.value = "";
+          refresh();
+        });
       });
-      direction.value = board.direction || "双向";
-      [["点位名称", name], ["所属站点", station], ["主线桩号", stake], ["方向", direction]].forEach(function (field) {
-        editor.appendChild(App.UI.createFormGroup(field[0], field[1]));
+      const override = input(board.stationName ? (board.customLabel ?? (board.name === board.stationName ? "" : board.name)) : "");
+      override.placeholder = "可微调表内显示名称";
+      const displayGroup = App.UI.createFormGroup("表内显示格式（选填）", override);
+      displayGroup.appendChild(suffixes);
+      stationFields.appendChild(displayGroup);
+      editor.appendChild(main);
+      editor.appendChild(stationFields);
+      const preview = document.createElement("small");
+      preview.setAttribute("aria-live", "polite");
+      editor.appendChild(preview);
+
+      function current() {
+        return db.buildVmsBoardFields({
+          mode: mode, direction: direction.value, stake: stake.value, stationName: station.value,
+          stationSuffix: suffix, customLabel: mode === "station" ? override.value : supplement.value
+        });
+      }
+      function refresh() {
+        const parsed = db.parseVmsStake(stake.value);
+        const invalid = Boolean(stake.value.trim()) && !parsed;
+        parsedStake.className = invalid ? "vms-error" : "text-muted";
+        parsedStake.textContent = parsed ? "已识别：" + parsed.stake : (invalid ? "桩号格式无效，请用 K+米 或十进制公里" : "");
+        stake.setAttribute("aria-invalid", String(invalid));
+        suffixButtons.forEach((btn, i) => btn.setAttribute("aria-pressed", String(["", "收费站", "收费站入口"][i] === suffix)));
+        const fields = current();
+        preview.textContent = fields ? "表内位置：" + fields.name : "";
+      }
+      const mainButton = button(modes, "主线桩号", () => switchMode("stake"));
+      const stationButton = button(modes, "收费站 / 站点", () => switchMode("station"));
+      function switchMode(next) {
+        mode = next;
+        main.hidden = next !== "stake";
+        stationFields.hidden = next !== "station";
+        mainButton.setAttribute("aria-pressed", String(next === "stake"));
+        stationButton.setAttribute("aria-pressed", String(next === "station"));
+        refresh();
+      }
+      [stake, supplement, override].forEach(function (field) {
+        field.addEventListener("input", function (event) { if (!event.isComposing) refresh(); });
+        field.addEventListener("compositionend", refresh);
       });
+      station.addEventListener("change", function () { override.value = ""; refresh(); });
+      direction.addEventListener("change", refresh);
+      switchMode(mode);
       button(editor, "保存点位", function () {
-        if (!name.value.trim() || (stake.value.trim() && db.parsePatrolStakeM(stake.value) === null)) {
-          App.UI.showToast(!name.value.trim() ? "请输入点位名称" : "请输入有效的主线桩号", "warning");
+        const fields = current();
+        if (!fields) {
+          App.UI.showToast(mode === "stake" ? "请填写有效的主线桩号" : "请选择所属站点", "warning");
           return;
         }
-        if (save(db.saveVmsBoard(Object.assign({}, board, {
-          name: name.value, stationName: station.value, stake: stake.value,
-          stakeM: stake.value.trim() ? db.parsePatrolStakeM(stake.value) : null,
-          direction: direction.value
-        })))) {
+        if (save(db.saveVmsBoard(Object.assign({}, board, fields)))) {
           editor.textContent = "";
           renderBoards();
         }

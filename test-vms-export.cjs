@@ -107,7 +107,7 @@ async function browserTests(templatePath) {
   check(await vms.deliverDocx(built) === "downloaded" && downloaded === built.fileName, "链接下载降级");
 }
 
-async function main() {
+async function runBrowserTest({ scriptPaths, assets = scriptPaths, test, argument, viewport, extraHead = "", body = "" }) {
   const browser = [
     process.env.VMS_TEST_BROWSER,
     "C:/Program Files/Google/Chrome/Application/chrome.exe",
@@ -116,13 +116,8 @@ async function main() {
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
   ].find(file => file && fs.existsSync(file));
   assert.ok(browser, "需要 Chromium 浏览器，亦可通过 VMS_TEST_BROWSER 指定可执行文件");
-  const assets = [...scripts, templatePath];
-  const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
-  for (const asset of assets.filter(asset => /lib\/|vms-inspection|template\.docx/.test(asset))) {
-    assert.ok(sw.includes('"./' + asset + '"'), "预缓存缺少 " + asset);
-  }
-  const html = scripts.map(script => '<script src="/' + script + '"></script>').join("") +
-    "<script>(" + browserTests.toString() + ")(" + JSON.stringify(templatePath) +
+  const html = extraHead + body + scriptPaths.map(script => '<script src="/' + script + '"></script>').join("") +
+    "<script>(" + test.toString() + ")(" + JSON.stringify(argument) +
     ").then(() => fetch('/result',{method:'POST',body:'PASS'}), error => fetch('/result',{method:'POST',body:error.stack||String(error)}));</script>";
 
   let complete;
@@ -135,14 +130,17 @@ async function main() {
       request.on("end", () => { response.end("OK"); complete(body); });
       return;
     }
-    if (request.url === "/") {
+    if (request.url === "/" || request.url === "/fixture") {
       response.setHeader("Content-Type", "text/html; charset=utf-8");
-      response.end("<!doctype html><meta charset=utf-8>" + html);
+      const page = viewport && request.url === "/" ?
+        '<iframe title="移动端测试" src="/fixture" width="' + viewport.width + '" height="' + viewport.height + '" style="border:0"></iframe>' : html;
+      response.end("<!doctype html><meta charset=utf-8>" + page);
       return;
     }
     const asset = assets.find(file => "/" + file === request.url);
     if (!asset) { response.writeHead(404).end(); return; }
-    response.setHeader("Content-Type", asset.endsWith(".js") ? "text/javascript; charset=utf-8" : "application/octet-stream");
+    response.setHeader("Content-Type", asset.endsWith(".js") ? "text/javascript; charset=utf-8" :
+      (asset.endsWith(".css") ? "text/css; charset=utf-8" : "application/octet-stream"));
     fs.createReadStream(path.join(__dirname, asset)).pipe(response);
   });
   await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
@@ -155,7 +153,6 @@ async function main() {
   const timeout = setTimeout(() => complete("浏览器测试超时"), 25000);
   try {
     assert.equal(await result, "PASS");
-    console.log("PASS: 真实 DOCX 双样本、占位符与元数据、IndexedDB 优先、分享/下载、合并撤销与只读零写盘");
   } finally {
     clearTimeout(timeout);
     server.close();
@@ -168,4 +165,15 @@ async function main() {
   }
 }
 
-main().catch(error => { console.error(error); process.exitCode = 1; });
+async function main() {
+  const assets = [...scripts, templatePath];
+  const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
+  for (const asset of assets.filter(asset => /lib\/|vms-inspection|template\.docx/.test(asset))) {
+    assert.ok(sw.includes('"./' + asset + '"'), "预缓存缺少 " + asset);
+  }
+  await runBrowserTest({ scriptPaths: scripts, assets, test: browserTests, argument: templatePath });
+  console.log("PASS: 真实 DOCX 双样本、占位符与元数据、IndexedDB 优先、分享/下载、合并撤销与只读零写盘");
+}
+
+module.exports = { runBrowserTest };
+if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

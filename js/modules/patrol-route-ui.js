@@ -3897,6 +3897,19 @@
       topLeft.className = "pr-inline-ops";
       var trackIssuesOn = false;
       topBar.appendChild(topLeft);
+      var vms = App.Modules && App.Modules["vms-inspection"];
+      var vmsPanel = null;
+      if (vms && vms.createPatrolPanel && (currentRun || shift)) {
+        var shiftStats = App.Modules["shift-stats"];
+        var crewDraft = shiftStats && shiftStats.getActiveDraft ? shiftStats.getActiveDraft() : null;
+        vmsPanel = vms.createPatrolPanel({
+          dateKey: formatIsoWithOffset(nowScopeMs).slice(0, 10),
+          shiftKey: (shift && shift.shiftType) || (currentRun && currentRun.shiftType) || "",
+          runId: currentRun && currentRun.id || "",
+          crewName: (crewDraft && crewDraft.crewName) || (currentRun && currentRun.inspectors) || "",
+          nowHHMM: function () { return formatIsoWithOffset(Date.now()).slice(11, 16); }
+        }, topLeft);
+      }
 
       var topOps = document.createElement("div");
       topOps.className = "pr-inline-ops";
@@ -5636,6 +5649,23 @@
           ops.appendChild(auxOps);
         }
         card.appendChild(ops);
+        if (vmsPanel && currentRun.status === "active" && !e.arrivedAt && !e.skipped && idx === activeEntryIdx && isRealStationEntry(e)) {
+          var prior = entries.slice(0, idx).reverse().find(function (entry) {
+            return isRealStationEntry(entry) && entry.arrivedAt && !entry.skipped;
+          });
+          var template = tpls.find(function (item) { return item.id === currentRun.templateId; });
+          function vmsStake(node) {
+            if (!node) return null;
+            var configured = template && template.nodes.find(function (item) {
+              return node.nodeId ? item.nodeId === node.nodeId : item.name === node.name;
+            });
+            return resolveEntryStakeM(node, true) ?? resolveEntryStakeM(configured, true);
+          }
+          vmsPanel.mount(card, {
+            prevStakeM: vmsStake(prior), nextStakeM: vmsStake(e),
+            nextStation: e.name, direction: dirToLabel(getPatrolIncomingDirection(currentRun, e))
+          });
+        }
         root.appendChild(card);
       }
 
