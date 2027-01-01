@@ -102,8 +102,7 @@ async function engineTests() {
   assert.equal(exported.file("_rels/.rels").asText(), source.file("_rels/.rels").asText());
   const restored = xml.replace(/<\/w:t><w:drawing xmlns:w="[^"]+">[\s\S]*?<\/w:drawing><w:t[^>]*>/g, "");
   assert.equal(restored, originalXml.replace("固定字 {", "固定字 ").replace(">photo_1<", "><").replace("} 尾字", " 尾字").replace(/\{photo_[2-6]\}/g, ""));
-  const expectedSizes = [1684800, 1263600, 2995200, 1684800, 1684800, 1684800]
-    .map(height => [2246400, height]);
+  const expectedSizes = Array.from({ length: 6 }, () => [3024000, 2268000]);
   const sizes = pattern => [...xml.matchAll(pattern)].slice(1).map(match => match.slice(1).map(Number));
   assert.deepEqual(sizes(/<wp:extent cx="(\d+)" cy="(\d+)"\/>/g), expectedSizes);
   assert.deepEqual(sizes(/<a:ext cx="(\d+)" cy="(\d+)"\/>/g), expectedSizes);
@@ -129,7 +128,7 @@ async function engineTests() {
   missing.file(DOC, originalXml.replace("{photo_6}", ""));
   assert.deepEqual(engine.inspectTemplate(bytes(missing)).missing, [6]);
   assert.throws(() => engine.injectPhotos(bytes(missing), photos), /缺少/);
-  console.log("PASS: 拆分锚点、占位图、六图异步顺序、空格、等比、关系／MIME／ID、原文和版式保持");
+  console.log("PASS: 拆分锚点、占位图、六图异步顺序、空格、固定尺寸、关系／MIME／ID、原文和版式保持");
 }
 
 async function browserTests(encoded) {

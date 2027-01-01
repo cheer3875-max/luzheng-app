@@ -174,16 +174,8 @@
     return describeAnchors(findAnchors(doc.xml, doc.parsed.nodes));
   }
 
-  const TARGET_WIDTH_CM = 6.24;
   const EMU_PER_CM = 360000;
-
-  // 固定打印宽度，按照片比例计算高度；无有效尺寸时按 4:3 排版。
-  function fitImage(width, height) {
-    const cx = Math.round(TARGET_WIDTH_CM * EMU_PER_CM);
-    const valid = [width, height].every(value => Number.isFinite(value) && value > 0);
-    const cy = valid ? Math.round(cx * (height / width)) : 0;
-    return { cx, cy: Number.isSafeInteger(cy) && cy > 0 ? cy : cx * 3 / 4 };
-  }
+  const PHOTO_SIZE = { cx: Math.round(8.4 * EMU_PER_CM), cy: Math.round(6.3 * EMU_PER_CM) };
 
   function drawing(id, rid, slot, size) {
     const extent = 'cx="' + size.cx + '" cy="' + size.cy + '"';
@@ -237,7 +229,7 @@
         doc.zip.file("word/media/" + name, bytes);
         const relId = "rId" + ++rid;
         relationships.push('<Relationship xmlns="' + REL + '" Id="' + relId + '" Type="' + R + '/image" Target="media/' + name + '"/>');
-        image = drawing(++drawingId, relId, anchor.slot, fitImage(photo.width, photo.height));
+        image = drawing(++drawingId, relId, anchor.slot, PHOTO_SIZE);
       }
       if (anchor.drawing) edits.push({ start: anchor.drawing.start, end: anchor.drawing.end, text: image });
       else anchor.ranges.forEach((range, index) => edits.push({
@@ -262,5 +254,5 @@
     return doc.zip.generate({ type: "uint8array", compression: "DEFLATE" });
   }
 
-  return { fitImage, inspectTemplate, injectPhotos };
+  return { inspectTemplate, injectPhotos };
 });
