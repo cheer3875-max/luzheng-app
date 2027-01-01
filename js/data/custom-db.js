@@ -2127,7 +2127,7 @@
           saveAnchor.className = "btn btn-outline";
           saveAnchor.textContent = "保存桩号";
           saveAnchor.addEventListener("click", function () {
-            if (anchorInput.value.trim() && parseUturnStakeM(anchorInput.value) === null) {
+            if (anchorInput.value.trim() && parsePatrolStakeM(anchorInput.value) === null) {
               App.UI.showToast("请输入有效的主线桩号", "warning");
               anchorInput.focus();
               return;
@@ -2466,7 +2466,7 @@
             defaultUturn: Boolean(n.defaultUturn),
             outDirection: String(n.outDirection || "both").trim(),
             stake: String(n.stake || "").trim(),
-            stakeM: (n.stakeM !== null && n.stakeM !== undefined && n.stakeM !== "" && isFinite(Number(n.stakeM))) ? Math.round(Number(n.stakeM)) : null,
+            stakeM: parsePatrolStakeM(n.stakeM, true) ?? parsePatrolStakeM(n.stake),
             defaultAction: String(n.defaultAction || "pass").trim(),
             mergeWithPrevOpt: Boolean(n.mergeWithPrevOpt),
             noteTemplate: typeof n.noteTemplate === "string" ? n.noteTemplate : ""
@@ -2498,7 +2498,9 @@
             nodeId: String(e.nodeId || "").trim(),
             origOrder: isFinite(Number(e.origOrder)) ? Number(e.origOrder) : idx,
             isTempStop: Boolean(e.isTempStop),
-            uturnStake: normalizeUturnStake(e.uturnStake ?? e.anchorStake) || undefined,
+            uturnStake: normalizeStoredTurnStake(e) || undefined,
+            stake: typeof e.stake === "string" ? e.stake.trim() : undefined,
+            stakeM: (parsePatrolStakeM(e.stakeM, true) ?? parsePatrolStakeM(e.stake)) ?? undefined,
             relocatedFromSkip: Boolean(e.relocatedFromSkip),
             recheckBadge: typeof e.recheckBadge === "string" ? e.recheckBadge : "",
             entryType: String(e.entryType || "toll_gate").trim(),
@@ -2764,17 +2766,30 @@
   Object.freeze(actionTemplates);
 
   /** 单点桩号或十进制公里数统一换算为整数米。 */
-  function parseUturnStakeM(value) {
+  function parsePatrolStakeM(value, metersField) {
     var s = String(value ?? "").trim().replace(/＋/g, "+");
-    var compound = /^k?(\d{1,5})\s*\+\s*(\d{1,3})$/i.exec(s);
+    if (metersField) return /^\d+(?:\.\d+)?$/.test(s) && Number.isSafeInteger(Math.round(Number(s)))
+      ? Math.round(Number(s)) : null;
+    var compound = /^(?:[a-z]?k)?(\d{1,5})\s*\+\s*(\d{1,3})$/i.exec(s);
     if (compound) return Number(compound[1]) * 1000 + Number(compound[2]);
-    var km = /^k?(\d{1,5}(?:[.,]\d{1,3})?)$/i.exec(s);
+    var km = /^(?:[a-z]?k)?(\d{1,5}(?:[.,]\d{1,3})?)$/i.exec(s);
     return km ? Math.round(Number(km[1].replace(",", ".")) * 1000) : null;
   }
 
-  function normalizeUturnStake(value) {
-    var meters = parseUturnStakeM(value);
+  function formatPatrolStake(meters) {
     return meters === null ? "" : "K" + Math.floor(meters / 1000) + "+" + String(meters % 1000).padStart(3, "0");
+  }
+
+  function normalizeUturnStake(value) {
+    return formatPatrolStake(parsePatrolStakeM(value));
+  }
+
+  function normalizeStoredTurnStake(record) {
+    var raw = [record.uturnStake, record.anchorStake].find(function (value) {
+      return value != null && String(value).trim();
+    });
+    if (raw != null) return normalizeUturnStake(raw) || String(raw).trim();
+    return formatPatrolStake(parsePatrolStakeM(record.uturnStakeM, true) ?? parsePatrolStakeM(record.anchorStakeM, true));
   }
 
   function createUturnStakeInput(value) {
@@ -2839,7 +2854,7 @@
       orgId: String(raw.orgId || "").trim(),
       projectId: String(raw.projectId || "").trim(),
       squadId: String(raw.squadId || "").trim(),
-      uturnStake: normalizeUturnStake(raw.uturnStake ?? raw.anchorStake),
+      uturnStake: normalizeStoredTurnStake(raw),
       actions: Array.isArray(raw.actions) ? Array.from(new Set(raw.actions.filter(function (id) {
         return actionTemplates.some(function (tpl) { return tpl.id === id; });
       }))) : undefined,
@@ -2974,7 +2989,8 @@
     STORAGE_KEY: STORAGE_KEY,
     BUILTIN_STATION_RULES: BUILTIN_STATION_RULES,
     getTollGateRules: getTollGateRules,
-    parseUturnStakeM: parseUturnStakeM,
+    parsePatrolStakeM: parsePatrolStakeM,
+    parseUturnStakeM: parsePatrolStakeM,
     normalizeUturnStake: normalizeUturnStake,
     createUturnStakeInput: createUturnStakeInput,
     getStationRule: getStationRule,

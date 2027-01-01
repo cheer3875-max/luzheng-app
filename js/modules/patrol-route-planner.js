@@ -1684,15 +1684,46 @@
       return true;
     }).map(function (node) { return { node, stake: o.resolveStake(node) }; })
       .filter(function (item) { return Number.isFinite(item.stake); });
+    const ordered = Array.isArray(o.orderedNodes) ? o.orderedNodes : stops;
+    const deltas = new Map(directions.map(function (dir) { return [dir, 0]; }));
+    let previous = null;
+    // 路线模板按行车顺序保存。掉头站的离站方向从下一段起生效。
+    for (const node of ordered) {
+      if (!node || !["toll_gate", "service_area"].includes(node.nodeType)) continue;
+      const stake = o.resolveStake(node);
+      if (!Number.isFinite(stake)) {
+        if (node.defaultUturn || node.isBoundary) previous = null;
+        continue;
+      }
+      const out = resolveDirection(node.outDirection || node.direction);
+      if (previous && previous.stake !== stake) {
+        const legDir = previous.out || (!(node.defaultUturn || node.isBoundary) && out);
+        if (legDir) deltas.set(legDir, deltas.get(legDir) + Math.sign(stake - previous.stake));
+      }
+      previous = { stake, out };
+    }
+
+    function stakeDirection(dir) {
+      const reverseDir = dir === direction ? opposite : direction;
+      const observed = deltas.get(dir);
+      const reverseObserved = deltas.get(reverseDir);
+      if (observed && reverseObserved && Math.sign(observed) === Math.sign(reverseObserved)) {
+        return anchored ? 0 : dir.step;
+      }
+      return Math.sign(observed || -reverseObserved) || (anchored ? 0 : dir.step);
+    }
+
     const missing = candidates.filter(function (item) { return o.isRequired(item.node); });
     if (!anchored && !missing.length) return null;
 
     function ahead(dir, includeBaseNeighbor) {
+      const step = stakeDirection(dir);
+      if (!step) return [];
       return candidates.filter(function (item) {
         if (item.node.name === last.name ||
             (item.node.nodeType === "service_area" && resolveDirection(item.node.outDirection || item.node.direction) !== dir)) return false;
-        return (item.stake - currentStake) * dir.step > 0 || (includeBaseNeighbor && item.stake === currentStake);
-      }).sort(function (a, b) { return (a.stake - b.stake) * dir.step; });
+        return (item.stake - currentStake) * step > 0 || (includeBaseNeighbor && item.stake === currentStake);
+      }).sort(function (a, b) { return (a.stake - b.stake) * step; });
     }
 
     function buildQueue(list, dir, turnedBack) {
@@ -1712,7 +1743,9 @@
     }
 
     const forward = ahead(direction, !anchored && last.entryType === "base");
-    if (anchored) return { queue: buildQueue(forward, direction, false), reverseStops: [], reverseDirection: opposite.label };
+    if (anchored) {
+      return { queue: buildQueue(forward, direction, false), reverseStops: [], reverseDirection: opposite.label, stakeDir: stakeDirection(direction) };
+    }
     // 已经掉头的打卡以离站方向排序。未掉头的端点没有前向站时，改排反向站。
     if (!forward.length && current && canTurn(current)) {
       return { queue: buildQueue(ahead(opposite, false), opposite, true), reverseStops: [], reverseDirection: opposite.label };
@@ -1722,7 +1755,7 @@
     const reverseStops = hasForwardMissing ? [] : missing.filter(function (item) {
       return item.node.nodeType === "service_area"
         ? resolveDirection(item.node.outDirection || item.node.direction) === opposite
-        : (item.stake - currentStake) * direction.step < 0;
+        : (item.stake - currentStake) * stakeDirection(direction) < 0;
     }).map(function (item) { return item.node.name; });
     return { queue, reverseStops, reverseDirection: opposite.label };
   }

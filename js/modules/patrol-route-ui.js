@@ -280,14 +280,13 @@
     try { if (global.localStorage) global.localStorage.setItem(SHOW_ALL_PRESET_KEY, val ? "1" : "0"); } catch (_) {}
   }
 
-  function resolveEntryStakeM(entry) {
+  function resolveEntryStakeM(entry, exact) {
     if (!entry) return null;
     var anchor = readUturnStake(entry.uturnStake);
     if (anchor !== null && entry.didUturn) return anchor;
-    if (entry.stakeM !== null && entry.stakeM !== undefined && entry.stakeM !== "" && isFinite(Number(entry.stakeM)) && Number(entry.stakeM) > 0) {
-      return Math.round(Number(entry.stakeM));
-    }
-    var fromText = parseStakeFirstAndAll(entry.stake || "").first;
+    var stake = readPatrolStake(entry.stakeM, true) ?? readPatrolStake(entry.stake);
+    if (stake !== null) return stake;
+    var fromText = exact ? null : parseStakeFirstAndAll(entry.stake || "").first;
     if (fromText !== null) return fromText;
     var nm = String(entry.name || "").trim();
     if (Object.prototype.hasOwnProperty.call(KNOWN_STATION_STAKES, nm)) return KNOWN_STATION_STAKES[nm];
@@ -1465,9 +1464,34 @@
     return rule.nodeType === "service_area" && rule.allowUturn === true;
   }
 
-  function readUturnStake(value) {
+  function readPatrolStake(value, metersField) {
     var db = App.CustomDB;
+    if (db && typeof db.parsePatrolStakeM === "function") return db.parsePatrolStakeM(value, metersField);
+    if (metersField) return typeof value === "number" && Number.isFinite(value) ? Math.round(value) : null;
     return db && typeof db.parseUturnStakeM === "function" ? db.parseUturnStakeM(value) : null;
+  }
+
+  function readUturnStake(value) {
+    return readPatrolStake(value);
+  }
+
+  function getTurnStakeLabel(value) {
+    var input = String(value || "").trim();
+    if (!input) return "";
+    var normalized = App.CustomDB && App.CustomDB.normalizeUturnStake && App.CustomDB.normalizeUturnStake(input);
+    return normalized ? "已识别主线桩号：" + normalized : "主线桩号格式无效，请核对";
+  }
+
+  function paintTurnStakeStatus(status, value) {
+    status.textContent = getTurnStakeLabel(value);
+    status.className = "pr-turn-stake" + (value && readUturnStake(value) === null ? " is-invalid" : "");
+  }
+
+  function appendTurnStakeStatus(parent, entry) {
+    if (!entry || !entry.didUturn || !entry.uturnStake) return;
+    var status = document.createElement("small");
+    paintTurnStakeStatus(status, entry.uturnStake);
+    parent.appendChild(status);
   }
 
   var TOLL_MODES_BY_SHIFT_KEY = "luzheng_toll_modes_by_shift_v1";
@@ -2213,20 +2237,29 @@
     if (!last || (!pendingKeys.length && !Number.isFinite(anchorStakeM)) ||
         !planner || typeof planner.planPatrolContinuation !== "function") return null;
     var templates = tpls || loadTemplates();
-    var template = templates.find(function (t) { return t.id === run.templateId; }) ||
-      templates.find(function (t) { return t.name === run.templateName; });
+    var template = templates.find(function (t) { return t.id === run.templateId && t.squadId === run.squadId; }) ||
+      templates.find(function (t) { return t.name === run.templateName && t.squadId === run.squadId; });
     var nodes = template && Array.isArray(template.nodes) ? template.nodes : [];
     var config = getPatrolDirectionConfig(run);
     var lastIdx = findCorridorIndexByName(last.name);
-    var useCorridor = matchesLegacyPatrolCorridor(config) && (lastIdx >= 0 || Number.isFinite(anchorStakeM)) &&
+    var anchored = Number.isFinite(anchorStakeM);
+    var hasConfiguredStations = nodes.some(function (node) { return node && (node.nodeType === "toll_gate" || node.nodeType === "service_area"); });
+    // 有桩号的掉头优先使用本趟模板，避免旧版走廊坐标替换新配置。
+    var useCorridor = (!anchored || !hasConfiguredStations) && matchesLegacyPatrolCorridor(config) && (lastIdx >= 0 || anchored) &&
       nodes.every(function (node) { return !node || node.nodeType === "base" || findCorridorIndexByName(node.name) >= 0; });
+    var orderedNodes = nodes;
     if (useCorridor) {
+      if (!hasConfiguredStations) orderedNodes = buildExampleTemplate("gz_first", run.squadId).nodes;
+      var configuredStations = new Map(nodes.filter(Boolean).map(function (node) { return [normalizeStationKey(node.name), node]; }));
       nodes = SQUAD3_CORRIDOR.reduce(function (all, station) {
+        function addStation(name, direction) {
+          all.push(Object.assign({}, station, { name: name, outDirection: direction }, configuredStations.get(normalizeStationKey(name))));
+        }
         if (station.nodeType === "service_area") {
-          all.push(Object.assign({}, station, { name: station.southName, outDirection: config.ascending.code }));
-          all.push(Object.assign({}, station, { name: station.northName, outDirection: config.descending.code }));
+          addStation(station.southName, config.ascending.code);
+          addStation(station.northName, config.descending.code);
         } else {
-          all.push(station);
+          addStation(station.name);
         }
         return all;
       }, []);
@@ -2236,9 +2269,10 @@
     }));
     return planner.planPatrolContinuation(last, nodes, {
       anchorStakeM: anchorStakeM,
+      orderedNodes: orderedNodes,
       directions: [Object.assign({ step: 1 }, config.ascending), Object.assign({ step: -1 }, config.descending)],
       resolveStake: function (node) {
-        return resolveEntryStakeM(node) ?? (useCorridor && lastIdx >= 0 && node === last ? SQUAD3_CORRIDOR[lastIdx].stakeM : null);
+        return resolveEntryStakeM(node, true) ?? (useCorridor && lastIdx >= 0 && node === last ? SQUAD3_CORRIDOR[lastIdx].stakeM : null);
       },
       isRequired: function (node) {
         var key = normalizeStopKey(node);
@@ -2296,11 +2330,11 @@
 
   function getConfirmedTurnAnchor(run, entry, templates) {
     var anchor = readUturnStake(entry.uturnStake);
-    if (anchor !== null || entry.entryType !== "service_area") return anchor;
+    if (entry.uturnStake || entry.entryType !== "service_area") return anchor;
     var template = templates.find(function (item) { return item.id === run.templateId; });
     var node = template && template.nodes.find(function (item) { return item.name === entry.name; });
     var rule = getStationRuleSafe(entry.name, "service_area", run);
-    return readUturnStake(rule.uturnStake) ?? resolveEntryStakeM(node || entry);
+    return readUturnStake(rule.uturnStake) ?? resolveEntryStakeM(node || entry, true);
   }
 
   function recomputeDynamicNextEntry(currentRun, idx, entry, opts) {
@@ -2315,6 +2349,7 @@
     var anchoredTurn = isInsertedOrServiceTurn(entry);
     var templates = anchoredTurn ? loadTemplates() : null;
     var anchor = anchoredTurn ? getConfirmedTurnAnchor(currentRun, entry, templates) : null;
+    if (anchoredTurn && entry.uturnStake && anchor === null) return;
     if (anchor !== null || continuing) {
       kept = kept.concat(buildPatrolContinuationQueue(planningRun, entry, gateBefore.pendingStopKeys, templates, anchor));
     } else {
@@ -3216,6 +3251,8 @@
         entryType: nt,
         baseRole: bRole,
         name: n.name || "",
+        stake: n.stake,
+        stakeM: resolveEntryStakeM(n, true) ?? undefined,
         arrivedAt: "",
         leftAt: "",
         subLeftAt: "",
@@ -3415,9 +3452,26 @@
     var tempActionKey = "uturn";
     var stakeIn = db && db.createUturnStakeInput ? db.createUturnStakeInput() : document.createElement("input");
     var stakeGroup = App.UI.createFormGroup("掉头对应主线桩号（选填）", stakeIn);
+    var stakeStatus = document.createElement("small");
+    stakeStatus.setAttribute("aria-live", "polite");
+    stakeGroup.appendChild(stakeStatus);
     var stakeComposing = false;
+    var stakeEdited = false;
+    function updateStakeStatus() {
+      var raw = String(stakeIn.value || "").trim();
+      paintTurnStakeStatus(stakeStatus, raw);
+      stakeIn.setAttribute("aria-invalid", raw && readUturnStake(raw) === null ? "true" : "false");
+    }
     stakeIn.addEventListener("compositionstart", function () { stakeComposing = true; });
-    stakeIn.addEventListener("compositionend", function () { stakeComposing = false; });
+    stakeIn.addEventListener("compositionend", function () {
+      stakeComposing = false;
+      stakeEdited = true;
+      updateStakeStatus();
+    });
+    stakeIn.addEventListener("input", function (event) {
+      stakeEdited = true;
+      if (!stakeComposing && !event.isComposing) updateStakeStatus();
+    });
     function isTurnAction() {
       return tempActionKey === "uturn" || tempActionKey === "assist_refuse_uturn";
     }
@@ -3444,6 +3498,7 @@
         nameIn.value = rule.name;
         typeSel.value = rule.nodeType;
         tempActionKey = rule.crossHighwayUturn || rule.nodeType === "service_area" ? "uturn" : tempActionKey;
+        stakeEdited = false;
         stakeIn.value = rule.uturnStake || "";
         renderActionChips();
       });
@@ -3464,6 +3519,7 @@
         tempActionKey = modes.length ? modes[0].key : "";
       }
       stakeGroup.style.display = isStationType() && isTurnAction() ? "" : "none";
+      updateStakeStatus();
       modes.forEach(function (m) {
         var ab = document.createElement("button");
         ab.type = "button";
@@ -3476,7 +3532,10 @@
         actionChips.appendChild(ab);
       });
     }
-    nameIn.addEventListener("change", renderActionChips);
+    nameIn.addEventListener("change", function () {
+      if (!stakeEdited && isStationType()) stakeIn.value = getStationRuleSafe(nameIn.value.trim(), typeSel.value, run).uturnStake || "";
+      renderActionChips();
+    });
     renderActionChips();
     tollQuickWrap.appendChild(App.UI.createFormGroup("快捷选收费站 / 服务区", stationChips));
     tollQuickWrap.appendChild(App.UI.createFormGroup("本次下站动作", actionChips));
@@ -3537,6 +3596,7 @@
       var isUturnAdd = isStationType() && isTurnAction();
       var rawStake = isUturnAdd ? String(stakeIn.value || "").trim() : "";
       if (rawStake && readUturnStake(rawStake) === null) {
+        updateStakeStatus();
         App.UI.showToast("请输入有效的掉头主线桩号", "warning");
         stakeIn.focus();
         return;
@@ -4268,6 +4328,7 @@
           pendingTail;
         sumRow.appendChild(sumLine);
         chainBox.appendChild(sumRow);
+        appendTurnStakeStatus(chainBox, lastDone);
 
         var track = document.createElement("div");
         track.className = "patrol-dot-track";
@@ -4335,6 +4396,7 @@
             dClose.addEventListener("click", function () { sharedDotDetailKey = ""; rerender(); });
             dh.appendChild(dt); dh.appendChild(dClose);
             dBox.appendChild(dh);
+            appendTurnStakeStatus(dBox, de);
             if (de.note) {
               var dn = document.createElement("div");
               dn.className = "patrol-dot-detail-note";
@@ -4996,6 +5058,7 @@
             sharedExpandedEntryId = e.entryId;
             rerender();
           });
+          appendTurnStakeStatus(left, e);
           row.appendChild(left);
 
           var isNextTodo = !e.skipped && !e.arrivedAt && idx === activeEntryIdx;
@@ -5099,6 +5162,7 @@
         }
         head.appendChild(headActions);
         card.appendChild(head);
+        appendTurnStakeStatus(card, e);
 
         var allowedModes = e.entryType === "toll_gate" ? getAllowedTollGateModes(e.name, currentRun.shiftType, currentRun) : [];
         var serviceTurnAllowed = e.entryType === "service_area" && allowsServiceAreaTurn(e, currentRun);
@@ -5452,6 +5516,10 @@
         finishBtn.className = "btn btn-primary pr-confirm-full-btn";
         finishBtn.textContent = e.arrivedAt ? "保存并收起" : (isReturnBaseBtn ? "确认归队并复制" : "确认到达并复制");
         finishBtn.addEventListener("click", function () {
+          if (e.didUturn && e.uturnStake && readUturnStake(e.uturnStake) === null) {
+            App.UI.showToast("掉头主线桩号无效，请核对后重新插入该站", "warning");
+            return;
+          }
           var targetIso = resolveCardCheckinIso();
           if (!targetIso) return;
           var isReturnBaseEntry = e.entryType === "base" && (e.baseRole === "end" || e.actionMode === "return_standby" || idx > 0);

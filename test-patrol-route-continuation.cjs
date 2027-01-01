@@ -40,6 +40,7 @@ function createFixture(lastName = "黄田站", visits = null, setup = false) {
         this.children.splice(this.children.indexOf(reference), 0, child);
       },
       setAttribute(key, value) { this.attrs[key] = value; },
+      focus() {},
       addEventListener(key, callback) { this.events[key] = callback; },
       set textContent(value) { this.text = String(value); this.children = []; },
       get textContent() { return (this.text || "") + this.children.map(child => child.textContent).join(""); },
@@ -195,7 +196,12 @@ assert.match(failure.toasts.at(-1), /未能保存/);
 const unconfigured = createFixture();
 const readRuns = unconfigured.app.CustomDB.getPatrolRouteRuns;
 unconfigured.app.CustomDB.getPatrolRouteRuns = () => readRuns().map(run => {
-  if (run.status === "active") run.entries.at(-1).name = "缺少路线配置的站点";
+  if (run.status === "active") {
+    const station = run.entries.at(-1);
+    station.name = "缺少路线配置的站点";
+    delete station.stake;
+    delete station.stakeM;
+  }
   return run;
 });
 unconfigured.button(continueText).events.click();
@@ -425,5 +431,74 @@ for (const file of ["js/data/custom-db.js", "js/modules/numeric-inputs.js", "js/
   assert.equal(fs.readFileSync(path.join(__dirname, file), "utf8").includes("(" + "?<!"), false, file);
 }
 console.log("PASS: 跨高速站与服务区快捷回填、桩号持久化、反向多站队列、配置隔离、无负向后行断言");
+
+for (const model of [
+  { stakes: ["K105", "K104", "103.0", "K102"], suffix: "递减", preset: 103500, manual: null },
+  { stakes: ["K102", "K103", "104.0", "K105"], suffix: "递增", preset: 104500, manual: "103.5" }
+]) {
+  const fixture = createFixture(undefined, null, true);
+  fixture.button("开始巡查").events.click();
+  const config = fixture.app.CustomDB;
+  const original = fixture.ui.getActiveRun();
+  const names = ["站A", "站B", "站C", "站D"];
+  const template = {
+    id: "test-stakes-" + model.suffix,
+    name: "占位主线路线",
+    squadId: original.squadId,
+    nodes: names.map((name, i) => ({
+      name, nodeType: "toll_gate", defaultAction: "pass", outDirection: "down", stake: model.stakes[i]
+    }))
+  };
+  assert.ok(config.savePatrolRouteTemplate(template));
+  const prepared = fixture.ui.createRunFromTemplate(template, original);
+  prepared.id = original.id;
+  prepared.entries[0].arrivedAt = original.startedAt;
+  prepared.entries[0].direction = prepared.entries[1].direction = "广州方向";
+  assert.ok(config.savePatrolRouteRun(prepared));
+  fixture.advanceMinutes(20);
+  fixture.render();
+
+  const crossName = "占位跨线互通";
+  assert.ok(config.saveTollGateRule({ name: crossName, crossHighwayUturn: true, uturnStake: "", anchorStakeM: model.preset }));
+  fixture.button("插入").events.click();
+  const modal = fixture.modal();
+  fixture.find(modal.bodyEl, node => node.tag === "button" && node.textContent === crossName + "跨高速").events.click();
+  const input = fixture.find(modal.bodyEl, node => node.tag === "input" && node.placeholder.includes("2690.5"));
+  assert.equal(config.parsePatrolStakeM(input.value), model.preset);
+  if (model.manual) {
+    input.value = "不能识别的桩号";
+    input.events.input({});
+    assert.equal(input.attrs["aria-invalid"], "true");
+    assert.match(modal.bodyEl.textContent, /主线桩号格式无效/);
+    const beforeInvalid = fixture.writes();
+    modal.footerEl.events.click();
+    assert.equal(fixture.writes(), beforeInvalid);
+    assert.equal(fixture.modal(), modal);
+    input.value = model.manual;
+    input.events.input({});
+  }
+  assert.equal(input.attrs["aria-invalid"], "false");
+  assert.match(modal.bodyEl.textContent, /已识别主线桩号：K103\+500/);
+  modal.footerEl.events.click();
+  const storedTurn = pendingList(fixture)[0];
+  assert.equal(storedTurn.name, crossName);
+  assert.equal(storedTurn.uturnStake, "K103+500");
+  assert.equal(config.parsePatrolStakeM(storedTurn.uturnStake), 103500);
+  assert.match(fixture.host.textContent, /已识别主线桩号：K103\+500/);
+
+  fixture.button("确认到达并复制").events.click();
+  fixture.flush();
+  assert.deepEqual(pendingNames(fixture), ["站C", "站D"], model.suffix + "路线必须排除车尾的站B");
+  const remaining = fixture.ui.evaluateReturnToBaseGate(fixture.ui.getActiveRun(), fixture.ui.buildRequiredStopKeys(template.nodes), {});
+  assert.ok(remaining.pendingStopKeys.some(key => key.includes("站B")));
+  assert.equal(fixture.ui.getActiveRun().entries.find(e => e.name === crossName).uturnStake, "K103+500");
+  assert.match(fixture.host.textContent, /最近：.*占位跨线互通.*已识别主线桩号：K103\+500/);
+  const beforeRender = fixture.writes();
+  fixture.render();
+  fixture.flush();
+  assert.equal(fixture.writes(), beforeRender, model.suffix + "路线纯渲染零写盘");
+}
+assert.equal(fs.readFileSync(path.join(__dirname, "css/styles.css"), "utf8").includes("(" + "?<!"), false);
+console.log("PASS: 递增与递减模板均排除上游站B、规则桩号与手改桩号全链透传、异常格式阻止保存、已识别桩号回显、零写盘渲染");
 
 console.log("PASS: 双项目规划、第 2 趟方向徽章、多站续巡、打卡保留队列、跳过队尾、掉头重排、提前归队与结束、纯渲染零写盘");
