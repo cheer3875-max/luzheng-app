@@ -10518,3 +10518,74 @@ body:has(.modal-root > *) #global-fab {
   font-size: 12px;
   white-space: nowrap;
 }
+
+/* 监控群快发的两列时效与可换行多选胶囊 */
+.qr-monitor-fast,
+.qr-monitor-fast .section-stack,
+.qr-monitor-fast .form-group,
+.qr-monitor-fast .form-control {
+  min-width: 0;
+}
+
+.qr-monitor-fast .qr-monitor-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  align-items: start;
+}
+
+.qr-monitor-fast .qr-monitor-time {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.qr-monitor-fast .qr-monitor-time > input {
+  flex: 1 1 0;
+  width: 0;
+  padding-inline: 6px;
+}
+
+.qr-monitor-fast .qr-monitor-time > button {
+  flex: 0 0 auto;
+  padding-inline: 7px;
+}
+
+.qr-monitor-fast .qr-monitor-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.qr-monitor-fast .qr-monitor-wrap > button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.qr-monitor-fast .qr-monitor-block,
+.qr-monitor-fast .qr-monitor-unit {
+  display: grid;
+  gap: 8px;
+}
+
+.qr-monitor-fast .qr-monitor-unit {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px;
+}
+
+.qr-monitor-fast .qr-monitor-unit[hidden] {
+  display: none;
+}
+
+.qr-monitor-fast button[aria-pressed="true"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.qr-monitor-fast .qr-monitor-error:not(:empty) {
+  color: var(--danger, #da4343);
+}

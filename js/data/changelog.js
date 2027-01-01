@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.159";
+  const APP_VERSION = "v2.6.160";
   const CHANGELOG = [
+    {
+      version: "v2.6.160",
+      date: "2027-01-01",
+      type: "patch",
+      major: false,
+      items: [
+        "监控群快发支持多辆联动车、车道封控和解封、单位到离场及本班四项时效。",
+        "手编正文可追加变动或撤销重新生成，未发草稿可恢复，发群历史支持带原记录转终报。"
+      ]
+    },
     {
       version: "v2.6.159",
       date: "2027-01-01",

@@ -1354,7 +1354,7 @@
     if (!entry || !entry.text) return;
     try {
       const list = loadMonitorSendHistory().filter(function (x) {
-        return x && x.text !== entry.text;
+        return x && (x.text !== entry.text || ["orgId", "projectId", "squadId"].some(key => x[key] !== entry[key]));
       });
       list.unshift(Object.assign({ id: "msh_" + Date.now(), sentAt: nowHHMM() }, entry));
       if (global.localStorage) {
@@ -1366,6 +1366,16 @@
     } catch (_) {}
   }
 
+  // 事件续报与发群历史共用同一份结构化状态。
+  function monitorRecord(payload, text, timing, eventId) {
+    const { sendType, label, direction, stake, position, plate, vehicleType, rescuePlate, laneControl, unitTimelines } = payload;
+    const scope = App.ProjectConfig && App.ProjectConfig.getScopeFilter ? App.ProjectConfig.getScopeFilter() : {};
+    return Object.assign({ sendType, label, direction, stake, position, plate, vehicleType, rescuePlate,
+      laneControl, unitTimelines, reportTiming: timing, text,
+      monitorState: Object.assign({}, payload.monitorState, { text, eventId, reportTiming: timing, undo: null })
+    }, scope);
+  }
+
   function loadLastRescuePlate() {
     try {
       return global.localStorage ? String(global.localStorage.getItem(LAST_RESCUE_PLATE_KEY) || "").trim().toUpperCase() : "";
@@ -1374,9 +1384,104 @@
     }
   }
 
+  const MONITOR_DRAFT_KEY = "luzheng_monitor_unsent_v1";
+  const LANE_NAMES = { 1: "第一车道", 2: "第二车道", 3: "第三车道", 4: "第四车道", emergency: "应急车道" };
+
+  function splitMonitorPlates(value) {
+    return Array.from(new Set((Array.isArray(value) ? value : [value]).flatMap(function (entry) {
+      return String(entry || "").replace(/['’‘]/g, "").toUpperCase().split(/[、,，\s]+/).filter(Boolean);
+    })));
+  }
+
+  function normalizeMonitorTime(value) {
+    return App.NumericInputs.parseCompactTime(String(value || "").trim()) || "";
+  }
+
+  function normalizeLaneControl(value, fallbackCount) {
+    const raw = value || {};
+    const laneCount = [3, 4].includes(raw.laneCount) ? raw.laneCount : (fallbackCount === 4 ? 4 : 3);
+    const main = Array.from({ length: laneCount }, (_, i) => i + 1);
+    const valid = main.concat("emergency");
+    const closedLanes = valid.filter(lane => Array.isArray(raw.closedLanes) && raw.closedLanes.includes(lane));
+    const fullClosure = raw.fullClosure === true;
+    const passableLanes = fullClosure ? [] : valid.filter(function (lane) {
+      return !closedLanes.includes(lane) && (Array.isArray(raw.passableLanes)
+        ? raw.passableLanes.includes(lane) : (closedLanes.length > 0 && lane !== "emergency"));
+    });
+    return { laneCount, mode: raw.mode === "reopened" ? "reopened" : "control", closedLanes, passableLanes, fullClosure };
+  }
+
+  function describeLaneControl(lanes) {
+    const closed = lanes.closedLanes.map(lane => LANE_NAMES[lane]).join("、");
+    const passable = lanes.passableLanes.map(lane => LANE_NAMES[lane]).join("、");
+    if (lanes.mode === "reopened") {
+      return (lanes.fullClosure ? "解除主线全封闭，" : (closed ? "解封" + closed + "，" : "")) + "现场恢复正常通行";
+    }
+    if (lanes.fullClosure) return "主线临时全封闭，交通中断";
+    return [closed && "封闭" + closed, passable && passable + "可通行"].filter(Boolean).join("，");
+  }
+
+  function normalizeUnitTimelines(value) {
+    if (!Array.isArray(value)) return [];
+    return value.filter(row => row && typeof row.unit === "string" && row.unit.trim()).map(row => ({
+      unit: row.unit.trim(), plates: splitMonitorPlates(row.plates),
+      arrivedAt: normalizeMonitorTime(row.arrivedAt), departedAt: normalizeMonitorTime(row.departedAt)
+    }));
+  }
+
+  function describeUnitTimes(row) {
+    const unit = row.unit + (row.plates.length ? "（" + row.plates.join("、") + "）" : "");
+    return [row.arrivedAt && toChineseTime(row.arrivedAt) + unit + "已到场。",
+      row.departedAt && toChineseTime(row.departedAt) + unit + "已离开现场。"].filter(Boolean);
+  }
+
+  function monitorDraftKey(shift, pre) {
+    const project = App.ProjectConfig;
+    const scope = project && project.getScopeFilter ? project.getScopeFilter() : {};
+    return MONITOR_DRAFT_KEY + ":" + JSON.stringify([
+      scope.orgId, scope.projectId, scope.squadId, shift.shiftDate || App.Utils.formatDateOnly(new Date()), shift.shiftKey,
+      pre.existingIssue && pre.existingIssue.id || "", pre.direction || "", pre.stake || "", pre.sendType || ""
+    ]);
+  }
+
+  function readMonitorDraft(key) {
+    try {
+      const draft = JSON.parse(global.localStorage.getItem(key) || "null");
+      return draft && typeof draft === "object" && !Array.isArray(draft) ? draft : null;
+    } catch (_) { return null; }
+  }
+
+  function persistMonitorDraft(key, data) {
+    try {
+      if (App.Storage.isMainDataProtected && App.Storage.isMainDataProtected()) return;
+      if (data) global.localStorage.setItem(key, JSON.stringify(data));
+      else global.localStorage.removeItem(key);
+    } catch (_) {}
+  }
+
+  function defaultMonitorLaneCount(cfg, stake) {
+    const project = App.ProjectConfig;
+    const context = project && project.getActiveProjectContext ? project.getActiveProjectContext() : null;
+    const risk = App.Modules && App.Modules["construction-risk-engine"];
+    const scope = context && context.activeSquad;
+    const configured = Number(cfg.defaultLaneCount || (scope && (scope.defaultLaneCount || scope.laneCount)));
+    const policy = scope && scope.laneCountZones || context && context.config && context.config.laneCountZones;
+    const meters = App.CustomDB && App.CustomDB.parsePatrolStakeM ? App.CustomDB.parsePatrolStakeM(stake) : null;
+    if (risk && risk.resolveLaneCount && risk.getRiskConfig && (Array.isArray(policy) || Number.isFinite(meters))) {
+      const line = project && project.resolveConstructionLine ? project.resolveConstructionLine("", stake, context && context.config) : "";
+      const segments = scope && scope.segments || [];
+      const withinScope = Number.isFinite(meters) && segments.some(segment =>
+        segment.lineCode === line && meters >= segment.startM && meters <= segment.endM);
+      const zones = policy || (withinScope ? undefined : []);
+      const config = risk.getRiskConfig(Object.assign({ defaultLaneCount: configured === 4 ? 4 : 3 }, zones ? { laneCountZones: zones } : {}));
+      return risk.resolveLaneCount(meters, meters, config, line).laneCount === 4 ? 4 : 3;
+    }
+    return configured === 4 ? 4 : 3;
+  }
+
   const MONITOR_PLACEHOLDERS = [
     "{时间}", "{方向}", "{桩号}", "{车道}", "{车牌}", "{车型}", "{物品}", "{数量}",
-    "{原因}", "{人员}", "{联动}", "{拯救车牌}", "{处置}"
+    "{原因}", "{人员}", "{联动}", "{拯救车牌}", "{处置}", "{车道管控}"
   ];
 
   function loadCustomMonitorTemplates() {
@@ -1599,7 +1704,44 @@
    * - 支持协同单位多选（粤运拯救/高速交警/养护/120/消防），勾选粤运拯救自动展开本中队拯救车牌快选
    * - 支持用户自定义话术模板（占位符自动替换，持久化至 luzheng_monitor_templates_v1）
    */
-  function renderMonitorGroupPanel(host, shift, dirs, pre) {
+  function makeMonitorButton(label, onClick) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-sm btn-outline";
+    button.textContent = label;
+    button.addEventListener("click", onClick);
+    return button;
+  }
+
+  function monitorTimeField(label, date, onChange) {
+    const row = document.createElement("div");
+    row.className = "qr-monitor-time";
+    const input = document.createElement("input");
+    input.type = "text";
+    input.inputMode = "numeric";
+    input.className = "form-control";
+    input.placeholder = "HH:mm";
+    input.setAttribute("aria-label", label);
+    const hint = document.createElement("small");
+    hint.className = "qr-monitor-error";
+    App.NumericInputs.bindTimeField(input, { baseDate: date, hintEl: hint });
+    let composing = false;
+    input.addEventListener("compositionstart", () => { composing = true; });
+    input.addEventListener("compositionend", () => { composing = false; onChange(); });
+    input.addEventListener("change", onChange);
+    row.appendChild(input);
+    row.appendChild(makeMonitorButton("此刻", function () {
+      if (composing) return;
+      input.value = nowHHMM();
+      hint.textContent = "";
+      onChange();
+    }));
+    const group = App.UI.createFormGroup(label, row);
+    group.appendChild(hint);
+    return { wrap: group, input: input, composing: () => composing };
+  }
+
+  function renderMonitorGroupPanel(host, shift, dirs, pre, responseActions) {
     const activePatrolCtx = App.PatrolRouteUI && typeof App.PatrolRouteUI.deriveCurrentPatrolContext === "function"
       ? App.PatrolRouteUI.deriveCurrentPatrolContext()
       : null;
@@ -1613,6 +1755,12 @@
     let sendType = (pre && pre.sendType) || "obstacle"; // "obstacle" | "brokenVehicle" | "accidentInit" | "accidentEnd" | "pedestrian" | "parking" | "bridge"
     let qtyVal = 1;
     let manualEdited = false;
+    let acknowledged;
+    let undo;
+    let manualLaneCount = false;
+    let monitorEventId = pre.existingIssue && pre.existingIssue.id || "";
+    const timelineState = new Map();
+    const timelineRows = new Map();
     let activeTplId = ""; // "" 表示内置默认话术
 
     // 细分状态：车牌/车型/故障原因/人员/协同单位/拯救车牌/处置方式/事故伤亡路产
@@ -1622,11 +1770,21 @@
     let disposalVal = "路政已清理完毕";
     let accidentImpactVal = "无人员伤亡，有路产损坏（稍后电话上报）";
     let bridgeStatusVal = "桥面及附属设施正常";
-    let rescuePlateVal = loadLastRescuePlate();
+    let rescuePlates = splitMonitorPlates(loadLastRescuePlate());
     let selectedUnits = new Set(); // "粤运拯救" | "高速交警" | "养护单位" | "120" | "消防"
 
     const sqCfg = App.Storage && typeof App.Storage.loadSquadSettings === "function" ? App.Storage.loadSquadSettings() : {};
-    const rescueInfo = getOrderedRescueVehicles(sqCfg.squadName || "三中队");
+    const rescueMap = sqCfg.rescueVehiclesBySquad || {};
+    const rescueList = rescueMap[sqCfg.squadName] || resolveConfiguredRescueList(rescueMap, sqCfg.squadName) ||
+      resolveConfiguredRescueList(RESCUE_VEHICLES_BY_SQUAD, sqCfg.squadName);
+    const rescueCandidates = splitMonitorPlates(rescueList && rescueList.plates);
+    let laneControl = normalizeLaneControl(null, defaultMonitorLaneCount(sqCfg, pre.stake));
+
+    function resolveConfiguredRescueList(map, squadName) {
+      const name = String(squadName || "").trim();
+      const match = Object.keys(map).find(key => key && name.includes(key));
+      return match ? map[match] : null;
+    }
 
     const POS_OPTIONS = [
       { label: "一道/超车", value: "第一车道" },
@@ -1649,6 +1807,7 @@
       brokenVehicle: App.CustomDB ? App.CustomDB.getList("disposalBroken") : ["现场围蔽警戒", "司机自修暂不拖车", "已自行驶离", "已由拯救拖离现场"]
     };
     const ACCIDENT_IMPACTS = [
+      "无人员伤亡，有路产损坏",
       "无人员伤亡，有路产损坏（稍后电话上报）",
       "无人员伤亡，无路产损坏",
       "有人员受伤，已通知120"
@@ -1727,7 +1886,10 @@
     const timeRowWrap = document.createElement("div");
     timeRowWrap.style.cssText = "display:flex;gap:6px;align-items:center;";
     const timeIn = document.createElement("input");
-    timeIn.type = "time";
+    timeIn.type = "text";
+    timeIn.inputMode = "numeric";
+    timeIn.setAttribute("aria-label", "发报时间");
+    App.NumericInputs.bindTimeField(timeIn, { baseDate: shift.shiftDate });
     timeIn.className = "form-control";
     timeIn.style.flex = "1";
     timeIn.value = nowHHMM();
@@ -1738,13 +1900,12 @@
     nowTimeBtn.textContent = "此刻";
     nowTimeBtn.addEventListener("click", function () {
       timeIn.value = nowHHMM();
-      manualEdited = false;
       refreshMonitorText();
     });
     timeRowWrap.appendChild(timeIn);
     timeRowWrap.appendChild(nowTimeBtn);
     const rowTop = document.createElement("div");
-    rowTop.className = "form-row-2";
+    rowTop.className = "qr-monitor-two";
     rowTop.appendChild(App.UI.createFormGroup("行驶方向", dirChipRow));
     rowTop.appendChild(App.UI.createFormGroup("时间", timeRowWrap));
     host.appendChild(rowTop);
@@ -1798,7 +1959,6 @@
       b.addEventListener("click", function () {
         qtyVal = n;
         qtyNumIn.value = String(n);
-        manualEdited = false;
         renderMonitorChips();
         refreshMonitorText();
       });
@@ -1814,7 +1974,6 @@
     qtyNumIn.value = "1";
     qtyNumIn.addEventListener("input", function () {
       qtyVal = Math.max(1, Number(qtyNumIn.value) || 1);
-      manualEdited = false;
       renderMonitorChips();
       refreshMonitorText();
     });
@@ -1879,14 +2038,17 @@
     const disposalGroup = App.UI.createFormGroup("处置情况", disposalRow);
     host.appendChild(disposalGroup);
 
-    // 7. 联动单位（多选胶囊）+ 粤运拯救车牌快选（勾选粤运拯救自动展开）
+    const lanePanel = document.createElement("div");
+    lanePanel.className = "qr-monitor-block";
+    const laneGroup = App.UI.createFormGroup("封闭车道 / 可通行车道", lanePanel);
+    host.appendChild(laneGroup);
+
+    // 7. 联动单位与各自时效。已挂载的时间输入始终复用。
     const unitRow = document.createElement("div");
     unitRow.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;";
     const unitGroup = App.UI.createFormGroup("协同 / 联动单位（可多选）", unitRow);
-    const rescueBox = document.createElement("div");
-    rescueBox.style.cssText = "margin-top:6px;padding:8px;border-radius:10px;border:1px solid var(--border);background:var(--bg-subtle);";
     const rescueChipRow = document.createElement("div");
-    rescueChipRow.className = "chip-scroll-x";
+    rescueChipRow.className = "qr-monitor-wrap";
     rescueChipRow.style.marginBottom = "6px";
     const rescuePlateIn = document.createElement("input");
     rescuePlateIn.type = "text";
@@ -1895,20 +2057,21 @@
     rescuePlateIn.setAttribute("autocomplete", "off");
     rescuePlateIn.setAttribute("autocorrect", "off");
     rescuePlateIn.setAttribute("spellcheck", "false");
-    rescuePlateIn.placeholder = "选点上方拯救车牌或手动输入（选填）";
-    rescueBox.appendChild(rescueChipRow);
-    rescueBox.appendChild(rescuePlateIn);
-    unitGroup.appendChild(rescueBox);
+    rescuePlateIn.placeholder = "多台车牌可用顿号、逗号或空格分隔";
+    rescuePlateIn.setAttribute("aria-label", "联动车牌");
+    const timelines = document.createElement("div");
+    timelines.className = "qr-monitor-block";
+    unitGroup.appendChild(timelines);
     host.appendChild(unitGroup);
 
     // 8. 自定义话术模板栏 + 预览文本框
     const tplHeader = document.createElement("div");
-    tplHeader.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;";
+    tplHeader.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;";
     const tplTitle = document.createElement("span");
     tplTitle.style.cssText = "font-size:12px;font-weight:700;color:var(--text-sub);";
     tplTitle.textContent = "话术模板（点选切换）";
     const tplOpsWrap = document.createElement("div");
-    tplOpsWrap.style.cssText = "display:flex;align-items:center;gap:6px;flex-shrink:0;";
+    tplOpsWrap.className = "qr-monitor-wrap";
     if (App.CustomDB && typeof App.CustomDB.openManagerModal === "function") {
       const manageDbTagsBtn = document.createElement("button");
       manageDbTagsBtn.type = "button";
@@ -1937,17 +2100,212 @@
     msgTa.className = "form-control";
     msgTa.rows = 3;
     msgTa.style.cssText = "font-size:16px;line-height:1.55;min-height:96px;";
+    msgTa.setAttribute("aria-label", "快发正文");
+    let bodyComposing = false;
+    msgTa.addEventListener("compositionstart", () => { bodyComposing = true; manualEdited = true; });
+    msgTa.addEventListener("compositionend", () => { bodyComposing = false; paintBodyGuard(); });
     msgTa.addEventListener("input", function () {
       manualEdited = true;
+      paintBodyGuard();
     });
     const statHintBar = document.createElement("div");
     statHintBar.style.cssText = "font-size:12px;color:var(--primary,#1D4ED8);font-weight:600;margin-top:4px;";
+
+    const snippets = document.createElement("div");
+    snippets.className = "qr-monitor-wrap";
+    ["车辆已拖离现场", "伤者已送医", "现场清理完毕", "移交交警跟进", "后方缓行约_公里"].forEach(function (text) {
+      snippets.appendChild(makeMonitorButton(text, () => appendLines([toChineseTime(nowHHMM()) + text + "。"])));
+    });
+    const guardRow = document.createElement("div");
+    guardRow.className = "qr-monitor-wrap";
+    const guardStatus = document.createElement("small");
+    guardStatus.className = "text-muted";
+    guardStatus.setAttribute("aria-live", "polite");
+    const appendChange = makeMonitorButton("追加变动到末尾", appendChangedFields);
+    const regenerate = makeMonitorButton("按上方重新生成", function () {
+      if (bodyComposing) return;
+      undo = { text: msgTa.value, manual: manualEdited, acknowledged: acknowledged };
+      manualEdited = false;
+      refreshMonitorText();
+    });
+    const undoButton = makeMonitorButton("撤销", function () {
+      if (!undo || bodyComposing) return;
+      msgTa.value = undo.text;
+      manualEdited = undo.manual;
+      acknowledged = undo.acknowledged;
+      undo = null;
+      paintBodyGuard();
+    });
+    guardRow.appendChild(appendChange);
+    guardRow.appendChild(regenerate);
+    guardRow.appendChild(undoButton);
+
+    function paintBodyGuard() {
+      guardStatus.textContent = manualEdited ? "正文已手动编辑，表单变动不会覆盖" : "正文随表单自动更新";
+      appendChange.disabled = !manualEdited;
+      undoButton.disabled = !undo;
+    }
+
+    function appendLines(lines) {
+      if (bodyComposing || !lines.length) return;
+      const current = msgTa.value.trimEnd();
+      const unique = Array.from(new Set(lines.filter(line => line && !current.includes(line))));
+      if (unique.length) msgTa.value = [current].filter(Boolean).concat(unique).join("\n");
+      manualEdited = true;
+      paintBodyGuard();
+    }
+
+    function timelineSnapshot() {
+      return normalizeUnitTimelines(Array.from(selectedUnits).map(function (unit) {
+        const row = timelineState.get(unit) || {};
+        return { unit, plates: unit === "粤运拯救" ? rescuePlates : row.plates,
+          arrivedAt: row.arrivedAt, departedAt: row.departedAt };
+      }));
+    }
+
+    function paintRescueChips() {
+      rescueChipRow.querySelectorAll("button").forEach(function (button) {
+        const active = rescuePlates.includes(button.textContent);
+        button.classList.toggle("is-dir", active);
+        button.setAttribute("aria-pressed", String(active));
+      });
+    }
+
+    let plateComposing = false;
+    rescuePlateIn.addEventListener("compositionstart", () => { plateComposing = true; });
+    rescuePlateIn.addEventListener("compositionend", function () { plateComposing = false; readRescueInput(); });
+    rescuePlateIn.addEventListener("input", function (event) {
+      if (!plateComposing && !event.isComposing) readRescueInput();
+    });
+    rescuePlateIn.addEventListener("blur", function () {
+      if (plateComposing) return;
+      readRescueInput();
+      rescuePlateIn.value = rescuePlates.join("、");
+    });
+    function readRescueInput() {
+      rescuePlates = splitMonitorPlates(rescuePlateIn.value);
+      paintRescueChips();
+      refreshMonitorText();
+    }
+    rescueCandidates.forEach(function (plate) {
+      const chip = makeMonitorButton(plate, function () {
+        if (plateComposing) return;
+        rescuePlates = rescuePlates.includes(plate)
+          ? rescuePlates.filter(value => value !== plate)
+          : rescuePlates.concat(plate);
+        rescuePlateIn.value = rescuePlates.join("、");
+        paintRescueChips();
+        refreshMonitorText();
+      });
+      chip.className = "quick-tag-btn";
+      rescueChipRow.appendChild(chip);
+    });
+
+    function ensureTimelineRow(unit) {
+      if (timelineRows.has(unit)) return timelineRows.get(unit);
+      const row = document.createElement("div");
+      row.className = "qr-monitor-unit";
+      const title = document.createElement("strong");
+      title.textContent = unit;
+      row.appendChild(title);
+      const grid = document.createElement("div");
+      grid.className = "qr-monitor-two";
+      const arrival = monitorTimeField(unit + "到场", shift.shiftDate, changed);
+      const departure = monitorTimeField(unit + "离开（选填）", shift.shiftDate, changed);
+      const initial = timelineState.get(unit) || {};
+      arrival.input.value = initial.arrivedAt || "";
+      departure.input.value = initial.departedAt || "";
+      grid.appendChild(arrival.wrap);
+      grid.appendChild(departure.wrap);
+      row.appendChild(grid);
+      function changed() {
+        if (arrival.composing() || departure.composing()) return;
+        const previous = timelineState.get(unit) || {};
+        timelineState.set(unit, Object.assign({}, previous, {
+          arrivedAt: normalizeMonitorTime(arrival.input.value), departedAt: normalizeMonitorTime(departure.input.value)
+        }));
+        refreshMonitorText();
+      }
+      row.appendChild(makeMonitorButton("+ 追加", function () {
+        if (arrival.composing() || departure.composing()) return;
+        changed();
+        const selected = timelineSnapshot().find(item => item.unit === unit);
+        const lines = selected ? describeUnitTimes(selected) : [];
+        if (!lines.length) App.UI.showToast("请先填写有效的到场或离开时间", "warning");
+        else appendLines(lines);
+      }));
+      if (unit === "粤运拯救") {
+        if (rescueCandidates.length) row.appendChild(rescueChipRow);
+        row.appendChild(rescuePlateIn);
+      }
+      timelineRows.set(unit, { row, arrival, departure });
+      timelines.appendChild(row);
+      return timelineRows.get(unit);
+    }
+
+    function paintTimelines() {
+      selectedUnits.forEach(ensureTimelineRow);
+      timelineRows.forEach(({ row }, unit) => { row.hidden = !selectedUnits.has(unit); });
+      paintRescueChips();
+    }
+
+    function setLanes(patch, derive) {
+      laneControl = normalizeLaneControl(Object.assign({}, laneControl, patch,
+        derive ? { passableLanes: undefined } : {}));
+      paintLanes();
+      refreshMonitorText();
+    }
+
+    function paintLanes() {
+      lanePanel.textContent = "";
+      function group(title, choices) {
+        const holder = document.createElement("div");
+        holder.className = "qr-monitor-wrap";
+        choices.forEach(function ([name, active, action, disabled]) {
+          const option = makeMonitorButton(name, action);
+          option.setAttribute("aria-pressed", String(active));
+          option.classList.toggle("is-active", active);
+          option.disabled = Boolean(disabled);
+          holder.appendChild(option);
+        });
+        lanePanel.appendChild(App.UI.createFormGroup(title, holder));
+      }
+      const main = Array.from({ length: laneControl.laneCount }, (_, i) => i + 1);
+      group("车道数", [3, 4].map(n => [n + "车道", n === laneControl.laneCount, function () {
+        manualLaneCount = true;
+        setLanes({ laneCount: n }, true);
+      }]));
+      group("管控模式", [["占道管控", laneControl.mode === "control", () => setLanes({ mode: "control" })],
+        ["已解封恢复", laneControl.mode === "reopened", function () {
+          responseActions.prefillRecovery();
+          setLanes({ mode: "reopened" });
+        }]]);
+      const available = main.concat("emergency");
+      group("封闭 / 占用车道", available.map(lane => [
+        LANE_NAMES[lane], laneControl.closedLanes.includes(lane), function () {
+          const next = laneControl.closedLanes.includes(lane)
+            ? laneControl.closedLanes.filter(value => value !== lane) : laneControl.closedLanes.concat(lane);
+          setLanes({ closedLanes: next, fullClosure: false }, true);
+        }
+      ]).concat([["主线全封闭", laneControl.fullClosure, () => setLanes({ fullClosure: !laneControl.fullClosure }, true)]]));
+      if (laneControl.mode === "control") {
+        group("可通行车道", available.map(lane => [
+          LANE_NAMES[lane], laneControl.passableLanes.includes(lane), function () {
+            setLanes({ passableLanes: laneControl.passableLanes.includes(lane)
+              ? laneControl.passableLanes.filter(value => value !== lane) : laneControl.passableLanes.concat(lane) });
+          }, laneControl.fullClosure || laneControl.closedLanes.includes(lane)
+        ]));
+      }
+    }
 
     const previewWrap = document.createElement("div");
     previewWrap.className = "form-group";
     previewWrap.appendChild(tplHeader);
     previewWrap.appendChild(tplChipRow);
+    previewWrap.appendChild(App.UI.createFormGroup("常用处置节点", snippets));
     previewWrap.appendChild(msgTa);
+    previewWrap.appendChild(guardStatus);
+    previewWrap.appendChild(guardRow);
     previewWrap.appendChild(statHintBar);
     host.appendChild(previewWrap);
 
@@ -1963,7 +2321,9 @@
     host.appendChild(histDetails);
 
     function renderSendHistory() {
-      const list = loadMonitorSendHistory();
+      const project = App.ProjectConfig;
+      const scope = project && project.getScopeFilter ? project.getScopeFilter() : null;
+      const list = loadMonitorSendHistory().filter(item => item && (!scope || !project.matchesScope || project.matchesScope(item, scope)));
       histSummary.textContent = "最近发群历史（" + list.length + " 条 · 支持重发/转终报）";
       histDetails.style.display = list.length > 0 ? "" : "none";
       histListWrap.textContent = "";
@@ -1982,37 +2342,28 @@
         recopyBtn.style.cssText = "min-height:34px;padding:0 11px;font-size:12.5px;";
         recopyBtn.textContent = "重发复制";
         recopyBtn.addEventListener("click", function () {
+          if (it.monitorState) {
+            responseActions.restore(it.reportTiming);
+            restore(Object.assign({}, it.monitorState, { text: it.text, isManualEdited: true, acknowledged: null, undo: null }), false);
+          } else restore(it, false);
           App.Utils.copyText(it.text || "").then(function (ok) {
             App.UI.showToast(ok ? "已重新复制该条发群话术" : "复制失败", ok ? "success" : "warning");
           });
         });
         ops.appendChild(recopyBtn);
-        if (it.sendType === "brokenVehicle" || it.sendType === "accidentInit") {
+        if (it.sendType === "brokenVehicle" || it.sendType === "accidentInit" ||
+            (it.laneControl && it.laneControl.mode === "control" && describeLaneControl(normalizeLaneControl(it.laneControl)))) {
           const endBtn = document.createElement("button");
           endBtn.type = "button";
           endBtn.className = "btn btn-sm btn-primary";
           endBtn.style.cssText = "min-height:34px;padding:0 11px;font-size:12.5px;";
           endBtn.textContent = "一键转终报";
           endBtn.addEventListener("click", function () {
-            timeIn.value = nowHHMM();
-            if (it.direction && dirs.indexOf(it.direction) !== -1) dirVal = it.direction;
-            if (it.stake) stakeIn.value = it.stake;
-            if (it.position !== undefined) posVal = it.position;
-            if (it.plate) plateIn.value = it.plate;
-            if (it.vehicleType) vehicleTypeVal = it.vehicleType;
-            if (it.rescuePlate) { rescuePlateVal = it.rescuePlate; rescuePlateIn.value = it.rescuePlate; }
-            if (it.sendType === "brokenVehicle") {
-              applyTypeDefaults("brokenVehicle");
-              disposalVal = "已由拯救拖离现场";
-              selectedUnits.add("粤运拯救");
-            } else {
-              applyTypeDefaults("accidentEnd");
-              selectedUnits.add("粤运拯救");
-            }
-            manualEdited = false;
-            renderMonitorChips();
-            refreshMonitorText();
-            App.UI.showToast("已带入原事件并切换至终报/拖离话术", "success");
+            if (!it.monitorState) { restore(it, false); return; }
+            responseActions.restore(it.reportTiming);
+            responseActions.prefillRecovery(true);
+            restore(it.monitorState, true);
+            App.UI.showToast("已带入原事件并切换至已解封恢复", "success");
           });
           ops.appendChild(endBtn);
         }
@@ -2030,11 +2381,11 @@
     }
 
     function getTemplateVars() {
-      const tCn = toChineseTime(timeIn.value || nowHHMM());
+      const tCn = toChineseTime(normalizeMonitorTime(timeIn.value) || nowHHMM());
       const rawStake = stakeIn.value.trim();
       const normStake = App.Utils && App.Utils.normalizeQuickStake ? App.Utils.normalizeQuickStake(rawStake) : rawStake;
       const unitsArr = Array.from(selectedUnits);
-      const rPlate = rescuePlateVal.trim().toUpperCase();
+      const rPlate = rescuePlates.join("、");
       const unitsText = unitsArr.map(function (u) {
         return (u === "粤运拯救" && rPlate) ? ("粤运拯救（" + rPlate + "）") : u;
       }).join("、");
@@ -2054,12 +2405,13 @@
         人员: peopleText,
         联动: unitsText,
         拯救车牌: rPlate,
-        处置: disposalVal || accidentImpactVal
+        处置: disposalVal || accidentImpactVal,
+        车道管控: describeLaneControl(laneControl)
       };
     }
 
-    function buildMonitorSentence() {
-      const v = getTemplateVars();
+    function buildMonitorSentence(v) {
+      v = v || getTemplateVars();
       // 若用户选中了自定义模板，优先按占位符渲染
       if (activeTplId) {
         const allTpls = loadCustomMonitorTemplates();
@@ -2102,12 +2454,12 @@
 
       if (sendType === "accidentInit") {
         const vehDesc = (v.车牌 ? v.车牌 : "") + v.车型;
-        return v.时间 + "到达" + loc + "，发现" + vehDesc + "发生交通事故，事故发生后车辆停在" + v.车道 + "，" + accidentImpactVal + "，现场暂时封闭" + v.车道 + (v.联动 ? "，" + v.联动 + "已在现场处理。" : "。");
+        return v.时间 + "到达" + loc + "，发现" + vehDesc + "发生交通事故，事故发生后车辆停在" + v.车道 + "，" + accidentImpactVal + (v.车道管控 ? "" : "，现场暂时封闭" + v.车道) + (v.联动 ? "，" + v.联动 + "已在现场处理。" : "。");
       }
 
       if (sendType === "accidentEnd") {
         const rName = v.拯救车牌 ? ("粤运拯救（" + v.拯救车牌 + "）") : (v.联动 || "粤运拯救");
-        return v.时间 + rName + "已将" + loc + (v.车牌 ? v.车牌 : "") + "事故车辆拖离现场，现场解封" + v.车道 + "，事故处理完毕，交通恢复正常。";
+        return v.时间 + rName + "已将" + loc + (v.车牌 ? v.车牌 : "") + "事故车辆拖离现场" + (v.车道管控 ? "。" : "，现场解封" + v.车道 + "，事故处理完毕，交通恢复正常。");
       }
 
       if (sendType === "pedestrian") {
@@ -2142,16 +2494,123 @@
       }
       disposalVal = st.defaultDisposal || "";
       selectedUnits = new Set(st.defaultUnits || []);
-      manualEdited = false;
+    }
+
+    function snapshot() {
+      return {
+        mode: "monitor", sendType, direction: dirVal, position: posVal, stake: stakeIn.value,
+        time: timeIn.value, qty: qtyVal, activeTplId, item: itemIn.value, plate: plateIn.value,
+        vehicleType: vehicleTypeVal, faultReason: faultReasonVal, peopleCount: peopleCountIn.value,
+        peopleStatus: peopleStatusVal, accidentImpact: accidentImpactVal, disposal: disposalVal, bridgeStatus: bridgeStatusVal,
+        rescuePlate: rescuePlates.join("、"), laneControl: normalizeLaneControl(laneControl),
+        unitTimelines: timelineSnapshot(), eventId: monitorEventId, manualLaneCount
+      };
+    }
+
+    function capture() {
+      return Object.assign(snapshot(), { text: msgTa.value, isManualEdited: manualEdited, undo: undo, acknowledged: acknowledged });
+    }
+
+    function restore(state, terminal) {
+      if (!state || !state.laneControl || !Array.isArray(state.unitTimelines)) {
+        if (state && typeof state.text === "string") {
+          msgTa.value = state.text;
+          undo = null;
+          manualEdited = true;
+          acknowledged = currentPreview().delta;
+          paintBodyGuard();
+        }
+        return;
+      }
+      const targetType = terminal && /^accident/.test(state.sendType) ? "accidentEnd" : state.sendType;
+      if (targetType && !SEND_TYPES.some(t => t.key === targetType) && PRESET_TYPE_MAP[targetType]) SEND_TYPES.push(PRESET_TYPE_MAP[targetType]);
+      applyTypeDefaults(targetType);
+      if (dirs.includes(state.direction)) dirVal = state.direction;
+      if (typeof state.position === "string") posVal = state.position;
+      stakeIn.value = state.stake || "";
+      timeIn.value = terminal ? nowHHMM() : normalizeMonitorTime(state.time) || nowHHMM();
+      qtyVal = Number(state.qty) || 1;
+      activeTplId = state.activeTplId || "";
+      itemIn.value = state.item || "";
+      plateIn.value = state.plate || "";
+      vehicleTypeVal = state.vehicleType || vehicleTypeVal;
+      faultReasonVal = state.faultReason || faultReasonVal;
+      peopleCountIn.value = state.peopleCount || "";
+      peopleStatusVal = state.peopleStatus || peopleStatusVal;
+      accidentImpactVal = state.accidentImpact || accidentImpactVal;
+      disposalVal = terminal && /^brokenVehicle/.test(sendType) ? "已由拯救拖离现场" : (state.disposal || "");
+      bridgeStatusVal = state.bridgeStatus || bridgeStatusVal;
+      laneControl = normalizeLaneControl(state.laneControl);
+      manualLaneCount = state.manualLaneCount === true;
+      if (terminal) laneControl.mode = "reopened";
+      timelineState.clear();
+      normalizeUnitTimelines(state.unitTimelines).forEach(row => timelineState.set(row.unit, row));
+      selectedUnits = new Set(timelineState.keys());
+      rescuePlates = splitMonitorPlates(state.rescuePlate || (timelineState.get("粤运拯救") || {}).plates);
+      rescuePlateIn.value = rescuePlates.join("、");
+      monitorEventId = state.eventId || "";
+      timelineRows.forEach(function (fields, unit) {
+        const row = timelineState.get(unit) || {};
+        fields.arrival.input.value = row.arrivedAt || "";
+        fields.departure.input.value = row.departedAt || "";
+      });
+      undo = terminal ? null : state.undo || null;
+      manualEdited = !terminal && state.isManualEdited !== false;
+      if (typeof state.text === "string") msgTa.value = state.text;
+      acknowledged = terminal ? null : state.acknowledged || null;
+      renderMonitorChips();
+      paintLanes();
+      refreshMonitorText();
+      if (manualEdited && !acknowledged) acknowledged = currentPreview().delta;
+    }
+
+    function currentPreview() {
+      const vars = getTemplateVars();
+      const base = buildMonitorSentence(vars);
+      const lane = vars.车道管控;
+      const units = timelineSnapshot();
+      const delta = {
+        key: JSON.stringify([sendType, activeTplId, posVal, dirVal, vars.桩号, vars.时间, vars.车牌, vars.车型,
+          vars.物品, vars.数量, vars.原因, vars.人员, vars.处置, accidentImpactVal, bridgeStatusVal]),
+        base: base, lane: lane, units: units,
+        timings: responseActions.read()
+      };
+      return { delta: delta, text: lane && !base.includes(lane) ? base + "\n" + lane + "。" : base };
+    }
+
+    function appendChangedFields() {
+      if (bodyComposing) return;
+      const next = currentPreview().delta;
+      const previous = acknowledged || {};
+      const lines = [];
+      if (next.key !== previous.key) lines.push(next.base);
+      if (next.lane !== previous.lane && next.lane) lines.push(next.lane + "。");
+      if (JSON.stringify(next.units) !== JSON.stringify(previous.units)) {
+        const units = getTemplateVars().联动;
+        lines.push(units ? "当前联动：" + units + "。" : "当前无已选联动单位。");
+        const prior = new Map((previous.units || []).map(row => [row.unit, row]));
+        next.units.forEach(function (row) {
+          if (JSON.stringify(row) !== JSON.stringify(prior.get(row.unit))) lines.push(...describeUnitTimes(row));
+        });
+      }
+      [["reportedAt", "接报"], ["arrivedAt", "我方到场"], ["reopenedAt", "恢复通行"], ["departedAt", "我方撤离完毕"]].forEach(function ([key, label]) {
+        if (next.timings[key] && next.timings[key] !== (previous.timings || {})[key]) lines.push(toChineseTime(next.timings[key]) + label + "。");
+      });
+      if (!lines.length) App.UI.showToast("暂无待追加的变动", "info");
+      else appendLines(lines);
+      acknowledged = next;
     }
 
     function refreshMonitorText() {
       const normStake = App.Utils && App.Utils.normalizeQuickStake ? App.Utils.normalizeQuickStake(stakeIn.value.trim()) : stakeIn.value.trim();
       const lm = findNearestLandmark(normStake);
       lmHint.textContent = lm ? ("📍 " + normStake + " · " + lm) : (normStake && normStake !== stakeIn.value.trim() ? ("回车/失焦自动补全为：" + normStake) : "示例：输 688 → K2668+800；输 7005 → K2700+500");
-      if (!manualEdited) {
-        msgTa.value = buildMonitorSentence();
+      if (!manualEdited && !bodyComposing && document.activeElement !== msgTa) {
+        const preview = currentPreview();
+        msgTa.value = preview.text;
+        acknowledged = preview.delta;
       }
+      paintBodyGuard();
       const meta = getActiveMeta();
       statHintBar.textContent = "点「复制并记入本班」将同步：" + meta.statDesc.replace("+N", "+" + Math.max(1, Number(qtyVal) || 1));
     }
@@ -2162,7 +2621,6 @@
       const isAccInit = sendType === "accidentInit";
       const showDisposal = Boolean(DISPOSAL_BY_TYPE[sendType]);
       const showUnits = sendType === "obstacle" || isVehMode;
-      const showRescuePicker = showUnits && selectedUnits.has("粤运拯救");
 
       simpleWrap.style.display = isVehMode ? "none" : "flex";
       vehicleWrap.style.display = isVehMode ? "flex" : "none";
@@ -2172,10 +2630,11 @@
       accImpactGroup.style.display = isAccInit ? "" : "none";
       disposalGroup.style.display = showDisposal ? "" : "none";
       unitGroup.style.display = showUnits ? "" : "none";
-      rescueBox.style.display = showRescuePicker ? "" : "none";
+
 
       // 发报类型（读取自定义库 monitorSendTypes）
       SEND_TYPES = buildSendTypesFromCustomDB();
+      if (!SEND_TYPES.some(x => x.key === sendType) && PRESET_TYPE_MAP[sendType]) SEND_TYPES.push(PRESET_TYPE_MAP[sendType]);
       if (!SEND_TYPES.some(function (x) { return x.key === sendType; })) {
         sendType = SEND_TYPES[0].key;
       }
@@ -2217,7 +2676,6 @@
         b.textContent = d.replace("方向", "");
         b.addEventListener("click", function () {
           dirVal = d;
-          manualEdited = false;
           renderMonitorChips();
           refreshMonitorText();
         });
@@ -2233,7 +2691,6 @@
         b.textContent = po.label;
         b.addEventListener("click", function () {
           posVal = po.value;
-          manualEdited = false;
           renderMonitorChips();
           refreshMonitorText();
         });
@@ -2253,7 +2710,6 @@
         b.textContent = bs;
         b.addEventListener("click", function () {
           bridgeStatusVal = bs;
-          manualEdited = false;
           renderMonitorChips();
           refreshMonitorText();
         });
@@ -2267,7 +2723,6 @@
         b.textContent = name;
         b.addEventListener("click", function () {
           itemIn.value = name;
-          manualEdited = false;
           renderMonitorChips();
           refreshMonitorText();
         });
@@ -2283,7 +2738,6 @@
         b.textContent = vt;
         b.addEventListener("click", function () {
           vehicleTypeVal = vt;
-          manualEdited = false;
           renderMonitorChips();
           refreshMonitorText();
         });
@@ -2299,7 +2753,6 @@
         b.textContent = fr;
         b.addEventListener("click", function () {
           faultReasonVal = fr;
-          manualEdited = false;
           renderMonitorChips();
           refreshMonitorText();
         });
@@ -2315,7 +2768,6 @@
         b.textContent = po;
         b.addEventListener("click", function () {
           peopleStatusVal = po;
-          manualEdited = false;
           renderMonitorChips();
           refreshMonitorText();
         });
@@ -2331,7 +2783,6 @@
         b.textContent = imp;
         b.addEventListener("click", function () {
           accidentImpactVal = imp;
-          manualEdited = false;
           renderMonitorChips();
           refreshMonitorText();
         });
@@ -2349,7 +2800,6 @@
           disposalVal = dp;
           if (dp === "通知养护清理") selectedUnits.add("养护单位");
           if (dp === "协同拯救协助清理" || dp === "已由拯救拖离现场") selectedUnits.add("粤运拯救");
-          manualEdited = false;
           renderMonitorChips();
           refreshMonitorText();
         });
@@ -2367,30 +2817,13 @@
         b.addEventListener("click", function () {
           if (selectedUnits.has(u)) selectedUnits.delete(u);
           else selectedUnits.add(u);
-          manualEdited = false;
           renderMonitorChips();
           refreshMonitorText();
         });
         unitRow.appendChild(b);
       });
 
-      // 粤运拯救车牌快选（本中队优先）
-      rescueChipRow.textContent = "";
-      rescueInfo.localPlates.forEach(function (rp) {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "quick-tag-btn" + (rescuePlateVal === rp ? " is-dir" : "");
-        b.style.cssText = "flex-shrink:0;white-space:nowrap;";
-        b.textContent = rp;
-        b.addEventListener("click", function () {
-          rescuePlateVal = rescuePlateVal === rp ? "" : rp;
-          rescuePlateIn.value = rescuePlateVal;
-          manualEdited = false;
-          renderMonitorChips();
-          refreshMonitorText();
-        });
-        rescueChipRow.appendChild(b);
-      });
+      paintTimelines();
 
       // 模板快捷切换胶囊
       tplChipRow.textContent = "";
@@ -2400,7 +2833,6 @@
       defChip.textContent = "默认话术";
       defChip.addEventListener("click", function () {
         activeTplId = "";
-        manualEdited = false;
         renderMonitorChips();
         refreshMonitorText();
       });
@@ -2413,7 +2845,6 @@
         b.textContent = tpl.name;
         b.addEventListener("click", function () {
           activeTplId = tpl.id;
-          manualEdited = false;
           renderMonitorChips();
           refreshMonitorText();
         });
@@ -2440,15 +2871,17 @@
       const meta = getActiveMeta();
       openMonitorTemplateManagerModal(sendType, meta.label, msgTa.value, function (savedId) {
         if (savedId) activeTplId = savedId;
-        manualEdited = false;
         renderMonitorChips();
         refreshMonitorText();
       });
     });
 
     if (App.Utils && typeof App.Utils.bindQuickStakeInput === "function") {
-      App.Utils.bindQuickStakeInput(stakeIn, function () {
-        manualEdited = false;
+      App.Utils.bindQuickStakeInput(stakeIn, function (stake) {
+        if (!manualLaneCount) {
+          const laneCount = defaultMonitorLaneCount(sqCfg, stake || stakeIn.value);
+          if (laneCount !== laneControl.laneCount) setLanes({ laneCount }, true);
+        }
         refreshMonitorText();
       });
     }
@@ -2460,66 +2893,47 @@
     }
 
     function bindImeSafePlateInput(el, onUpdate) {
-      if (!el) return;
       let isComposing = false;
-      el.addEventListener("compositionstart", function () {
-        isComposing = true;
-      });
-      el.addEventListener("compositionend", function () {
+      el.addEventListener("compositionstart", () => { isComposing = true; });
+      el.addEventListener("compositionend", () => {
         isComposing = false;
-        const norm = normalizePlateInput(el.value);
-        if (el.value !== norm) el.value = norm;
-        if (typeof onUpdate === "function") onUpdate(norm);
+        onUpdate();
       });
-      el.addEventListener("input", function (ev) {
-        if (isComposing || (ev && ev.isComposing)) {
-          return;
-        }
-        const norm = normalizePlateInput(el.value);
-        if (el.value !== norm) el.value = norm;
-        if (typeof onUpdate === "function") onUpdate(norm);
+      el.addEventListener("input", function (event) {
+        if (!isComposing && !event.isComposing) onUpdate();
       });
       el.addEventListener("blur", function () {
-        isComposing = false;
-        const norm = normalizePlateInput(el.value);
-        if (el.value !== norm) el.value = norm;
-        if (typeof onUpdate === "function") onUpdate(norm);
+        if (!isComposing) el.value = normalizePlateInput(el.value);
+        onUpdate();
       });
     }
 
     bindImeSafePlateInput(plateIn, function () {
-      manualEdited = false;
-      refreshMonitorText();
-    });
-    bindImeSafePlateInput(rescuePlateIn, function (val) {
-      rescuePlateVal = val;
-      manualEdited = false;
       refreshMonitorText();
     });
     [stakeIn, timeIn, itemIn, peopleCountIn].forEach(function (el) {
-      el.addEventListener("input", function () {
-        manualEdited = false;
-        refreshMonitorText();
-      });
+      bindImeSafePlateInputEvent(el, refreshMonitorText);
     });
 
+    function bindImeSafePlateInputEvent(el, update) {
+      let composing = false;
+      el.addEventListener("compositionstart", () => { composing = true; });
+      el.addEventListener("compositionend", () => { composing = false; update(); });
+      el.addEventListener("input", event => { if (!composing && !event.isComposing) update(); });
+    }
+
     applyTypeDefaults(sendType);
-    rescuePlateIn.value = rescuePlateVal;
+    rescuePlateIn.value = rescuePlates.join("、");
     renderMonitorChips();
+    paintLanes();
     refreshMonitorText();
     renderSendHistory();
 
     return {
-      getText: function () {
-        if (App.Utils && App.Utils.normalizeQuickStake && stakeIn.value.trim()) {
-          const n = App.Utils.normalizeQuickStake(stakeIn.value.trim());
-          if (n !== stakeIn.value.trim()) {
-            stakeIn.value = n;
-            if (!manualEdited) msgTa.value = buildMonitorSentence();
-          }
-        }
-        return msgTa.value.trim();
-      },
+      getText: function () { return msgTa.value.trim(); },
+      capture: capture,
+      restore: restore,
+      refreshText: refreshMonitorText,
       getActionPayload: function () {
         const normStake = App.Utils && App.Utils.normalizeQuickStake ? App.Utils.normalizeQuickStake(stakeIn.value.trim()) : stakeIn.value.trim();
         const meta = getActiveMeta();
@@ -2538,7 +2952,11 @@
           position: posVal,
           plate: cleanPlate,
           vehicleType: vehicleTypeVal,
-          rescuePlate: rescuePlateVal.trim().toUpperCase(),
+          rescuePlate: rescuePlates.join("、"),
+          laneControl: normalizeLaneControl(laneControl),
+          unitTimelines: timelineSnapshot(),
+          eventId: monitorEventId,
+          monitorState: capture(),
           type: typeDesc,
           qty: isVehMode ? 1 : Math.max(1, Number(qtyVal) || 1),
           unit: meta.unit || "处",
@@ -2551,7 +2969,6 @@
         const matched = dirs.find(function (d) { return d.indexOf(String(nextDir).replace("方向", "")) !== -1; });
         if (matched) {
           dirVal = matched;
-          manualEdited = false;
           renderMonitorChips();
           refreshMonitorText();
         }
@@ -2578,7 +2995,7 @@
     let formalText = "";
 
     const body = document.createElement("div");
-    body.className = "section-stack";
+    body.className = "section-stack qr-monitor-fast";
 
     // 已按需求移除「正式快报（事故）」与「简明突发快报」页签，仅保留「监控群快发」
     const modeRow = document.createElement("div");
@@ -2597,7 +3014,16 @@
     const briefHost = document.createElement("div");
     briefHost.style.display = "none";
 
-    const monitorCtrl = renderMonitorGroupPanel(monitorHost, shift, dirs, pre);
+    const draftKey = monitorDraftKey(shift, pre);
+    const unsentDraft = readMonitorDraft(draftKey);
+    let readResponse = () => ({});
+    let restoreResponse = () => {};
+    let prefillRecovery = () => {};
+    const monitorCtrl = renderMonitorGroupPanel(monitorHost, shift, dirs, pre, {
+      read: () => readResponse(),
+      restore: timing => restoreResponse(timing),
+      prefillRecovery: fresh => prefillRecovery(fresh)
+    });
     const formalCtrl = renderFormalEditor(formalHost, shift, Object.assign({}, pre, { draft: savedDraft }), function (txt) {
       formalText = txt;
     });
@@ -2769,39 +3195,19 @@
     respBox.appendChild(respHead);
 
     const respTimesRow = document.createElement("div");
-    respTimesRow.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
-    function getNowHmStr() {
-      const d = new Date();
-      return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
-    }
-    function buildTimePair(labelTxt) {
-      const wrap = document.createElement("div");
-      wrap.style.cssText = "display:inline-flex;align-items:center;gap:4px;";
-      const lbl = document.createElement("span");
-      lbl.className = "text-muted";
-      lbl.textContent = labelTxt;
-      const inp = document.createElement("input");
-      inp.type = "time";
-      inp.className = "form-control";
-      inp.style.cssText = "width:104px;padding:4px 6px;font-size:14px;";
-      const nowB = document.createElement("button");
-      nowB.type = "button";
-      nowB.className = "btn btn-sm btn-ghost-subtle";
-      nowB.style.cssText = "padding:3px 6px;font-size:11.5px;min-height:30px;";
-      nowB.textContent = "此刻";
-      nowB.addEventListener("click", function () {
-        inp.value = getNowHmStr();
+    respTimesRow.className = "qr-monitor-two";
+    const timingFields = [
+      ["reportedAt", "接报"], ["arrivedAt", "到场"],
+      ["reopenedAt", "恢复通行"], ["departedAt", "撤离完毕"]
+    ];
+    const timePairs = new Map(timingFields.map(function ([key, label]) {
+      const field = monitorTimeField(label, shift.shiftDate, function () {
         refreshRespBadge();
+        monitorCtrl.refreshText();
       });
-      wrap.appendChild(lbl);
-      wrap.appendChild(inp);
-      wrap.appendChild(nowB);
-      return { wrap: wrap, input: inp };
-    }
-    const reportedPair = buildTimePair("接报");
-    const arrivedPair = buildTimePair("到场");
-    respTimesRow.appendChild(reportedPair.wrap);
-    respTimesRow.appendChild(arrivedPair.wrap);
+      respTimesRow.appendChild(field.wrap);
+      return [key, field];
+    }));
     respBox.appendChild(respTimesRow);
 
     const assistLbl = document.createElement("label");
@@ -2815,30 +3221,44 @@
     assistLbl.appendChild(assistTxt);
     respBox.appendChild(assistLbl);
 
-    function getRespMeta() {
-      const dateStr = (shift && shift.shiftDate) || (App.Utils && App.Utils.formatDateOnly ? App.Utils.formatDateOnly(new Date()) : "");
-      const rHm = reportedPair.input.value.trim();
-      const aHm = arrivedPair.input.value.trim();
-      const rIso = rHm && dateStr ? (dateStr + "T" + rHm + ":00+08:00") : "";
-      const aIso = aHm && dateStr ? (dateStr + "T" + aHm + ":00+08:00") : "";
-      let respMin;
-      if (rIso && aIso && App.HolidayDailyReport && typeof App.HolidayDailyReport.computeResponseMinutes === "function") {
-        const m = App.HolidayDailyReport.computeResponseMinutes(rIso, aIso, dateStr);
-        if (m !== null) respMin = m;
+    readResponse = function () {
+      const timing = { assistedPolice: assistCb.checked };
+      timePairs.forEach((field, key) => { timing[key] = normalizeMonitorTime(field.input.value); });
+      return timing;
+    };
+    restoreResponse = function (timing) {
+      const source = timing || {};
+      timePairs.forEach(function (field, key) {
+        const value = String(source[key] || "");
+        field.input.value = normalizeMonitorTime(value.includes("T") ? value.split("T")[1].slice(0, 5) : value);
+      });
+      assistCb.checked = source.assistedPolice !== false;
+      refreshRespBadge();
+    };
+    prefillRecovery = function (fresh) {
+      const field = timePairs.get("reopenedAt");
+      if (!field.composing() && (fresh || !field.input.value.trim())) {
+        field.input.value = nowHHMM();
+        refreshRespBadge();
       }
-      const meta = {
-        assistedPolice: Boolean(assistCb.checked)
-      };
-      if (rIso) meta.reportedAt = rIso;
-      if (aIso) {
-        meta.arrivedAt = aIso;
-        meta.reachedScene = true;
+    };
+
+    function getRespMeta(timing) {
+      const dateStr = shift.shiftDate || App.Utils.formatDateOnly(new Date());
+      const meta = { assistedPolice: timing.assistedPolice };
+      timingFields.forEach(function ([key]) {
+        if (timing[key]) meta[key] = dateStr + "T" + timing[key] + ":00+08:00";
+      });
+      if (meta.arrivedAt) meta.reachedScene = true;
+      if (meta.reportedAt && meta.arrivedAt && App.HolidayDailyReport && App.HolidayDailyReport.computeResponseMinutes) {
+        const minutes = App.HolidayDailyReport.computeResponseMinutes(meta.reportedAt, meta.arrivedAt, dateStr);
+        if (minutes !== null) meta.responseMinutes = minutes;
       }
-      if (respMin !== undefined) meta.responseMinutes = respMin;
       return meta;
     }
+
     function refreshRespBadge() {
-      const meta = getRespMeta();
+      const meta = getRespMeta(readResponse());
       if (meta.responseMinutes !== undefined) {
         const ok5 = meta.responseMinutes <= 5;
         respBadge.style.display = "inline-flex";
@@ -2849,9 +3269,60 @@
         respBadge.style.display = "none";
       }
     }
-    reportedPair.input.addEventListener("change", refreshRespBadge);
-    arrivedPair.input.addEventListener("change", refreshRespBadge);
     body.appendChild(respBox);
+    const initialState = monitorCtrl.capture();
+    const initialTiming = readResponse();
+    const attachedState = savedDraft && savedDraft.mode === "monitor" ? savedDraft : null;
+    if (unsentDraft || attachedState) {
+      const restored = unsentDraft || attachedState;
+      restoreResponse(restored.reportTiming || existingIssue);
+      monitorCtrl.restore(restored, false);
+    }
+    function captureDraft() {
+      return Object.assign(monitorCtrl.capture(), { reportTiming: readResponse() });
+    }
+
+    let draftSignature = JSON.stringify(captureDraft());
+    let pendingDraft = null;
+    let draftTimer;
+    function flushDraft() {
+      clearTimeout(draftTimer);
+      if (!pendingDraft) return;
+      persistMonitorDraft(draftKey, pendingDraft);
+      pendingDraft = null;
+    }
+    function clearDraft() {
+      clearTimeout(draftTimer);
+      pendingDraft = null;
+      draftSignature = JSON.stringify(captureDraft());
+      persistMonitorDraft(draftKey, null);
+    }
+    body.appendChild(makeMonitorButton("清空重置", function () {
+      restoreResponse(initialTiming);
+      monitorCtrl.restore(initialState, false);
+      clearDraft();
+    }));
+    let composingInput = false;
+    body.addEventListener("compositionstart", () => { composingInput = true; });
+    body.addEventListener("compositionend", () => { composingInput = false; saveDraftOnInteraction(); });
+    function saveDraftOnInteraction(event) {
+      if (composingInput || (event && event.isComposing)) return;
+      const draft = captureDraft();
+      const signature = JSON.stringify(draft);
+      if (signature === draftSignature) return;
+      draftSignature = signature;
+      pendingDraft = draft;
+      clearTimeout(draftTimer);
+      if (!event || event.type === "input") draftTimer = setTimeout(flushDraft, 800);
+      else flushDraft();
+    }
+    ["input", "change", "click"].forEach(type => body.addEventListener(type, saveDraftOnInteraction));
+    body.addEventListener("focusout", flushDraft);
+    window.addEventListener("pagehide", flushDraft);
+    function onVisibilityChange() {
+      if (document.hidden) flushDraft();
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     const footer = document.createDocumentFragment();
     const copyBtn = document.createElement("button");
@@ -2900,7 +3371,12 @@
       title: isUpdatingExisting ? "续报 / 完善快报" : "监控群快发",
       bodyEl: body,
       footerEl: footer,
-      closeOnBackdrop: false
+      closeOnBackdrop: false,
+      onClose: function () {
+        flushDraft();
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        window.removeEventListener("pagehide", flushDraft);
+      }
     });
 
     closeBtn.addEventListener("click", close);
@@ -2910,95 +3386,84 @@
         const proceedMonitorSubmit = function () {
           const txt = monitorCtrl.getText();
           const payload = monitorCtrl.getActionPayload();
-          if (payload.isTrack) {
-            const data = App.getData();
+          if (!txt || (App.Storage.isMainDataProtected && App.Storage.isMainDataProtected())) {
+            App.UI.showToast(!txt ? "请先填写发群正文" : "本机数据处于恢复保护状态，无法保存", "warning");
+            return;
+          }
+          const timing = readResponse();
+          const ss = App.Modules && App.Modules["shift-stats"];
+          const data = App.getData();
+          const linkedId = payload.eventId || (existingIssue && existingIssue.id);
+          const original = linkedId && data.issues.find(issue => issue && issue.id === linkedId && !issue.deleted);
+          const shouldLink = original || Boolean(timing.reportedAt || timing.arrivedAt || timing.reopenedAt || timing.departedAt) ||
+            /^(obstacle|diseaseRepair|brokenVehicle|accident|pedestrian|fire|overload|wrongWay|illegalPark|bridgeCheck)/.test(payload.sendType) ||
+            /清障|障碍|抛洒|散落|报修|缺陷|事故|故障|行人|火情|拒超|超限|违停/.test(payload.label);
+          let eventId = "";
+          let statMsg = "";
+          let countedWithIssue = false;
+          if (shouldLink) {
             const now = Date.now();
-            const stakeLbl = [payload.direction, payload.stake].filter(Boolean).join("");
-            const activeRunId = (App.PatrolRouteUI && typeof App.PatrolRouteUI.getActiveRunId === "function") ? (App.PatrolRouteUI.getActiveRunId() || "") : "";
-            data.issues.unshift({
+            const stakeLabel = [payload.direction, payload.stake].filter(Boolean).join("");
+            const tag = payload.label || payload.sendType;
+            const closed = payload.laneControl.mode === "reopened" ||
+              (payload.sendType === "obstacle" && /已清理|清理完毕/.test(txt));
+            const oldIssues = data.issues;
+            const scope = App.ProjectConfig && App.ProjectConfig.getScopeFilter ? App.ProjectConfig.getScopeFilter() : {};
+            const route = App.PatrolRouteUI;
+            const base = original || Object.assign({
               id: App.Utils.generateId("issue"),
-              description: "[监控核查跟进] " + (stakeLbl || "辖区路段") + " " + payload.type,
-              stake: stakeLbl,
-              direction: payload.direction || "",
-              sourceRunId: activeRunId,
-              source: "监控转办",
+              description: "[" + tag + "] " + (stakeLabel || "辖区路段") + (payload.position ? " " + payload.position : ""),
+              stake: stakeLabel,
+              direction: payload.direction,
+              sourceRunId: route && route.getActiveRunId ? route.getActiveRunId() || "" : "",
+              source: "现场巡查",
               status: "跟进中",
-              note: txt,
-              autoTags: [payload.type],
-              eventTypes: [],
+              autoTags: [tag],
+              eventTypes: [tag],
               remindAt: "",
               imageIds: [],
               afterImageIds: [],
               shiftTeam: shift.crewName || "",
-              progressLogs: [{ id: App.Utils.generateId("pl"), time: App.Utils.shortNow(), text: txt }],
               closedAt: "",
-              createdAt: now,
+              createdAt: now
+            }, scope);
+            eventId = base.id;
+            const structured = monitorRecord(payload, txt, timing, eventId);
+            const issue = Object.assign({}, base, getRespMeta(timing), {
+              note: txt,
+              laneControl: structured.laneControl,
+              unitTimelines: structured.unitTimelines,
+              reportTiming: Object.assign({}, original && original.reportTiming,
+                Object.fromEntries(Object.entries(timing).filter(([, value]) => value !== ""))),
+              quickReportDraft: structured.monitorState,
+              progressLogs: (Array.isArray(base.progressLogs) ? base.progressLogs : []).concat({
+                id: App.Utils.generateId("pl"), time: App.Utils.shortNow(), text: txt
+              }),
               updatedAt: now
-            });
-            App.commitData();
-            App.Utils.copyText(txt).then(function (ok) {
-              close();
-              App.UI.showToast((ok ? "已复制回复话术" : "已保存") + "并转入「事件跟踪」", "success");
-            });
-            return;
+            }, closed ? { status: "已闭环", closedAt: base.closedAt || now } : {});
+            const category = payload.sendType.startsWith("diseaseRepair") ? "repair" : payload.category;
+            countedWithIssue = Boolean(!original && ss && ss.commitDutyQuickEntry && ["obstacle", "repair"].includes(category));
+            let saved;
+            if (countedWithIssue) {
+              saved = ss.commitDutyQuickEntry(issue, Object.assign({}, payload, { category, scope }), shift);
+              statMsg = category === "repair" ? "报修 +1" : "障碍物 +" + payload.qty;
+            } else {
+              data.issues = original ? oldIssues.map(item => item === original ? issue : item) : [issue].concat(oldIssues);
+              saved = App.commitData() === true;
+              if (!saved) data.issues = oldIssues;
+            }
+            if (!saved) {
+              flushDraft();
+              App.UI.showToast("保存失败，草稿已保留，请重试", "error");
+              return;
+            }
           }
-          const ss = App.Modules && App.Modules["shift-stats"];
-          let statMsg = "";
-          if (payload.category && payload.category !== "none" && ss && typeof ss.recordPatrolQuickAction === "function") {
+          if (!linkedId && !countedWithIssue && payload.category && payload.category !== "none" &&
+              ss && typeof ss.recordPatrolQuickAction === "function") {
             statMsg = ss.recordPatrolQuickAction(payload) || "";
           }
-          if (String(payload.sendType || "").indexOf("diseaseRepair") === 0 && ss && typeof ss.adjustFacilityDefects === "function") {
-            ss.adjustFacilityDefects(shift.shiftDate, shift.shiftKey, 1);
-            statMsg = statMsg ? (statMsg + " · 报修 +1") : "报修 +1";
-          }
-          // 同步写入/关联一条 issues 记录（带 sourceRunId），确保清障/障碍物/报修/故障车/事故立即上巡查路线轨与闭环跟踪
-          const shouldLinkIssue = ["obstacle", "diseaseRepair", "brokenVehicle", "accidentInit", "pedestrian", "fire", "overload", "wrongWay", "illegalPark", "bridgeCheck"].some(function (k) {
-            return String(payload.sendType || "").indexOf(k) === 0;
-          }) || /清障|障碍|抛洒|散落|报修|缺陷|事故|故障|行人|火情|拒超|超限|违停/.test(String(payload.label || ""));
-          if (shouldLinkIssue) {
-            try {
-              const dataForRoute = App.getData();
-              if (dataForRoute && Array.isArray(dataForRoute.issues)) {
-                const nowIss = Date.now();
-                const stakeLblIss = [payload.direction, payload.stake].filter(Boolean).join("");
-                const activeRunIdIss = (App.PatrolRouteUI && typeof App.PatrolRouteUI.getActiveRunId === "function") ? (App.PatrolRouteUI.getActiveRunId() || "") : "";
-                const clearedAlready = payload.sendType === "obstacle" && /已清理|清理完毕/.test(String(txt || ""));
-                const tagName = String(payload.label || payload.sendType || "路面障碍物").trim();
-                dataForRoute.issues.unshift(Object.assign({
-                  id: App.Utils.generateId("issue"),
-                  description: "[" + tagName + "] " + (stakeLblIss || "辖区路段") + (payload.position ? (" " + payload.position) : ""),
-                  stake: stakeLblIss,
-                  direction: payload.direction || "",
-                  sourceRunId: activeRunIdIss,
-                  source: "现场巡查",
-                  status: clearedAlready ? "已闭环" : "跟进中",
-                  note: txt,
-                  autoTags: [tagName],
-                  eventTypes: [tagName],
-                  remindAt: "",
-                  imageIds: [],
-                  afterImageIds: [],
-                  shiftTeam: shift.crewName || "",
-                  progressLogs: [{ id: App.Utils.generateId("pl"), time: App.Utils.shortNow(), text: txt }],
-                  closedAt: clearedAlready ? nowIss : "",
-                  createdAt: nowIss,
-                  updatedAt: nowIss
-                }, (payload.sendType === "accidentInit" || /事故/.test(tagName)) ? getRespMeta() : {}));
-                App.commitData();
-              }
-            } catch (_) {}
-          }
-          pushMonitorSendHistory({
-            sendType: payload.sendType,
-            label: payload.label,
-            direction: payload.direction,
-            stake: payload.stake,
-            position: payload.position,
-            plate: payload.plate,
-            vehicleType: payload.vehicleType,
-            rescuePlate: payload.rescuePlate,
-            text: txt
-          });
+          pushMonitorSendHistory(monitorRecord(payload, txt, timing, eventId));
+          clearDraft();
           App.Utils.copyText(txt).then(function (ok) {
             close();
             App.UI.showToast(
@@ -3029,17 +3494,7 @@
       if (reportMode === "monitor") {
         const txt = monitorCtrl.getText();
         const payload = monitorCtrl.getActionPayload();
-        pushMonitorSendHistory({
-          sendType: payload.sendType,
-          label: payload.label,
-          direction: payload.direction,
-          stake: payload.stake,
-          position: payload.position,
-          plate: payload.plate,
-          vehicleType: payload.vehicleType,
-          rescuePlate: payload.rescuePlate,
-          text: txt
-        });
+        pushMonitorSendHistory(monitorRecord(payload, txt, readResponse(), payload.eventId));
         if (typeof monitorCtrl.refreshHistory === "function") monitorCtrl.refreshHistory();
         App.Utils.copyText(txt).then(function (ok) {
           App.UI.showToast(ok ? "已复制发群话术（未计入统计）" : "复制失败", ok ? "success" : "error");

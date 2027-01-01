@@ -493,22 +493,18 @@
       if (!global.localStorage) return list;
       if (global.localStorage.getItem(LEGACY_TPL_MIGRATED_KEY) === "1") return list;
       var rawLegacy = global.localStorage.getItem(LEGACY_MONITOR_TPL_KEY);
-      if (!rawLegacy) {
-        global.localStorage.setItem(LEGACY_TPL_MIGRATED_KEY, "1");
-        return list;
-      }
+      if (!rawLegacy) return list;
       var parsed = JSON.parse(rawLegacy);
       if (parsed && typeof parsed === "object") {
-        var existingIds = {};
-        list.forEach(function (t) { existingIds[t.id] = true; });
+        var existingIds = new Set(list.map(function (t) { return t.id; }));
         var nextOrder = list.reduce(function (m, t) { return Math.max(m, Number(t.sortOrder) || 0); }, 0) + 10;
         Object.keys(parsed).forEach(function (sendType) {
           var arr = Array.isArray(parsed[sendType]) ? parsed[sendType] : [];
-          arr.forEach(function (old) {
+          arr.forEach(function (old, index) {
             if (!old || !old.content) return;
-            var oid = String(old.id || ("tpl_mig_" + nextOrder));
-            if (existingIds[oid]) return;
-            existingIds[oid] = true;
+            var oid = String(old.id || ("tpl_mig_" + sendType + "_" + index));
+            if (existingIds.has(oid)) return;
+            existingIds.add(oid);
             list.push({
               id: oid,
               builtinKey: "",
@@ -520,14 +516,12 @@
               enabled: true,
               deleted: false,
               sortOrder: nextOrder,
-              updatedAt: Date.now()
+              updatedAt: Number(old.updatedAt) || 0
             });
             nextOrder += 10;
           });
         });
       }
-      // 保留旧键作为只读备份，仅写迁移完成标记防重复迁移
-      global.localStorage.setItem(LEGACY_TPL_MIGRATED_KEY, "1");
     } catch (_) {}
     return list;
   }
@@ -920,7 +914,7 @@
       updatedAt: Date.now(),
       lists: {},
       tables: normalizeUserTables(store && store.tables),
-      reportTemplates: ensureBuiltinTemplates(store && store.reportTemplates),
+      reportTemplates: migrateLegacyTemplatesOnce(ensureBuiltinTemplates(store && store.reportTemplates)),
       dutyQuickSettings: mergeDutyQuickSettings(store && store.dutyQuickSettings),
       roadTagDefs: rf ? rf.ensureBuiltinRoadTags(store && store.roadTagDefs) : (Array.isArray(store && store.roadTagDefs) ? store.roadTagDefs : []),
       roadFeatureZones: Array.isArray(store && store.roadFeatureZones)
@@ -953,6 +947,12 @@
     try {
       if (global.localStorage) {
         global.localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+        // 先存下迁入的新库，再标记旧模板已迁移。
+        try {
+          if (global.localStorage.getItem(LEGACY_TPL_MIGRATED_KEY) !== "1") {
+            global.localStorage.setItem(LEGACY_TPL_MIGRATED_KEY, "1");
+          }
+        } catch (_) {}
       } else if (opts && opts.requireWrite) {
         return null;
       }

@@ -166,7 +166,10 @@ async function testOfflineAssets() {
     assert.ok((await pending).ok, "断网读取失败 " + url);
   }
   assert.equal(networks, before, "断网入口及 VMS 资源均命中缓存");
-  assert.match(worker, /CACHE_NAME = "luzheng-workbench-cache-v2\.6\.159"/);
+  const changelog = fs.readFileSync(path.join(__dirname, "js/data/changelog.js"), "utf8");
+  const version = changelog.match(/APP_VERSION = "(v\d+\.\d+\.\d+)"/);
+  assert.ok(version, "缺少应用版本");
+  assert.ok(worker.includes('CACHE_NAME = "luzheng-workbench-cache-' + version[1] + '"'), "缓存与应用版本不一致");
 }
 
 async function main() {
