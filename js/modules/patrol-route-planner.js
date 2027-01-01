@@ -1670,7 +1670,8 @@
     }
     const current = stops.find(function (node) { return node && node.name === last.name; });
     const direction = resolveDirection(last.outgoingDirection || last.direction);
-    const currentStake = o.resolveStake(last) ?? (current ? o.resolveStake(current) : null);
+    const anchored = Number.isFinite(o.anchorStakeM);
+    const currentStake = anchored ? o.anchorStakeM : (o.resolveStake(last) ?? (current ? o.resolveStake(current) : null));
     if (!direction || !Number.isFinite(currentStake)) return null;
     const opposite = directions.find(function (item) { return item !== direction; });
     const canTurn = o.canTurn || function (node) { return node && node.defaultUturn; };
@@ -1684,7 +1685,7 @@
     }).map(function (node) { return { node, stake: o.resolveStake(node) }; })
       .filter(function (item) { return Number.isFinite(item.stake); });
     const missing = candidates.filter(function (item) { return o.isRequired(item.node); });
-    if (!missing.length) return null;
+    if (!anchored && !missing.length) return null;
 
     function ahead(dir, includeBaseNeighbor) {
       return candidates.filter(function (item) {
@@ -1705,12 +1706,13 @@
           node: item.node, direction: (didUturn ? other : dir).label,
           didUturn: Boolean(didUturn), turnedBack: Boolean(turnedBack && queue.length === 0)
         });
-        if (didUturn || remaining.size === 0) break;
+        if (didUturn || (!anchored && remaining.size === 0)) break;
       }
       return queue;
     }
 
-    const forward = ahead(direction, last.entryType === "base");
+    const forward = ahead(direction, !anchored && last.entryType === "base");
+    if (anchored) return { queue: buildQueue(forward, direction, false), reverseStops: [], reverseDirection: opposite.label };
     // 已经掉头的打卡以离站方向排序。未掉头的端点没有前向站时，改排反向站。
     if (!forward.length && current && canTurn(current)) {
       return { queue: buildQueue(ahead(opposite, false), opposite, true), reverseStops: [], reverseDirection: opposite.label };

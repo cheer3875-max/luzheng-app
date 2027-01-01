@@ -13,14 +13,14 @@ function createFixture(lastName = "黄田站", visits = null, setup = false) {
   const toasts = [];
   let writes = 0;
   let modal;
-  const now = Date.parse("2026-12-31T20:30:00+08:00");
+  let now = Date.parse("2026-12-31T20:30:00+08:00");
   class FixtureDate extends Date {
     constructor(...args) { super(...(args.length ? args : [now])); }
     static now() { return now; }
   }
   function element(tag) {
     return {
-      tag, children: [], className: "", style: { setProperty() {} }, attrs: {}, events: {}, dataset: {},
+      tag, children: [], className: "", value: "", style: { setProperty() {} }, attrs: {}, events: {}, dataset: {},
       get classList() {
         const node = this;
         return {
@@ -104,7 +104,12 @@ function createFixture(lastName = "黄田站", visits = null, setup = false) {
     render();
     return {
       app, ui, host, render, toasts, writes: () => writes,
-      button: text => find(host, node => node.tag === "button" && node.textContent === text),
+      button: text => find(modal?.bodyEl || host, node => node.tag === "button" && node.textContent === text),
+      modal: () => modal,
+      dismissModal() { modal = null; },
+      advanceMinutes(minutes) { now += minutes * 60000; },
+      find,
+      flush() { while (scheduled.length) scheduled.shift()(); },
       pill: () => document.querySelector(".shift-locked-main .shift-dir-pill")
     };
   }
@@ -335,5 +340,90 @@ assert.equal(JSON.stringify(setup.ui.getActiveRun()), checkedBefore);
 assert.equal(setup.writes(), checkedWrites);
 assert.match(setup.toasts.at(-1), /本趟已开始巡查.*掉头/);
 console.log("PASS: 接班无预设仍可选择、广西开巡、零打卡双向切换、已打卡提示、渲染零写盘");
+
+function startPatrol(directionText) {
+  const fixture = createFixture(undefined, null, true);
+  fixture.button(directionText).events.click();
+  fixture.button("开始巡查").events.click();
+  fixture.button("确认到达并复制").events.click();
+  fixture.flush();
+  fixture.advanceMinutes(20);
+  return fixture;
+}
+function pendingList(fixture) {
+  return Array.from(fixture.ui.getActiveRun().entries).filter(entry => !entry.skipped && !entry.arrivedAt);
+}
+function pendingNames(fixture) {
+  return pendingList(fixture).map(entry => entry.name);
+}
+const cross = startPatrol("往广州 ↑");
+const db = cross.app.CustomDB;
+assert.equal(db.parseUturnStakeM("K2690+500"), 2690500);
+assert.equal(db.parseUturnStakeM("k2690+50"), 2690050);
+assert.equal(db.parseUturnStakeM("K2690"), 2690000);
+assert.equal(db.parseUturnStakeM("2690.5"), 2690500);
+assert.equal(db.parseUturnStakeM("K2690+1500"), null);
+assert.ok(db.saveTollGateRule({ name: "测试跨线收费站", crossHighwayUturn: true, anchorStake: "K2694+000" }));
+db.openManagerModal({ initialGroup: "patrol" });
+const ruleLabel = cross.find(cross.modal().bodyEl, node => node.tag === "strong" && node.textContent === "测试跨线收费站（跨高速）");
+const ruleRow = ruleLabel.parentNode;
+const defaultStake = cross.find(ruleRow, node => node.tag === "input" && node.placeholder.includes("2690.5"));
+assert.equal(defaultStake.value, "K2694+000", "兼容旧字段名");
+defaultStake.value = "K2695";
+cross.find(ruleRow, node => node.tag === "button" && node.textContent === "保存桩号").events.click();
+assert.equal(db.getStationRule("测试跨线收费站").uturnStake, "K2695+000");
+cross.dismissModal();
+cross.button("插入").events.click();
+const crossModal = cross.modal();
+const crossChip = cross.find(crossModal.bodyEl, node => node.tag === "button" && node.textContent === "测试跨线收费站跨高速");
+assert.ok(crossChip);
+crossChip.events.click();
+const nodeName = cross.find(crossModal.bodyEl, node => node.tag === "input" && node.placeholder.startsWith("名称（"));
+assert.equal(nodeName.value, "测试跨线收费站");
+const anchor = cross.find(crossModal.bodyEl, node => node.tag === "input" && node.placeholder.includes("2690.5"));
+assert.equal(anchor.value, "K2695+000");
+assert.match(cross.button("掉头").className, /is-active/);
+anchor.value = "2690.5";
+crossModal.footerEl.events.click();
+assert.equal(pendingList(cross)[0].uturnStake, "K2690+500", "桩号经保存和加载仍可读取");
+assert.equal(cross.pill().textContent, "往广州 ↑", "仅插入待办时保持驶入方向");
+cross.button("确认到达并复制").events.click();
+cross.flush();
+assert.deepEqual(pendingNames(cross), ["龙甫服务区北区", "四会西站", "黄田站"]);
+assert.equal(cross.pill().textContent, "往广西 ↓");
+const afterCrossCheckin = cross.writes();
+cross.render();
+cross.flush();
+assert.equal(cross.writes(), afterCrossCheckin, "带锚点的路线纯渲染零写盘");
+
+const service = startPatrol("往广西 ↓");
+assert.equal(pendingNames(service)[0], "龙甫服务区北区");
+const serviceDB = service.app.CustomDB;
+const serviceRule = serviceDB.getStationRule("龙甫服务区北区", "service_area");
+assert.equal(serviceRule.allowUturn, true);
+assert.equal(serviceDB.getStationRule("龙甫服务区北区", "service_area", { squadId: "squad_2" }).allowUturn, false);
+assert.ok(serviceDB.saveTollGateRule({ ...serviceRule, allowUturn: false }));
+service.render();
+assert.equal(service.button("掉头"), undefined);
+assert.ok(serviceDB.saveTollGateRule({ ...serviceRule, allowUturn: true }));
+service.render();
+assert.ok(service.button("掉头"));
+service.button("插入").events.click();
+const serviceModal = service.modal();
+const serviceChip = service.find(serviceModal.bodyEl, node => node.tag === "button" && node.textContent === "龙甫服务区北区服务区");
+assert.ok(serviceChip);
+serviceChip.events.click();
+assert.match(service.button("掉头").className, /is-active/);
+service.dismissModal();
+service.button("掉头").events.click();
+assert.equal(service.pill().textContent, "往广西 ↓", "待办选择尚未确认");
+service.button("确认到达并复制").events.click();
+service.flush();
+assert.deepEqual(pendingNames(service), ["大旺站", "唐家站", "云东海站"]);
+assert.equal(service.pill().textContent, "往广州 ↑");
+for (const file of ["js/data/custom-db.js", "js/modules/numeric-inputs.js", "js/modules/patrol-route-planner.js", "js/modules/patrol-route-ui.js"]) {
+  assert.equal(fs.readFileSync(path.join(__dirname, file), "utf8").includes("(" + "?<!"), false, file);
+}
+console.log("PASS: 跨高速站与服务区快捷回填、桩号持久化、反向多站队列、配置隔离、无负向后行断言");
 
 console.log("PASS: 双项目规划、第 2 趟方向徽章、多站续巡、打卡保留队列、跳过队尾、掉头重排、提前归队与结束、纯渲染零写盘");
