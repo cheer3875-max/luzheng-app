@@ -943,7 +943,9 @@
         status: finalStatus,
         faults: faults,
         faultDesc: openFaults[0] ? openFaults[0].desc : finalStatus === "存在问题" ? faultDesc : "",
-        faultTime: openFaults[0] ? openFaults[0].time : finalStatus === "存在问题" ? faultTime : ""
+        faultTime: openFaults[0] ? openFaults[0].time : finalStatus === "存在问题" ? faultTime : "",
+        ...Object.fromEntries(["orgId", "projectId", "squadId"].filter(key => item && typeof item[key] === "string" && item[key].trim())
+          .map(key => [key, item[key].trim()]))
       });
     });
     return result;
@@ -1707,6 +1709,20 @@
     } catch (_) { return false; }
   }
 
+  function loadMobileWorkspacePhone(scope) {
+    try { return global.localStorage.getItem(mobileWorkspaceKey(scope, "phone")) || ""; }
+    catch (_) { return ""; }
+  }
+
+  function saveMobileWorkspacePhone(scope, phone) {
+    try {
+      const key = mobileWorkspaceKey(scope, "phone");
+      if (phone) global.localStorage.setItem(key, phone);
+      else global.localStorage.removeItem(key);
+      return true;
+    } catch (_) { return false; }
+  }
+
   function readMobileWorkspaceRecords(scope) {
     const raw = JSON.parse(global.localStorage.getItem(mobileWorkspaceKey(scope, "records")) || "[]");
     return Array.isArray(raw) ? raw.filter(record => record && typeof record.id === "string") : null;
@@ -2066,6 +2082,8 @@
     clearShiftDraft: clearShiftDraft,
     loadMobileWorkspaceDraft: loadMobileWorkspaceDraft,
     saveMobileWorkspaceDraft: saveMobileWorkspaceDraft,
+    loadMobileWorkspacePhone: loadMobileWorkspacePhone,
+    saveMobileWorkspacePhone: saveMobileWorkspacePhone,
     loadMobileWorkspaceRecords: loadMobileWorkspaceRecords,
     saveMobileWorkspaceRecord: saveMobileWorkspaceRecord,
     loadLastBackupAt: loadLastBackupAt,

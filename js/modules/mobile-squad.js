@@ -6,6 +6,9 @@
     origin: "出发站", destination: "驻点或巡查路段", returnTime: "归队时间",
     incidentCount: "事故宗数", patrolKm: "巡查里程", incidentsText: "事故快报"
   };
+  const STATION_PLACEHOLDERS = {
+    squadName: "中队", members: "出勤人员", destination: "驻点", patrolVehicle: "执勤车辆", phone: "联系电话"
+  };
   const UNIT_NAMES = {
     拯救: "粤运拯救", 交警: "高速交警", 养护: "养护单位", 消防: "消防", 综合执法: "综合执法", "120": "120"
   };
@@ -235,7 +238,7 @@
       origin: find(/(?:从|由)\s*([^，,。；;\n]{1,30}?)\s*出发/) || clean(context.origin),
       destination: find(/(?:前往|赴|在)\s*([^，,。；;\n]{1,40}?)\s*(?:驻点(?:保畅)?|保畅)(?=\s*(?:[，,。；;\n]|$))/) ||
         find(/(?:对|沿)\s*([^，,。；;\n]{1,40}?)\s*(?:路段)?(?:开展|进行)巡查/) ||
-        find(/(?:出发[，,]\s*)巡查\s*([^，,。；;\n\d]{1,40})/),
+        find(/(?:出发[，,]\s*)巡查\s*([^，,。；;\n]{1,60})/),
       patrolKm: rawKm, endOdometer: readEndOdometer(outer),
       incidentCount, incidents: split.incidents, jointPolice: Boolean(legacy.jointPolice),
       peopleCount: members.length || legacy.peopleCount || 0, legacy
@@ -279,6 +282,26 @@
       .replace(/[，,；;]+\s*([。！？\n]|$)/g, "$1").trim();
   }
 
+  function renderMessageTemplate(template, values, placeholders, optionalPhrases) {
+    const body = Object.entries(optionalPhrases).reduce((text, [key, phrases]) => {
+      if (clean(values[key])) return text;
+      return phrases.reduce((output, [phrase, replacement = ""]) => output.split(phrase).join(replacement), text);
+    }, template || "");
+    return body.replace(/\{([A-Za-z]+)\}/g, (match, key) =>
+      Object.prototype.hasOwnProperty.call(placeholders, key) ? clean(values[key]) : "")
+      .replace(/[，,；;：:、]+(?=[。！？\n]|$)/g, "").replace(/(^|\n)[，,；;：:、]+/g, "$1").trim();
+  }
+
+  function buildStationReport(record, config, squadName) {
+    return renderMessageTemplate(config.stationReportTemplate, Object.assign({}, record, {
+      squadName, members: (record.members || []).join("、")
+    }), STATION_PLACEHOLDERS, {
+      destination: [["在{destination}驻点", "驻点"]],
+      patrolVehicle: [["，车辆：{patrolVehicle}"], ["车辆：{patrolVehicle}"]],
+      phone: [["，电话：{phone}"], ["电话：{phone}"]]
+    });
+  }
+
   function buildMobileSquadText(record, config, dutyCopy) {
     const tpl = record.mode === "holiday" ? config.holidayTemplate : config.dailyTemplate;
     const values = Object.assign({}, record, {
@@ -288,36 +311,36 @@
         .map((item, index) => (/事故/.test(item.type) ? "【事故" : "【处置") + (index + 1) + "】" + formatIncident(item)))
         .filter(Boolean).join("\n")
     });
-    // 仅省略默认模板中缺值对应的词组，自定义模板可以自由安排其余文案。
-    const fragments = {
-      callTime: "{callTime}接电。", origin: "从{origin}出发", patrolKm: "，巡查里程{patrolKm}公里",
-      returnTime: "{returnTime}归队，", patrolVehicle: "驾驶{patrolVehicle}"
-    };
-    let body = Object.entries(fragments).reduce((text, [key, fragment]) => {
-      if (clean(values[key])) return text;
-      return text.split(fragment).join(key === "origin" ? "出发" : "");
-    }, tpl || "");
-    body = withoutOdometer(body.replace(/\{([A-Za-z]+)\}/g, (token, name) =>
-      Object.prototype.hasOwnProperty.call(PLACEHOLDERS, name) ? clean(values[name]) : ""));
+    // 省略缺值对应的短语，同时保留其余自定义文案与处置原文。
+    let body = withoutOdometer(renderMessageTemplate(tpl, values, PLACEHOLDERS, {
+      callTime: [["{callTime}接电。"]],
+      origin: [["从{origin}出发", "出发"]],
+      destination: [["，巡查{destination}"], ["，前往{destination}驻点保畅"], ["巡查{destination}"], ["前往{destination}驻点保畅"]],
+      patrolKm: [["，巡查里程{patrolKm}公里"], ["巡查里程{patrolKm}公里"]],
+      returnTime: [["{returnTime}归队，"]],
+      patrolVehicle: [["驾驶{patrolVehicle}"]]
+    }));
     if (dutyCopy && clean(record.patrolVehicle) && /^\d+$/.test(clean(record.endOdometer))) {
       body += "\n【值班机同步｜车牌：" + clean(record.patrolVehicle) + "｜结束码表：" + record.endOdometer + "】";
     }
     return body.trim();
   }
 
-  function getCrewMembers(shift, scope, labels) {
+  function getCrewMembers(shift, scope, labels, includeOtherCrews) {
     const contacts = App.Modules.contacts;
     if (!contacts || typeof contacts.loadTeamGroups !== "function") return [];
     const squadName = name => clean(name).replace(/^路政\s*/, "").replace(/\s+/g, "");
     const aliases = unique(labels.map(squadName));
     const crewName = clean(shift.crewName).replace(/班组$/, "");
-    return contacts.loadTeamGroups().filter(group => withinScope(group, scope) &&
-      (group.squadId ? group.squadId === scope.squadId : aliases.includes(squadName(group.squad))) &&
-      (!crewName || [group.name, group.leader].some(name => clean(name).replace(/班组$/, "") === crewName)))
-      .flatMap(group => Array.isArray(group.members) ? group.members : []);
+    const groups = contacts.loadTeamGroups().filter(group => withinScope(group, scope) &&
+      (group.squadId ? group.squadId === scope.squadId : aliases.includes(squadName(group.squad))));
+    const isCurrent = group => !crewName || [group.name, group.leader].some(name => clean(name).replace(/班组$/, "") === crewName);
+    const ordered = groups.filter(isCurrent);
+    if (includeOtherCrews) ordered.push(...groups.filter(group => !isCurrent(group)));
+    return ordered.flatMap(group => Array.isArray(group.members) ? group.members : []);
   }
 
-  function getContext(shift, readLegacy) {
+  function getContext(shift, readLegacy, standalone) {
     const scope = scopeNow();
     const db = App.CustomDB;
     const config = db.getMobileSquadConfig();
@@ -334,15 +357,24 @@
     const activeNodes = activeRun && Array.isArray(activeRun.entries) ? activeRun.entries : [];
     const nodes = configuredNodes.concat(activeNodes);
     const base = nodes.find(node => node.nodeType === "base" || node.entryType === "base");
-    const managed = (App.getVehicles ? App.getVehicles() : []).filter(item => withinScope(item, scope)).map(item => item.name);
-    const stations = unique(nodes.map(node => node.name).concat(db.getTollGateRules().map(rule => rule.name)));
+    const storedVehicles = standalone && App.Storage.loadVehicles ? App.Storage.loadVehicles() : [];
+    const fleet = storedVehicles.length ? storedVehicles : (App.getVehicles ? App.getVehicles() : []);
+    const managed = fleet.filter(item => withinScope(item, scope)).map(item => typeof item === "string" ? item : item.name);
+    const stationRules = db.getTollGateRules(scope);
+    const stations = unique(nodes.map(node => node.name).concat(stationRules.map(rule => rule.name)));
+    const serviceAreas = App.getServiceAreas ? App.getServiceAreas() : [];
+    const locations = nodes.filter(node => ["toll_gate", "service_area"].includes(node.nodeType || node.entryType));
+    const squadName = clean(projectContext && projectContext.activeSquadName) || clean(active && active.squadName) || clean(settings.squadName);
     return {
-      scope, config, stations, readLegacy,
+      scope, config, stations, readLegacy, squadName,
+      prefixes: unique([mapping.ascLabel, mapping.descLabel, "K"]),
       mode: App.Storage.isHolidayModeActive(settings, shift.date) ? "holiday" : "daily",
       vehicles: unique(config.vehicles.concat(managed).map(dutyPlate)),
-      members: unique(getCrewMembers(shift, scope, [settings.squadName, active && active.squadName]).concat(config.members)),
+      members: unique(getCrewMembers(shift, scope, [squadName, settings.squadName], standalone).concat(config.members)),
       origin: config.origin || clean(active && (active.homeStation || active.baseStation)) || (base ? base.name : ""),
-      destinations: unique(config.destinations.concat(stations)),
+      destinations: unique(config.destinations.concat(standalone ?
+        locations.map(node => node.name).concat(stationRules.map(rule => rule.name), serviceAreas.filter(item => withinScope(item, scope)).map(item => item.name))
+        : stations)),
       directions: unique([mapping.ascLabel, mapping.descLabel, "双向"]),
       laneCount: Number(active && (active.defaultLaneCount || active.laneCount)) === 4 ? 4 : 3
     };
@@ -565,6 +597,7 @@
     section.appendChild(hint);
     const fields = {};
     [["dailyTemplate", "日常机动描述模板"], ["holidayTemplate", "节假日保畅描述模板"], ["members", "机动班常用人员"],
+      ["stationReportTemplate", "驻点报备发群模板"],
       ["vehicles", "执勤车辆"], ["destinations", "常用驻点 / 巡查路段"], ["origin", "默认出发站"]].forEach(([key, label]) => {
       const input = element(key === "origin" ? "input" : "textarea", "form-control");
       input.rows = key.endsWith("Template") ? 4 : 2;
@@ -572,9 +605,10 @@
       if (Array.isArray(config[key])) input.placeholder = key === "members" ? "每行一名人员简称" : "每行一项，留空复用已有车辆或站点";
       fields[key] = input;
       const group = App.UI.createFormGroup(label, input);
-      if (key === "members") {
+      if (key === "members" || key === "stationReportTemplate") {
         const note = element("small", "text-muted");
-        note.textContent = "录入时自动合并当前班组成员。每行一名，编辑或删除对应行后保存。";
+        note.textContent = key === "members" ? "工作台按当前班组、同中队其他班组、常用人员依次合并。每行一名。"
+          : Object.entries(STATION_PLACEHOLDERS).map(([key, name]) => name + " {" + key + "}").join(" · ");
         group.appendChild(note);
       }
       section.appendChild(group);
@@ -601,8 +635,8 @@
 
   // 发送端与接收端共用表单。发送端的草稿与保存记录独立于当班台账。
   function openModal(shift, prefillText, helpers) {
-    const context = getContext(shift, helpers.parseLegacy);
     const standalone = Boolean(helpers.standalone);
+    const context = getContext(shift, helpers.parseLegacy, standalone);
     const storage = App.Storage;
     const readKnownMeters = () => vehicles().getVehicleEndReadings(context.vehicles, null, { scope: context.scope });
     let latestMeters = standalone ? null : readKnownMeters();
@@ -652,7 +686,16 @@
     } else body.appendChild(modeBadge);
     const existingRow = element("div", "ms-report-wrap");
     if (!standalone) body.appendChild(existingRow);
-    const core = element("section", "card section-stack");
+    const core = standalone ? workSection("① 出发与驻点报备") : null;
+    const finish = standalone ? workSection("③ 归队里程与汇报") : null;
+    function workSection(label) {
+      const section = element("section", "card section-stack ms-workspace-stage");
+      const heading = element("h3", "card-title");
+      heading.textContent = label;
+      section.setAttribute("aria-label", label);
+      section.appendChild(heading);
+      return section;
+    }
     if (standalone) body.appendChild(core);
     const description = element("textarea", "form-control");
     description.rows = 4;
@@ -665,18 +708,32 @@
 
     const formDetails = element("details", "ms-report-form");
     const formSummary = element("summary");
-    formSummary.textContent = standalone ? "出勤人员、驻点与时间" : "生成 / 补录出勤信息";
+    formSummary.textContent = standalone ? "出勤人员、联系电话与驻点" : "生成 / 补录出勤信息";
     formDetails.appendChild(formSummary);
-    body.appendChild(formDetails);
+    if (standalone) formDetails.open = true;
+    else body.appendChild(formDetails);
     const fields = {};
     const memberChips = new Map();
+    const vehicleChips = new Map();
+    let confirmedMembers = "";
     const splitMembers = raw => unique(raw.split(/[、,，\s]+/));
+    function readMembers(raw) {
+      const remainder = confirmedMembers && raw.startsWith(confirmedMembers) ? raw.slice(confirmedMembers.length) : "";
+      return splitMembers(standalone && remainder ? confirmedMembers + "、" + remainder : raw);
+    }
+    function confirmMembers() {
+      const input = fields.members;
+      if (!standalone || composing || document.activeElement === input) return;
+      confirmedMembers = readMembers(input.value).join("、");
+      if (input.value !== confirmedMembers) input.value = confirmedMembers;
+      refresh();
+    }
     const timingGrid = element("div", "ms-report-grid");
     const timeBindings = new Map();
     let activeTime = "departTime";
     const nudges = element("div", "ms-report-wrap");
     nudges.setAttribute("aria-label", "当前时间输入微调");
-    formDetails.appendChild(timingGrid);
+    if (!standalone) formDetails.appendChild(timingGrid);
     [["callTime", "接电时间"], ["departTime", "出发时间"], ["returnTime", "归队时间"]].forEach(([key, label]) => {
       const row = element("div", "ms-report-time");
       const input = element("input", "form-control");
@@ -695,27 +752,47 @@
         binding.setNow();
         refresh();
       }));
-      timingGrid.appendChild(App.UI.createFormGroup(label, row));
+      (standalone && key === "returnTime" ? finish : timingGrid).appendChild(App.UI.createFormGroup(label, row));
     });
-    [-5, -1, 1, 5].forEach(delta => nudges.appendChild(button((delta > 0 ? "+" : "") + delta + "m", () => {
+    if (!standalone) [-5, -1, 1, 5].forEach(delta => nudges.appendChild(button((delta > 0 ? "+" : "") + delta + "m", () => {
       if (composing) return;
       dirty.add(activeTime);
       timeBindings.get(activeTime).nudgeMinutes(delta);
       refresh();
     })));
-    formDetails.appendChild(nudges);
-    [
-      ["members", "出勤人员", context.members],
-      ["patrolVehicle", "执勤车辆", context.vehicles],
-      ["origin", "出发站", context.stations],
-      ["destination", "驻点 / 巡查路段", context.destinations]
-    ].forEach(([key, label, choices]) => {
+    if (!standalone) formDetails.appendChild(nudges);
+    const phoneButton = button("使用首位出勤人员的号码", () => {
+      if (composing || !phoneSuggestion) return;
+      fields.phone.value = phoneSuggestion;
+      dirty.add("phone");
+      refresh();
+    });
+    const contacts = App.Modules.contacts;
+    const phoneLookup = standalone && contacts && contacts.getCrewPhoneLookup
+      ? contacts.getCrewPhoneLookup(context.scope, context.squadName) : new Map();
+    let phoneSuggestion = "";
+    const profileFields = [["members", "出勤人员", context.members]];
+    if (standalone) profileFields.push(["phone", "联系电话", []]);
+    profileFields.push(["patrolVehicle", "执勤车辆", context.vehicles], ["origin", "出发站", context.stations],
+      ["destination", "驻点 / 巡查路段", context.destinations]);
+    profileFields.forEach(([key, label, choices]) => {
       const input = element("input", "form-control");
-      input.type = "text";
+      input.type = key === "phone" ? "tel" : "text";
       input.setAttribute("aria-label", label);
       fields[key] = input;
       const group = App.UI.createFormGroup(label, input);
-      if (choices.length && (key === "origin" || key === "destination")) {
+      if (standalone && key === "members") {
+        input.addEventListener("focusout", confirmMembers);
+        input.addEventListener("change", confirmMembers);
+        input.addEventListener("keydown", event => {
+          if (event.key === "Enter" && !event.isComposing && !composing) {
+            event.preventDefault();
+            input.blur();
+          }
+        });
+      }
+      if (standalone && key === "phone") group.appendChild(phoneButton);
+      if (choices.length && (!standalone && key === "destination" || key === "origin")) {
         const list = element("datalist");
         list.id = sessionId + "_" + key;
         choices.forEach(choice => {
@@ -727,27 +804,57 @@
         group.appendChild(list);
       } else if (choices.length) {
         const chips = element("div", "ms-report-wrap");
+        if (standalone && key === "destination") {
+          chips.setAttribute("role", "group");
+          chips.setAttribute("aria-label", "常用收费站与服务区驻点");
+        }
         choices.forEach(choice => {
           const chip = button(choice, () => {
             if (composing) return;
             if (key === "members") {
-              const selected = splitMembers(input.value);
+              const selected = readMembers(input.value);
               input.value = (selected.includes(choice) ? selected.filter(value => value !== choice) : selected.concat(choice)).join("、");
+              confirmedMembers = input.value;
             } else input.value = choice;
             if (key === "patrolVehicle") meterChoice = null;
             dirty.add(key);
             refresh();
           });
           if (key === "members") memberChips.set(choice, chip);
+          if (key === "patrolVehicle") vehicleChips.set(choice, chip);
           chips.appendChild(chip);
         });
-        group.appendChild(chips);
+        if (standalone && key === "members" && choices.length > 12) {
+          const directory = element("details", "ms-report-form");
+          const summary = element("summary");
+          summary.textContent = "快捷选择出勤人员（" + choices.length + "）";
+          directory.append(summary, chips);
+          group.appendChild(directory);
+        } else group.appendChild(chips);
+      }
+      if (standalone && key === "destination") {
+        input.placeholder = "可输入方向、任意桩号或地点";
+        const prefixes = element("div", "ms-report-wrap");
+        prefixes.setAttribute("aria-label", "驻点方向与桩号快捷前缀");
+        context.prefixes.forEach(prefix => prefixes.appendChild(button(prefix, () => {
+          if (composing) return;
+          const raw = clean(input.value);
+          const direction = context.prefixes.find(label => label !== "K" && raw.startsWith(label)) || "";
+          const location = raw.slice(direction.length).trimStart();
+          input.value = prefix === "K" ? direction + (/^[Kk]/.test(location) ? location : "K" + location) : prefix + location;
+          dirty.add(key);
+          refresh();
+          input.focus();
+          input.setSelectionRange(input.value.length, input.value.length);
+        })));
+        group.appendChild(prefixes);
       }
       (standalone && key === "patrolVehicle" ? core : formDetails).appendChild(group);
     });
     const mileageGrid = element("div", "ms-report-grid");
+    const returnMeta = element("div", "ms-report-grid ms-return-meta");
     const meterFields = standalone
-      ? [["startOdometer", "出发公里数（km）"], ["endOdometer", "结束公里数（km）"], ["patrolKm", "巡查里程（km）"], ["peopleCount", "出动人次"]]
+      ? [["startOdometer", "开始公里数（km）"], ["endOdometer", "归队公里数（km）"], ["patrolKm", "巡查里程（km）"], ["peopleCount", "出动人次"]]
       : [["patrolKm", "巡查里程（公里）"], ["endOdometer", "结束码表（选填）"], ["peopleCount", "出动人次"]];
     meterFields.forEach(([key, label]) => {
       const input = element("input", "form-control");
@@ -759,10 +866,14 @@
       if (key === "endOdometer" || key === "startOdometer") App.NumericInputs.bindOdometerField(input);
       if (key === "peopleCount") App.NumericInputs.bindCounterField(input);
       const group = App.UI.createFormGroup(label, input);
-      if (standalone && key === "peopleCount") formDetails.appendChild(group);
+      if (standalone && key === "startOdometer") core.appendChild(group);
+      else if (standalone && key === "peopleCount") returnMeta.appendChild(group);
       else mileageGrid.appendChild(group);
     });
-    (standalone ? core : formDetails).appendChild(mileageGrid);
+    if (standalone) {
+      core.append(formDetails, timingGrid);
+      finish.appendChild(mileageGrid);
+    } else formDetails.appendChild(mileageGrid);
     const rangeHint = element("small", "text-muted");
     rangeHint.setAttribute("aria-live", "polite");
     const recalculate = button("按码表重算", () => {
@@ -770,16 +881,19 @@
       dirty.delete("patrolKm");
       refresh();
     });
-    if (standalone) core.append(rangeHint, recalculate);
+    if (standalone) finish.append(rangeHint, recalculate);
     const joint = element("input");
     joint.type = "checkbox";
     const jointLabel = element("label", "inline-check-row");
     jointLabel.appendChild(joint);
     jointLabel.append("路警联巡（含交警）");
-    formDetails.appendChild(jointLabel);
+    if (standalone) {
+      returnMeta.prepend(jointLabel);
+      finish.appendChild(returnMeta);
+    } else formDetails.appendChild(jointLabel);
     joint.addEventListener("change", () => { dirty.add("jointPolice"); refresh(); });
 
-    const incidentSection = standalone ? element("section", "card section-stack") : body;
+    const incidentSection = standalone ? workSection("② 事故与处置描述") : body;
     if (standalone) {
       const summary = element("small", "text-muted");
       summary.textContent = "个人填报仅生成汇报并保存本机记录。由值班机接收后确认入账。";
@@ -859,11 +973,26 @@
       body.appendChild(pick);
     }
 
+    const stationPreview = element("output", "ms-station-preview");
+    stationPreview.setAttribute("aria-label", "驻点报备预览");
+    const stationHint = element("small", "text-muted");
+    if (standalone) {
+      const copyStation = button("一键复制驻点报备（发群）", () => {
+        if (composing) return;
+        const text = buildStationReport(currentReport(), App.CustomDB.getMobileSquadConfig(), context.squadName);
+        App.Utils.copyText(text).then(ok => App.UI.showToast(ok ? "已复制驻点报备" : "复制失败", ok ? "success" : "warning"));
+      });
+      copyStation.className = "btn btn-primary";
+      const stationGroup = App.UI.createFormGroup("驻点报备发群", stationPreview);
+      stationGroup.append(stationHint, copyStation);
+      core.appendChild(stationGroup);
+      body.appendChild(finish);
+    }
     const hints = element("div", "ms-report-wrap");
-    body.appendChild(hints);
+    (standalone ? finish : body).appendChild(hints);
     const previewArea = element("pre", "ms-report-preview");
     previewArea.setAttribute("aria-label", "机动班预览");
-    body.appendChild(previewArea);
+    (standalone ? finish : body).appendChild(previewArea);
     const controls = element("div", "ms-report-wrap");
     const undoBtn = button("撤销重排", () => {
       if (undoText === null || composing) return;
@@ -880,6 +1009,8 @@
     }));
     if (!standalone) controls.appendChild(undoBtn);
 
+    const attachOdometer = standalone ? checkboxRow("附带归队码表供值班机入账", true, finish) : null;
+    if (attachOdometer) attachOdometer.addEventListener("change", refresh);
     const events = standalone ? null : checkboxRow("同步事件跟踪与本班日报时效", false);
     const odo = standalone ? null : checkboxRow("更新对应车辆最后公里数", true);
     const meterHint = element("small", "text-muted");
@@ -896,21 +1027,23 @@
       body.appendChild(skipMeter);
       odo.addEventListener("change", () => { meterChoice = odo.checked; });
     }
-    function checkboxRow(label, initial) {
+    function checkboxRow(label, initial, target = body) {
       const check = element("input");
       check.type = "checkbox";
       check.checked = initial;
       const row = element("label", "inline-check-row");
       row.appendChild(check);
       row.append(label);
-      body.appendChild(row);
+      target.appendChild(row);
       return check;
     }
 
-    const send = button(standalone ? "复制发巡查班" : "复制规范文本", () => copy(false));
-    if (standalone) send.className = "btn btn-primary";
-    controls.append(send, button(standalone ? "复制发值班机（附码表）" : "仅发值班机（附码表）", () => copy(true)));
-    body.appendChild(controls);
+    const send = button(standalone ? "复制归队汇报（发巡查班/值班机）" : "复制规范文本",
+      () => copy(standalone && attachOdometer.checked && Boolean(readMeterRange().end)));
+    if (standalone) send.className = "btn btn-primary ms-return-copy";
+    controls.appendChild(send);
+    if (!standalone) controls.appendChild(button("仅发值班机（附码表）", () => copy(true)));
+    (standalone ? finish : body).appendChild(controls);
     const savedSection = element("details", "ms-report-form");
     const savedTitle = element("summary");
     const savedList = element("div", "ms-report-wrap");
@@ -922,7 +1055,7 @@
     if (standalone) {
       controls.className += " ms-workspace-actions";
       controls.append(button("保存本机记录", saveLocalRecord), button("清空重置", resetWorkspace));
-      body.append(draftStatus, savedSection);
+      finish.append(draftStatus, savedSection);
     } else {
       body.appendChild(button("立即同步本机", () => submit(false)));
       const footer = element("div", "modal-footer-actions ms-report-wrap");
@@ -953,13 +1086,13 @@
         return { start, end, error: "请填写有效的整数公里数" };
       }
       if (!start || !end) return { start, end };
-      if (Number(end) < Number(start)) return { start, end, error: "结束公里数小于出发公里数，请核对" };
+      if (Number(end) < Number(start)) return { start, end, error: "归队公里数小于开始公里数，请核对" };
       return { start, end, distance: String(Number(end) - Number(start)) };
     }
 
     function currentReport() {
       const value = Object.fromEntries(Object.entries(fields).map(([key, input]) => [key, clean(input.value)]));
-      const members = splitMembers(value.members);
+      const members = readMembers(value.members);
       const people = value.peopleCount === "" || (dirty.has("members") && !dirty.has("peopleCount"))
         ? members.length : Number(value.peopleCount);
       const range = standalone && readMeterRange();
@@ -1053,9 +1186,18 @@
         const range = readMeterRange();
         if (!dirty.has("patrolKm") && document.activeElement !== fields.patrolKm) fields.patrolKm.value = report.patrolKm;
         rangeHint.textContent = range.error || (range.distance !== undefined ? "码表差 " + range.distance + " km" :
-          "可直接填巡查里程。结束公里数留空时，值班机只导入里程。");
+          "可直接填巡查里程。归队公里数留空时，值班机只导入里程。");
         rangeHint.classList.toggle("ms-report-error", Boolean(range.error));
         recalculate.hidden = range.distance === undefined || !dirty.has("patrolKm");
+        attachOdometer.closest("label").hidden = !range.end;
+        const text = buildStationReport(report, context.config, context.squadName);
+        stationPreview.textContent = text;
+        stationPreview.title = text;
+        const missing = [!report.members.length && "人员", !report.destination && "驻点", !report.patrolVehicle && "车牌", !report.phone && "电话"].filter(Boolean);
+        stationHint.textContent = missing.length ? "待补：" + missing.join("、") + "。可复制当前内容。" : "";
+        phoneSuggestion = phoneLookup.get(report.members[0]) || "";
+        phoneButton.hidden = !phoneSuggestion || phoneSuggestion === report.phone;
+        phoneButton.textContent = phoneSuggestion ? "回填 " + (report.members[0] || "") + " 的号码" : "";
       }
       if (dirty.has("members") && !dirty.has("peopleCount") && document.activeElement !== fields.peopleCount) {
         fields.peopleCount.value = String(report.peopleCount);
@@ -1066,8 +1208,10 @@
         chip.setAttribute("aria-pressed", String(active));
         chip.classList.toggle("is-active", active);
       });
+      vehicleChips.forEach((chip, plate) => chip.setAttribute("aria-pressed", String(report.patrolVehicle === plate)));
       const identified = parsed || incidents.length || dirty.size || (standalone && clean(description.value));
-      previewArea.textContent = identified ? buildMobileSquadText(report, context.config, false) : "";
+      const withOdometer = Boolean(attachOdometer && attachOdometer.checked);
+      previewArea.textContent = identified ? buildMobileSquadText(report, context.config, withOdometer) : "";
       previewArea.hidden = !identified;
       const missing = [];
       if (identified && !report.returnTime) missing.push(["补填归队时间", "returnTime"]);
@@ -1220,12 +1364,14 @@
     let pendingDraft = false;
     let draftSignature = "";
     let disposed = false;
+    let rememberedPhone = standalone ? storage.loadMobileWorkspacePhone(context.scope) : "";
 
     function captureWorkspace() {
       return {
         id: recordId, date: shift.date, mode, description: description.value,
         fields: Object.fromEntries(Object.entries(fields).map(([key, input]) => [key, input.value])),
         dirty: [...dirty], jointPolice: joint.checked, rawStartInput, rawMeterInput,
+        confirmedMembers, attachOdometer: attachOdometer.checked,
         incidents: incidents.filter(item => !item.fromDescription),
         incidentDraft: incidentEditor && editorTouched ? incidentEditor.capture() : pendingIncident
       };
@@ -1237,11 +1383,14 @@
       description.value = saved && saved.description || "";
       const values = saved && saved.fields || {};
       Object.entries(fields).forEach(([key, input]) => {
-        input.value = typeof values[key] === "string" ? values[key] : key === "origin" ? context.origin : "";
+        input.value = typeof values[key] === "string" ? values[key]
+          : key === "origin" ? context.origin : key === "phone" ? rememberedPhone : "";
       });
       dirty.clear();
       if (saved && Array.isArray(saved.dirty)) saved.dirty.forEach(key => dirty.add(key));
       joint.checked = Boolean(saved && saved.jointPolice);
+      attachOdometer.checked = !saved || saved.attachOdometer !== false;
+      confirmedMembers = saved && clean(saved.confirmedMembers) || "";
       rawStartInput = saved && saved.rawStartInput != null ? saved.rawStartInput : null;
       rawMeterInput = saved && saved.rawMeterInput != null ? saved.rawMeterInput : null;
       incidents = saved && Array.isArray(saved.incidents) ? saved.incidents.filter(item => item && typeof item === "object") : [];
@@ -1276,6 +1425,11 @@
       draftSignature = signature;
       pendingDraft = false;
       draftStatus.textContent = "草稿已暂存";
+      const phone = clean(fields.phone.value);
+      if (dirty.has("phone") && phone !== rememberedPhone) {
+        if (storage.saveMobileWorkspacePhone(context.scope, phone)) rememberedPhone = phone;
+        else draftStatus.textContent = "草稿已暂存，联系电话记忆失败";
+      }
       return true;
     }
 
@@ -1359,7 +1513,10 @@
       body.addEventListener("focusout", flushDraft);
       document.addEventListener("visibilitychange", onVisibilityChange);
       global.addEventListener("pagehide", flushDraft);
-      return { body, dispose, inScope: () => sameScope(context.scope, scopeNow()) };
+      return {
+        body, dispose, inScope: () => sameScope(context.scope, scopeNow()),
+        refreshTemplates: () => { context.config = App.CustomDB.getMobileSquadConfig(); refresh(); }
+      };
     }
     renderExisting();
     recognize();
@@ -1367,6 +1524,6 @@
 
   App.Modules = App.Modules || {};
   App.Modules["mobile-squad"] = {
-    parseMobileSquadText, parseQuickReportText, buildMobileSquadText, odometerCheck, syncEntry, openModal, appendSettings, createWorkspace
+    parseMobileSquadText, parseQuickReportText, buildMobileSquadText, buildStationReport, odometerCheck, syncEntry, openModal, appendSettings, createWorkspace
   };
 })(window);

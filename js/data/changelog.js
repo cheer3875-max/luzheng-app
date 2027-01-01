@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.163";
+  const APP_VERSION = "v2.6.164";
   const CHANGELOG = [
+    {
+      version: "v2.6.164",
+      date: "2027-01-01",
+      type: "patch",
+      major: false,
+      items: [
+        "机动班工作台按出发驻点、事故处置、归队汇报排列，联动车辆、人员、联系电话与里程。",
+        "新增可自定义的驻点报备发群模板。归队汇报统一复制入口，按需附归队码表。"
+      ]
+    },
     {
       version: "v2.6.163",
       date: "2027-01-01",

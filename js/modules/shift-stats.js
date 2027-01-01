@@ -3912,6 +3912,7 @@
     if (mobileWorkspace) {
       if (dutyStatus === "idle" && !isDutyPhoneLocked() && mobileWorkspace.inScope()) {
         container.appendChild(mobileWorkspace.body);
+        mobileWorkspace.refreshTemplates();
         return;
       }
       mobileWorkspace.dispose();

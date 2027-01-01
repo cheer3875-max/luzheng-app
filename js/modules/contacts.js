@@ -2008,8 +2008,35 @@
   }
 
   App.Modules = App.Modules || {};
+  // 机动班报备仅读取联系人号码，姓名存在歧义时由用户手动确认。
+  function getCrewPhoneLookup(scope, squadLabel) {
+    const candidates = new Map();
+    const add = function (contact) {
+      const name = String(contact && contact.name || "").trim();
+      const phone = String(contact && contact.phone || "").trim();
+      if (!name || !phone) return;
+      if (!candidates.has(name)) candidates.set(name, new Set());
+      candidates.get(name).add(phone);
+    };
+    const data = App.getData ? App.getData() : {};
+    (Array.isArray(data.contacts) ? data.contacts : []).filter(function (item) {
+      return item && ["orgId", "projectId", "squadId"].every(key => !item[key] || item[key] === scope[key]);
+    }).forEach(add);
+    const normalize = value => String(value || "").trim().replace(/^路政\s*/, "").replace(/\s+/g, "");
+    const label = normalize(squadLabel);
+    if (label) {
+      ensureCompanyDirectory();
+      const groups = getMergedCompanyGroups(companyDirectoryCache);
+      groups.luzheng.concat(groups.others).filter(group => normalize(group.dept) === label)
+        .forEach(group => group.members.forEach(add));
+    }
+    return new Map([...candidates].filter(([, phones]) => phones.size === 1)
+      .map(([name, phones]) => [name, phones.values().next().value]));
+  }
+
   App.Modules.contacts = {
     render: render,
+    getCrewPhoneLookup: getCrewPhoneLookup,
     getFabConfig: getFabConfig,
     openContactPicker: openContactPicker,
     loadTeamGroups: loadTeamGroups,

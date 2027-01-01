@@ -580,6 +580,7 @@
   }
 
   var MOBILE_SQUAD_TEMPLATES = {
+    stationReportTemplate: "{squadName}{members}在{destination}驻点，车辆：{patrolVehicle}，电话：{phone}。",
     dailyTemplate: "{departTime}机动班组{members}驾驶{patrolVehicle}从{origin}出发，巡查{destination}。{returnTime}归队，处理交通事故{incidentCount}宗，巡查里程{patrolKm}公里。\n{incidentsText}",
     holidayTemplate: "{callTime}接电。{departTime}机动班组{members}驾驶{patrolVehicle}从{origin}出发，前往{destination}驻点保畅。{returnTime}归队，处理交通事故{incidentCount}宗，巡查里程{patrolKm}公里。\n{incidentsText}"
   };
@@ -589,6 +590,7 @@
     return {
       dailyTemplate: vmsText(value.dailyTemplate).slice(0, 4000) || MOBILE_SQUAD_TEMPLATES.dailyTemplate,
       holidayTemplate: vmsText(value.holidayTemplate).slice(0, 4000) || MOBILE_SQUAD_TEMPLATES.holidayTemplate,
+      stationReportTemplate: vmsText(value.stationReportTemplate).slice(0, 4000) || MOBILE_SQUAD_TEMPLATES.stationReportTemplate,
       vehicles: cleanStringArray(value.vehicles),
       destinations: cleanStringArray(value.destinations),
       members: cleanStringArray(value.members),
@@ -1234,7 +1236,12 @@
     mergeVms(local, incoming);
     Object.entries(normalizeMobileSquadConfigs(incoming.mobileSquadConfig)).forEach(function ([key, config]) {
       var existing = local.mobileSquadConfig[key];
-      if (!existing || config.updatedAt > existing.updatedAt) local.mobileSquadConfig[key] = config;
+      if (!existing || config.updatedAt > existing.updatedAt) {
+        if (existing && !Object.prototype.hasOwnProperty.call(incoming.mobileSquadConfig[key], "stationReportTemplate")) {
+          config.stationReportTemplate = existing.stationReportTemplate;
+        }
+        local.mobileSquadConfig[key] = config;
+      }
     });
     local.dutyQuickSettings = mergeDutyQuickSettings(local.dutyQuickSettings, incoming.dutyQuickSettings);
     var inLists = incoming.lists && typeof incoming.lists === "object" ? incoming.lists : {};
@@ -2099,7 +2106,7 @@
       var kw = searchKw.trim().toLowerCase();
       var mobile = App.Modules && App.Modules["mobile-squad"];
       var mobileHit = mobile && (activeGroup === "mobile-squad" && !kw ||
-        kw && ["机动班模板与人员", "日常机动描述模板", "节假日保畅描述模板", "机动班常用人员"].some(function (label) {
+        kw && ["机动班模板与人员", "日常机动描述模板", "节假日保畅描述模板", "驻点报备发群模板", "机动班常用人员"].some(function (label) {
           return label.indexOf(kw) !== -1;
         }));
       if (mobileHit) {

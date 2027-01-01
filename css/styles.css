@@ -10705,3 +10705,32 @@ body:has(.modal-root > *) #global-fab {
 .ms-workspace [hidden] {
   display: none;
 }
+
+.ms-workspace .ms-workspace-stage > .card-title {
+  margin: 0;
+}
+
+.ms-workspace .ms-report-time > button {
+  min-width: 44px;
+  padding-inline: 5px;
+  white-space: nowrap;
+}
+
+.ms-workspace .ms-station-preview {
+  display: block;
+  min-width: 0;
+  padding: 8px 10px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.ms-workspace .ms-return-meta {
+  align-items: center;
+}
+
+.ms-workspace .ms-return-copy {
+  grid-column: 1 / -1;
+}
