@@ -1,0 +1,607 @@
+(function (global) {
+  "use strict";
+
+  const App = global.LuzhengApp = global.LuzhengApp || {};
+  const TEMPLATE_ID = "tpl_vms_custom_docx";
+  const BUILTIN_URL = "./assets/templates/vms-template.docx";
+  const MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  const ROW_FIELDS = ["location", "reportTime", "content", "reporter", "recorder", "remark"];
+  let builtinTemplate;
+
+  function dateParts(dateKey) {
+    if (typeof dateKey !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) throw new Error("请选择有效的巡查日期");
+    const date = new Date(dateKey + "T00:00:00Z");
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== dateKey) throw new Error("巡查日期无效");
+    const [year, month, day] = dateKey.split("-").map(Number);
+    return { year, month, day, text: year + " 年 " + month + " 月 " + day + " 日" };
+  }
+
+  function formatTime(time) {
+    return time ? time.slice(0, 2) + " 时 " + time.slice(3) + " 分" : "";
+  }
+
+  function buildVmsData(dateKey, config = App.CustomDB.getVmsConfig(), day = App.CustomDB.getVmsDay(dateKey)) {
+    const date = dateParts(dateKey);
+    const items = day ? day.items : {};
+    const rows = config.boards.filter(board => board.enabled).sort((a, b) => a.order - b.order).map(board => {
+      const item = Object.hasOwn(items, board.id) ? items[board.id] : {};
+      const location = item.location || board.name;
+      return {
+        location: location,
+        reportTime: formatTime(item.reportTime),
+        content: item.content || "",
+        reporter: item.reporter || "",
+        recorder: item.recorder || "",
+        remark: item.remark || ""
+      };
+    });
+    return { date: date.text, formCode: config.formCode, docRecorder: day && day.docRecorder || "", rows: rows };
+  }
+
+  function buildVmsTextSummary(dateKey) {
+    const data = buildVmsData(dateKey);
+    const lines = [data.date + " 可变情报板巡查"];
+    if (data.docRecorder) lines.push("记录人：" + data.docRecorder);
+    data.rows.forEach(function (row) {
+      const fields = [row.reportTime, row.content, row.reporter && "上报人：" + row.reporter,
+        row.recorder && "记录人：" + row.recorder, row.remark && "备注：" + row.remark].filter(Boolean);
+      lines.push(row.location + "：" + (fields.join("，") || "未登记"));
+    });
+    if (!data.rows.length) lines.push("暂无启用点位");
+    return lines.join("\n");
+  }
+
+  function copyVmsTextSummary(dateKey) {
+    return App.Utils.copyText(buildVmsTextSummary(dateKey));
+  }
+
+  async function getCustomTemplateRecord() {
+    return App.FileStore && App.FileStore.getFileRecord
+      ? App.FileStore.getFileRecord(TEMPLATE_ID, { strict: true })
+      : null;
+  }
+
+  async function loadTemplate() {
+    const record = await getCustomTemplateRecord();
+    if (record && record.blob) return { bytes: await record.blob.arrayBuffer(), builtin: false };
+    if (!builtinTemplate) {
+      builtinTemplate = global.fetch(BUILTIN_URL).then(function (response) {
+        if (!response.ok) throw new Error("内置模板读取失败，请检查离线缓存");
+        return response.arrayBuffer();
+      }).catch(function (error) {
+        builtinTemplate = null;
+        throw error;
+      });
+    }
+    return { bytes: await builtinTemplate, builtin: true };
+  }
+
+  function makeDocument(bytes, builtin) {
+    if (typeof global.PizZip !== "function" || typeof global.docxtemplater !== "function") {
+      throw new Error("离线导出组件未加载，请重载工作台");
+    }
+    const zip = new global.PizZip(bytes);
+    const documentPart = zip.file("word/document.xml");
+    if (!documentPart || !zip.file("[Content_Types].xml")) throw new Error("文件不是有效的 Word DOCX 模板");
+    if (builtin) {
+      // 在导出副本中把旧表号转换为字段，内置模板文件的正文和版式保持原样。
+      zip.file("word/document.xml", documentPart.asText().replace(">GH-JK-3-001<", ">{formCode}<"));
+    }
+    const doc = new global.docxtemplater(zip, {
+      paragraphLoop: true, linebreaks: true, nullGetter: () => "", errorLogging: false
+    });
+    if (doc.fileType !== "docx") throw new Error("请上传 Word DOCX 模板");
+    return doc;
+  }
+
+  function renderDocx(bytes, data, options = {}) {
+    const doc = makeDocument(bytes, options.builtin);
+    doc.render(data);
+    return doc.getZip().generate({ type: "uint8array", compression: "DEFLATE" });
+  }
+
+  function validateTemplate(bytes) {
+    const row = Object.fromEntries(ROW_FIELDS.map(field => [field, "VMS_PROBE_" + field + "_END"]));
+    const secondRow = Object.assign({}, row, { location: "VMS_PROBE_SECOND_ROW_END" });
+    const doc = makeDocument(bytes, false);
+    doc.render({ date: "VMS_PROBE_DATE_END", docRecorder: "VMS_PROBE_RECORDER_END", formCode: "VMS_PROBE_FORM_END", rows: [row, secondRow] });
+    const xml = doc.getZip().file("word/document.xml").asText();
+    const rows = xml.match(/<w:tr(?:\s[^>]*)?>[\s\S]*?<\/w:tr>/g) || [];
+    const fieldNames = ROW_FIELDS.filter(field => !rows.some(line => line.includes(row[field]) && line.includes(row.location)));
+    if (!rows.some(line => line.includes(secondRow.location) && !line.includes(row.location))) fieldNames.unshift("#rows /rows");
+    if (!xml.includes("VMS_PROBE_DATE_END")) fieldNames.unshift("date");
+    if (!xml.includes("VMS_PROBE_RECORDER_END")) fieldNames.unshift("docRecorder");
+    if (fieldNames.length) throw new Error("模板缺少或位置错误的占位符：" + fieldNames.join("、"));
+    return true;
+  }
+
+  async function saveTemplate(file) {
+    if (!file || !/\.docx$/i.test(file.name || "") || file.size > 5 * 1024 * 1024) {
+      throw new Error("请选择不超过 5 MB 的 .docx 模板");
+    }
+    try {
+      validateTemplate(await file.arrayBuffer());
+    } catch (error) {
+      const reason = error.properties && error.properties.errors && error.properties.errors[0];
+      throw new Error("模板校验失败：" + (reason && reason.properties && reason.properties.explanation || error.message));
+    }
+    return App.FileStore.saveFileRecord(TEMPLATE_ID, file);
+  }
+
+  function restoreBuiltinTemplate() {
+    if (App.FileStore && App.FileStore.isSupported()) return App.FileStore.deleteFileRecord(TEMPLATE_ID);
+    return Promise.resolve();
+  }
+
+  function getFileName(dateKey, formCode) {
+    const date = dateParts(dateKey);
+    const settings = App.Storage.loadSquadSettings();
+    const name = String(settings && settings.squadName || "").trim() || "本中队";
+    return ([date.year, date.month, date.day].join(".") + name + "可变情报板路面巡查登记表（" + formCode + "）.docx")
+      .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_");
+  }
+
+  function getDocxSharePayload(output) {
+    const nav = global.navigator;
+    if (!nav || !nav.share || !nav.canShare || typeof global.File !== "function") return null;
+    const files = [new global.File([output.bytes], output.fileName, { type: MIME })];
+    try {
+      return nav.canShare({ files: files }) ? { files: files, title: output.fileName } : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function needsFreshShareClick(output) {
+    const activation = global.navigator && global.navigator.userActivation;
+    return activation && !activation.isActive && getDocxSharePayload(output);
+  }
+
+  async function deliverDocx(output, mode) {
+    const payload = mode === "download" ? null : getDocxSharePayload(output);
+    if (payload) {
+      try {
+        await global.navigator.share(payload);
+        return "shared";
+      } catch (error) {
+        if (error.name === "AbortError") return "cancelled";
+      }
+    }
+    const url = global.URL.createObjectURL(new global.Blob([output.bytes], { type: MIME }));
+    const link = global.document.createElement("a");
+    link.href = url;
+    link.download = output.fileName;
+    global.document.body.appendChild(link);
+    try {
+      link.click();
+    } finally {
+      link.remove();
+      global.setTimeout(() => global.URL.revokeObjectURL(url), 1500);
+    }
+    return "downloaded";
+  }
+
+  async function prepareDocx(dateKey, data = buildVmsData(dateKey)) {
+    const template = await loadTemplate();
+    return { bytes: renderDocx(template.bytes, data, template), fileName: getFileName(dateKey, data.formCode) };
+  }
+
+  function exportVmsDocx(dateKey) {
+    return prepareDocx(dateKey).then(deliverDocx);
+  }
+
+  function prepareSampleDocx() {
+    const date = "2027-01-04";
+    const config = {
+      formCode: App.CustomDB.getVmsConfig().formCode,
+      boards: [{ id: "example-a", name: "示例点位 A", enabled: true, order: 1 },
+        { id: "example-b", name: "示例点位 B", enabled: true, order: 2 }]
+    };
+    const day = { docRecorder: "示例记录员", items: { "example-a": {
+      reportTime: "09:05", content: "示例标语", reporter: "示例上报员", recorder: "示例记录员", remark: ""
+    } } };
+    return prepareDocx(date, buildVmsData(date, config, day));
+  }
+
+  function enabledBoards(config) {
+    return config.boards.filter(board => board.enabled !== false).sort((a, b) => a.order - b.order);
+  }
+
+  function isReported(day, id) {
+    const items = day && day.items || {};
+    const item = Object.hasOwn(items, id) && items[id];
+    return Boolean(item && !item.deleted && typeof item.content === "string" && item.content.trim());
+  }
+
+  function getVmsProgress(config, day) {
+    const boards = enabledBoards(config);
+    const done = boards.filter(board => isReported(day, board.id)).length;
+    return { done: done, total: boards.length, complete: boards.length > 0 && done === boards.length };
+  }
+
+  function syncRoutineAfterVmsWrite(date) {
+    const routine = App.Modules && App.Modules.routine;
+    if (!routine || !routine.syncVmsCompletion) return true;
+    const progress = getVmsProgress(App.CustomDB.getVmsConfig(), App.CustomDB.getVmsDay(date));
+    return routine.syncVmsCompletion(date, progress.complete);
+  }
+
+  function progressLabel(date, config, day, task, showFull) {
+    const progress = getVmsProgress(config, day);
+    const routine = App.Modules && App.Modules.routine;
+    const manual = !progress.complete && routine && routine.hasManualVmsCompletion &&
+      routine.hasManualVmsCompletion(date, task);
+    return "情报板 " + progress.done + "/" + progress.total +
+      (manual ? " · 已手动完结" : (showFull && progress.complete ? " · 已齐" : ""));
+  }
+
+  function isPatrolReminderActive(config, dateKey, shiftKey, manual) {
+    if (!enabledBoards(config).length) return false;
+    const date = new Date(dateKey + "T00:00:00Z");
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== dateKey) return false;
+    const shift = shiftKey === "afternoon" ? "middle" : shiftKey;
+    const shifts = config.shifts || [];
+    return manual === true || (config.weekdays.includes(date.getUTCDay()) &&
+      (!shifts.length || shifts.includes(shift) || (shift === "middle" && shifts.includes("afternoon"))));
+  }
+
+  function stationKey(name) {
+    return String(name || "").normalize("NFKC").toLowerCase().replace(/\s+/g, "").replace(/(?:收费站|站)(?:入口|出口)?$/, "");
+  }
+
+  function travelDirection(value) {
+    const text = String(value || "").trim().replace(/^往/, "");
+    return text === "广州" || text === "广西" ? text + "方向" : text;
+  }
+
+  // 站点绑定与桩号区间各走自己的匹配条件，跳过和掉头只改变下一段输入。
+  function matchPatrolBoards(config, context, day = {}) {
+    if (!isPatrolReminderActive(config, context.dateKey, context.shiftKey, day.manualReminder)) return [];
+    const station = stationKey(context.nextStation);
+    const end = context.nextStakeM;
+    const start = Number.isFinite(context.prevStakeM) ? context.prevStakeM : end;
+    const direction = travelDirection(context.direction);
+    return enabledBoards(config).filter(function (board) {
+      if (isReported(day, board.id)) return false;
+      if (board.stationName) return Boolean(station) && station === stationKey(board.stationName);
+      return Number.isFinite(board.stakeM) && Number.isFinite(start) && Number.isFinite(end) &&
+        (board.direction === "双向" || board.direction === direction) &&
+        board.stakeM >= Math.min(start, end) && board.stakeM <= Math.max(start, end);
+    });
+  }
+
+  function element(tag, className, text) {
+    const node = global.document.createElement(tag);
+    if (className) node.className = className;
+    if (text) node.textContent = text;
+    return node;
+  }
+
+  function button(parent, label, action, className = "btn btn-outline") {
+    const node = element("button", className, label);
+    node.type = "button";
+    node.addEventListener("click", action);
+    parent.appendChild(node);
+    return node;
+  }
+
+  function textField(value, tag = "input") {
+    const field = element(tag, "form-control");
+    if (tag === "input") field.type = "text";
+    else field.rows = 2;
+    field.value = value || "";
+    return field;
+  }
+
+  function reportError(error) {
+    App.UI.showToast(error.message || "操作失败，请重试", "error");
+  }
+
+  function createReportForm(context, config, day, board, onSaved) {
+    const form = element("div", "section-stack vms-report-form");
+    const previous = Object.hasOwn(day.items, board.id) ? day.items[board.id] : {};
+    const shift = App.CustomDB.normalizeVmsShift(context.shiftKey);
+    const remembered = day.lastPeopleByShift && day.lastPeopleByShift[shift] || {};
+    const crew = context.crewName || "";
+    const time = textField(previous.reportTime || context.nowHHMM());
+    const hint = element("small", "vms-error");
+    const timeGroup = App.UI.createFormGroup("上报时间", time);
+    timeGroup.appendChild(hint);
+    form.appendChild(timeGroup);
+    const controls = App.NumericInputs.bindTimeField(time, { baseDate: context.dateKey, hintEl: hint });
+    const toolbar = element("div", "vms-wrap");
+    const composing = new Set();
+    [[-5, "-5m"], [-1, "-1m"], [1, "+1m"], [5, "+5m"], [0, "此刻"]].forEach(function ([delta, label]) {
+      button(toolbar, label, function () {
+        if (!composing.has(time)) {
+          if (delta) controls.nudgeMinutes(delta);
+          else controls.setNow();
+        }
+      }, "btn btn-outline pr-time-nudge-btn");
+    });
+    form.appendChild(toolbar);
+    const content = textField(previous.content, "textarea");
+    const phraseBar = element("div", "vms-wrap");
+    Array.from(new Set(config.phrases.concat("黑屏/故障"))).forEach(function (phrase) {
+      button(phraseBar, phrase, function () {
+        if (!composing.has(content)) content.value = phrase;
+      }, "chip-btn");
+    });
+    form.appendChild(phraseBar);
+    form.appendChild(App.UI.createFormGroup("情报板内容", content));
+    const remark = textField(previous.remark);
+    form.appendChild(App.UI.createFormGroup("备注（选填）", remark));
+    const people = element("details", "vms-people");
+    people.appendChild(element("summary", "", "上报人和记录人"));
+    const reporter = textField(previous.reporter ?? (remembered.reporter || day.lastReporter || crew));
+    const recorder = textField(previous.recorder ?? (remembered.recorder || day.lastRecorder || day.docRecorder || crew));
+    people.appendChild(App.UI.createFormGroup("上报人", reporter));
+    people.appendChild(App.UI.createFormGroup("记录人", recorder));
+    form.appendChild(people);
+    [time, content, remark, reporter, recorder].forEach(function (field) {
+      field.addEventListener("compositionstart", () => composing.add(field));
+      field.addEventListener("compositionend", () => composing.delete(field));
+    });
+    button(form, "保存登记", function () {
+      if (composing.size) return;
+      const reportTime = App.NumericInputs.parseCompactTime(time.value);
+      if (!reportTime || !content.value.trim()) {
+        hint.textContent = reportTime ? "" : "请输入有效的上报时间";
+        App.UI.showToast(reportTime ? "请填写情报板内容" : "请输入有效的上报时间", "warning");
+        return;
+      }
+      const ok = App.CustomDB.saveVmsItem(context.dateKey, board.id, {
+        location: board.name, reportTime: reportTime, content: content.value, remark: remark.value,
+        reporter: reporter.value, recorder: recorder.value, shiftKey: shift, runId: context.runId
+      });
+      App.UI.showToast(ok ? "情报板登记已保存" : "登记保存失败，请重试", ok ? "success" : "error");
+      if (ok) onSaved();
+    }, "btn btn-primary");
+    return form;
+  }
+
+  async function revokeReport(date, board) {
+    if (!(await App.UI.confirmDialog("撤销情报板登记？", board.name))) return false;
+    if (App.CustomDB.revokeVmsItem(date, board.id)) return true;
+    reportError(new Error("撤销保存失败，请重试"));
+    return false;
+  }
+
+  function openPatrolDrawer(context, config, onChanged, onClose) {
+    const db = App.CustomDB;
+    const boards = enabledBoards(config);
+    const body = element("div", "section-stack vms-drawer");
+    const dayLabel = element("small", "text-muted", context.dateKey);
+    body.appendChild(dayLabel);
+    const completion = element("strong", "vms-progress");
+    body.appendChild(completion);
+    let day = db.getVmsDay(context.dateKey);
+    const reminder = element("input");
+    reminder.type = "checkbox";
+    reminder.checked = day.manualReminder;
+    const label = element("label", "vms-reminder");
+    label.appendChild(reminder);
+    label.appendChild(global.document.createTextNode("今日顺路提醒（额外开启）"));
+    body.appendChild(label);
+    const list = element("div", "section-stack");
+    const editor = element("div", "section-stack");
+    body.appendChild(list);
+    body.appendChild(editor);
+
+    function refresh() {
+      day = db.getVmsDay(context.dateKey);
+      reminder.checked = day.manualReminder;
+      completion.textContent = progressLabel(context.dateKey, config, day, null, true);
+      completion.classList.toggle("is-complete", getVmsProgress(config, day).complete);
+      list.textContent = "";
+      boards.forEach(function (board) {
+        const saved = Object.hasOwn(day.items, board.id);
+        const row = element("div", "vms-drawer-row");
+        button(row, board.name + (isReported(day, board.id) ? " · 已登记" : " · 未登记"), function () {
+          editor.textContent = "";
+          editor.appendChild(element("strong", "", board.name));
+          editor.appendChild(createReportForm(context, config, day, board, function () {
+            editor.textContent = "";
+            changed();
+          }));
+        });
+        if (saved) button(row, "撤销", async function () {
+          if (!(await revokeReport(context.dateKey, board))) return;
+          if (editor.firstChild && editor.firstChild.textContent === board.name) editor.textContent = "";
+          changed();
+        });
+        list.appendChild(row);
+      });
+    }
+    function changed() {
+      prepared = null;
+      refresh();
+      onChanged();
+    }
+    reminder.addEventListener("change", function () {
+      if (!db.setVmsReminder(context.dateKey, reminder.checked)) {
+        reminder.checked = day.manualReminder;
+        reportError(new Error("提醒设置保存失败，请重试"));
+        return;
+      }
+      changed();
+    });
+
+    const footer = element("div", "section-stack vms-drawer-footer");
+    const recorder = textField(day.docRecorder);
+    footer.appendChild(App.UI.createFormGroup("表尾记录人", recorder));
+    const operations = element("div", "vms-export-actions");
+    footer.appendChild(operations);
+    function confirmRecorder() {
+      if (recorder.value.trim() === day.docRecorder) return;
+      if (!db.saveVmsDay(context.dateKey, { docRecorder: recorder.value })) throw new Error("表尾记录人保存失败");
+      changed();
+    }
+    const recorderGroup = footer.firstChild;
+    button(recorderGroup, "确认记录人", function () {
+      try { confirmRecorder(); App.UI.showToast("表尾记录人已确认", "success"); }
+      catch (error) { reportError(error); }
+    });
+    button(operations, "复制文本汇总", async function () {
+      try {
+        confirmRecorder();
+        const copied = await copyVmsTextSummary(context.dateKey);
+        App.UI.showToast(copied ? "汇总已复制" : "复制失败", copied ? "success" : "warning");
+      } catch (error) { reportError(error); }
+    });
+    let prepared = null;
+    let exporting = false;
+    async function exportAction(mode) {
+      if (exporting) return;
+      exporting = true;
+      try {
+        confirmRecorder();
+        const output = prepared || await prepareDocx(context.dateKey);
+        if (mode === "share" && !prepared && needsFreshShareClick(output)) {
+          prepared = output;
+          App.UI.showToast("文档已就绪，请再点一次系统分享", "info");
+          return;
+        }
+        prepared = null;
+        const status = await deliverDocx(output, mode);
+        if (status !== "cancelled") App.UI.showToast(status === "shared" ? "已打开系统分享" : "下载已发起", "success");
+      } catch (error) { reportError(error); }
+      finally { exporting = false; }
+    }
+    button(operations, "系统分享 / 发 OA (.docx)", () => exportAction("share"));
+    button(operations, "下载 .docx", () => exportAction("download"));
+    refresh();
+    App.UI.openModal({ title: "今日情报板", bodyEl: body, footerEl: footer, bottomSheet: true, onClose: onClose });
+  }
+
+  function appendRoutineActions(parent, task, date, onChanged) {
+    const line = element("div", "vms-routine-line");
+    const status = element("span", "vms-progress");
+    const actions = element("div", "vms-routine-actions");
+    line.appendChild(status);
+    line.appendChild(actions);
+    parent.appendChild(line);
+    line.addEventListener("click", event => event.stopPropagation());
+
+    const shifts = App.Modules && App.Modules["shift-stats"];
+    const draft = shifts && shifts.getActiveDraft && shifts.getActiveDraft();
+    const context = {
+      dateKey: date, shiftKey: draft && draft.shiftKey || "", runId: "",
+      crewName: draft && draft.crewName || "",
+      nowHHMM: function () {
+        const route = App.PatrolRouteUI;
+        return route && route.formatIsoWithOffset ? route.formatIsoWithOffset(Date.now()).slice(11, 16) : new Date().toTimeString().slice(0, 5);
+      }
+    };
+    let prepared = null;
+    function refresh() {
+      prepared = null;
+      const config = App.CustomDB.getVmsConfig();
+      const day = App.CustomDB.getVmsDay(date);
+      status.textContent = progressLabel(date, config, day, task, true);
+      status.classList.toggle("is-complete", getVmsProgress(config, day).complete);
+    }
+    button(actions, "总览 / 补录", function () {
+      let changed = false;
+      openPatrolDrawer(context, App.CustomDB.getVmsConfig(), function () {
+        changed = true;
+        refresh();
+        onChanged();
+      }, function () {
+        if (changed && App.renderCurrentTab) App.renderCurrentTab();
+      });
+    });
+    button(actions, "复制文本", async function () {
+      try {
+        const ok = await copyVmsTextSummary(date);
+        App.UI.showToast(ok ? "汇总已复制" : "复制失败", ok ? "success" : "warning");
+      } catch (error) { reportError(error); }
+    });
+    const exportButton = button(actions, "导出 .docx", async function () {
+      exportButton.disabled = true;
+      try {
+        const data = buildVmsData(date);
+        const snapshot = JSON.stringify(data);
+        const cached = prepared && prepared.snapshot === snapshot;
+        const output = cached ? prepared.output : await prepareDocx(date, data);
+        if (!cached && needsFreshShareClick(output)) {
+          prepared = { snapshot: snapshot, output: output };
+          App.UI.showToast("文档已就绪，请再点一次导出以打开系统分享", "info");
+          return;
+        }
+        prepared = null;
+        const result = await deliverDocx(output);
+        if (result !== "cancelled") App.UI.showToast(result === "shared" ? "已打开系统分享" : "下载已发起", "success");
+      } catch (error) { reportError(error); }
+      finally { exportButton.disabled = false; }
+    });
+    refresh();
+  }
+
+  function createPatrolPanel(context, toolbar) {
+    const config = App.CustomDB.getVmsConfig();
+    const boards = enabledBoards(config);
+    if (!boards.length) return null;
+    const badge = button(toolbar, "", () => openPatrolDrawer(context, config, refresh), "btn btn-outline vms-progress");
+    let inline;
+    let segment;
+    let recent;
+    let lastSaved;
+    let currentId;
+    let countLabel;
+    function refresh() {
+      const day = App.CustomDB.getVmsDay(context.dateKey);
+      badge.textContent = progressLabel(context.dateKey, config, day, null, false);
+      badge.classList.toggle("is-complete", getVmsProgress(config, day).complete);
+      if (!inline) return;
+      recent.textContent = "";
+      const last = lastSaved;
+      if (last && isReported(day, last.id)) {
+        button(recent, "撤销刚登记：" + last.name, async function () {
+          if (await revokeReport(context.dateKey, last)) {
+            lastSaved = null;
+            refresh();
+          }
+        }, "btn btn-sm btn-outline");
+      }
+      const matches = matchPatrolBoards(config, Object.assign({}, context, segment), day);
+      const first = matches[0];
+      inline.hidden = !first;
+      if (first && first.id === currentId) {
+        countLabel.textContent = first.name + " · 本段待录 " + matches.length + " 处";
+        return;
+      }
+      const wasOpen = Boolean(inline.firstChild && inline.firstChild.open);
+      inline.textContent = "";
+      currentId = first && first.id;
+      if (!first) return;
+      const details = element("details", "vms-inline-details");
+      details.open = wasOpen;
+      countLabel = element("summary", "", first.name + " · 本段待录 " + matches.length + " 处");
+      details.appendChild(countLabel);
+      details.appendChild(createReportForm(context, config, day, first, function () {
+        lastSaved = first;
+        refresh();
+      }));
+      inline.appendChild(details);
+    }
+    refresh();
+    return {
+      mount: function (card, routeSegment) {
+        inline = element("div", "vms-inline");
+        segment = routeSegment;
+        card.appendChild(inline);
+        recent = element("div", "vms-wrap vms-recent");
+        card.appendChild(recent);
+        refresh();
+      }
+    };
+  }
+
+  App.Modules = App.Modules || {};
+  App.Modules["vms-inspection"] = {
+    buildVmsData, buildVmsTextSummary, copyVmsTextSummary, exportVmsDocx, prepareDocx, deliverDocx,
+    renderDocx, validateTemplate, getCustomTemplateRecord, saveTemplate, restoreBuiltinTemplate, prepareSampleDocx,
+    isPatrolReminderActive, matchPatrolBoards, createPatrolPanel, getVmsProgress, syncRoutineAfterVmsWrite, appendRoutineActions
+  };
+})(window);

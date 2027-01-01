@@ -161,6 +161,20 @@
       createdAt: Date.now()
     };
 
+    return putFileRecord(record);
+  }
+
+  function saveFileRecord(id, file) {
+    if (!id || !file || typeof file.arrayBuffer !== "function") {
+      return Promise.reject(new Error("文件记录无效"));
+    }
+    return putFileRecord({
+      id: id, name: String(file.name || "未命名文件"), type: file.type || "",
+      size: file.size, blob: file, kind: "template", createdAt: Date.now()
+    });
+  }
+
+  function putFileRecord(record) {
     return openDb().then(function (db) {
       return new Promise(function (resolve, reject) {
         const tx = db.transaction(STORE_NAME, "readwrite");
@@ -175,10 +189,10 @@
           });
         };
         tx.onerror = function () {
-          reject(tx.error || new Error("保存 PDF 到本机失败，可能存储空间不足"));
+          reject(tx.error || new Error("保存文件到本机失败，可能存储空间不足"));
         };
         tx.onabort = function () {
-          reject(tx.error || new Error("保存 PDF 已中止，可能浏览器配额已满"));
+          reject(tx.error || new Error("保存文件已中止，可能浏览器配额已满"));
         };
       });
     });
@@ -189,7 +203,7 @@
    * @param {string} id - 文件 ID
    * @returns {Promise<object | null>} 文件记录或 null
    */
-  function getFileRecord(id) {
+  function getFileRecord(id, opts) {
     if (!id || typeof id !== "string" || !isSupported()) {
       return Promise.resolve(null);
     }
@@ -207,6 +221,7 @@
         });
       })
       .catch(function (err) {
+        if (opts && opts.strict) throw err;
         console.error("[luzheng-filestore] 读取失败:", err);
         return null;
       });
@@ -263,6 +278,17 @@
    * @param {string} id - 文件 ID
    * @returns {Promise<void>}
    */
+  function deleteFileRecord(id) {
+    return openDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        const tx = db.transaction(STORE_NAME, "readwrite");
+        tx.oncomplete = function () { resolve(); };
+        tx.onerror = tx.onabort = function () { reject(tx.error || new Error("删除本机文件失败")); };
+        tx.objectStore(STORE_NAME).delete(id);
+      });
+    });
+  }
+
   function deleteFile(id) {
     if (!id || typeof id !== "string") {
       return Promise.resolve();
@@ -325,7 +351,7 @@
             const cursor = event.target.result;
             if (cursor) {
               const val = cursor.value;
-              if (val && typeof val.id === "string" && val.id.indexOf("::text") === -1) {
+              if (val && val.kind !== "template" && typeof val.id === "string" && val.id.indexOf("::text") === -1) {
                 count += 1;
                 totalBytes += Number(val.size) || Number(val.blob && val.blob.size) || 0;
               }
@@ -833,6 +859,8 @@
     isPdfFile: isPdfFile,
     formatBytes: formatBytes,
     saveFile: saveFile,
+    saveFileRecord: saveFileRecord,
+    deleteFileRecord: deleteFileRecord,
     getFileRecord: getFileRecord,
     getFileObjectUrl: getFileObjectUrl,
     downloadFile: downloadFile,

@@ -378,7 +378,7 @@
    * 持久化业务数据并刷新当前页面、紧急角标与备份提醒红点。
    * @returns {boolean} 主业务数据是否已保存
    */
-  App.commitData = function () {
+  App.commitData = function (options) {
     // 存储层已显示失败原因，保留当前页面和内存中的编辑供重试。
     if (!App.Storage.saveData(state.data)) return false;
     if (viewStorageSnapshot) {
@@ -387,7 +387,7 @@
     }
     updateUrgentBadge();
     updateBackupReminderDot();
-    App.renderCurrentTab();
+    if (!options || !options.skipRender) App.renderCurrentTab();
     if (App.Sync && typeof App.Sync.notifyLocalMutation === "function") {
       App.Sync.notifyLocalMutation("commit");
     }

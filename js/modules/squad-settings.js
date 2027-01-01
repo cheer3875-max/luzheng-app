@@ -1399,6 +1399,8 @@
     footer.appendChild(cancelBtn);
     footer.appendChild(saveBtn);
 
+    appendVmsSettings(body);
+
     const close = App.UI.openModal({
       title: "中队与路段自定义设置",
       bodyEl: body,
@@ -1486,6 +1488,314 @@
       close();
       App.renderCurrentTab();
       App.UI.showToast("中队与路段设置已保存", "success");
+    });
+  }
+
+  function appendVmsSettings(body) {
+    const vms = App.Modules && App.Modules["vms-inspection"];
+    const db = App.CustomDB;
+    if (!vms || !db || !db.getVmsConfig) return;
+
+    const section = document.createElement("details");
+    section.className = "card section-stack vms-settings";
+    const title = document.createElement("summary");
+    title.textContent = "可变情报板配置与模板";
+    section.appendChild(title);
+    const content = document.createElement("div");
+    content.className = "section-stack";
+    section.appendChild(content);
+    body.appendChild(section);
+
+    function input(value) {
+      const el = document.createElement("input");
+      el.type = "text";
+      el.className = "form-control";
+      el.value = value || "";
+      return el;
+    }
+    function button(parent, label, action) {
+      const el = document.createElement("button");
+      el.type = "button";
+      el.className = "btn btn-outline";
+      el.textContent = label;
+      el.addEventListener("click", action);
+      parent.appendChild(el);
+      return el;
+    }
+    function save(ok) {
+      App.UI.showToast(ok ? "配置已保存" : "保存失败，请检查输入及本机存储", ok ? "success" : "warning");
+      return ok;
+    }
+    const config = db.getVmsConfig();
+    const formCode = input(config.formCode);
+    content.appendChild(App.UI.createFormGroup("表单编号", formCode));
+    const weekdays = document.createElement("div");
+    weekdays.className = "badge-row";
+    const days = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"].map(function (day, i) {
+      const label = document.createElement("label");
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.checked = config.weekdays.includes(i);
+      label.appendChild(check);
+      label.appendChild(document.createTextNode(day));
+      weekdays.appendChild(label);
+      return check;
+    });
+    content.appendChild(App.UI.createFormGroup("巡查日", weekdays));
+    const shifts = document.createElement("div");
+    shifts.className = "vms-wrap";
+    const shiftOptions = [["morning", "早班"], ["middle", "中班"], ["night", "夜班"]];
+    const shiftChecks = shiftOptions.map(function ([key, name]) {
+      const label = document.createElement("label");
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.checked = !config.shifts.length || config.shifts.includes(key);
+      label.appendChild(check);
+      label.appendChild(document.createTextNode(name));
+      shifts.appendChild(label);
+      return check;
+    });
+    content.appendChild(App.UI.createFormGroup("巡查班次", shifts));
+    const phrases = document.createElement("textarea");
+    phrases.className = "form-control";
+    phrases.rows = 4;
+    phrases.value = config.phrases.join("\n");
+    content.appendChild(App.UI.createFormGroup("常用标语（每行一条）", phrases));
+    button(content, "保存编号、巡查日、班次和标语", function () {
+      save(db.saveVmsConfig({
+        formCode: formCode.value,
+        weekdays: days.flatMap((check, i) => check.checked ? [i] : []),
+        shifts: shiftChecks.flatMap((check, i) => check.checked ? [shiftOptions[i][0]] : []),
+        phrases: phrases.value.split(/\r?\n/)
+      }));
+    });
+
+    const list = document.createElement("div");
+    list.className = "section-stack";
+    content.appendChild(list);
+    const editor = document.createElement("div");
+    editor.className = "section-stack";
+    content.appendChild(editor);
+    function openBoard(board = {}) {
+      editor.textContent = "";
+      const modes = document.createElement("div");
+      modes.className = "vms-wrap";
+      editor.appendChild(modes);
+      let mode = board.stationName ? "station" : "stake";
+      const main = document.createElement("div");
+      const stationFields = document.createElement("div");
+      main.className = stationFields.className = "section-stack";
+
+      function select(values, value) {
+        const el = document.createElement("select");
+        el.className = "form-control";
+        values.forEach(function ([key, label]) {
+          const option = document.createElement("option");
+          option.value = key;
+          option.textContent = label;
+          el.appendChild(option);
+        });
+        el.value = value;
+        return el;
+      }
+      const direction = select(["广西方向", "广州方向", "双向"].map(value => [value, value]), board.direction || "双向");
+      const stake = input(board.stake);
+      stake.placeholder = "如 K2666+450、2666+450 或 2666.45";
+      if (App.NumericInputs) App.NumericInputs.bindStakeField(stake, { inputMode: "decimal", autoFormat: false });
+      const parsedStake = document.createElement("small");
+      parsedStake.setAttribute("aria-live", "polite");
+      const stakeGroup = App.UI.createFormGroup("主线桩号（必填）", stake);
+      stakeGroup.appendChild(parsedStake);
+      const oldPrefix = [board.direction, board.stake].filter(Boolean).join(" ");
+      const oldName = board.name || "";
+      const oldMainName = oldName === oldPrefix ? "" : (oldPrefix && oldName.startsWith(oldPrefix + " ") ? oldName.slice(oldPrefix.length + 1) : oldName);
+      const supplement = input(board.stationName ? "" : (board.customLabel ?? oldMainName));
+      supplement.placeholder = "留空自动用方向+桩号；特殊点位可填如 龙门架";
+      main.appendChild(App.UI.createFormGroup("方向", direction));
+      main.appendChild(stakeGroup);
+      main.appendChild(App.UI.createFormGroup("补充名称（选填）", supplement));
+
+      const names = Array.from(new Set(db.getTollGateRules().map(rule => rule.name).concat(board.stationName || [])));
+      const station = select([["", "请选择站点"]].concat(names.map(name => [name, name])), board.stationName || "");
+      stationFields.appendChild(App.UI.createFormGroup("所属站点（必填）", station));
+      const suffixes = document.createElement("div");
+      suffixes.className = "vms-wrap";
+      let suffix = board.stationSuffix || "";
+      const suffixButtons = ["", "收费站", "收费站入口"].map(function (value) {
+        return button(suffixes, value || "原站名", function () {
+          suffix = value;
+          override.value = "";
+          refresh();
+        });
+      });
+      const override = input(board.stationName ? (board.customLabel ?? (board.name === board.stationName ? "" : board.name)) : "");
+      override.placeholder = "可微调表内显示名称";
+      const displayGroup = App.UI.createFormGroup("表内显示格式（选填）", override);
+      displayGroup.appendChild(suffixes);
+      stationFields.appendChild(displayGroup);
+      editor.appendChild(main);
+      editor.appendChild(stationFields);
+      const preview = document.createElement("small");
+      preview.setAttribute("aria-live", "polite");
+      editor.appendChild(preview);
+
+      function current() {
+        return db.buildVmsBoardFields({
+          mode: mode, direction: direction.value, stake: stake.value, stationName: station.value,
+          stationSuffix: suffix, customLabel: mode === "station" ? override.value : supplement.value
+        });
+      }
+      function refresh() {
+        const parsed = db.parseVmsStake(stake.value);
+        const invalid = Boolean(stake.value.trim()) && !parsed;
+        parsedStake.className = invalid ? "vms-error" : "text-muted";
+        parsedStake.textContent = parsed ? "已识别：" + parsed.stake : (invalid ? "桩号格式无效，请用 K+米 或十进制公里" : "");
+        stake.setAttribute("aria-invalid", String(invalid));
+        suffixButtons.forEach((btn, i) => btn.setAttribute("aria-pressed", String(["", "收费站", "收费站入口"][i] === suffix)));
+        const fields = current();
+        preview.textContent = fields ? "表内位置：" + fields.name : "";
+      }
+      const mainButton = button(modes, "主线桩号", () => switchMode("stake"));
+      const stationButton = button(modes, "收费站 / 站点", () => switchMode("station"));
+      function switchMode(next) {
+        mode = next;
+        main.hidden = next !== "stake";
+        stationFields.hidden = next !== "station";
+        mainButton.setAttribute("aria-pressed", String(next === "stake"));
+        stationButton.setAttribute("aria-pressed", String(next === "station"));
+        refresh();
+      }
+      [stake, supplement, override].forEach(function (field) {
+        field.addEventListener("input", function (event) { if (!event.isComposing) refresh(); });
+        field.addEventListener("compositionend", refresh);
+      });
+      station.addEventListener("change", function () { override.value = ""; refresh(); });
+      direction.addEventListener("change", refresh);
+      switchMode(mode);
+      button(editor, "保存点位", function () {
+        const fields = current();
+        if (!fields) {
+          App.UI.showToast(mode === "stake" ? "请填写有效的主线桩号" : "请选择所属站点", "warning");
+          return;
+        }
+        if (save(db.saveVmsBoard(Object.assign({}, board, fields)))) {
+          editor.textContent = "";
+          renderBoards();
+        }
+      });
+      button(editor, "取消编辑", function () { editor.textContent = ""; });
+    }
+
+    function moveBoard(id, delta) {
+      const boards = db.getVmsConfig().boards.sort((a, b) => a.order - b.order);
+      const from = boards.findIndex(item => item.id === id);
+      const to = from + delta;
+      if (from < 0 || to < 0 || to >= boards.length) return;
+      [boards[from], boards[to]] = [boards[to], boards[from]];
+      if (save(db.saveVmsConfig({ boards: boards.map((board, order) => Object.assign({}, board, { order: order })) }))) renderBoards();
+    }
+
+    function renderBoards() {
+      list.textContent = "";
+      const boards = db.getVmsConfig().boards.sort((a, b) => a.order - b.order);
+      const label = document.createElement("strong");
+      label.textContent = "情报板点位（" + boards.length + "）";
+      list.appendChild(label);
+      boards.forEach(function (board, index) {
+        const row = document.createElement("div");
+        row.className = "card section-stack";
+        const info = document.createElement("div");
+        info.textContent = [board.name, board.stationName, board.stake, board.direction].filter(Boolean).join(" · ");
+        row.appendChild(info);
+        const actions = document.createElement("div");
+        actions.className = "badge-row";
+        button(actions, "编辑", () => openBoard(board));
+        button(actions, board.enabled ? "停用" : "启用", function () {
+          if (save(db.saveVmsBoard({ id: board.id, name: board.name, enabled: !board.enabled }))) renderBoards();
+        });
+        button(actions, "上移", () => moveBoard(board.id, -1)).disabled = index === 0;
+        button(actions, "下移", () => moveBoard(board.id, 1)).disabled = index === boards.length - 1;
+        button(actions, "删除", async function () {
+          if (await App.UI.confirmDialog("删除情报板点位？", board.name + " 将从点位清单移除，历史登记仍会保留。")) {
+            if (save(db.deleteVmsBoard(board.id))) {
+              editor.textContent = "";
+              renderBoards();
+            }
+          }
+        });
+        row.appendChild(actions);
+        list.appendChild(row);
+      });
+      button(list, "添加点位", () => openBoard());
+    }
+    renderBoards();
+
+    const templateFile = document.createElement("input");
+    templateFile.type = "file";
+    templateFile.accept = ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    templateFile.className = "form-control";
+    const templateStatus = document.createElement("div");
+    templateStatus.className = "text-muted";
+    templateStatus.setAttribute("aria-live", "polite");
+    templateStatus.textContent = "展开后读取本机模板";
+    const templateGroup = App.UI.createFormGroup("本机 Word 模板", templateFile);
+    templateGroup.appendChild(templateStatus);
+    const templateHelp = document.createElement("small");
+    templateHelp.className = "text-muted";
+    templateHelp.textContent = "模板请保留 {date}、{docRecorder} 及 {#rows}…{/rows} 表格行，行内使用 {location}、{reportTime}、{content}、{reporter}、{recorder}、{remark}。表号可以用 {formCode}。";
+    templateGroup.appendChild(templateHelp);
+    content.appendChild(templateGroup);
+    async function updateTemplateStatus() {
+      const record = await vms.getCustomTemplateRecord();
+      templateStatus.textContent = record ? record.name : "使用内置默认模板";
+    }
+    function showError(error) {
+      App.UI.showToast(error.message || "操作失败，请重试", "error");
+    }
+    section.addEventListener("toggle", function () {
+      if (section.open) updateTemplateStatus().catch(function (error) {
+        templateStatus.textContent = error.message || "读取本机模板失败";
+      });
+    });
+    let templateBusy = false;
+    async function changeTemplate(action, success) {
+      if (templateBusy) return;
+      templateBusy = true;
+      try {
+        await action();
+        await updateTemplateStatus();
+        App.UI.showToast(success, "success");
+      } catch (error) {
+        showError(error);
+      } finally {
+        templateFile.value = "";
+        templateBusy = false;
+      }
+    }
+    templateFile.addEventListener("change", function () {
+      const file = templateFile.files[0];
+      if (file) changeTemplate(() => vms.saveTemplate(file), "自定义模板已保存");
+    });
+    button(content, "恢复内置默认模板", function () {
+      changeTemplate(() => vms.restoreBuiltinTemplate(), "已恢复内置模板");
+    });
+    const sample = button(content, "测试导出样例 .docx", async function () {
+      sample.disabled = true;
+      try {
+        const prepared = await vms.prepareSampleDocx();
+        const result = await vms.deliverDocx(prepared);
+        if (result !== "cancelled") App.UI.showToast(result === "shared" ? "样例已分享" : "样例下载已发起", "success");
+      } catch (error) {
+        showError(error);
+      } finally {
+        sample.disabled = false;
+      }
+    });
+    button(content, "复制当天情报板汇报", async function () {
+      try {
+        const ok = await vms.copyVmsTextSummary(App.Utils.formatDateOnly(new Date()));
+        App.UI.showToast(ok ? "当天汇报已复制" : "复制失败", ok ? "success" : "warning");
+      } catch (error) { showError(error); }
     });
   }
 

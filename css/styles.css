@@ -8412,6 +8412,153 @@ body.sat-body-lock {
   gap: 4px;
   flex-wrap: nowrap;
 }
+.vms-routine-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  margin-top: 4px;
+}
+
+.vms-routine-line > .vms-progress {
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.vms-routine-actions {
+  flex: 1 1 230px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  min-width: 0;
+  gap: 4px;
+}
+
+.vms-routine-actions .btn {
+  padding: 4px 3px;
+  min-width: 0;
+  min-height: 44px;
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.vms-recent:empty {
+  display: none;
+}
+
+.vms-settings [hidden],
+.vms-inline[hidden] {
+  display: none !important;
+}
+
+.vms-settings,
+.vms-inline,
+.vms-drawer,
+.vms-drawer-footer {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
+
+.vms-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.vms-wrap > button,
+.vms-progress {
+  white-space: normal;
+  max-width: 100%;
+}
+
+.vms-settings [aria-pressed="true"] {
+  border-color: var(--primary);
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.vms-settings .vms-error,
+.vms-inline .vms-error,
+.vms-drawer .vms-error {
+  color: var(--danger);
+}
+
+.vms-progress.is-complete {
+  color: var(--success);
+  border-color: currentColor;
+}
+
+.vms-inline {
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+}
+
+.vms-inline-details > summary,
+.vms-people > summary {
+  cursor: pointer;
+  margin-bottom: 6px;
+}
+
+.vms-report-form input,
+.vms-report-form textarea,
+.vms-drawer-footer input,
+.vms-settings input,
+.vms-settings select,
+.vms-settings textarea {
+  min-width: 0;
+  max-width: 100%;
+  font-size: 16px;
+}
+
+.vms-drawer-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+
+.vms-drawer-row > button,
+.vms-export-actions > button {
+  min-width: 0;
+  min-height: 44px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.vms-reminder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.modal-backdrop.is-vms-sheet {
+  align-items: flex-end;
+  padding-bottom: 0;
+}
+
+.is-vms-sheet > .modal-panel {
+  max-height: 88dvh;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.is-vms-sheet .modal-footer {
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+
+.vms-export-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
 .pr-turn-stake {
   display: block;
   color: var(--text-muted);
