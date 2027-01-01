@@ -600,7 +600,7 @@
 
   App.Modules = App.Modules || {};
   App.Modules["vms-inspection"] = {
-    buildVmsData, buildVmsTextSummary, copyVmsTextSummary, exportVmsDocx, prepareDocx, deliverDocx,
+    buildVmsData, buildVmsTextSummary, copyVmsTextSummary, exportVmsDocx, prepareDocx, deliverDocx, needsFreshShareClick,
     renderDocx, validateTemplate, getCustomTemplateRecord, saveTemplate, restoreBuiltinTemplate, prepareSampleDocx,
     isPatrolReminderActive, matchPatrolBoards, createPatrolPanel, getVmsProgress, syncRoutineAfterVmsWrite, appendRoutineActions
   };

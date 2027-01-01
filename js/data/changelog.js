@@ -9,8 +9,15 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.166";
+  const APP_VERSION = "v2.6.167";
   const CHANGELOG = [
+    {
+      version: "v2.6.167",
+      date: "2027-01-01",
+      type: "patch",
+      major: false,
+      items: ["涉路施工支持导入日养和专项检查表母版，按槽位选图、互换与核对，离线导出或分享 Word 检查表。"]
+    },
     {
       version: "v2.6.166",
       date: "2027-01-01",

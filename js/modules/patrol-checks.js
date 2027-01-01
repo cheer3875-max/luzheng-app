@@ -2790,6 +2790,15 @@
     topBtnRow.appendChild(pasteBtn);
     topBtnRow.appendChild(excelBtn);
     topBtnRow.appendChild(histBtn);
+    const photoExport = App.Modules && App.Modules["construction-photo-docx"];
+    if (photoExport) {
+      const photoBtn = document.createElement("button");
+      photoBtn.type = "button";
+      photoBtn.className = "btn btn-sm btn-outline pc-top-btn";
+      photoBtn.textContent = "施工检查表 6 图导出";
+      photoBtn.addEventListener("click", photoExport.openModal);
+      topBtnRow.appendChild(photoBtn);
+    }
     topBtnRow.appendChild(excelFileInput);
     ctrlCard.appendChild(topBtnRow);
 

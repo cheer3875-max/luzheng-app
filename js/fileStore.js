@@ -10,8 +10,8 @@
   // 单份 PDF 限制 50MB，避免低配手机浏览器内存溢出
   const MAX_FILE_BYTES = 50 * 1024 * 1024;
 
-  /** @type {Promise<IDBDatabase> | null} */
-  let dbPromise = null;
+  const CONSTRUCTION_DB = "luzheng-construction-photo-docx";
+  const CONSTRUCTION_STORE = "inspection_reports";
 
   /** @type {Map<string, string>} ObjectURL 缓存，避免重复创建泄露内存 */
   const urlCache = new Map();
@@ -43,81 +43,113 @@
     return (num / (1024 * 1024)).toFixed(2) + " MB";
   }
 
-  /**
-   * 打开或复用本地 PDF IndexedDB 数据库连接。
-   * @returns {Promise<IDBDatabase>} 数据库实例
-   */
-  function openDb() {
-    if (!isSupported()) {
-      return Promise.reject(new Error("当前浏览器不支持 IndexedDB 离线文件存储"));
-    }
-    if (dbPromise) {
-      return dbPromise;
-    }
-    let req;
-    try {
-      req = global.indexedDB.open(DB_NAME, DB_VERSION);
-    } catch (error) {
-      return Promise.reject(error);
-    }
-    const attempt = new Promise(function (resolve, reject) {
-      let finished = false;
-      const timer = global.setTimeout(function () {
-        const error = new Error("打开本地文件库超时，请关闭其他标签页后重试");
-        error.name = "FileStoreOpenTimeout";
-        fail(error);
-      }, 8000);
-
-      function fail(error) {
-        if (finished) return;
-        finished = true;
-        global.clearTimeout(timer);
-        if (dbPromise === attempt) dbPromise = null;
-        reject(error);
+  // 独立文件库共用连接超时、跨页升级和只读探测逻辑。
+  function makeDbOpener(name, version, upgrade) {
+    let connection = null;
+    let openingForWrite = false;
+    return function open(canCreate = true) {
+      if (!isSupported()) return Promise.reject(new Error("当前浏览器不支持 IndexedDB 离线文件存储"));
+      if (connection) {
+        return canCreate && !openingForWrite ? connection.then(db => db || open(true)) : connection;
       }
+      let req;
+      try {
+        req = canCreate ? global.indexedDB.open(name, version) : global.indexedDB.open(name);
+      } catch (error) {
+        return Promise.reject(error);
+      }
+      let finished = false;
+      let missing = false;
+      const attempt = new Promise(function (resolve, reject) {
+        const timer = global.setTimeout(function () {
+          const error = new Error("打开本地文件库超时，请关闭其他标签页后重试");
+          error.name = "FileStoreOpenTimeout";
+          finish(error);
+        }, 8000);
 
-      req.onblocked = function () {
-        const error = new Error("检测到其他标签页占用文件库，请关闭后点击重试");
-        error.name = "FileStoreBlocked";
-        fail(error);
-      };
-      req.onupgradeneeded = function (event) {
-        if (finished) {
-          if (req.transaction) req.transaction.abort();
-          return;
+        function finish(error, db) {
+          if (finished) return;
+          finished = true;
+          global.clearTimeout(timer);
+          if (!db && connection === attempt) connection = null;
+          if (error) reject(error);
+          else resolve(db || null);
         }
-        const db = event.target.result;
-        // 保留原有 files 仓库及其旧数据不丢失
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-          db.createObjectStore(STORE_NAME, { keyPath: "id" });
-        }
-        // v2 新增：专门存储 PDF.js 逐页提取的全文索引（不塞进 localStorage）
-        if (!db.objectStoreNames.contains(TEXT_INDEX_STORE_NAME)) {
-          db.createObjectStore(TEXT_INDEX_STORE_NAME, { keyPath: "fileId" });
-        }
-      };
 
-      req.onsuccess = function (event) {
-        const db = event.target.result;
-        if (finished) {
-          db.close();
-          return;
-        }
-        finished = true;
-        global.clearTimeout(timer);
-        db.onversionchange = function () {
-          db.close();
-          if (dbPromise === attempt) dbPromise = null;
+        req.onblocked = function () {
+          const error = new Error("检测到其他标签页占用文件库，请关闭后点击重试");
+          error.name = "FileStoreBlocked";
+          finish(error);
         };
-        resolve(db);
-      };
+        req.onupgradeneeded = function () {
+          if (finished || !canCreate) {
+            missing = !canCreate;
+            req.transaction.abort();
+            return;
+          }
+          upgrade(req.result);
+        };
+        req.onsuccess = function () {
+          const db = req.result;
+          if (finished) {
+            db.close();
+            return;
+          }
+          db.onversionchange = function () {
+            db.close();
+            if (connection === attempt) connection = null;
+          };
+          finish(null, db);
+        };
+        req.onerror = function () {
+          finish(missing ? null : req.error || new Error("打开本地文件库失败"));
+        };
+      });
+      openingForWrite = canCreate;
+      connection = attempt;
+      return attempt;
+    };
+  }
 
-      req.onerror = function () {
-        fail(req.error || new Error("打开本地文件库失败"));
-      };
+  const openDb = makeDbOpener(DB_NAME, DB_VERSION, function (db) {
+    if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME, { keyPath: "id" });
+    if (!db.objectStoreNames.contains(TEXT_INDEX_STORE_NAME)) db.createObjectStore(TEXT_INDEX_STORE_NAME, { keyPath: "fileId" });
+  });
+  const openConstructionDb = makeDbOpener(CONSTRUCTION_DB, 1, function (db) {
+    db.createObjectStore(CONSTRUCTION_STORE);
+  });
+
+  async function getConstructionPhotoRecord(key) {
+    const db = await openConstructionDb(false);
+    if (!db) return null;
+    return new Promise((resolve, reject) => {
+      const req = db.transaction(CONSTRUCTION_STORE, "readonly").objectStore(CONSTRUCTION_STORE).get(key);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error || new Error("无法读取施工照片草稿"));
     });
-    dbPromise = attempt;
-    return attempt;
+  }
+
+  // 在同一事务读取并更新记录，批量补空位和互换不会覆盖其他页刚保存的槽位。
+  async function updateConstructionPhotoRecord(key, update) {
+    const db = await openConstructionDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(CONSTRUCTION_STORE, "readwrite");
+      const store = tx.objectStore(CONSTRUCTION_STORE);
+      const req = store.get(key);
+      let next, failure;
+      req.onsuccess = () => {
+        try {
+          next = update(req.result || null);
+          if (next === null) store.delete(key);
+          else store.put(next, key);
+        } catch (error) {
+          failure = error;
+          tx.abort();
+        }
+      };
+      tx.oncomplete = () => resolve(next);
+      tx.onerror = tx.onabort = () => reject(failure || tx.error || new Error("无法保存到本机，请检查存储空间"));
+    });
   }
 
   /**
@@ -862,6 +894,8 @@
     saveFileRecord: saveFileRecord,
     deleteFileRecord: deleteFileRecord,
     getFileRecord: getFileRecord,
+    getConstructionPhotoRecord: getConstructionPhotoRecord,
+    updateConstructionPhotoRecord: updateConstructionPhotoRecord,
     getFileObjectUrl: getFileObjectUrl,
     downloadFile: downloadFile,
     deleteFile: deleteFile,

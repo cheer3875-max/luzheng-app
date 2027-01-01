@@ -1,5 +1,5 @@
 // 每次更新静态文件或标准数据时递增版本号，触发客户端平滑清理旧缓存
-const CACHE_NAME = "luzheng-workbench-cache-v2.6.166";
+const CACHE_NAME = "luzheng-workbench-cache-v2.6.167";
 const LAYOUT_IMG_CACHE = "luzheng-layout-images-v1";
 const OWN_CACHE_PREFIXES = ["luzheng-workbench-cache-v", "luzheng-layout-images-v"];
 const NAV_TIMEOUT_MS = 2000;
@@ -35,6 +35,7 @@ const CORE_ASSETS = [
   "./js/imageStore.js",
   "./js/fileStore.js",
   "./lib/pizzip.min.js",
+  "./js/docx-photo-injector.js",
   "./lib/docxtemplater.min.js",
   "./assets/templates/vms-template.docx",
   "./js/pdfParser.js",
@@ -89,6 +90,7 @@ const CORE_ASSETS = [
   "./js/modules/news-ideas.js",
   "./js/modules/handover-sync.js",
   "./js/modules/vms-inspection.js",
+  "./js/modules/construction-photo-docx.js",
   "./js/modules/squad-settings.js",
   "./js/modules/geo-utils.js",
   "./js/modules/road-features.js",
