@@ -2142,6 +2142,19 @@
     return matches(config.ascending) ? 1 : (matches(config.descending) ? -1 : 0);
   }
 
+  function getDepartureOptions(run) {
+    var config = getPatrolDirectionConfig(run);
+    return [
+      { kind: "gz_first", direction: config.ascending.label, label: shortDirLabel(config.ascending.label), arrow: "↑" },
+      { kind: "gx_first", direction: config.descending.label, label: shortDirLabel(config.descending.label), arrow: "↓" }
+    ];
+  }
+
+  function selectDeparturePreset(kind) {
+    var planner = App.Modules && App.Modules["patrol-route-planner"];
+    if (planner && typeof planner.setActiveRouteByKind === "function") planner.setActiveRouteByKind(kind);
+  }
+
   function getOppositePatrolDirection(run, value) {
     var config = getPatrolDirectionConfig(run);
     var side = patrolDirectionSide(config, value);
@@ -2173,6 +2186,16 @@
     return live || "";
   }
 
+  function matchesLegacyPatrolCorridor(config) {
+    return !config.ctx || (Array.isArray(config.turns) && SQUAD3_CORRIDOR.filter(function (station) {
+      return station.isBoundary;
+    }).every(function (station) {
+      return config.turns.some(function (turn) {
+        return turn && turn.stakeM === station.stakeM && normalizeStationKey(turn.name) === normalizeStationKey(station.name);
+      });
+    }));
+  }
+
   function getPatrolContinuationPlan(run, last, pendingKeys, tpls) {
     var planner = App.Modules && App.Modules["patrol-route-planner"];
     if (!last || !pendingKeys.length || !planner || typeof planner.planPatrolContinuation !== "function") return null;
@@ -2182,14 +2205,7 @@
     var nodes = template && Array.isArray(template.nodes) ? template.nodes : [];
     var config = getPatrolDirectionConfig(run);
     var lastIdx = findCorridorIndexByName(last.name);
-    var legacyCorridor = !config.ctx || (Array.isArray(config.turns) && SQUAD3_CORRIDOR.filter(function (station) {
-      return station.isBoundary;
-    }).every(function (station) {
-      return config.turns.some(function (turn) {
-        return turn && turn.stakeM === station.stakeM && normalizeStationKey(turn.name) === normalizeStationKey(station.name);
-      });
-    }));
-    var useCorridor = legacyCorridor && lastIdx >= 0 &&
+    var useCorridor = matchesLegacyPatrolCorridor(config) && lastIdx >= 0 &&
       nodes.every(function (node) { return !node || node.nodeType === "base" || findCorridorIndexByName(node.name) >= 0; });
     if (useCorridor) {
       nodes = SQUAD3_CORRIDOR.reduce(function (all, station) {
@@ -3022,12 +3038,14 @@
     var existingSame = runs.find(function (r) { return r && !r.deleted && r.status === "active" && r.shiftId && String(r.shiftId) === newShiftId; });
     if (existingSame) {
       sharedSelectedRunId = existingSame.id;
-      return existingSame;
+      return m.departureKind ? setUnstartedRunDeparture(existingSame, m.departureKind) : existingSame;
     }
     var tpls = loadTemplates();
-    var tpl = findOrBuildTemplateForShift(tpls);
+    var tpl = m.departureKind ? resolveDepartureTemplate(tpls, m.departureKind) : findOrBuildTemplateForShift(tpls);
+    if (!tpl) return null;
     var fresh = createRunFromTemplate(tpl, Object.assign({}, m, { shiftId: newShiftId }));
     if (!saveNewPatrolRun(fresh)) return null;
+    if (m.departureKind) selectDeparturePreset(m.departureKind);
     // 封存当前作用域残留的旧活跃趟次。
     runs.forEach(function (r) {
       if (!r || r.deleted || r.status !== "active") return;
@@ -3044,6 +3062,51 @@
     sharedExpandedEntryId = (fresh.entries && fresh.entries[0] && fresh.entries[0].entryId) || "";
     sharedDotDetailKey = "";
     return fresh;
+  }
+
+  function hasPatrolCheckins(run) {
+    return Boolean(run && Array.isArray(run.entries) && run.entries.some(function (entry) { return entry && entry.arrivedAt; }));
+  }
+
+  // 开巡前替换同一趟的路线数据，保留趟次 ID、时间及班次归属。
+  function setUnstartedRunDeparture(run, kind) {
+    if (hasPatrolCheckins(run)) {
+      App.UI.showToast("本趟已开始巡查，请在站点卡片选择「掉头」切换方向", "info");
+      return null;
+    }
+    var tpl = resolveDepartureTemplate(loadTemplates(), kind);
+    if (!tpl) return null;
+    if (run.templateId === tpl.id) return run;
+    var planned = createRunFromTemplate(tpl, run);
+    var updated = Object.assign({}, run, {
+      templateId: planned.templateId,
+      templateName: planned.templateName,
+      headerRouteLines: planned.headerRouteLines,
+      requiredStopKeys: planned.requiredStopKeys,
+      entries: planned.entries,
+      updatedAt: Date.now()
+    });
+    if (!saveNewPatrolRun(updated)) return null;
+    selectDeparturePreset(kind);
+    sharedSelectedRunId = updated.id;
+    sharedExpandedEntryId = updated.entries.length ? updated.entries[0].entryId : "";
+    sharedDotDetailKey = "";
+    return updated;
+  }
+
+  function toggleUnstartedDeparture(shift) {
+    if (!shift || (!shift.shiftId && !shift.shiftDate)) {
+      App.UI.showToast("尚未生成本班巡查路线，请先完成接班", "info");
+      return null;
+    }
+    var run = getActiveRun(selectShiftRuns(loadRuns(), shift));
+    if (!run || run.status !== "active") {
+      App.UI.showToast("当前没有进行中的巡查趟次", "info");
+      return null;
+    }
+    var side = patrolDirectionSide(getPatrolDirectionConfig(run), getActivePatrolDirection(run));
+    var kind = detectRouteKindFromName(run.templateName);
+    return setUnstartedRunDeparture(run, (side === -1 || (!side && kind === "gx_first")) ? "gz_first" : "gx_first");
   }
 
   function getActiveRun(runsArg) {
@@ -3196,6 +3259,28 @@
     });
     if (changed) run.entries = next;
     return changed;
+  }
+
+  function resolveDepartureTemplate(templates, kind) {
+    var scope = getPatrolRunScope();
+    var config = getPatrolDirectionConfig(scope);
+    var side = kind === "gz_first" ? 1 : -1;
+    var match = templates.find(function (template) {
+      var first = template.nodes && template.nodes[0];
+      return template.squadId === scope.squadId && first && patrolDirectionSide(config, first.outDirection) === side;
+    });
+    if (match) return match;
+    if (!matchesLegacyPatrolCorridor(config)) {
+      App.UI.showToast("当前中队尚未配置所选方向的巡查路线", "warning");
+      return null;
+    }
+    var builtin = buildExampleTemplate(kind, scope.squadId);
+    if (!App.CustomDB || typeof App.CustomDB.savePatrolRouteTemplate !== "function" ||
+        !App.CustomDB.savePatrolRouteTemplate(builtin)) {
+      App.UI.showToast("巡查路线模板保存失败，请重试", "error");
+      return null;
+    }
+    return builtin;
   }
 
   function findOrBuildTemplateForShift(tpls) {
@@ -6124,6 +6209,7 @@
     pill.textContent = label + (side === 1 ? " ↑" : " ↓");
     pill.classList.toggle("is-gz", side === 1);
     pill.classList.toggle("is-gx", side === -1);
+    pill.classList.toggle("is-switchable", !hasPatrolCheckins(run));
     pill.setAttribute("aria-label", "切换本趟出发方向，当前：" + label);
   }
 
@@ -6166,6 +6252,9 @@
   App.PatrolRouteUI = {
     getShiftTripStatusSummary: getShiftTripStatusSummary,
     getActivePatrolDirection: getActivePatrolDirection,
+    getDepartureOptions: getDepartureOptions,
+    hasPatrolCheckins: hasPatrolCheckins,
+    toggleUnstartedDeparture: toggleUnstartedDeparture,
     BASE_TEMPLATES: BASE_TEMPLATES,
     TOLL_GATE_MODES: TOLL_GATE_MODES,
     SERVICE_AREA_TPL: SERVICE_AREA_TPL,

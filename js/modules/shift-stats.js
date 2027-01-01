@@ -4866,9 +4866,6 @@
       mergedBar.className = "shift-locked-merged-bar";
 
       const pcMod = App.Modules && App.Modules["patrol-checks"];
-      if (current.crewName && String(current.crewName).trim() !== loadLastCrewName()) {
-        saveLastCrewName(current.crewName);
-      }
       const activeRouteInfo =
         pcMod && typeof pcMod.getActiveRouteSummary === "function" ? pcMod.getActiveRouteSummary({ metadataOnly: true }) : null;
 
@@ -4895,57 +4892,31 @@
         if (/路线二|先黄田|先往广西|往广西|广西方向|南往北/.test(s)) return "往广西";
         return s || "暂未选方向";
       }
-      let curDirLbl = activeRouteInfo ? formatRouteDirectionLabel(activeRouteInfo.name) : "";
-      if (curDirLbl !== "往广州" && curDirLbl !== "往广西" && App.PatrolRouteUI && typeof App.PatrolRouteUI.getActiveRun === "function") {
-        const liveRun = App.PatrolRouteUI.getActiveRun();
-        if (liveRun && liveRun.status === "active") {
-          const liveEntries = Array.isArray(liveRun.entries) ? liveRun.entries : [];
-          const lastCheckedDir = liveEntries.slice().reverse().find(function (x) { return x && !x.skipped && x.arrivedAt && x.direction; });
-          const nextPendDir = liveEntries.find(function (x) { return x && !x.skipped && !x.arrivedAt && x.direction; });
-          const inferredRaw = (lastCheckedDir && lastCheckedDir.direction) || (nextPendDir && nextPendDir.direction) || liveRun.templateName || "";
-          const inferredLbl = formatRouteDirectionLabel(inferredRaw);
-          if (inferredLbl === "往广州" || inferredLbl === "往广西") {
-            curDirLbl = inferredLbl;
-          }
-        }
-      }
+      const routeUI = App.PatrolRouteUI;
+      const shiftContext = getPatrolShiftContext(current);
+      const liveRun = routeUI && routeUI.getActiveRun();
+      const liveDirection = routeUI && routeUI.getActivePatrolDirection(liveRun);
+      const options = routeUI && typeof routeUI.getDepartureOptions === "function" ? routeUI.getDepartureOptions(liveRun) : [];
+      const routeLabel = formatRouteDirectionLabel(activeRouteInfo && activeRouteInfo.name);
+      const selectedDirection = options.find(option => option.direction === liveDirection || option.label === liveDirection) ||
+        options.find(option => option.label === routeLabel);
       infoSpan.style.cssText = "display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;";
       infoSpan.appendChild(mainStrong);
-      if (curDirLbl === "往广州" || curDirLbl === "往广西") {
+      if (selectedDirection) {
         const dirPill = document.createElement("span");
-        dirPill.className = "shift-dir-pill " + (curDirLbl === "往广州" ? "is-gz" : "is-gx");
+        dirPill.className = "shift-dir-pill " + (selectedDirection.arrow === "↑" ? "is-gz" : "is-gx");
+        if (liveRun && liveRun.status === "active" && !routeUI.hasPatrolCheckins(liveRun)) dirPill.classList.add("is-switchable");
         dirPill.setAttribute("role", "button");
         dirPill.setAttribute("tabindex", "0");
-        dirPill.setAttribute("aria-label", "切换本趟出发方向，当前：" + curDirLbl);
-        dirPill.textContent = curDirLbl === "往广州" ? "往广州 ↑" : "往广西 ↓";
-        function openTopDirSwitch(ev) {
+        dirPill.setAttribute("aria-label", "切换本趟出发方向，当前：" + selectedDirection.label);
+        dirPill.textContent = selectedDirection.label + " " + selectedDirection.arrow;
+        function switchTopDirection(ev) {
           if (ev && ev.stopPropagation) ev.stopPropagation();
-          const prp = App.Modules && App.Modules["patrol-route-planner"];
-          if (!App.UI || typeof App.UI.openModal !== "function") return;
-          const b = document.createElement("div");
-          b.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:10px;";
-          let closeRef = null;
-          [
-            { k: "gz_first", lbl: "往广州 ↑" },
-            { k: "gx_first", lbl: "往广西 ↓" }
-          ].forEach(function (it) {
-            const btn = document.createElement("button");
-            btn.type = "button";
-            btn.className = "btn " + ((it.k === "gz_first" && curDirLbl === "往广州") || (it.k === "gx_first" && curDirLbl === "往广西") ? "btn-primary" : "btn-outline");
-            btn.style.minHeight = "48px";
-            btn.textContent = it.lbl;
-            btn.addEventListener("click", function () {
-              if (prp && typeof prp.setActiveRouteByKind === "function") prp.setActiveRouteByKind(it.k);
-              if (closeRef) closeRef();
-              App.renderCurrentTab();
-            });
-            b.appendChild(btn);
-          });
-          closeRef = App.UI.openModal({ title: "切换本趟出发方向", bodyEl: b });
+          if (routeUI.toggleUnstartedDeparture(shiftContext)) App.renderCurrentTab();
         }
-        dirPill.addEventListener("click", openTopDirSwitch);
+        dirPill.addEventListener("click", switchTopDirection);
         dirPill.addEventListener("keydown", function (ev) {
-          if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openTopDirSwitch(ev); }
+          if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); switchTopDirection(ev); }
         });
         infoSpan.appendChild(dirPill);
       } else {
@@ -5197,68 +5168,49 @@
 
       const initAutoFill = Boolean(vehNameRaw && !String(quickStartKmInput.value || "").trim());
       updateLastEndKmHint(vehNameRaw, initAutoFill);
-      if (initAutoFill) {
-        persistDraft({ silent: true });
-      }
-
       const startKmFg = App.UI.createFormGroup("接班公里数（km）", quickStartKmInput);
       startKmFg.appendChild(lastEndKmHint);
       patrolSetupRow.appendChild(App.UI.createFormGroup("巡查班车辆", vehSelectTop));
       patrolSetupRow.appendChild(startKmFg);
       shiftCard.appendChild(patrolSetupRow);
 
-      // 4. 本班路线（路线一 / 路线二紧凑单选按钮，并入开班锁定前）
-      const pcRouteMod = App.Modules && App.Modules["patrol-checks"];
-      const presetRoutes =
-        pcRouteMod && typeof pcRouteMod.loadPresetRoutes === "function"
-          ? pcRouteMod.loadPresetRoutes()
-          : [];
-      if (presetRoutes.length > 0) {
-        const routePickRow = document.createElement("div");
-        routePickRow.className = "shift-crew-row";
-        routePickRow.style.marginTop = "8px";
-        routePickRow.style.flexWrap = "wrap";
-
-        const routePickLbl = document.createElement("span");
-        routePickLbl.className = "shift-crew-label";
-        routePickLbl.textContent = "出发方向";
-
-        const routeChips = document.createElement("div");
-        routeChips.className = "badge-row";
-        routeChips.style.cssText = "display:grid;grid-template-columns:repeat(2,1fr);gap:6px;flex:1;";
-        const curRouteId =
-          pcRouteMod && typeof pcRouteMod.getActiveRouteId === "function"
-            ? pcRouteMod.getActiveRouteId()
-            : presetRoutes[0].id;
-        function formatSetupRouteLabel(name) {
-          const s = String(name || "");
-          if (/路线一|先云东海|先往广州|往广州|北往南/.test(s)) return "往广州";
-          if (/路线二|先黄田|先往广西|往广西|南往北/.test(s)) return "往广西";
-          return s || "未命名";
-        }
-        presetRoutes.forEach(function (rt) {
-          const rb = document.createElement("button");
-          rb.type = "button";
-          rb.className = "chip-btn" + (rt.id === curRouteId ? " is-active" : "");
-          rb.style.cssText = "text-align:center;justify-content:center;white-space:nowrap;";
-          rb.textContent = formatSetupRouteLabel(rt.name);
-          rb.addEventListener("click", function () {
-            if (pcRouteMod && typeof pcRouteMod.setActiveRouteId === "function") {
-              pcRouteMod.setActiveRouteId(rt.id);
-            }
-            App.renderCurrentTab();
+      const routeUI = App.PatrolRouteUI;
+      const departureOptions = routeUI && typeof routeUI.getDepartureOptions === "function"
+        ? routeUI.getDepartureOptions() : [];
+      let departureKind = departureOptions[0] && departureOptions[0].kind;
+      if (!dutySetupFromActive && departureOptions.length) {
+        const departureRow = document.createElement("div");
+        departureRow.className = "shift-departure-options";
+        departureRow.setAttribute("role", "group");
+        departureRow.setAttribute("aria-label", "出发方向");
+        const directionButtons = departureOptions.map(function (option) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = option.label + " " + option.arrow;
+          button.addEventListener("click", function () {
+            departureKind = option.kind;
+            updateDepartureButtons();
           });
-          routeChips.appendChild(rb);
+          departureRow.appendChild(button);
+          return button;
         });
-        routePickRow.appendChild(routePickLbl);
-        routePickRow.appendChild(routeChips);
-        shiftCard.appendChild(routePickRow);
+        function updateDepartureButtons() {
+          directionButtons.forEach(function (button, i) {
+            const selected = departureOptions[i].kind === departureKind;
+            button.className = "btn " + (selected ? "btn-primary" : "btn-outline");
+            button.setAttribute("aria-pressed", String(selected));
+          });
+        }
+        updateDepartureButtons();
+        shiftCard.appendChild(App.UI.createFormGroup("出发方向", departureRow));
       }
 
       const startPatrolGuide = document.createElement("p");
       startPatrolGuide.className = "shift-compact-empty";
       startPatrolGuide.style.marginTop = "6px";
-      startPatrolGuide.textContent = "请先选择巡查车辆、填写接班公里数并选择出发方向后点击「开始巡查」，下方将展开施工 / 事件跟踪列表。";
+      startPatrolGuide.textContent = dutySetupFromActive
+        ? "请确认巡查车辆和接班公里数后继续本趟巡查。"
+        : "请先选择巡查车辆、填写接班公里数并选择出发方向后点击「开始巡查」，下方将展开施工 / 事件跟踪列表。";
       shiftCard.appendChild(startPatrolGuide);
 
       const setupBtnRow = document.createElement("div");
@@ -5300,12 +5252,7 @@
           errs.push("请选择巡查班车辆");
         }
 
-        const activeRouteCheck = pcRouteMod && typeof pcRouteMod.getActiveRouteId === "function"
-          ? pcRouteMod.getActiveRouteId()
-          : "";
-        if (presetRoutes.length > 0 && !activeRouteCheck) {
-          errs.push("请选择本班巡查路线");
-        }
+        if (!dutySetupFromActive && !departureKind) errs.push("出发方向加载失败，请刷新后重试");
 
         const startKmRaw = quickStartKmField.getValue();
         const isPosInt = !quickStartKmField.isComposing() && /^\d+$/.test(startKmRaw) &&
@@ -5331,7 +5278,8 @@
           if (App.PatrolRouteUI && typeof App.PatrolRouteUI.startFreshRunForShift === "function") {
             const run = App.PatrolRouteUI.startFreshRunForShift({
               ...getPatrolShiftContext(current),
-              plateNo: chosenVeh
+              plateNo: chosenVeh,
+              departureKind: departureKind
             });
             if (!run) return;
           }

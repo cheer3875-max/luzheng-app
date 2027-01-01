@@ -7,7 +7,7 @@ const continueText = "继续巡查下一站（允许重复过站）";
 
 const exitText = "直接归队 / 结束本趟（跳过未遍历）";
 
-function createFixture(lastName = "黄田站", visits = null) {
+function createFixture(lastName = "黄田站", visits = null, setup = false) {
   const storage = new Map();
   const scheduled = [];
   const toasts = [];
@@ -20,8 +20,19 @@ function createFixture(lastName = "黄田站", visits = null) {
   }
   function element(tag) {
     return {
-      tag, children: [], style: {}, attrs: {}, events: {},
-      classList: { toggle() {}, add() {}, remove() {} },
+      tag, children: [], className: "", style: { setProperty() {} }, attrs: {}, events: {}, dataset: {},
+      get classList() {
+        const node = this;
+        return {
+          contains(key) { return node.className.split(" ").includes(key); },
+          add(key) { if (!this.contains(key)) node.className += " " + key; },
+          remove(key) { node.className = node.className.split(" ").filter(item => item !== key).join(" "); },
+          toggle(key, force = !this.contains(key)) { if (force) this.add(key); else this.remove(key); }
+        };
+      },
+      get options() { return this.children; },
+      append(...nodes) { nodes.forEach(node => this.appendChild(node)); },
+      replaceChildren(...nodes) { this.textContent = ""; this.append(...nodes); },
       appendChild(child) { child.parentNode = this; this.children.push(child); },
       insertBefore(child, reference) {
         if (!reference) { this.appendChild(child); return; }
@@ -34,6 +45,7 @@ function createFixture(lastName = "黄田站", visits = null) {
       get textContent() { return (this.text || "") + this.children.map(child => child.textContent).join(""); },
       get firstChild() { return this.children[0]; },
       get isConnected() { return this === body || Boolean(this.parentNode && this.parentNode.isConnected); },
+      querySelector(selector) { return find(this, node => selector.startsWith(".") && node.classList.contains(selector.slice(1))); },
       querySelectorAll() { return []; }
     };
   }
@@ -42,8 +54,12 @@ function createFixture(lastName = "黄田站", visits = null) {
   directionPill.textContent = "往广州 ↑";
   const document = {
     body, createElement: element, createComment: () => element("#comment"),
-    querySelector: selector => selector === ".shift-locked-main .shift-dir-pill" ? directionPill : null,
-    getElementById: () => null
+    createTextNode(value) { const node = element("#text"); node.textContent = value; return node; },
+    createDocumentFragment: () => element("#fragment"),
+    querySelector: selector => selector === ".shift-locked-main .shift-dir-pill"
+      ? (setup ? find(body, node => node.classList.contains("shift-dir-pill")) : directionPill)
+      : null,
+    getElementById: () => null, addEventListener() {}
   };
   const context = {
     document, console, requestAnimationFrame: callback => scheduled.push(callback),
@@ -53,24 +69,45 @@ function createFixture(lastName = "黄田站", visits = null) {
     }, clearTimeout,
     localStorage: {
       getItem(key) { return storage.get(key) ?? null; },
-      setItem(key, value) { writes++; storage.set(key, value); }
+      setItem(key, value) { writes++; storage.set(key, value); },
+      removeItem(key) { writes++; storage.delete(key); }
     }
   };
   context.window = context;
   vm.createContext(context);
-  for (const file of ["js/utils.js", "js/storage.js", "js/data/custom-db.js", "js/modules/numeric-inputs.js",
-    "js/modules/patrol-route-planner.js", "js/modules/patrol-route-ui.js", "js/config/project-config.js"]) {
+  const files = ["js/utils.js", "js/ui.js", "js/storage.js", "js/data/custom-db.js", "js/modules/numeric-inputs.js",
+    "js/modules/patrol-route-planner.js", "js/modules/patrol-route-ui.js", "js/config/project-config.js"];
+  if (setup) files.push("js/modules/shift-vehicles.js", "js/modules/shift-stats.js");
+  for (const file of files) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, file), "utf8"), context, { filename: file });
   }
   const app = context.LuzhengApp;
   const ui = app.PatrolRouteUI;
   app.getData = () => ({ issues: [], constructionSites: [] });
   app.Utils.copyText = async () => true;
-  app.UI = {
-    createBadge(text) { const badge = element("span"); badge.textContent = text; return badge; },
-    showToast(text) { toasts.push(text); },
-    openModal(options) { modal = options; return () => { modal = null; }; }
-  };
+  app.UI.showToast = text => toasts.push(text);
+  app.UI.openModal = options => { modal = options; return () => { modal = null; }; };
+  if (setup) {
+    const stats = app.Modules["shift-stats"];
+    const planner = app.Modules["patrol-route-planner"];
+    app.Modules["patrol-checks"] = { getActiveRouteSummary: planner.getActiveRouteSummary, renderShiftRoutePlanner() {} };
+    app.getVehicles = () => [{ name: "测试车辆" }];
+    Object.assign(stats.getDailyReportDraft(), {
+      shiftId: "setup-shift", crewName: "测试班组", shiftKey: "middle",
+      vehicles: [{ name: "测试车辆", startKm: "5900" }]
+    });
+    storage.set("dutyStatus", "setup");
+    const host = element("div");
+    body.appendChild(host);
+    function render() { host.replaceChildren(); stats.render(host); }
+    app.renderCurrentTab = render;
+    render();
+    return {
+      app, ui, host, render, toasts, writes: () => writes,
+      button: text => find(host, node => node.tag === "button" && node.textContent === text),
+      pill: () => document.querySelector(".shift-locked-main .shift-dir-pill")
+    };
+  }
   const shift = { shiftId: "shift-evening", shiftDate: "2026-12-31", shiftType: "middle" };
   app.Modules["shift-stats"] = { getActivePatrolShiftContext: () => shift };
   const template = ui.buildExampleTemplate("gz_first");
@@ -258,5 +295,45 @@ assert.ok(failedExit.modal(), "保存失败时保留确认面板");
 assert.equal(failedExit.current().status, "active");
 assert.match(failedExit.toasts.at(-1), /未能保存/);
 assert.equal(failedExit.writes(), 0);
+
+const setup = createFixture(undefined, null, true);
+assert.equal(setup.app.Modules["patrol-route-planner"].loadPresetRoutes().length, 0);
+assert.equal(setup.button("往广州 ↑").attrs["aria-pressed"], "true");
+const setupWrites = setup.writes();
+setup.button("往广西 ↓").events.click();
+assert.equal(setup.button("往广西 ↓").attrs["aria-pressed"], "true");
+assert.equal(setup.writes(), setupWrites, "选择方向时仅更新表单");
+setup.button("开始巡查").events.click();
+const startedRun = setup.ui.getActiveRun();
+const directionClick = { stopPropagation() {} };
+function assertDeparture(label, firstStop) {
+  assert.equal(setup.pill().textContent, "往" + label + (label === "广州" ? " ↑" : " ↓"));
+  const run = setup.ui.getActiveRun();
+  assert.equal(run.id, startedRun.id);
+  assert.equal(run.entries[0].direction, label + "方向");
+  assert.equal(run.entries[1].name, firstStop);
+  assert.match(setup.host.textContent, new RegExp("从四会中心站出发往" + label + "方向开始巡查"));
+}
+assertDeparture("广西", "龙甫服务区北区");
+const beforeRender = setup.writes();
+setup.render();
+assert.equal(setup.writes(), beforeRender, "纯渲染零写盘");
+setup.pill().events.click(directionClick);
+assertDeparture("广州", "大旺站");
+setup.pill().events.click(directionClick);
+assertDeparture("广西", "龙甫服务区北区");
+assert.equal(setup.app.CustomDB.getPatrolRouteRuns().length, 1, "切换仍为第 1 趟");
+
+const checkedRun = setup.ui.getActiveRun();
+checkedRun.entries[0].arrivedAt = checkedRun.startedAt;
+assert.ok(setup.app.CustomDB.savePatrolRouteRun(checkedRun));
+setup.render();
+const checkedBefore = JSON.stringify(setup.ui.getActiveRun());
+const checkedWrites = setup.writes();
+setup.pill().events.click(directionClick);
+assert.equal(JSON.stringify(setup.ui.getActiveRun()), checkedBefore);
+assert.equal(setup.writes(), checkedWrites);
+assert.match(setup.toasts.at(-1), /本趟已开始巡查.*掉头/);
+console.log("PASS: 接班无预设仍可选择、广西开巡、零打卡双向切换、已打卡提示、渲染零写盘");
 
 console.log("PASS: 双项目规划、第 2 趟方向徽章、多站续巡、打卡保留队列、跳过队尾、掉头重排、提前归队与结束、纯渲染零写盘");
