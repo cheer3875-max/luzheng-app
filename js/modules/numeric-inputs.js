@@ -193,8 +193,8 @@
    */
   function bindStakeField(el, options) {
     var o = options || {};
-    disableWheelAndEnsureText(el, "numeric");
-    if (App.RoadFeatures && typeof App.RoadFeatures.bindStakeAutoFormat === "function") {
+    disableWheelAndEnsureText(el, o.inputMode || "numeric");
+    if (o.autoFormat !== false && App.RoadFeatures && typeof App.RoadFeatures.bindStakeAutoFormat === "function") {
       App.RoadFeatures.bindStakeAutoFormat(el, { mode: o.mode || "single" });
     }
     if (o.hintEl && App.PatrolRouteUI && typeof App.PatrolRouteUI.bindInlineStakeLegGuard === "function") {

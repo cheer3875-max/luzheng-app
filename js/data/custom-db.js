@@ -2032,11 +2032,11 @@
       h3.className = "card-title";
       h3.style.fontSize = "14.5px";
       var rules = getTollGateRules();
-      h3.textContent = "收费站与调头位规则（" + rules.length + "）";
+      h3.textContent = "收费站、服务区与掉头位规则（" + rules.length + "）";
       var sub = document.createElement("div");
       sub.className = "text-muted";
       sub.style.cssText = "font-size:12px;margin-top:2px;";
-      sub.textContent = "配置哪些站「仅掉头」（含跨高速调头位）、哪些站有「外广场+拒超」，联动巡查路线打卡按钮";
+      sub.textContent = "设置跨高速掉头的关联主线桩号，以及允许内部掉头的服务区。";
       titleWrap.appendChild(h3);
       titleWrap.appendChild(sub);
       var rstBtn = document.createElement("button");
@@ -2045,10 +2045,13 @@
       rstBtn.style.flexShrink = "0";
       rstBtn.textContent = "恢复默认";
       rstBtn.addEventListener("click", function () {
-        resetTollGateRules();
+        if (!resetTollGateRules()) {
+          App.UI.showToast("站点规则恢复失败，请重试", "error");
+          return;
+        }
         markMutated();
         renderContent();
-        App.UI.showToast("已恢复三中队收费站与调头位默认规则", "info");
+        App.UI.showToast("已恢复当前中队站点默认规则", "info");
       });
       head.appendChild(titleWrap);
       head.appendChild(rstBtn);
@@ -2062,7 +2065,8 @@
         row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 8px;border:1px solid var(--border);border-radius:8px;";
         var nameEl = document.createElement("strong");
         nameEl.style.fontSize = "13px";
-        nameEl.textContent = rule.name + (rule.crossHighwayUturn ? "（跨高速）" : "");
+        var serviceArea = rule.nodeType === "service_area";
+        nameEl.textContent = rule.name + (serviceArea ? "（服务区）" : (rule.crossHighwayUturn ? "（跨高速）" : ""));
         row.appendChild(nameEl);
 
         var optsWrap = document.createElement("div");
@@ -2076,23 +2080,30 @@
           b.addEventListener("click", onClick);
           return b;
         }
-        optsWrap.appendChild(makeToggle("仅掉头", Boolean(rule.uturnOnly), function () {
-          saveTollGateRule(Object.assign({}, rule, { uturnOnly: !rule.uturnOnly, updatedAt: Date.now() }));
-          markMutated(); renderContent();
-        }));
-        optsWrap.appendChild(makeToggle("外广场", Boolean(rule.hasOuterPlaza), function () {
-          saveTollGateRule(Object.assign({}, rule, { hasOuterPlaza: !rule.hasOuterPlaza, updatedAt: Date.now() }));
-          markMutated(); renderContent();
-        }));
-        optsWrap.appendChild(makeToggle("跨高速调头", Boolean(rule.crossHighwayUturn), function () {
-          var nextCross = !rule.crossHighwayUturn;
-          saveTollGateRule(Object.assign({}, rule, {
-            crossHighwayUturn: nextCross,
-            uturnOnly: nextCross ? true : rule.uturnOnly,
-            updatedAt: Date.now()
+        function saveRule(changes) {
+          if (!saveTollGateRule(Object.assign({}, rule, changes))) {
+            App.UI.showToast("站点规则保存失败，请重试", "error");
+            return false;
+          }
+          markMutated();
+          renderContent();
+          return true;
+        }
+        if (serviceArea) {
+          optsWrap.appendChild(makeToggle("允许掉头", rule.allowUturn, function () {
+            saveRule({ allowUturn: !rule.allowUturn });
           }));
-          markMutated(); renderContent();
-        }));
+        } else {
+          optsWrap.appendChild(makeToggle("仅掉头", Boolean(rule.uturnOnly), function () {
+            saveRule({ uturnOnly: !rule.uturnOnly });
+          }));
+          optsWrap.appendChild(makeToggle("外广场", Boolean(rule.hasOuterPlaza), function () {
+            saveRule({ hasOuterPlaza: !rule.hasOuterPlaza });
+          }));
+          optsWrap.appendChild(makeToggle("跨高速调头", Boolean(rule.crossHighwayUturn), function () {
+            saveRule({ crossHighwayUturn: !rule.crossHighwayUturn, uturnOnly: !rule.crossHighwayUturn || rule.uturnOnly });
+          }));
+        }
         if (!rule.isBuiltin) {
           var delB = document.createElement("button");
           delB.type = "button";
@@ -2100,12 +2111,34 @@
           delB.style.cssText = "padding:2px 8px;min-height:28px;font-size:11.5px;";
           delB.textContent = "删除";
           delB.addEventListener("click", function () {
-            deleteTollGateRule(rule.id);
+            if (!deleteTollGateRule(rule.id)) {
+              App.UI.showToast("站点规则删除失败，请重试", "error");
+              return;
+            }
             markMutated(); renderContent();
           });
           optsWrap.appendChild(delB);
         }
         row.appendChild(optsWrap);
+        if (rule.crossHighwayUturn || (serviceArea && rule.allowUturn)) {
+          var anchorInput = createUturnStakeInput(rule.uturnStake);
+          var saveAnchor = document.createElement("button");
+          saveAnchor.type = "button";
+          saveAnchor.className = "btn btn-outline";
+          saveAnchor.textContent = "保存桩号";
+          saveAnchor.addEventListener("click", function () {
+            if (anchorInput.value.trim() && parsePatrolStakeM(anchorInput.value) === null) {
+              App.UI.showToast("请输入有效的主线桩号", "warning");
+              anchorInput.focus();
+              return;
+            }
+            saveRule({ uturnStake: normalizeUturnStake(anchorInput.value) });
+          });
+          var anchorGroup = App.UI.createFormGroup("关联主线桩号（选填）", anchorInput);
+          anchorGroup.style.flexBasis = "100%";
+          anchorGroup.appendChild(saveAnchor);
+          row.appendChild(anchorGroup);
+        }
         listBox.appendChild(row);
       });
       card.appendChild(listBox);
@@ -2115,23 +2148,36 @@
       var addIn = document.createElement("input");
       addIn.type = "text";
       addIn.className = "form-control";
-      addIn.placeholder = "新增收费站或跨高速调头位（如：XX高速调头位）";
+      addIn.placeholder = "输入站点名称";
+      var addType = document.createElement("select");
+      addType.className = "form-control";
+      [["toll_gate", "收费站"], ["cross_highway", "跨高速掉头位"], ["service_area", "服务区"]].forEach(function (item) {
+        var option = document.createElement("option");
+        option.value = item[0];
+        option.textContent = item[1];
+        addType.appendChild(option);
+      });
+      addType.setAttribute("aria-label", "新增站点类型");
       var addBtn = document.createElement("button");
       addBtn.type = "button";
       addBtn.className = "btn btn-sm btn-primary";
       addBtn.style.cssText = "flex-shrink:0;min-height:44px;";
-      addBtn.textContent = "+ 添加调头位";
+      addBtn.textContent = "+ 添加站点";
       function doAddRule() {
         var nm = addIn.value.trim();
         if (!nm) return;
-        var isCross = /高速|互通|枢纽|调头|掉头/.test(nm);
-        saveTollGateRule({
+        var isCross = addType.value === "cross_highway";
+        var isServiceArea = addType.value === "service_area";
+        if (!saveTollGateRule({
           name: nm,
+          nodeType: isServiceArea ? "service_area" : "toll_gate",
           uturnOnly: isCross,
-          hasOuterPlaza: false,
           crossHighwayUturn: isCross,
-          allowUturn: true
-        });
+          allowUturn: !isServiceArea
+        })) {
+          App.UI.showToast("站点规则保存失败，请重试", "error");
+          return;
+        }
         addIn.value = "";
         markMutated(); renderContent();
         App.UI.showToast("已添加站点规则「" + nm + "」", "success");
@@ -2142,6 +2188,7 @@
       });
       addRow.appendChild(addIn);
       addRow.appendChild(addBtn);
+      card.appendChild(App.UI.createFormGroup("新增站点类型", addType));
       card.appendChild(addRow);
 
       var shiftMod = App.PatrolRouteUI;
@@ -2419,7 +2466,7 @@
             defaultUturn: Boolean(n.defaultUturn),
             outDirection: String(n.outDirection || "both").trim(),
             stake: String(n.stake || "").trim(),
-            stakeM: (n.stakeM !== null && n.stakeM !== undefined && n.stakeM !== "" && isFinite(Number(n.stakeM))) ? Math.round(Number(n.stakeM)) : null,
+            stakeM: parsePatrolStakeM(n.stakeM, true) ?? parsePatrolStakeM(n.stake),
             defaultAction: String(n.defaultAction || "pass").trim(),
             mergeWithPrevOpt: Boolean(n.mergeWithPrevOpt),
             noteTemplate: typeof n.noteTemplate === "string" ? n.noteTemplate : ""
@@ -2451,6 +2498,9 @@
             nodeId: String(e.nodeId || "").trim(),
             origOrder: isFinite(Number(e.origOrder)) ? Number(e.origOrder) : idx,
             isTempStop: Boolean(e.isTempStop),
+            uturnStake: normalizeStoredTurnStake(e) || undefined,
+            stake: typeof e.stake === "string" ? e.stake.trim() : undefined,
+            stakeM: (parsePatrolStakeM(e.stakeM, true) ?? parsePatrolStakeM(e.stake)) ?? undefined,
             relocatedFromSkip: Boolean(e.relocatedFromSkip),
             recheckBadge: typeof e.recheckBadge === "string" ? e.recheckBadge : "",
             entryType: String(e.entryType || "toll_gate").trim(),
@@ -2715,11 +2765,54 @@
   });
   Object.freeze(actionTemplates);
 
+  /** 单点桩号或十进制公里数统一换算为整数米。 */
+  function parsePatrolStakeM(value, metersField) {
+    var s = String(value ?? "").trim().replace(/＋/g, "+");
+    if (metersField) return /^\d+(?:\.\d+)?$/.test(s) && Number.isSafeInteger(Math.round(Number(s)))
+      ? Math.round(Number(s)) : null;
+    var compound = /^(?:[a-z]?k)?(\d{1,5})\s*\+\s*(\d{1,3})$/i.exec(s);
+    if (compound) return Number(compound[1]) * 1000 + Number(compound[2]);
+    var km = /^(?:[a-z]?k)?(\d{1,5}(?:[.,]\d{1,3})?)$/i.exec(s);
+    return km ? Math.round(Number(km[1].replace(",", ".")) * 1000) : null;
+  }
+
+  function formatPatrolStake(meters) {
+    return meters === null ? "" : "K" + Math.floor(meters / 1000) + "+" + String(meters % 1000).padStart(3, "0");
+  }
+
+  function normalizeUturnStake(value) {
+    return formatPatrolStake(parsePatrolStakeM(value));
+  }
+
+  function normalizeStoredTurnStake(record) {
+    var raw = [record.uturnStake, record.anchorStake].find(function (value) {
+      return value != null && String(value).trim();
+    });
+    if (raw != null) return normalizeUturnStake(raw) || String(raw).trim();
+    return formatPatrolStake(parsePatrolStakeM(record.uturnStakeM, true) ?? parsePatrolStakeM(record.anchorStakeM, true));
+  }
+
+  function createUturnStakeInput(value) {
+    var input = document.createElement("input");
+    input.type = "text";
+    input.className = "form-control";
+    input.inputMode = "decimal";
+    input.placeholder = "如 K2690+500 或 2690.5，留空按当前位置推算";
+    input.style.minHeight = "48px";
+    input.style.fontSize = "16px";
+    input.value = value || "";
+    if (App.NumericInputs && App.NumericInputs.bindStakeField) {
+      // 大多数桩号控件把小数点当加号，此处保留十进制公里输入到提交时再解析。
+      App.NumericInputs.bindStakeField(input, { inputMode: "decimal", autoFormat: false });
+    }
+    return input;
+  }
+
   function getStationActionIds(station) {
     var rule = station || {};
-    if (Array.isArray(rule.actions)) return rule.actions.slice();
-    if (rule.nodeType === "service_area") return ["service_area_check"];
+    if (rule.nodeType === "service_area") return rule.allowUturn ? ["service_area_check", "uturn"] : ["service_area_check"];
     if (rule.uturnOnly || rule.crossHighwayUturn) return ["uturn"];
+    if (Array.isArray(rule.actions)) return rule.actions.slice();
     return actionTemplates.filter(function (tpl) {
       return tpl.id !== "service_area_check" && (rule.hasOuterPlaza || tpl.id !== "plaza_and_refuse") &&
         (rule.allowUturn !== false || !tpl.isUturn);
@@ -2734,24 +2827,43 @@
     Object.freeze({ id: "tgr_ydh", name: "云东海站", nodeType: "toll_gate", uturnOnly: true, hasOuterPlaza: false, crossHighwayUturn: false, allowUturn: true, isBuiltin: true })
   ]);
 
+  // 服务区掉头能力按预设所属作用域生效。
+  var BUILTIN_SERVICE_RULES = [
+    { id: "tgr_sa_lf_n", name: "龙甫服务区北区" },
+    { id: "tgr_sa_lf_s", name: "龙甫服务区南区" }
+  ].map(function (station) {
+    return Object.assign({}, station, {
+      orgId: "org_default", projectId: "proj_g55_gz", squadId: "squad_3",
+      nodeType: "service_area", allowUturn: true, isBuiltin: true
+    });
+  });
+
   function normalizeTollGateRule(raw, idx) {
     if (!raw || typeof raw !== "object") return null;
     var name = String(raw.name || "").trim().slice(0, 40);
     var id = String(raw.id || ("tgr_u_" + (idx + 1))).trim();
     if (!id || (!name && !raw.deleted)) return null;
     var builtinMatch = BUILTIN_STATION_RULES.find(function (b) { return b.id === id || b.name === name; });
-    var isCross = Boolean(raw.crossHighwayUturn);
+    var nodeType = String(raw.nodeType || "toll_gate").trim();
+    var serviceArea = nodeType === "service_area";
+    var isCross = !serviceArea && Boolean(raw.crossHighwayUturn);
     return {
       id: builtinMatch ? builtinMatch.id : id,
       name: name || (builtinMatch ? builtinMatch.name : "未命名站"),
-      nodeType: String(raw.nodeType || "toll_gate").trim(),
+      nodeType: nodeType,
+      orgId: String(raw.orgId || "").trim(),
+      projectId: String(raw.projectId || "").trim(),
+      squadId: String(raw.squadId || "").trim(),
+      uturnStake: normalizeStoredTurnStake(raw),
       actions: Array.isArray(raw.actions) ? Array.from(new Set(raw.actions.filter(function (id) {
         return actionTemplates.some(function (tpl) { return tpl.id === id; });
       }))) : undefined,
       uturnOnly: isCross ? true : Boolean(raw.uturnOnly),
       hasOuterPlaza: Boolean(raw.hasOuterPlaza),
       crossHighwayUturn: isCross,
-      allowUturn: raw.allowUturn !== false,
+      allowUturn: serviceArea
+        ? (raw.allowUturn === true || (raw.allowUturn == null && Array.isArray(raw.actions) && raw.actions.includes("uturn")))
+        : raw.allowUturn !== false,
       isBuiltin: Boolean(builtinMatch || raw.isBuiltin),
       updatedAt: Number(raw.updatedAt) || 0,
       deleted: Boolean(raw.deleted) && !Boolean(builtinMatch)
@@ -2783,22 +2895,45 @@
     return list;
   }
 
-  function getTollGateRules() {
-    var list = readStoreSection("tollGateRules", null, ensureBuiltinTollGateRules);
-    return list.filter(function (r) { return r && !r.deleted; });
+  function getStationRuleScope(scope) {
+    var project = App.ProjectConfig;
+    var active = project && project.getScopeFilter ? project.getScopeFilter() : {};
+    if (!scope) return active;
+    return {
+      orgId: scope.orgId || active.orgId,
+      projectId: scope.projectId || active.projectId,
+      squadId: scope.squadId || active.squadId
+    };
   }
 
-  function getStationRule(name) {
-    var target = String(name || "").trim();
-    if (!target) return { uturnOnly: false, hasOuterPlaza: false, crossHighwayUturn: false, allowUturn: true };
-    var stripped = target.replace(/(收费站|站)$/, "");
-    var rules = getTollGateRules();
-    var hit = rules.find(function (r) {
-      var rName = String(r.name || "").trim();
-      return rName === target || rName.replace(/(收费站|站)$/, "") === stripped;
+  function stationRuleMatchesScope(rule, scope) {
+    return ["orgId", "projectId", "squadId"].every(function (key) {
+      return !rule[key] || rule[key] === scope[key];
     });
-    if (hit) return hit;
-    return { name: target, uturnOnly: false, hasOuterPlaza: false, crossHighwayUturn: false, allowUturn: true };
+  }
+
+  function getTollGateRules(scopeArg) {
+    var scope = getStationRuleScope(scopeArg);
+    var stored = readStoreSection("tollGateRules", null, ensureBuiltinTollGateRules)
+      .filter(function (rule) { return rule && stationRuleMatchesScope(rule, scope); });
+    var defaults = BUILTIN_SERVICE_RULES.filter(function (rule) {
+      return stationRuleMatchesScope(rule, scope) && !stored.some(function (saved) {
+        return saved.id === rule.id || (!saved.deleted && saved.nodeType === rule.nodeType && saved.name === rule.name);
+      });
+    });
+    return stored.concat(defaults).filter(function (rule) { return !rule.deleted; });
+  }
+
+  function getStationRule(name, nodeType, scope) {
+    var target = String(name || "").trim();
+    var type = nodeType || "toll_gate";
+    var stripped = target.replace(/(收费站|站)$/, "");
+    var rules = getTollGateRules(scope);
+    var matches = rules.filter(function (r) {
+      return r.nodeType === type && (r.name === target || r.name.replace(/(收费站|站)$/, "") === stripped);
+    });
+    return matches.find(function (rule) { return rule.squadId; }) || matches[0] ||
+      { name: target, nodeType: type, allowUturn: type !== "service_area" };
   }
 
   function saveTollGateRule(rule) {
@@ -2808,11 +2943,16 @@
     var now = Date.now();
     var incomingId = String(rule.id || "").trim();
     var idx = incomingId ? list.findIndex(function (x) { return x && x.id === incomingId; }) : -1;
-    if (idx < 0 && rule.name) {
+    var scope = getStationRuleScope();
+    var scopedRule = incomingId ? rule : Object.assign({}, scope, rule);
+    if (idx < 0 && !incomingId && rule.name) {
       var nm = String(rule.name).trim();
-      idx = list.findIndex(function (x) { return x && !x.deleted && x.name === nm; });
+      idx = list.findIndex(function (x) {
+        return x && !x.deleted && x.name === nm && x.nodeType === (rule.nodeType || "toll_gate") &&
+          ["orgId", "projectId", "squadId"].every(function (key) { return x[key] === scopedRule[key]; });
+      });
     }
-    var norm = normalizeTollGateRule(Object.assign({}, rule, {
+    var norm = normalizeTollGateRule(Object.assign({}, scopedRule, {
       id: idx >= 0 ? list[idx].id : (incomingId || ("tgr_u_" + now.toString(36) + "_" + Math.floor(Math.random() * 1000))),
       updatedAt: now,
       deleted: false
@@ -2821,8 +2961,7 @@
     if (idx >= 0) list[idx] = norm;
     else list.push(norm);
     s.tollGateRules = list;
-    saveRawStore(s);
-    return norm;
+    return saveRawStore(s, { requireWrite: true }) ? norm : null;
   }
 
   function deleteTollGateRule(id) {
@@ -2834,21 +2973,26 @@
     if (idx < 0 || list[idx].isBuiltin) return false;
     list[idx] = Object.assign({}, list[idx], { deleted: true, updatedAt: Date.now() });
     s.tollGateRules = list;
-    saveRawStore(s);
-    return true;
+    return Boolean(saveRawStore(s, { requireWrite: true }));
   }
 
   function resetTollGateRules() {
     var s = loadRawStore();
-    s.tollGateRules = ensureBuiltinTollGateRules([]);
-    saveRawStore(s);
-    return getTollGateRules();
+    var scope = getStationRuleScope();
+    s.tollGateRules = ensureBuiltinTollGateRules((s.tollGateRules || []).filter(function (rule) {
+      return rule && !stationRuleMatchesScope(rule, scope);
+    }));
+    return saveRawStore(s, { requireWrite: true }) ? getTollGateRules() : null;
   }
 
   App.CustomDB = {
     STORAGE_KEY: STORAGE_KEY,
     BUILTIN_STATION_RULES: BUILTIN_STATION_RULES,
     getTollGateRules: getTollGateRules,
+    parsePatrolStakeM: parsePatrolStakeM,
+    parseUturnStakeM: parsePatrolStakeM,
+    normalizeUturnStake: normalizeUturnStake,
+    createUturnStakeInput: createUturnStakeInput,
     getStationRule: getStationRule,
     getPatrolActionTemplates: function () { return actionTemplates; },
     getStationActionIds: getStationActionIds,

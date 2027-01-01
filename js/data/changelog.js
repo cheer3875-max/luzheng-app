@@ -9,8 +9,20 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.157";
+  const APP_VERSION = "v2.6.158";
   const CHANGELOG = [
+    {
+      version: "v2.6.158",
+      date: "2027-01-01",
+      type: "patch",
+      major: false,
+      items: [
+        "修复巡查掉头端点无法继续的问题，支持连续续排补查、跳过推进和提前归队，并放大底部操作按钮。",
+        "接班页补齐出发方向选择，开巡前可切换方向，首趟待办和出发文案同步更新。",
+        "支持快捷插入跨高速掉头位及配置服务区掉头，按识别的主线桩号连续排出反向前方站点。",
+        "修复同步重载时节假日模式检查引用未定义变量的问题。"
+      ]
+    },
     {
       version: "v2.6.157",
       date: "2026-12-31",

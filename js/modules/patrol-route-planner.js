@@ -1654,7 +1654,123 @@
     activeRouteId = String(id || "");
   }
 
+  /** 沿可通行方向排序节点，保留重复过站，到必巡站集合完成或本路段调头位为止。 */
+  function planPatrolContinuation(last, nodes, options) {
+    const o = options || {};
+    const directions = o.directions || [];
+    const stops = Array.isArray(nodes) ? nodes : [];
+    if (!last || directions.length !== 2 || !o.resolveStake || !o.isRequired) return null;
+    function resolveDirection(value) {
+      const key = String(value || "").trim().toLowerCase();
+      return directions.find(function (item) {
+        return [item.code, item.label].concat(item.aliases || []).some(function (alias) {
+          return String(alias || "").trim().toLowerCase() === key;
+        });
+      });
+    }
+    const current = stops.find(function (node) { return node && node.name === last.name; });
+    const direction = resolveDirection(last.outgoingDirection || last.direction);
+    const anchored = Number.isFinite(o.anchorStakeM);
+    const currentStake = anchored ? o.anchorStakeM : (o.resolveStake(last) ?? (current ? o.resolveStake(current) : null));
+    if (!direction || !Number.isFinite(currentStake)) return null;
+    const opposite = directions.find(function (item) { return item !== direction; });
+    const canTurn = o.canTurn || function (node) { return node && node.defaultUturn; };
+    const seen = new Set();
+    const candidates = stops.filter(function (node) {
+      if (!node || !node.name || !["toll_gate", "service_area"].includes(node.nodeType)) return false;
+      const key = node.nodeType + "|" + node.name;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).map(function (node) { return { node, stake: o.resolveStake(node) }; })
+      .filter(function (item) { return Number.isFinite(item.stake); });
+    const ordered = Array.isArray(o.orderedNodes) ? o.orderedNodes : stops;
+    const deltas = new Map(directions.map(function (dir) { return [dir, 0]; }));
+    let previous = null;
+    // 路线模板按行车顺序保存。掉头站的离站方向从下一段起生效。
+    for (const node of ordered) {
+      if (!node || !["toll_gate", "service_area"].includes(node.nodeType)) continue;
+      const stake = o.resolveStake(node);
+      if (!Number.isFinite(stake)) {
+        if (node.defaultUturn || node.isBoundary) previous = null;
+        continue;
+      }
+      const out = resolveDirection(node.outDirection || node.direction);
+      if (previous && previous.stake !== stake) {
+        const legDir = previous.out || (!(node.defaultUturn || node.isBoundary) && out);
+        if (legDir) deltas.set(legDir, deltas.get(legDir) + Math.sign(stake - previous.stake));
+      }
+      previous = { stake, out };
+    }
+
+    function stakeDirection(dir) {
+      const reverseDir = dir === direction ? opposite : direction;
+      const observed = deltas.get(dir);
+      const reverseObserved = deltas.get(reverseDir);
+      if (observed && reverseObserved && Math.sign(observed) === Math.sign(reverseObserved)) {
+        return anchored ? 0 : dir.step;
+      }
+      return Math.sign(observed || -reverseObserved) || (anchored ? 0 : dir.step);
+    }
+
+    const missing = candidates.filter(function (item) { return o.isRequired(item.node); });
+    if (!anchored && !missing.length) return null;
+
+    function ahead(dir, includeBaseNeighbor) {
+      const step = stakeDirection(dir);
+      if (!step) return [];
+      return candidates.filter(function (item) {
+        if (item.node.name === last.name ||
+            (item.node.nodeType === "service_area" && resolveDirection(item.node.outDirection || item.node.direction) !== dir)) return false;
+        return (item.stake - currentStake) * step > 0 || (includeBaseNeighbor && item.stake === currentStake);
+      }).sort(function (a, b) { return (a.stake - b.stake) * step; });
+    }
+
+    function buildQueue(list, dir, turnedBack) {
+      const other = dir === direction ? opposite : direction;
+      const remaining = new Set(missing);
+      const queue = [];
+      for (const item of list) {
+        remaining.delete(item);
+        const didUturn = canTurn(item.node) && item === list[list.length - 1];
+        queue.push({
+          node: item.node, direction: (didUturn ? other : dir).label,
+          didUturn: Boolean(didUturn), turnedBack: Boolean(turnedBack && queue.length === 0)
+        });
+        if (didUturn || (!anchored && remaining.size === 0)) break;
+      }
+      return queue;
+    }
+
+    const forward = ahead(direction, !anchored && last.entryType === "base");
+    if (anchored) {
+      return { queue: buildQueue(forward, direction, false), reverseStops: [], reverseDirection: opposite.label, stakeDir: stakeDirection(direction) };
+    }
+    // 已经掉头的打卡以离站方向排序。未掉头的端点没有前向站时，改排反向站。
+    if (!forward.length && current && canTurn(current)) {
+      return { queue: buildQueue(ahead(opposite, false), opposite, true), reverseStops: [], reverseDirection: opposite.label };
+    }
+    const queue = buildQueue(forward, direction, false);
+    const hasForwardMissing = forward.some(function (item) { return o.isRequired(item.node); });
+    const reverseStops = hasForwardMissing ? [] : missing.filter(function (item) {
+      return item.node.nodeType === "service_area"
+        ? resolveDirection(item.node.outDirection || item.node.direction) === opposite
+        : (item.stake - currentStake) * stakeDirection(direction) < 0;
+    }).map(function (item) { return item.node.name; });
+    return { queue, reverseStops, reverseDirection: opposite.label };
+  }
+
+  function selectPatrolContinuation(last, nodes, options) {
+    const plan = planPatrolContinuation(last, nodes, options);
+    return plan && plan.queue[0] || null;
+  }
+
   function getActiveRouteSummary(options) {
+    if (options && options.metadataOnly) {
+      const ui = App.PatrolRouteUI;
+      const direction = ui && typeof ui.getActivePatrolDirection === "function" && ui.getActivePatrolDirection();
+      if (direction) return { name: direction };
+    }
     const routes = loadPresetRoutes();
     const activeRoute = routes.find(function (r) { return r.id === activeRouteId; }) || routes[0] || null;
     if (!activeRoute) {
@@ -2264,6 +2380,8 @@
     buildRouteBriefText: buildRouteBriefText,
     openPresetRoutesModal: openPresetRoutesModal,
     planRouteLegs: planRouteLegs,
+    selectPatrolContinuation: selectPatrolContinuation,
+    planPatrolContinuation: planPatrolContinuation,
     getActiveRouteSummary: getActiveRouteSummary,
     getRoutePlannerTab: function () { return routePlannerTab; },
     setRoutePlannerTab: function (tabKey) {

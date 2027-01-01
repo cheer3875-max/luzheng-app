@@ -472,19 +472,21 @@
       return false;
     }
     pendingStorageReload = false;
-    checkHolidayModeExpiry({ skipEditorGuard: true });
-    const snapshot = readViewStorage(getViewStorageKeys());
+    const store = App.Storage;
+    let snapshot = readViewStorage(getViewStorageKeys());
     const previous = viewStorageSnapshot;
     function changed(key) {
       return !options.skipIfEditingModal || !snapshot || !previous || snapshot.get(key) !== previous.get(key);
     }
+    if (changed(store.DATA_KEY)) state.data = store.loadData();
+    runOptionalStartupStep("节假日模式到期检查", function () {
+      if (checkHolidayModeExpiry({ skipEditorGuard: true })) snapshot = readViewStorage(getViewStorageKeys());
+    });
     if (snapshot && !Array.from(snapshot.keys()).some(changed)) return false;
 
     state.themeMode = loadThemeMode();
     applyTheme();
     applyUiScale(loadUiScale());
-    const store = App.Storage;
-    if (changed(store.DATA_KEY)) state.data = store.loadData();
     if (changed(store.QUICK_TAGS_KEY)) state.quickTags = store.loadQuickTags();
     if (changed(store.SHIFT_REMINDERS_KEY)) state.shiftReminders = store.loadShiftReminders();
     if (changed(store.VEHICLES_KEY)) state.vehicles = store.loadVehicles();
@@ -497,9 +499,6 @@
     }
     if (shiftChanged || (App.CustomDB && changed(App.CustomDB.STORAGE_KEY))) {
       runOptionalStartupStep("巡查加载校正", repairPatrolOnLoad);
-    if (!protectedData) runOptionalStartupStep("节假日模式到期检查", function () {
-      checkHolidayModeExpiry({ skipEditorGuard: true });
-    });
       viewStorageSnapshot = readViewStorage(getViewStorageKeys());
     } else {
       viewStorageSnapshot = snapshot;
