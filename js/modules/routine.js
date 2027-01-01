@@ -254,13 +254,12 @@
   }
 
   function getRadarAlertSummary(nowDate) {
-    const routine = ensureRoutineStore();
     const myTeam = getMyTeamName();
     const cfg = loadRadarSettings();
     let overdueCount = 0;
     let todayOrSpecialCount = 0;
     let badgeCount = 0;
-    (routine.items || []).forEach(function (it) {
+    readRoutineItems().forEach(function (it) {
       if (!it) return;
       if (myTeam && !matchesMyTeamOrGeneral(it, myTeam)) return;
       const ev = evaluateRadarItem(it, nowDate, cfg);
@@ -325,6 +324,7 @@
         restore.addEventListener("click", function () {
           it.completed = false;
           it.completedAt = "";
+          if (isVmsRoutineTask(it)) setVmsCompletionMarker(it, false);
           if (Array.isArray(it.milestones)) it.milestones.forEach(function (ms) { delete ms.completedAt; });
           App.commitData();
           App.UI.showToast("已恢复为待办", "info");
@@ -359,6 +359,7 @@
     const allDone = target.milestones.length > 0 && target.milestones.every(function (m) { return Boolean(m.completedAt); });
     target.completed = allDone;
     target.completedAt = allDone ? nowStr : "";
+    if (isVmsRoutineTask(target)) setVmsCompletionMarker(target, allDone, getVmsToday(), "manual", vmsScope());
     App.commitData();
     App.renderCurrentTab();
   }
@@ -455,7 +456,8 @@
       }
       const routine = ensureRoutineStore();
       const now = Date.now();
-      let orderBase = routine.items.length + 1;
+      const originalCount = routine.items.length;
+      let orderBase = originalCount + 1;
       let changed = false;
       BUILTIN_SPECIAL_ITEMS.forEach(function (it) {
         const exists = routine.items.some(function (ex) {
@@ -477,10 +479,11 @@
           changed = true;
         }
       });
-      global.localStorage.setItem(BUILTIN_SPECIAL_FLAG, "1");
-      if (changed && App.Storage && App.Storage.saveData) {
-        App.Storage.saveData(App.getData());
+      if (changed && App.Storage && App.Storage.saveData && !App.Storage.saveData(App.getData())) {
+        routine.items.length = originalCount;
+        return;
       }
+      global.localStorage.setItem(BUILTIN_SPECIAL_FLAG, "1");
     } catch (_) {
       // 忽略异常
     }
@@ -898,6 +901,7 @@
   function checkAndResetCycles(options) {
     if (App.Storage && typeof App.Storage.isMainDataProtected === "function" && App.Storage.isMainDataProtected()) return [];
     const opts = options || {};
+    ensureBuiltinSpecialItems();
     const routine = ensureRoutineStore();
     const currentKeys = getCurrentCycleKeys(opts.now);
     const resetLabels = [];
@@ -924,9 +928,11 @@
         let hadCompleted = false;
         routine.items.forEach(function (item) {
           if (item && item.cycle === key) {
+            if (item.completed && item.vmsCompletion && item.vmsCompletion.date === getVmsToday(opts.now)) return;
             if (item.completed || item.completedAt) {
               hadCompleted = true;
             }
+            if (item.completed && isVmsRoutineTask(item)) setVmsCompletionMarker(item, false);
             item.completed = false;
             item.completedAt = "";
           }
@@ -957,8 +963,7 @@
    * @returns {Array<object>} 排序后的条目列表
    */
   function getCycleItems(cycleKey) {
-    const routine = ensureRoutineStore();
-    return routine.items
+    return readRoutineItems()
       .filter(function (item) {
         return item && item.cycle === cycleKey;
       })
@@ -1086,6 +1091,99 @@
    * @param {object} item - 清单条目对象
    * @returns {void}
    */
+  function readRoutineItems() {
+    const data = App.getData && App.getData();
+    return data && data.routine && Array.isArray(data.routine.items) ? data.routine.items : [];
+  }
+
+  function isVmsRoutineTask(item) {
+    if (!item) return false;
+    const tag = String(item.taskTag || "").trim().toLowerCase();
+    if (tag) return tag === "vms_check";
+    return item.presetKey === "vms_check" || /情报板/.test(item.title || "");
+  }
+
+  function vmsScope() {
+    const project = App.ProjectConfig;
+    return project && project.getScopeFilter ? project.getScopeFilter() : {};
+  }
+
+  function vmsScopeKey(scope) {
+    return JSON.stringify([scope.orgId || "", scope.projectId || "", scope.squadId || ""]);
+  }
+
+  function vmsTaskApplies(item, scope, team) {
+    return isVmsRoutineTask(item) && ["orgId", "projectId", "squadId"].every(function (key) {
+      return !item[key] || item[key] === scope[key];
+    }) && matchesMyTeamOrGeneral(item, team);
+  }
+
+  function getVmsToday(now) {
+    const date = now instanceof Date ? now : new Date();
+    const route = App.PatrolRouteUI;
+    return route && route.formatIsoWithOffset ? route.formatIsoWithOffset(date.getTime()).slice(0, 10) : App.Utils.formatDateOnly(date);
+  }
+
+  function hasManualVmsCompletion(date, item) {
+    const scope = vmsScope();
+    const key = vmsScopeKey(scope);
+    const team = getMyTeamName();
+    return (item ? [item] : readRoutineItems()).some(function (task) {
+      if (!vmsTaskApplies(task, scope, team) || !task.completed) return false;
+      const marker = task.vmsCompletion;
+      return !marker || (marker.source === "manual" && marker.date === date && marker.scopeKey === key);
+    });
+  }
+
+  function setVmsCompletionMarker(item, completed, date, source, scope) {
+    if (completed) item.vmsCompletion = { source: source, date: date, scopeKey: vmsScopeKey(scope) };
+    else delete item.vmsCompletion;
+    item.updatedAt = Math.max(Date.now(), (Number(item.updatedAt) || 0) + 1);
+  }
+
+  function setRoutineCompletion(item, completed, now) {
+    const cycle = getEffectiveCycle(item);
+    item.completed = completed;
+    item.completedAt = completed ? App.Utils.formatDateTime(now) : "";
+    if (cycle === "weekly") item.completedPeriodKey = completed ? getIsoWeekKey(now) : "";
+    else if (cycle === "monthly") item.completedPeriodKey = completed ? getMonthKey(now) : "";
+    else if (cycle === "special") item.archivedAt = completed ? item.completedAt : "";
+  }
+
+  // 只由情报板写操作调用。当天且同作用域的自动勾选才能由撤销回退。
+  function syncVmsCompletion(date, allDone) {
+    if (date !== getVmsToday()) return true;
+    const scope = vmsScope();
+    const key = vmsScopeKey(scope);
+    const team = getMyTeamName();
+    const updates = readRoutineItems().filter(function (item) {
+      if (!vmsTaskApplies(item, scope, team)) return false;
+      const marker = item.vmsCompletion;
+      const todayAuto = marker && marker.source === "auto" && marker.scopeKey === key && marker.date === date;
+      const expiredDailyAuto = item.cycle === "daily" && marker && marker.source === "auto" &&
+        marker.scopeKey === key && marker.date < date;
+      return allDone ? !item.completed || expiredDailyAuto : item.completed && todayAuto;
+    });
+    if (!updates.length) return true;
+    const routine = ensureRoutineStore();
+    const now = new Date();
+    const keys = getCurrentCycleKeys(now);
+    const oldKeys = Object.assign({}, routine.resetKeys);
+    const originals = updates.map(item => Object.assign({}, item));
+    updates.forEach(function (item) {
+      if (keys[item.cycle] && !routine.resetKeys[item.cycle]) routine.resetKeys[item.cycle] = keys[item.cycle];
+      setRoutineCompletion(item, allDone, now);
+      setVmsCompletionMarker(item, allDone, date, "auto", scope);
+    });
+    if (App.commitData({ skipRender: true })) return true;
+    routine.resetKeys = oldKeys;
+    updates.forEach(function (item, index) {
+      Object.keys(item).forEach(keyName => { if (!Object.hasOwn(originals[index], keyName)) delete item[keyName]; });
+      Object.assign(item, originals[index]);
+    });
+    return false;
+  }
+
   function toggleItemCompleted(item) {
     if (!item) {
       return;
@@ -1096,17 +1194,8 @@
       routine.resetKeys[item.cycle] = currentKeys[item.cycle];
     }
 
-    const now = new Date();
-    const eff = getEffectiveCycle(item);
-    item.completed = !item.completed;
-    item.completedAt = item.completed ? App.Utils.formatDateTime(now) : "";
-    if (eff === "weekly") {
-      item.completedPeriodKey = item.completed ? getIsoWeekKey(now) : "";
-    } else if (eff === "monthly") {
-      item.completedPeriodKey = item.completed ? getMonthKey(now) : "";
-    } else if (eff === "special") {
-      item.archivedAt = item.completed ? App.Utils.formatDateTime(now) : "";
-    }
+    setRoutineCompletion(item, !item.completed, new Date());
+    if (isVmsRoutineTask(item)) setVmsCompletionMarker(item, item.completed, getVmsToday(), "manual", vmsScope());
     App.commitData();
   }
 
@@ -1133,12 +1222,14 @@
       return 0;
     }
 
-    const nowStr = App.Utils.formatDateTime(new Date());
+    const now = new Date();
+    const date = getVmsToday();
+    const scope = vmsScope();
     let newlyCompleted = 0;
     cycleItems.forEach(function (item) {
       if (!item.completed) {
-        item.completed = true;
-        item.completedAt = nowStr;
+        setRoutineCompletion(item, true, now);
+        if (isVmsRoutineTask(item)) setVmsCompletionMarker(item, true, date, "manual", scope);
         newlyCompleted += 1;
       }
     });
@@ -1179,6 +1270,7 @@
       const routine = ensureRoutineStore();
       routine.items.forEach(function (item) {
         if (item && item.cycle === cycleKey) {
+          if (item.completed && isVmsRoutineTask(item)) setVmsCompletionMarker(item, false);
           item.completed = false;
           item.completedAt = "";
         }
@@ -1295,6 +1387,9 @@
         editingItem.cycle = cycle;
         editingItem.note = note;
         editingItem.order = order;
+        if (isVmsRoutineTask(editingItem) || editingItem.vmsCompletion) {
+          editingItem.updatedAt = Math.max(Date.now(), (Number(editingItem.updatedAt) || 0) + 1);
+        }
       } else {
         routine.items.push({
           id: App.Utils.generateId("rt"),
@@ -1438,6 +1533,7 @@
     }
 
     // 备注小标签、关联台账进度与完成时间徽章
+    let completionBadge;
     if (item.note || linkedProgressText || (item.completed && item.completedAt)) {
       const metaRow = document.createElement("div");
       metaRow.className = "routine-tag-row";
@@ -1454,10 +1550,25 @@
       }
 
       if (item.completed && item.completedAt) {
-        metaRow.appendChild(App.UI.createBadge("完成：" + item.completedAt, "success"));
+        completionBadge = App.UI.createBadge("完成：" + item.completedAt, "success");
+        metaRow.appendChild(completionBadge);
       }
 
       body.appendChild(metaRow);
+    }
+
+    const vms = App.Modules && App.Modules["vms-inspection"];
+    if (vms && vms.appendRoutineActions && vmsTaskApplies(item, vmsScope(), getMyTeamName())) {
+      vms.appendRoutineActions(body, item, getVmsToday(), function () {
+        card.classList.toggle("is-done", item.completed);
+        card.setAttribute("aria-checked", String(item.completed));
+        checkVisual.classList.toggle("is-checked", item.completed);
+        checkVisual.textContent = item.completed ? "✓" : "";
+        if (completionBadge) {
+          completionBadge.hidden = !item.completed;
+          completionBadge.textContent = item.completed ? "完成：" + item.completedAt : "";
+        }
+      });
     }
 
     // 右侧紧凑 ⋯ 操作菜单（防误删，收纳编辑/钉选/转交办/删除）
@@ -1520,7 +1631,7 @@
       toggleItemCompleted(item);
     });
     card.addEventListener("keydown", function (event) {
-      if (event.key === "Enter" || event.key === " ") {
+      if (event.target === card && (event.key === "Enter" || event.key === " ")) {
         event.preventDefault();
         toggleItemCompleted(item);
       }
@@ -1535,12 +1646,7 @@
    * @returns {void}
    */
   function renderFieldChecklist(wrap) {
-    // 每次进入视图自动检查周期变化并重置过期勾选
-    ensureBuiltinSpecialItems();
-    checkAndResetCycles({ silent: false });
-
-    const routine = ensureRoutineStore();
-    const totalAll = routine.items.length;
+    const totalAll = readRoutineItems().length;
     const warning = getMonthlyDeadlineWarning();
 
     // 1. 每月 20日~25日 未完成红色高亮提醒条
@@ -1608,8 +1714,7 @@
     // 雷达仪表盘（移除 0/12 进度条与常驻全选/导入按钮，改为防遗忘雷达胶囊 + 记交办 + 管理）
     const radarNow = new Date();
     const radarCfg = loadRadarSettings();
-    const routineStore = ensureRoutineStore();
-    const allRoutineItems = (routineStore.items || []).slice();
+    const allRoutineItems = readRoutineItems();
     const myTeamTop = getMyTeamName();
     const effTeamMode = myTeamTop ? (teamFilterMode === "auto" ? "mine" : teamFilterMode) : "all";
     const scopedItems = (myTeamTop && effTeamMode === "mine")
@@ -1865,6 +1970,10 @@
     openRoutineItemModal: openRoutineItemModal,
     importDefaultFieldWorkList: importDefaultFieldWorkList,
     completeAllInCurrentCycle: completeAllInCurrentCycle,
+    isVmsRoutineTask: isVmsRoutineTask,
+    getVmsToday: getVmsToday,
+    hasManualVmsCompletion: hasManualVmsCompletion,
+    syncVmsCompletion: syncVmsCompletion,
     matchesMyTeamOrGeneral: matchesMyTeamOrGeneral,
     DEFAULT_FIELD_WORK_TEMPLATE: DEFAULT_FIELD_WORK_TEMPLATE,
     RADAR_DEFAULT_SETTINGS: RADAR_DEFAULT_SETTINGS

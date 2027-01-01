@@ -8412,6 +8412,43 @@ body.sat-body-lock {
   gap: 4px;
   flex-wrap: nowrap;
 }
+.vms-routine-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  margin-top: 4px;
+}
+
+.vms-routine-line > .vms-progress {
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.vms-routine-actions {
+  flex: 1 1 230px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  min-width: 0;
+  gap: 4px;
+}
+
+.vms-routine-actions .btn {
+  padding: 4px 3px;
+  min-width: 0;
+  min-height: 44px;
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.vms-recent:empty {
+  display: none;
+}
+
 .vms-settings [hidden],
 .vms-inline[hidden] {
   display: none !important;

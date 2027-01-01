@@ -816,9 +816,18 @@
     });
   }
 
+  function finishVmsItemWrite(saved, date) {
+    if (!saved) return false;
+    var vms = App.Modules && App.Modules["vms-inspection"];
+    if (vms && vms.syncRoutineAfterVmsWrite && !vms.syncRoutineAfterVmsWrite(date) && App.UI) {
+      App.UI.showToast("情报板记录已保存，固定工作联动保存失败", "warning");
+    }
+    return true;
+  }
+
   function saveVmsItem(date, boardId, item) {
     if (!vmsText(boardId) || !item || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(item.reportTime || "")) return false;
-    return updateVmsDay(date, function (day) {
+    var saved = updateVmsDay(date, function (day) {
       day.items = Object.assign(Object.create(null), day.items);
       var previous = day.items[boardId];
       var updatedAt = Math.max(day.updatedAt, (previous ? previous.updatedAt : 0) + 1);
@@ -839,11 +848,12 @@
       }
       return day;
     });
+    return finishVmsItemWrite(saved, date);
   }
 
   function revokeVmsItem(date, boardId) {
     if (!vmsText(boardId)) return false;
-    return updateVmsDay(date, function (day) {
+    var saved = updateVmsDay(date, function (day) {
       day.items = Object.assign(Object.create(null), day.items);
       var previous = day.items[boardId];
       var updatedAt = Math.max(day.updatedAt, (previous ? previous.updatedAt : 0) + 1);
@@ -851,6 +861,7 @@
       day.updatedAt = updatedAt;
       return day;
     });
+    return finishVmsItemWrite(saved, date);
   }
 
   function loadRawStore() {

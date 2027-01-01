@@ -180,6 +180,15 @@
           presetKey: typeof item.presetKey === "string" ? item.presetKey.trim() : ""
         };
         if (item.isPinnedReminder === true) out.isPinnedReminder = true;
+        ["taskTag", "orgId", "projectId", "squadId"].forEach(function (field) {
+          if (typeof item[field] === "string" && item[field].trim()) out[field] = item[field].trim();
+        });
+        if (Number(item.updatedAt) > 0 && Number.isFinite(Number(item.updatedAt))) out.updatedAt = Number(item.updatedAt);
+        const vms = item.vmsCompletion;
+        if (vms && (vms.source === "auto" || vms.source === "manual") &&
+            typeof vms.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(vms.date) && typeof vms.scopeKey === "string") {
+          out.vmsCompletion = { source: vms.source, date: vms.date, scopeKey: vms.scopeKey };
+        }
         if (typeof item.source === "string" && item.source.trim()) out.source = item.source.trim();
         if (typeof item.dueDate === "string" && item.dueDate.trim()) out.dueDate = item.dueDate.trim();
         if (Number.isFinite(dayNum) && dayNum >= 1 && dayNum <= 31) out.dayOfMonth = Math.floor(dayNum);
@@ -1502,7 +1511,12 @@
           locData.routine.items,
           bakData.routine.items,
           function (x) { return [x.title, x.cycle, x.weekday].join("|"); },
-          stats
+          stats,
+          null,
+          function (x) {
+            return JSON.stringify([x.orgId || activeScope.orgId || "", x.projectId || activeScope.projectId || "",
+              x.squadId || activeScope.squadId || ""]);
+          }
         ),
         resetKeys: Object.assign({}, bakData.routine.resetKeys, locData.routine.resetKeys)
       },

@@ -141,15 +141,28 @@
       .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_");
   }
 
-  async function deliverDocx(output, mode) {
+  function getDocxSharePayload(output) {
     const nav = global.navigator;
-    if (mode !== "download" && nav && nav.share && nav.canShare && typeof global.File === "function") {
-      const payload = { files: [new global.File([output.bytes], output.fileName, { type: MIME })], title: output.fileName };
+    if (!nav || !nav.share || !nav.canShare || typeof global.File !== "function") return null;
+    const files = [new global.File([output.bytes], output.fileName, { type: MIME })];
+    try {
+      return nav.canShare({ files: files }) ? { files: files, title: output.fileName } : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function needsFreshShareClick(output) {
+    const activation = global.navigator && global.navigator.userActivation;
+    return activation && !activation.isActive && getDocxSharePayload(output);
+  }
+
+  async function deliverDocx(output, mode) {
+    const payload = mode === "download" ? null : getDocxSharePayload(output);
+    if (payload) {
       try {
-        if (nav.canShare({ files: payload.files })) {
-          await nav.share(payload);
-          return "shared";
-        }
+        await global.navigator.share(payload);
+        return "shared";
       } catch (error) {
         if (error.name === "AbortError") return "cancelled";
       }
@@ -194,6 +207,34 @@
     return config.boards.filter(board => board.enabled !== false).sort((a, b) => a.order - b.order);
   }
 
+  function isReported(day, id) {
+    const items = day && day.items || {};
+    const item = Object.hasOwn(items, id) && items[id];
+    return Boolean(item && !item.deleted && typeof item.content === "string" && item.content.trim());
+  }
+
+  function getVmsProgress(config, day) {
+    const boards = enabledBoards(config);
+    const done = boards.filter(board => isReported(day, board.id)).length;
+    return { done: done, total: boards.length, complete: boards.length > 0 && done === boards.length };
+  }
+
+  function syncRoutineAfterVmsWrite(date) {
+    const routine = App.Modules && App.Modules.routine;
+    if (!routine || !routine.syncVmsCompletion) return true;
+    const progress = getVmsProgress(App.CustomDB.getVmsConfig(), App.CustomDB.getVmsDay(date));
+    return routine.syncVmsCompletion(date, progress.complete);
+  }
+
+  function progressLabel(date, config, day, task, showFull) {
+    const progress = getVmsProgress(config, day);
+    const routine = App.Modules && App.Modules.routine;
+    const manual = !progress.complete && routine && routine.hasManualVmsCompletion &&
+      routine.hasManualVmsCompletion(date, task);
+    return "情报板 " + progress.done + "/" + progress.total +
+      (manual ? " · 已手动完结" : (showFull && progress.complete ? " · 已齐" : ""));
+  }
+
   function isPatrolReminderActive(config, dateKey, shiftKey, manual) {
     if (!enabledBoards(config).length) return false;
     const date = new Date(dateKey + "T00:00:00Z");
@@ -216,13 +257,12 @@
   // 站点绑定与桩号区间各走自己的匹配条件，跳过和掉头只改变下一段输入。
   function matchPatrolBoards(config, context, day = {}) {
     if (!isPatrolReminderActive(config, context.dateKey, context.shiftKey, day.manualReminder)) return [];
-    const items = day.items || {};
     const station = stationKey(context.nextStation);
     const end = context.nextStakeM;
     const start = Number.isFinite(context.prevStakeM) ? context.prevStakeM : end;
     const direction = travelDirection(context.direction);
     return enabledBoards(config).filter(function (board) {
-      if (Object.hasOwn(items, board.id) && items[board.id] && !items[board.id].deleted) return false;
+      if (isReported(day, board.id)) return false;
       if (board.stationName) return Boolean(station) && station === stationKey(board.stationName);
       return Number.isFinite(board.stakeM) && Number.isFinite(start) && Number.isFinite(end) &&
         (board.direction === "双向" || board.direction === direction) &&
@@ -320,12 +360,21 @@
     return form;
   }
 
-  function openPatrolDrawer(context, config, onChanged) {
+  async function revokeReport(date, board) {
+    if (!(await App.UI.confirmDialog("撤销情报板登记？", board.name))) return false;
+    if (App.CustomDB.revokeVmsItem(date, board.id)) return true;
+    reportError(new Error("撤销保存失败，请重试"));
+    return false;
+  }
+
+  function openPatrolDrawer(context, config, onChanged, onClose) {
     const db = App.CustomDB;
     const boards = enabledBoards(config);
     const body = element("div", "section-stack vms-drawer");
     const dayLabel = element("small", "text-muted", context.dateKey);
     body.appendChild(dayLabel);
+    const completion = element("strong", "vms-progress");
+    body.appendChild(completion);
     let day = db.getVmsDay(context.dateKey);
     const reminder = element("input");
     reminder.type = "checkbox";
@@ -342,11 +391,13 @@
     function refresh() {
       day = db.getVmsDay(context.dateKey);
       reminder.checked = day.manualReminder;
+      completion.textContent = progressLabel(context.dateKey, config, day, null, true);
+      completion.classList.toggle("is-complete", getVmsProgress(config, day).complete);
       list.textContent = "";
       boards.forEach(function (board) {
         const saved = Object.hasOwn(day.items, board.id);
         const row = element("div", "vms-drawer-row");
-        button(row, board.name + (saved ? " · 已登记" : " · 未登记"), function () {
+        button(row, board.name + (isReported(day, board.id) ? " · 已登记" : " · 未登记"), function () {
           editor.textContent = "";
           editor.appendChild(element("strong", "", board.name));
           editor.appendChild(createReportForm(context, config, day, board, function () {
@@ -355,11 +406,7 @@
           }));
         });
         if (saved) button(row, "撤销", async function () {
-          if (!(await App.UI.confirmDialog("撤销情报板登记？", board.name))) return;
-          if (!db.revokeVmsItem(context.dateKey, board.id)) {
-            reportError(new Error("撤销保存失败，请重试"));
-            return;
-          }
+          if (!(await revokeReport(context.dateKey, board))) return;
           if (editor.firstChild && editor.firstChild.textContent === board.name) editor.textContent = "";
           changed();
         });
@@ -410,8 +457,7 @@
       try {
         confirmRecorder();
         const output = prepared || await prepareDocx(context.dateKey);
-        if (mode === "share" && !prepared && global.navigator.canShare && global.navigator.userActivation &&
-            !global.navigator.userActivation.isActive) {
+        if (mode === "share" && !prepared && needsFreshShareClick(output)) {
           prepared = output;
           App.UI.showToast("文档已就绪，请再点一次系统分享", "info");
           return;
@@ -425,7 +471,71 @@
     button(operations, "系统分享 / 发 OA (.docx)", () => exportAction("share"));
     button(operations, "下载 .docx", () => exportAction("download"));
     refresh();
-    App.UI.openModal({ title: "今日情报板", bodyEl: body, footerEl: footer, bottomSheet: true });
+    App.UI.openModal({ title: "今日情报板", bodyEl: body, footerEl: footer, bottomSheet: true, onClose: onClose });
+  }
+
+  function appendRoutineActions(parent, task, date, onChanged) {
+    const line = element("div", "vms-routine-line");
+    const status = element("span", "vms-progress");
+    const actions = element("div", "vms-routine-actions");
+    line.appendChild(status);
+    line.appendChild(actions);
+    parent.appendChild(line);
+    line.addEventListener("click", event => event.stopPropagation());
+
+    const shifts = App.Modules && App.Modules["shift-stats"];
+    const draft = shifts && shifts.getActiveDraft && shifts.getActiveDraft();
+    const context = {
+      dateKey: date, shiftKey: draft && draft.shiftKey || "", runId: "",
+      crewName: draft && draft.crewName || "",
+      nowHHMM: function () {
+        const route = App.PatrolRouteUI;
+        return route && route.formatIsoWithOffset ? route.formatIsoWithOffset(Date.now()).slice(11, 16) : new Date().toTimeString().slice(0, 5);
+      }
+    };
+    let prepared = null;
+    function refresh() {
+      prepared = null;
+      const config = App.CustomDB.getVmsConfig();
+      const day = App.CustomDB.getVmsDay(date);
+      status.textContent = progressLabel(date, config, day, task, true);
+      status.classList.toggle("is-complete", getVmsProgress(config, day).complete);
+    }
+    button(actions, "总览 / 补录", function () {
+      let changed = false;
+      openPatrolDrawer(context, App.CustomDB.getVmsConfig(), function () {
+        changed = true;
+        refresh();
+        onChanged();
+      }, function () {
+        if (changed && App.renderCurrentTab) App.renderCurrentTab();
+      });
+    });
+    button(actions, "复制文本", async function () {
+      try {
+        const ok = await copyVmsTextSummary(date);
+        App.UI.showToast(ok ? "汇总已复制" : "复制失败", ok ? "success" : "warning");
+      } catch (error) { reportError(error); }
+    });
+    const exportButton = button(actions, "导出 .docx", async function () {
+      exportButton.disabled = true;
+      try {
+        const data = buildVmsData(date);
+        const snapshot = JSON.stringify(data);
+        const cached = prepared && prepared.snapshot === snapshot;
+        const output = cached ? prepared.output : await prepareDocx(date, data);
+        if (!cached && needsFreshShareClick(output)) {
+          prepared = { snapshot: snapshot, output: output };
+          App.UI.showToast("文档已就绪，请再点一次导出以打开系统分享", "info");
+          return;
+        }
+        prepared = null;
+        const result = await deliverDocx(output);
+        if (result !== "cancelled") App.UI.showToast(result === "shared" ? "已打开系统分享" : "下载已发起", "success");
+      } catch (error) { reportError(error); }
+      finally { exportButton.disabled = false; }
+    });
+    refresh();
   }
 
   function createPatrolPanel(context, toolbar) {
@@ -435,14 +545,25 @@
     const badge = button(toolbar, "", () => openPatrolDrawer(context, config, refresh), "btn btn-outline vms-progress");
     let inline;
     let segment;
+    let recent;
+    let lastSaved;
     let currentId;
     let countLabel;
     function refresh() {
       const day = App.CustomDB.getVmsDay(context.dateKey);
-      const count = boards.filter(board => Object.hasOwn(day.items, board.id)).length;
-      badge.textContent = "情报板 " + count + "/" + boards.length;
-      badge.classList.toggle("is-complete", count === boards.length);
+      badge.textContent = progressLabel(context.dateKey, config, day, null, false);
+      badge.classList.toggle("is-complete", getVmsProgress(config, day).complete);
       if (!inline) return;
+      recent.textContent = "";
+      const last = lastSaved;
+      if (last && isReported(day, last.id)) {
+        button(recent, "撤销刚登记：" + last.name, async function () {
+          if (await revokeReport(context.dateKey, last)) {
+            lastSaved = null;
+            refresh();
+          }
+        }, "btn btn-sm btn-outline");
+      }
       const matches = matchPatrolBoards(config, Object.assign({}, context, segment), day);
       const first = matches[0];
       inline.hidden = !first;
@@ -458,7 +579,10 @@
       details.open = wasOpen;
       countLabel = element("summary", "", first.name + " · 本段待录 " + matches.length + " 处");
       details.appendChild(countLabel);
-      details.appendChild(createReportForm(context, config, day, first, refresh));
+      details.appendChild(createReportForm(context, config, day, first, function () {
+        lastSaved = first;
+        refresh();
+      }));
       inline.appendChild(details);
     }
     refresh();
@@ -467,6 +591,8 @@
         inline = element("div", "vms-inline");
         segment = routeSegment;
         card.appendChild(inline);
+        recent = element("div", "vms-wrap vms-recent");
+        card.appendChild(recent);
         refresh();
       }
     };
@@ -476,6 +602,6 @@
   App.Modules["vms-inspection"] = {
     buildVmsData, buildVmsTextSummary, copyVmsTextSummary, exportVmsDocx, prepareDocx, deliverDocx,
     renderDocx, validateTemplate, getCustomTemplateRecord, saveTemplate, restoreBuiltinTemplate, prepareSampleDocx,
-    isPatrolReminderActive, matchPatrolBoards, createPatrolPanel
+    isPatrolReminderActive, matchPatrolBoards, createPatrolPanel, getVmsProgress, syncRoutineAfterVmsWrite, appendRoutineActions
   };
 })(window);

@@ -9,8 +9,19 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.158";
+  const APP_VERSION = "v2.6.159";
   const CHANGELOG = [
+    {
+      version: "v2.6.159",
+      date: "2027-01-01",
+      type: "patch",
+      major: false,
+      items: [
+        "新增可变情报板登记。可按点位、巡查日和班次配置顺路提醒，并在巡查卡片登记或从总览补录。",
+        "启用点位当天全部登记后自动勾核固定工作，撤销时仅回退自动勾核，保留手动完结与已有台账。",
+        "固定工作可直接打开情报板总览、复制文本或离线导出 Word，支持本机自定义模板和系统分享。"
+      ]
+    },
     {
       version: "v2.6.158",
       date: "2027-01-01",

@@ -54,7 +54,7 @@ async function tests() {
   same(vms.matchPatrolBoards(model, { ...segment, prevStakeM: 102000, nextStakeM: 101000, direction: "广西方向" },
     { items: { a: { content: "占位登记" } } }).map(x => x.id), ["b", "t"], "掉头后按递减区间切换方向");
   same(vms.matchPatrolBoards(model, { ...segment, prevStakeM: null, nextStakeM: null }).map(x => x.id), ["t"], "首站没桩号可按站名匹配");
-  same(vms.matchPatrolBoards(model, { ...segment, nextStation: "占位下一站" }, { items: { a: {} } }), [], "已经登记或错过的站点不推送");
+  same(vms.matchPatrolBoards(model, { ...segment, nextStation: "占位下一站" }, { items: { a: { content: "占位登记" } } }), [], "已经登记或错过的站点不推送");
 
   const today = ui.formatIsoWithOffset(Date.now()).slice(0, 10);
   const weekday = new Date(today + "T00:00:00Z").getUTCDay();
@@ -122,7 +122,7 @@ async function tests() {
   button(savedB, "撤销").click();
   const confirm = Array.from(document.querySelectorAll(".modal-panel")).at(-1);
   button(confirm, "确认").click();
-  await Promise.resolve();
+  await new Promise(resolve => setTimeout(resolve, 0));
   check(!db.getVmsDay(today).items.b && button(host, "情报板 2/3"), "撤销恢复待补录进度");
   drawer.closest(".modal-panel").querySelector(".modal-close-btn").click();
   const beforeConfirm = ui.getActiveRun().entries.filter(entry => entry.arrivedAt).length;
