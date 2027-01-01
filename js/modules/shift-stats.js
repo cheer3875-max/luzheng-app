@@ -48,6 +48,7 @@
 
   /** @type {object | null} */
   let draft = null;
+  let mobileWorkspace = null;
   let draftLoadedFromStorage = false;
   let draftToastTimer = null;
   let activeHandoverFlush = null;
@@ -1249,6 +1250,13 @@
       targetDraft = null;
     }
     targetDraft = targetDraft || ensureDraft();
+    const mobile = App.Modules && App.Modules["mobile-squad"];
+    if (mobile) {
+      return mobile.openModal(targetDraft, prefillText, {
+        parseLegacy: parseMobileTeamReport,
+        isCurrent: function () { return ensureDraft() === targetDraft; }
+      });
+    }
     let mode = "paste"; // "paste" | "manual"
     const body = document.createElement("div");
     body.className = "section-stack";
@@ -1273,7 +1281,7 @@
     const pasteInput = document.createElement("textarea");
     pasteInput.className = "form-control";
     pasteInput.rows = 4;
-    pasteInput.placeholder = "粘贴机动班汇报，例如：\n15时40分机动班组黎炳劲、温家诚驾驶粤HDB7966从四会中心站出发，对龙甫至黄田路段开展巡查，期间处理故障车1处，21时00分归队，巡查里程45公里。";
+    pasteInput.placeholder = "粘贴机动班汇报，例如：\n15时40分机动班组队员甲、队员乙驾驶测试车A从示例驻地出发，21时00分归队，巡查里程45公里。";
     pasteWrap.appendChild(App.UI.createFormGroup("粘贴机动班巡查信息", pasteInput));
     const previewCard = document.createElement("div");
     previewCard.className = "card";
@@ -1364,7 +1372,7 @@
     const vehInput = document.createElement("input");
     vehInput.type = "text";
     vehInput.className = "form-control";
-    vehInput.placeholder = "如：粤HDB7966";
+    vehInput.placeholder = "输入执勤车辆名称或车牌";
 
     if (managedVehicles.length > 0) {
       const placeholderOpt = document.createElement("option");
@@ -2351,6 +2359,7 @@
   function _sv() { return (App.Modules && App.Modules["shift-vehicles"]) || {}; }
   function createVehicleEntry() { return _sv().createVehicleEntry ? _sv().createVehicleEntry.apply(null, arguments) : undefined; }
   function findManagedVehicleByName() { return _sv().findManagedVehicleByName ? _sv().findManagedVehicleByName.apply(null, arguments) : undefined; }
+  function normalizeVehiclePlate(value) { return _sv().normalizeVehiclePlate ? _sv().normalizeVehiclePlate(value) : String(value || "").trim(); }
   function getAllVehicleFaults() { return _sv().getAllVehicleFaults ? _sv().getAllVehicleFaults.apply(null, arguments) : undefined; }
   function getVehicleFaults() { return _sv().getVehicleFaults ? _sv().getVehicleFaults.apply(null, arguments) : undefined; }
   function getResolvedVehicleFaults() { return _sv().getResolvedVehicleFaults ? _sv().getResolvedVehicleFaults.apply(null, arguments) : undefined; }
@@ -2520,6 +2529,7 @@
    * @returns {{label: string, action: Function}} FAB 配置
    */
   function getFabConfig() {
+    if (mobileWorkspace) return { hidden: true };
     if (showNewsIdeas) {
       return {
         label: "新增灵感",
@@ -3899,6 +3909,15 @@
 
     const current = ensureDraft();
     const dutyStatus = current.editingId ? "active" : loadDutyStatus(current);
+    if (mobileWorkspace) {
+      if (dutyStatus === "idle" && !isDutyPhoneLocked() && mobileWorkspace.inScope()) {
+        container.appendChild(mobileWorkspace.body);
+        mobileWorkspace.refreshTemplates();
+        return;
+      }
+      mobileWorkspace.dispose();
+      mobileWorkspace = null;
+    }
     const dutyGateActive = isDutyPhoneLocked() && dutyStatus !== "active";
     if (dutyGateActive && activeSubTab !== "shift") {
       activeSubTab = "shift";
@@ -4378,6 +4397,27 @@
         App.renderCurrentTab();
       });
       idleStage.appendChild(startDutyBtn);
+      const mobile = App.Modules && App.Modules["mobile-squad"];
+      if (!dutyModeOn && mobile && mobile.createWorkspace) {
+        const mobileBtn = document.createElement("button");
+        mobileBtn.type = "button";
+        mobileBtn.className = "btn btn-outline duty-idle-mobile-btn";
+        mobileBtn.textContent = "进入机动班模式";
+        mobileBtn.addEventListener("click", function () {
+          if (isDutyPhoneLocked() || loadDutyStatus(current) !== "idle") return;
+          mobileWorkspace = mobile.createWorkspace({
+            date: todayStr, shiftKey: selectedIdleShiftKey, crewName: selectedIdleCrew, vehicles: []
+          }, {
+            parseLegacy: parseMobileTeamReport,
+            onBack: function () {
+              mobileWorkspace = null;
+              App.renderCurrentTab();
+            }
+          });
+          App.renderCurrentTab();
+        });
+        idleStage.appendChild(mobileBtn);
+      }
 
       const linksRow = document.createElement("div");
       linksRow.className = "duty-idle-links";
@@ -4562,7 +4602,7 @@
         dualTabScrollY.construction = global.scrollY || 0;
       }
       currentDualTab = target;
-      saveDualTab(target);
+      if (!(opts && opts.initial)) saveDualTab(target);
       const isConst = target === "construction";
       dualBtnPatrol.classList.toggle("is-active", !isConst);
       dualBtnPatrol.setAttribute("aria-selected", isConst ? "false" : "true");
@@ -4605,7 +4645,7 @@
         dualBtnPatrol.focus();
       }
     });
-    switchDualTab(currentDualTab, { skipFocus: true });
+    switchDualTab(currentDualTab, { initial: true, skipFocus: true });
 
     const sqCfgHoliday =
       App.Storage && typeof App.Storage.loadSquadSettings === "function"
@@ -4697,7 +4737,6 @@
       (current.crewName === "A班" || current.crewName === "B班" || current.crewName === "C班")
     ) {
       current.crewName = crewPresets[0];
-      saveLastCrewName(current.crewName);
     }
     const crewSelect = document.createElement("select");
     crewSelect.className = "form-control shift-crew-select";
@@ -5560,18 +5599,20 @@
 
       const vehSelect = document.createElement("select");
       vehSelect.className = "form-control";
+      vehSelect.setAttribute("aria-label", isMobile ? "机动班车辆 #" + idx : "巡查班车辆");
+      const shownName = isMobile ? normalizeVehiclePlate(veh.name) : veh.name;
 
       if (managedVehicles.length === 0) {
         const emptyOpt = document.createElement("option");
         emptyOpt.value = "";
         emptyOpt.textContent = "请先在车辆设置中添加车辆";
         vehSelect.appendChild(emptyOpt);
-        if (veh.name) {
+        if (shownName) {
           const histOpt = document.createElement("option");
-          histOpt.value = veh.name;
-          histOpt.textContent = veh.name + "（历史记录）";
+          histOpt.value = shownName;
+          histOpt.textContent = shownName + "（历史记录）";
           vehSelect.appendChild(histOpt);
-          vehSelect.value = veh.name;
+          vehSelect.value = shownName;
         }
       } else {
         const placeholderOpt = document.createElement("option");
@@ -5579,24 +5620,24 @@
         placeholderOpt.textContent = "请选择车辆";
         vehSelect.appendChild(placeholderOpt);
 
-        let foundInManaged = false;
+        const optionValues = new Set();
         managedVehicles.forEach(function (mv) {
+          const value = isMobile ? normalizeVehiclePlate(mv.name) : mv.name;
+          if (!value || optionValues.has(value)) return;
+          optionValues.add(value);
           const opt = document.createElement("option");
-          opt.value = mv.name;
-          opt.textContent = isVehicleFaulty(mv) ? "[存在问题] " + mv.name : mv.name;
+          opt.value = value;
+          opt.textContent = isVehicleFaulty(mv) ? "[存在问题] " + value : value;
           vehSelect.appendChild(opt);
-          if (mv.name === veh.name) {
-            foundInManaged = true;
-          }
         });
 
-        if (veh.name && !foundInManaged) {
+        if (shownName && !optionValues.has(shownName)) {
           const legacyOpt = document.createElement("option");
-          legacyOpt.value = veh.name;
-          legacyOpt.textContent = veh.name + "（未在当前列表）";
+          legacyOpt.value = shownName;
+          legacyOpt.textContent = shownName + "（未在当前列表）";
           vehSelect.appendChild(legacyOpt);
         }
-        vehSelect.value = veh.name || "";
+        vehSelect.value = shownName || "";
       }
 
       selectRow.appendChild(vehSelect);
@@ -5753,6 +5794,13 @@
       }
 
       vehSelect.addEventListener("change", function () {
+        if (isMobile && veh.mobileReport && normalizeVehiclePlate(veh.name) !== vehSelect.value) {
+          // 显式码表属于原车，选另一辆车时不能继承。
+          veh.endKm = "";
+          veh.mobileReport = Object.assign({}, veh.mobileReport, {
+            patrolVehicle: vehSelect.value, endOdometer: "", prevOdometer: "", odometerUpdatedAt: undefined
+          });
+        }
         veh.name = vehSelect.value;
         renderFaultNotice();
         persistDraft();

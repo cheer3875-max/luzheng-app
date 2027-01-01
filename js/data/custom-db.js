@@ -129,6 +129,7 @@
     { key: "issues", label: "事件与报修" },
     { key: "monitor", label: "发群与处警" },
     { key: "templates", label: "描述库" },
+    { key: "mobile-squad", label: "机动班模板与人员" },
     { key: "patrol", label: "巡查与专项" },
     { key: "compensation", label: "赔补与勘验" },
     { key: "office", label: "资料与分类" },
@@ -326,7 +327,7 @@
       if (!key || !Number.isFinite(src.updatedAt) || src.updatedAt <= 0) return;
       var value = src.value;
       if (value !== null) {
-        if (src.kind === "lanes" && Array.isArray(value)) value = cleanStringArray(value).slice(0, 80);
+        if (src.kind === "lanes" && Array.isArray(value)) value = normalizeDutyLaneEntries(value).slice(0, 80);
         else if (src.kind !== "lanes" && typeof value === "string" && value.trim()) value = value.slice(0, 4000);
         else return;
       }
@@ -342,12 +343,45 @@
     return Array.from(map.values());
   }
 
-  function getDutyQuickSetting(kind, scope) {
-    var key = dutySettingKey(scope, kind);
-    var item = key && loadRawStore().dutyQuickSettings.find(function (row) {
-      return dutySettingKey(row, row.kind) === key;
+  function normalizeDutyLaneEntries(list) {
+    var seen = new Set();
+    return list.flatMap(function (item) {
+      var label = String(typeof item === "string" ? item : item && item.label || "").trim().slice(0, 60);
+      if (!label || seen.has(label)) return [];
+      seen.add(label);
+      return [typeof item === "string" ? label : { label: label, enabled: item.enabled !== false }];
     });
-    return item && item.value !== null ? item.value : (kind === "lanes" ? DUTY_LANE_DEFAULTS.slice() : null);
+  }
+
+  function readDutyQuickSetting(kind, scope) {
+    var key = dutySettingKey(scope, kind);
+    return key && readStoreSection("dutyQuickSettings", null, function (raw) {
+      return mergeDutyQuickSettings([], raw);
+    }).find(function (row) { return dutySettingKey(row, row.kind) === key; });
+  }
+
+  function getDutyLaneEntries(scope) {
+    var item = readDutyQuickSetting("lanes", scope);
+    var entries = item && item.value !== null ? item.value : DUTY_LANE_DEFAULTS;
+    return entries.map(function (row) {
+      return typeof row === "string" ? { label: row, enabled: true } : row;
+    });
+  }
+
+  function getDutyQuickSetting(kind, scope) {
+    if (kind === "lanes") {
+      var enabled = getDutyLaneEntries(scope).filter(function (row) { return row.enabled; }).map(function (row) { return row.label; });
+      return enabled.length ? enabled : DUTY_LANE_DEFAULTS.slice();
+    }
+    var item = readDutyQuickSetting(kind, scope);
+    return item ? item.value : null;
+  }
+
+  function refreshOpenLanePanels() {
+    if (!global.document || typeof global.document.querySelectorAll !== "function") return;
+    global.document.querySelectorAll("[data-monitor-lanes]").forEach(function (panel) {
+      panel.dispatchEvent(new Event("dutylaneschange"));
+    });
   }
 
   function saveDutyQuickSetting(kind, value, scope) {
@@ -361,16 +395,57 @@
     });
     if (!mergeDutyQuickSettings([], [record]).length) return false;
     store.dutyQuickSettings = mergeDutyQuickSettings(store.dutyQuickSettings, [record]);
-    return Boolean(saveRawStore(store, { requireWrite: true }));
+    var saved = Boolean(saveRawStore(store, { requireWrite: true, skipLegacyLists: true }));
+    if (saved && kind === "lanes") refreshOpenLanePanels();
+    return saved;
   }
 
   function openDutyLaneManager(scope, onSaved) {
     var body = document.createElement("div");
     body.className = "section-stack";
-    var editor = document.createElement("textarea");
-    editor.className = "form-control"; editor.rows = 7; editor.style.fontSize = "16px";
-    editor.value = getDutyQuickSetting("lanes", scope).join("\n");
-    body.appendChild(App.UI.createFormGroup("每行一个车道描述，行序即显示顺序", editor));
+    var rows = getDutyLaneEntries(scope);
+    var list = document.createElement("div");
+    list.className = "section-stack duty-lane-editor";
+    body.appendChild(list);
+    function action(label, run) {
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-sm btn-outline";
+      button.textContent = label;
+      button.addEventListener("click", run);
+      return button;
+    }
+    function paint() {
+      list.replaceChildren();
+      rows.forEach(function (entry, index) {
+        var row = document.createElement("div");
+        row.className = "duty-lane-editor-row";
+        var name = document.createElement("input");
+        name.className = "form-control";
+        name.value = entry.label;
+        name.setAttribute("aria-label", "车道名称 " + (index + 1));
+        name.addEventListener("input", function () { entry.label = name.value; });
+        var toggle = document.createElement("label");
+        var check = document.createElement("input");
+        check.type = "checkbox";
+        check.checked = entry.enabled;
+        check.addEventListener("change", function () { entry.enabled = check.checked; });
+        toggle.append(check, "启用");
+        function move(delta) {
+          var next = index + delta;
+          [rows[index], rows[next]] = [rows[next], rows[index]];
+          paint();
+        }
+        var up = action("↑", function () { move(-1); });
+        var down = action("↓", function () { move(1); });
+        up.disabled = index === 0;
+        down.disabled = index === rows.length - 1;
+        row.append(name, toggle, up, down, action("删除", function () { rows.splice(index, 1); paint(); }));
+        list.appendChild(row);
+      });
+    }
+    body.appendChild(action("添加车道", function () { rows.push({ label: "", enabled: true }); paint(); }));
+    paint();
     var footer = document.createDocumentFragment();
     function addButton(label, style, getValue) {
       var btn = document.createElement("button");
@@ -387,7 +462,7 @@
       footer.appendChild(btn);
     }
     addButton("恢复默认", "btn btn-outline", function () { return null; });
-    addButton("保存词库", "btn btn-primary", function () { return editor.value.split(/\r?\n/); });
+    addButton("保存词库", "btn btn-primary", function () { return rows; });
     var close = App.UI.openModal({ title: "管理车道词库", bodyEl: body, footerEl: footer });
   }
 
@@ -493,22 +568,18 @@
       if (!global.localStorage) return list;
       if (global.localStorage.getItem(LEGACY_TPL_MIGRATED_KEY) === "1") return list;
       var rawLegacy = global.localStorage.getItem(LEGACY_MONITOR_TPL_KEY);
-      if (!rawLegacy) {
-        global.localStorage.setItem(LEGACY_TPL_MIGRATED_KEY, "1");
-        return list;
-      }
+      if (!rawLegacy) return list;
       var parsed = JSON.parse(rawLegacy);
       if (parsed && typeof parsed === "object") {
-        var existingIds = {};
-        list.forEach(function (t) { existingIds[t.id] = true; });
+        var existingIds = new Set(list.map(function (t) { return t.id; }));
         var nextOrder = list.reduce(function (m, t) { return Math.max(m, Number(t.sortOrder) || 0); }, 0) + 10;
         Object.keys(parsed).forEach(function (sendType) {
           var arr = Array.isArray(parsed[sendType]) ? parsed[sendType] : [];
-          arr.forEach(function (old) {
+          arr.forEach(function (old, index) {
             if (!old || !old.content) return;
-            var oid = String(old.id || ("tpl_mig_" + nextOrder));
-            if (existingIds[oid]) return;
-            existingIds[oid] = true;
+            var oid = String(old.id || ("tpl_mig_" + sendType + "_" + index));
+            if (existingIds.has(oid)) return;
+            existingIds.add(oid);
             list.push({
               id: oid,
               builtinKey: "",
@@ -520,14 +591,12 @@
               enabled: true,
               deleted: false,
               sortOrder: nextOrder,
-              updatedAt: Date.now()
+              updatedAt: Number(old.updatedAt) || 0
             });
             nextOrder += 10;
           });
         });
       }
-      // 保留旧键作为只读备份，仅写迁移完成标记防重复迁移
-      global.localStorage.setItem(LEGACY_TPL_MIGRATED_KEY, "1");
     } catch (_) {}
     return list;
   }
@@ -542,7 +611,10 @@
 
   if (typeof global.addEventListener === "function") {
     global.addEventListener("storage", function (event) {
-      if (event.key === STORAGE_KEY || event.key === null) invalidateStoreReadCache();
+      if (event.key === STORAGE_KEY || event.key === null) {
+        invalidateStoreReadCache();
+        refreshOpenLanePanels();
+      }
     });
   }
 
@@ -579,9 +651,53 @@
     return cloneStoreValue(section.value);
   }
 
-  function vmsScopeKey() {
+  function scopedConfigKey() {
     var scope = App.ProjectConfig && App.ProjectConfig.getScopeFilter ? App.ProjectConfig.getScopeFilter() : {};
     return JSON.stringify([scope.orgId || "", scope.projectId || "", scope.squadId || ""]);
+  }
+
+  var MOBILE_SQUAD_TEMPLATES = {
+    stationReportTemplate: "{squadName}{members}在{destination}驻点，车辆：{patrolVehicle}，电话：{phone}。",
+    dailyTemplate: "{departTime}机动班组{members}驾驶{patrolVehicle}从{origin}出发，巡查{destination}。{returnTime}归队，处理交通事故{incidentCount}宗，巡查里程{patrolKm}公里。\n{incidentsText}",
+    holidayTemplate: "{callTime}接电。{departTime}机动班组{members}驾驶{patrolVehicle}从{origin}出发，前往{destination}驻点保畅。{returnTime}归队，处理交通事故{incidentCount}宗，巡查里程{patrolKm}公里。\n{incidentsText}"
+  };
+
+  function normalizeMobileSquadConfig(raw) {
+    var value = vmsObject(raw);
+    return {
+      dailyTemplate: vmsText(value.dailyTemplate).slice(0, 4000) || MOBILE_SQUAD_TEMPLATES.dailyTemplate,
+      holidayTemplate: vmsText(value.holidayTemplate).slice(0, 4000) || MOBILE_SQUAD_TEMPLATES.holidayTemplate,
+      stationReportTemplate: vmsText(value.stationReportTemplate).slice(0, 4000) || MOBILE_SQUAD_TEMPLATES.stationReportTemplate,
+      vehicles: cleanStringArray(value.vehicles),
+      destinations: cleanStringArray(value.destinations),
+      members: cleanStringArray(value.members),
+      origin: vmsText(value.origin),
+      updatedAt: vmsStamp(value.updatedAt)
+    };
+  }
+
+  function normalizeMobileSquadConfigs(raw) {
+    return Object.fromEntries(Object.entries(vmsObject(raw))
+      .filter(function (pair) { return vmsObject(pair[1]) === pair[1]; })
+      .map(function (pair) { return [pair[0], normalizeMobileSquadConfig(pair[1])]; }));
+  }
+
+  function getMobileSquadConfig() {
+    var key = scopedConfigKey();
+    return readStoreSection("mobileSquadConfig", key, function (raw) {
+      return normalizeMobileSquadConfig(vmsObject(raw)[key]);
+    });
+  }
+
+  function saveMobileSquadConfig(patch) {
+    if (App.Storage && App.Storage.isMainDataProtected && App.Storage.isMainDataProtected()) return false;
+    var store = loadRawStore();
+    var key = scopedConfigKey();
+    var base = normalizeMobileSquadConfig(store.mobileSquadConfig[key]);
+    store.mobileSquadConfig[key] = normalizeMobileSquadConfig(Object.assign({}, base, patch, {
+      updatedAt: Math.max(Date.now(), base.updatedAt + 1)
+    }));
+    return Boolean(saveRawStore(store, { requireWrite: true, skipLegacyLists: true }));
   }
 
   function vmsText(value) { return typeof value === "string" ? value.trim() : ""; }
@@ -740,7 +856,7 @@
   }
 
   function getVmsConfig() {
-    var key = vmsScopeKey();
+    var key = scopedConfigKey();
     return readStoreSection("vmsConfig", key, function (raw) { return normalizeVmsConfig(vmsObject(raw)[key]); });
   }
 
@@ -760,7 +876,7 @@
 
   function getVmsDay(date) {
     if (!vmsDate(date)) return null;
-    var key = vmsScopeKey();
+    var key = scopedConfigKey();
     return readStoreSection("vmsLogsByDate", key + date, function (raw) {
       var day = normalizeVmsDay(vmsObject(vmsObject(raw)[key])[date], date);
       day.items = Object.fromEntries(Object.entries(day.items).filter(function (pair) { return !pair[1].deleted; }));
@@ -770,7 +886,7 @@
 
   function saveVmsConfig(patch) {
     if (App.Storage && App.Storage.isMainDataProtected && App.Storage.isMainDataProtected()) return false;
-    var key = vmsScopeKey();
+    var key = scopedConfigKey();
     var store = loadRawStore();
     var base = normalizeVmsConfig(store.vmsConfig[key]);
     store.vmsConfig[key] = normalizeVmsConfig(Object.assign({}, base, patch, {
@@ -797,7 +913,7 @@
 
   function updateVmsDay(date, update) {
     if (!vmsDate(date) || (App.Storage && App.Storage.isMainDataProtected && App.Storage.isMainDataProtected())) return false;
-    var key = vmsScopeKey(), store = loadRawStore();
+    var key = scopedConfigKey(), store = loadRawStore();
     var days = store.vmsLogsByDate[key] || {};
     var day = normalizeVmsDay(days[date], date);
     day.updatedAt = Math.max(Date.now(), day.updatedAt + 1);
@@ -906,6 +1022,7 @@
       squadLiveStatus: liveSt,
       squadLiveStatuses: liveMap,
       tollGateRules: tgRules,
+      mobileSquadConfig: normalizeMobileSquadConfigs(base.mobileSquadConfig),
       vmsConfig: normalizeVmsConfigs(base.vmsConfig),
       vmsLogsByDate: normalizeVmsLogs(base.vmsLogsByDate)
     };
@@ -920,7 +1037,7 @@
       updatedAt: Date.now(),
       lists: {},
       tables: normalizeUserTables(store && store.tables),
-      reportTemplates: ensureBuiltinTemplates(store && store.reportTemplates),
+      reportTemplates: migrateLegacyTemplatesOnce(ensureBuiltinTemplates(store && store.reportTemplates)),
       dutyQuickSettings: mergeDutyQuickSettings(store && store.dutyQuickSettings),
       roadTagDefs: rf ? rf.ensureBuiltinRoadTags(store && store.roadTagDefs) : (Array.isArray(store && store.roadTagDefs) ? store.roadTagDefs : []),
       roadFeatureZones: Array.isArray(store && store.roadFeatureZones)
@@ -941,6 +1058,7 @@
       squadLiveStatus: normalizeSquadLiveStatus(store && store.squadLiveStatus),
       squadLiveStatuses: normalizeSquadLiveStatusesMap(store && store.squadLiveStatuses, store && store.squadLiveStatus),
       tollGateRules: ensureBuiltinTollGateRules(store && store.tollGateRules),
+      mobileSquadConfig: normalizeMobileSquadConfigs(store && store.mobileSquadConfig),
       vmsConfig: normalizeVmsConfigs(store && store.vmsConfig),
       vmsLogsByDate: normalizeVmsLogs(store && store.vmsLogsByDate)
     };
@@ -953,6 +1071,12 @@
     try {
       if (global.localStorage) {
         global.localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+        // 先存下迁入的新库，再标记旧模板已迁移。
+        try {
+          if (global.localStorage.getItem(LEGACY_TPL_MIGRATED_KEY) !== "1") {
+            global.localStorage.setItem(LEGACY_TPL_MIGRATED_KEY, "1");
+          }
+        } catch (_) {}
       } else if (opts && opts.requireWrite) {
         return null;
       }
@@ -1157,6 +1281,7 @@
       squadLiveStatus: store.squadLiveStatus || null,
       squadLiveStatuses: store.squadLiveStatuses || {},
       tollGateRules: store.tollGateRules || [],
+      mobileSquadConfig: store.mobileSquadConfig,
       vmsConfig: store.vmsConfig,
       vmsLogsByDate: store.vmsLogsByDate
     };
@@ -1179,12 +1304,22 @@
         squadLiveStatus: incoming.squadLiveStatus || null,
         squadLiveStatuses: incoming.squadLiveStatuses || {},
         tollGateRules: incoming.tollGateRules || [],
+        mobileSquadConfig: incoming.mobileSquadConfig ?? readStoreSection("mobileSquadConfig", null, normalizeMobileSquadConfigs),
         vmsConfig: incoming.vmsConfig ?? readStoreSection("vmsConfig", null, normalizeVmsConfigs),
         vmsLogsByDate: incoming.vmsLogsByDate ?? readStoreSection("vmsLogsByDate", null, normalizeVmsLogs)
       }, { silent: true });
     }
     var local = loadRawStore();
     mergeVms(local, incoming);
+    Object.entries(normalizeMobileSquadConfigs(incoming.mobileSquadConfig)).forEach(function ([key, config]) {
+      var existing = local.mobileSquadConfig[key];
+      if (!existing || config.updatedAt > existing.updatedAt) {
+        if (existing && !Object.prototype.hasOwnProperty.call(incoming.mobileSquadConfig[key], "stationReportTemplate")) {
+          config.stationReportTemplate = existing.stationReportTemplate;
+        }
+        local.mobileSquadConfig[key] = config;
+      }
+    });
     local.dutyQuickSettings = mergeDutyQuickSettings(local.dutyQuickSettings, incoming.dutyQuickSettings);
     var inLists = incoming.lists && typeof incoming.lists === "object" ? incoming.lists : {};
     Object.keys(inLists).forEach(function (k) {
@@ -1517,7 +1652,7 @@
         var b = document.createElement("button");
         b.type = "button";
         b.className = "chip-btn" + (!searchKw && activeGroup === g.key ? " is-active" : "");
-        b.textContent = g.label + " (" + count + ")";
+        b.textContent = g.key === "mobile-squad" ? g.label : g.label + " (" + count + ")";
         b.addEventListener("click", function () {
           activeGroup = g.key;
           searchKw = "";
@@ -2046,6 +2181,15 @@
     function renderContent() {
       contentWrap.textContent = "";
       var kw = searchKw.trim().toLowerCase();
+      var mobile = App.Modules && App.Modules["mobile-squad"];
+      var mobileHit = mobile && (activeGroup === "mobile-squad" && !kw ||
+        kw && ["机动班模板与人员", "日常机动描述模板", "节假日保畅描述模板", "驻点报备发群模板", "机动班常用人员"].some(function (label) {
+          return label.indexOf(kw) !== -1;
+        }));
+      if (mobileHit) {
+        mobile.appendSettings(contentWrap, markMutated);
+        if (!kw) return;
+      }
       if (kw) {
         var matchedSchemas = SCHEMA.filter(function (s) {
           if (s.title.toLowerCase().indexOf(kw) !== -1 || s.hint.toLowerCase().indexOf(kw) !== -1) return true;
@@ -2063,7 +2207,7 @@
         if (hasTblHit) {
           renderUserTablesSection();
         }
-        if (matchedSchemas.length === 0 && !hasTblHit) {
+        if (matchedSchemas.length === 0 && !hasTblHit && !mobileHit) {
           contentWrap.appendChild(App.UI.createEmptyState("未找到匹配的标签或资料", "请尝试更换关键词，或切换上方分类直接添加。"));
         }
         return;
@@ -3280,6 +3424,9 @@
   }
 
   App.CustomDB = {
+    getMobileSquadConfig: getMobileSquadConfig,
+    saveMobileSquadConfig: saveMobileSquadConfig,
+    getDefaultMobileTemplates: function () { return Object.assign({}, MOBILE_SQUAD_TEMPLATES); },
     getVmsConfig: getVmsConfig,
     parseVmsStake: parseVmsStake,
     buildVmsBoardFields: buildVmsBoardFields,
@@ -3350,6 +3497,7 @@
     getReportTemplates: getReportTemplates,
     saveReportTemplate: saveReportTemplate,
     getDutyQuickSetting: getDutyQuickSetting,
+    getDutyLaneEntries: getDutyLaneEntries,
     saveDutyQuickSetting: saveDutyQuickSetting,
     openDutyLaneManager: openDutyLaneManager,
     deleteReportTemplate: deleteReportTemplate,

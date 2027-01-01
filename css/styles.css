@@ -10518,3 +10518,268 @@ body:has(.modal-root > *) #global-fab {
   font-size: 12px;
   white-space: nowrap;
 }
+
+/* 监控群快发的两列时效与可换行多选胶囊 */
+.qr-monitor-fast,
+.qr-monitor-fast .section-stack,
+.qr-monitor-fast .form-group,
+.qr-monitor-fast .form-control {
+  min-width: 0;
+}
+
+.qr-monitor-fast .qr-monitor-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  align-items: start;
+}
+
+.qr-monitor-fast .qr-monitor-time {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.qr-monitor-fast .qr-monitor-time > input {
+  flex: 1 1 0;
+  width: 0;
+  padding-inline: 6px;
+}
+
+.qr-monitor-fast .qr-monitor-time > button {
+  flex: 0 0 auto;
+  padding-inline: 7px;
+}
+
+.qr-monitor-fast .qr-monitor-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.qr-monitor-fast .qr-monitor-wrap > button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.qr-monitor-fast .qr-monitor-block,
+.qr-monitor-fast .qr-monitor-unit {
+  display: grid;
+  gap: 8px;
+}
+
+.qr-monitor-fast .qr-monitor-unit {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px;
+}
+
+.qr-monitor-fast .qr-monitor-unit[hidden] {
+  display: none;
+}
+
+.qr-monitor-fast button[aria-pressed="true"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.qr-monitor-fast .qr-monitor-error:not(:empty) {
+  color: var(--danger, #da4343);
+}
+
+.ms-report,
+.ms-report .form-group,
+.ms-report .form-control {
+  min-width: 0;
+}
+
+.ms-report .ms-report-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ms-report .ms-report-wrap,
+.ms-report .ms-report-time {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ms-report .ms-report-wrap {
+  flex-wrap: wrap;
+}
+
+.ms-report .ms-report-wrap > button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.ms-report .ms-report-time > input {
+  flex: 1 1 0;
+  width: 0;
+  padding-inline: 6px;
+}
+
+.ms-report .ms-report-time > button {
+  flex-shrink: 0;
+  padding-inline: 6px;
+}
+
+.ms-report .ms-report-form,
+.ms-report .ms-report-preview {
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.ms-report .ms-report-form > summary {
+  cursor: pointer;
+}
+
+.ms-report .ms-report-preview {
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ms-report .ms-report-history {
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+}
+
+.ms-report .ms-report-error {
+  color: var(--danger, #d64a48);
+  font-weight: 600;
+}
+
+.ms-report .ms-report-wrap > button[aria-pressed="true"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.duty-idle-stage .duty-idle-mobile-btn {
+  min-height: 44px;
+  width: 100%;
+  max-width: 280px;
+  border-radius: 999px;
+  white-space: normal;
+}
+
+.ms-workspace {
+  min-width: 0;
+}
+
+.ms-workspace .ms-workspace-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.ms-workspace .ms-workspace-modes,
+.ms-workspace .ms-workspace-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ms-workspace .ms-workspace-modes > button,
+.ms-workspace .ms-workspace-actions > button {
+  min-height: 44px;
+  min-width: 0;
+  white-space: normal;
+}
+
+.ms-workspace .ms-workspace-modes > button[aria-pressed="true"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.ms-workspace [hidden] {
+  display: none;
+}
+
+.ms-workspace .ms-workspace-stage > .card-title {
+  margin: 0;
+}
+
+.ms-workspace .ms-report-time > button {
+  min-width: 44px;
+  padding-inline: 5px;
+  white-space: nowrap;
+}
+
+.ms-workspace .ms-station-preview {
+  display: block;
+  min-width: 0;
+  padding: 8px 10px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.ms-workspace .ms-return-meta {
+  align-items: center;
+}
+
+.ms-workspace .ms-return-copy {
+  grid-column: 1 / -1;
+}
+
+/* 车道胶囊同时用于快发弹窗和机动班工作台。 */
+button.qr-lane-choice[aria-pressed="true"]:not(:disabled),
+[data-theme="dark"] button.qr-lane-choice[aria-pressed="true"]:not(:disabled) {
+  background: #1d4ed8;
+  border-color: #60a5fa;
+  color: #fff;
+  box-shadow: inset 0 0 0 1px #60a5fa;
+}
+
+button.qr-lane-choice:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+.qr-lane-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ms-workspace .ms-incidents-summary {
+  display: list-item;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.ms-workspace .ms-incidents-status {
+  margin-inline-start: 6px;
+  color: var(--text-muted, #64748b);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.ms-workspace .ms-incidents[open] > :not(summary) {
+  margin-top: 8px;
+}
+
+.duty-lane-editor-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.duty-lane-editor-row > input {
+  flex: 1 1 95px;
+  min-width: 0;
+}

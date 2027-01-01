@@ -943,7 +943,9 @@
         status: finalStatus,
         faults: faults,
         faultDesc: openFaults[0] ? openFaults[0].desc : finalStatus === "存在问题" ? faultDesc : "",
-        faultTime: openFaults[0] ? openFaults[0].time : finalStatus === "存在问题" ? faultTime : ""
+        faultTime: openFaults[0] ? openFaults[0].time : finalStatus === "存在问题" ? faultTime : "",
+        ...Object.fromEntries(["orgId", "projectId", "squadId"].filter(key => item && typeof item[key] === "string" && item[key].trim())
+          .map(key => [key, item[key].trim()]))
       });
     });
     return result;
@@ -1686,6 +1688,61 @@
     }
   }
 
+  function mobileWorkspaceKey(scope, kind) {
+    return "luzheng_mobile_workspace_" + kind + "_v1:" +
+      JSON.stringify(["orgId", "projectId", "squadId"].map(key => String((scope && scope[key]) || "")));
+  }
+
+  function loadMobileWorkspaceDraft(scope) {
+    try {
+      const draft = JSON.parse(global.localStorage.getItem(mobileWorkspaceKey(scope, "draft")) || "null");
+      return draft && typeof draft === "object" && !Array.isArray(draft) ? draft : null;
+    } catch (_) { return null; }
+  }
+
+  function saveMobileWorkspaceDraft(scope, draft) {
+    try {
+      const key = mobileWorkspaceKey(scope, "draft");
+      if (draft) global.localStorage.setItem(key, JSON.stringify(draft));
+      else global.localStorage.removeItem(key);
+      return true;
+    } catch (_) { return false; }
+  }
+
+  function loadMobileWorkspacePhone(scope) {
+    try { return global.localStorage.getItem(mobileWorkspaceKey(scope, "phone")) || ""; }
+    catch (_) { return ""; }
+  }
+
+  function saveMobileWorkspacePhone(scope, phone) {
+    try {
+      const key = mobileWorkspaceKey(scope, "phone");
+      if (phone) global.localStorage.setItem(key, phone);
+      else global.localStorage.removeItem(key);
+      return true;
+    } catch (_) { return false; }
+  }
+
+  function readMobileWorkspaceRecords(scope) {
+    const raw = JSON.parse(global.localStorage.getItem(mobileWorkspaceKey(scope, "records")) || "[]");
+    return Array.isArray(raw) ? raw.filter(record => record && typeof record.id === "string") : null;
+  }
+
+  function loadMobileWorkspaceRecords(scope) {
+    try { return readMobileWorkspaceRecords(scope) || []; } catch (_) { return []; }
+  }
+
+  // 个人填报保存在设备本地，后续由值班机确认入账。
+  function saveMobileWorkspaceRecord(scope, record) {
+    try {
+      const previous = readMobileWorkspaceRecords(scope);
+      if (!previous || !record || !record.id) return false;
+      const next = [record].concat(previous.filter(item => item.id !== record.id));
+      global.localStorage.setItem(mobileWorkspaceKey(scope, "records"), JSON.stringify(next));
+      return true;
+    } catch (_) { return false; }
+  }
+
   /**
    * 清空已暂存的当班情况草稿（在正式保存本班记录或主动清空后调用）。
    * @returns {void}
@@ -2023,6 +2080,12 @@
     loadShiftDraft: loadShiftDraft,
     saveShiftDraft: saveShiftDraft,
     clearShiftDraft: clearShiftDraft,
+    loadMobileWorkspaceDraft: loadMobileWorkspaceDraft,
+    saveMobileWorkspaceDraft: saveMobileWorkspaceDraft,
+    loadMobileWorkspacePhone: loadMobileWorkspacePhone,
+    saveMobileWorkspacePhone: saveMobileWorkspacePhone,
+    loadMobileWorkspaceRecords: loadMobileWorkspaceRecords,
+    saveMobileWorkspaceRecord: saveMobileWorkspaceRecord,
     loadLastBackupAt: loadLastBackupAt,
     saveLastBackupAt: saveLastBackupAt,
     buildBackupPayload: buildBackupPayload,

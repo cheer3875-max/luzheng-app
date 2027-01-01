@@ -26,23 +26,27 @@
     };
   }
 
+  // 车牌、历史车名与下拉标签共用同一匹配口径，保留配置里的车辆简称。
+  function normalizeVehiclePlate(raw) {
+    const text = String(raw ?? "").normalize("NFKC").trim()
+      .replace(/^(?:\s*(?:\[|【|\()(?:存在问题|维修中|待维修|已停用|故障)(?:\]|】|\))\s*)+/, "")
+      .replace(/\s*\((?:未在当前列表|历史记录)\)\s*$/, "").toUpperCase();
+    const name = text.split(/(?:驾驶|车牌\s*[:：]|执勤车辆?\s*[:：]|[、,，。；;\n])/)
+      .map(part => part.trim()).find(Boolean) || "";
+    const compact = name.replace(/[·\s]/g, "");
+    const plate = compact.match(/[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-HJ-NP-Z][A-HJ-NP-Z0-9]{5,6}(?![A-Z0-9])/);
+    return plate ? plate[0] : name;
+  }
+
   /**
    * 根据名称查找常用车辆管理列表中的车辆对象（含待维修状态与故障描述）。
    * @param {string} name - 车辆名称
    * @returns {object | null} 车辆对象或 null
    */
   function findManagedVehicleByName(name) {
-    const target = String(name || "").trim();
-    if (!target || !App.getVehicles) {
-      return null;
-    }
-    const list = App.getVehicles();
-    for (let i = 0; i < list.length; i += 1) {
-      if (list[i] && list[i].name === target) {
-        return list[i];
-      }
-    }
-    return null;
+    const target = normalizeVehiclePlate(name);
+    if (!target || !App.getVehicles) return null;
+    return App.getVehicles().find(item => item && normalizeVehiclePlate(item.name) === target) || null;
   }
 
   // 车辆异常状态常量（向后兼容旧版“待维修”）
@@ -812,30 +816,55 @@
    * @param {string | null} [excludeLogId=null] - 编辑历史记录时排除自身 ID
    * @returns {string} 上一班交班公里数字符串；无历史记录返回空字符串
    */
-  function findLastEndKmForVehicle(vehicleName, excludeLogId) {
-    const target = String(vehicleName || "").trim();
-    if (!target || !App.getData) {
-      return "";
-    }
+  function findLastEndKmForVehicle(vehicleName, excludeLogId, options) {
+    const target = normalizeVehiclePlate(vehicleName);
+    return target ? (getVehicleEndReadings([target], excludeLogId, options).get(target) || "") : "";
+  }
+
+  // 批量扫描交班历史，避免机动弹窗按每辆车重新排序整份台账。
+  function getVehicleEndReadings(names, excludeLogId, options) {
+    const result = new Map();
+    const remaining = new Set(names.map(normalizeVehiclePlate).filter(Boolean));
+    if (!remaining.size || !App.getData) return result;
     const dataObj = App.getData() || {};
+    const scope = (options && options.scope) || (App.ProjectConfig && App.ProjectConfig.getScopeFilter ? App.ProjectConfig.getScopeFilter() : {});
+    const eligible = item => item && ["orgId", "projectId", "squadId"].every(key => !item[key] || item[key] === scope[key]);
     const combined = []
       .concat(Array.isArray(dataObj.shiftHistory) ? dataObj.shiftHistory : [])
-      .concat(Array.isArray(dataObj.shiftLogs) ? dataObj.shiftLogs : []);
+      .concat(Array.isArray(dataObj.shiftLogs) ? dataObj.shiftLogs : [])
+      .filter(eligible);
+    // 当班机动的显式码表沿用车辆 endKm，归档后进入常规交班历史。
+    const active = App.Storage && App.Storage.loadShiftDraft ? App.Storage.loadShiftDraft() : null;
+    if (eligible(active)) {
+      const entries = (Array.isArray(active.vehicles) ? active.vehicles : [])
+        .filter(entry => entry && entry.mobileReport && entry.endKm && entry.mobileReport.odometerUpdatedAt)
+        .sort((a, b) => b.mobileReport.odometerUpdatedAt - a.mobileReport.odometerUpdatedAt);
+      if (entries.length) combined.push({
+        date: active.date, createdAt: entries[0].mobileReport.odometerUpdatedAt, vehicles: entries
+      });
+    }
     const logs = getSortedLogs(combined);
-    for (let i = 0; i < logs.length; i += 1) {
+    for (let i = 0; i < logs.length && remaining.size; i += 1) {
       const log = logs[i];
       if (!log || (excludeLogId && log.id === excludeLogId)) {
         continue;
       }
-      const allVehs = normalizeVehicles(log).concat(normalizeMobileVehicles(log));
-      for (let j = 0; j < allVehs.length; j += 1) {
-        const v = allVehs[j];
-        if (v && v.name === target && parseOptionalNumber(v.endKm) !== null) {
-          return String(v.endKm).trim();
+      const byName = new Map();
+      normalizeVehicles(log).forEach(v => {
+        const name = normalizeVehiclePlate(v.name);
+        const km = parseOptionalNumber(v.endKm);
+        if (!remaining.has(name) || (options && v.id === options.excludeVehicleId) || km === null) return;
+        const previous = byName.get(name);
+        if (!previous || (v.mobileReport && v.mobileReport.odometerUpdatedAt && km >= previous.km)) {
+          byName.set(name, { km, raw: String(v.endKm).trim() });
         }
-      }
+      });
+      byName.forEach(({ raw }, name) => {
+        result.set(name, raw);
+        remaining.delete(name);
+      });
     }
-    return "";
+    return result;
   }
 
   /**
@@ -1159,7 +1188,8 @@
           startKm: v.startKm !== undefined && v.startKm !== null ? String(v.startKm).trim() : "",
           endKm: v.endKm !== undefined && v.endKm !== null ? String(v.endKm).trim() : "",
           directKm: v.directKm !== undefined && v.directKm !== null ? String(v.directKm).trim() : "",
-          jointPolice: Boolean(v.jointPolice)
+          jointPolice: Boolean(v.jointPolice),
+          ...(v.mobileReport && typeof v.mobileReport === "object" && !Array.isArray(v.mobileReport) ? { mobileReport: v.mobileReport } : {})
         });
       });
     } else {
@@ -1213,7 +1243,8 @@
             startKm: v.startKm !== undefined && v.startKm !== null ? String(v.startKm).trim() : "",
             endKm: v.endKm !== undefined && v.endKm !== null ? String(v.endKm).trim() : "",
             directKm: v.directKm !== undefined && v.directKm !== null ? String(v.directKm).trim() : "",
-            jointPolice: Boolean(v.jointPolice)
+            jointPolice: Boolean(v.jointPolice),
+            ...(v.mobileReport && typeof v.mobileReport === "object" && !Array.isArray(v.mobileReport) ? { mobileReport: v.mobileReport } : {})
           };
         });
     }
@@ -1316,6 +1347,7 @@
   App.Modules["shift-vehicles"] = {
     createVehicleEntry: createVehicleEntry,
     findManagedVehicleByName: findManagedVehicleByName,
+    normalizeVehiclePlate: normalizeVehiclePlate,
     getAllVehicleFaults: getAllVehicleFaults,
     getVehicleFaults: getVehicleFaults,
     getResolvedVehicleFaults: getResolvedVehicleFaults,
@@ -1329,6 +1361,7 @@
     formatRepairVehiclesReportLine: formatRepairVehiclesReportLine,
     openReportVehicleFaultModal: openReportVehicleFaultModal,
     findLastEndKmForVehicle: findLastEndKmForVehicle,
+    getVehicleEndReadings: getVehicleEndReadings,
     openVehicleManagerModal: openVehicleManagerModal,
     formatKm: formatKm,
     parseOptionalNumber: parseOptionalNumber,
