@@ -9,8 +9,15 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.169";
+  const APP_VERSION = "v2.6.171";
   const CHANGELOG = [
+    {
+      version: "v2.6.171",
+      date: "2027-01-02",
+      type: "patch",
+      major: false,
+      items: ["巡查服务区默认检查 30 分钟，可自定义时长并保存为本站默认值。"]
+    },
     {
       version: "v2.6.169",
       date: "2027-01-02",

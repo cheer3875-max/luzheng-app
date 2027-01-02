@@ -2531,6 +2531,35 @@
           optsWrap.appendChild(makeToggle("允许掉头", rule.allowUturn, function () {
             saveRule({ allowUturn: !rule.allowUturn });
           }));
+          var durationInput = document.createElement("input");
+          durationInput.type = "text";
+          durationInput.inputMode = "numeric";
+          durationInput.className = "form-control";
+          durationInput.value = rule.defaultCheckDurationMinutes ?? SERVICE_AREA_DEFAULT_DURATION_MINUTES;
+          durationInput.setAttribute("aria-label", "默认检查时长（分钟）");
+          durationInput.addEventListener("wheel", function (event) { event.preventDefault(); }, { passive: false });
+          var saveDuration = document.createElement("button");
+          saveDuration.type = "button";
+          saveDuration.className = "btn btn-outline";
+          saveDuration.textContent = "保存默认时长";
+          saveDuration.addEventListener("click", function () {
+            var minutes = parseServiceAreaDuration(durationInput.value);
+            durationInput.setAttribute("aria-invalid", String(minutes === null));
+            if (minutes === null) {
+              App.UI.showToast(SERVICE_AREA_DURATION_HINT, "warning");
+              return;
+            }
+            if (!saveServiceAreaDefaultDuration(rule.name, minutes)) {
+              App.UI.showToast("默认时长保存失败，请重试", "error");
+              return;
+            }
+            markMutated();
+            renderContent();
+          });
+          var durationGroup = App.UI.createFormGroup("默认检查时长（分钟）", durationInput);
+          durationGroup.classList.add("pr-duration-config");
+          durationGroup.appendChild(saveDuration);
+          row.appendChild(durationGroup);
         } else {
           optsWrap.appendChild(makeToggle("仅掉头", Boolean(rule.uturnOnly), function () {
             saveRule({ uturnOnly: !rule.uturnOnly });
@@ -2931,6 +2960,8 @@
       : (typeof raw.headerRouteLines === "string" ? raw.headerRouteLines.split(/\r?\n/) : []);
     var entries = Array.isArray(raw.entries)
       ? raw.entries.filter(function (e) { return e && typeof e === "object"; }).map(function (e, idx) {
+          var entryType = String(e.entryType || "toll_gate").trim();
+          var duration = entryType === "service_area" ? parseServiceAreaDuration(e.serviceAreaDurationMinutes) : null;
           return {
             entryId: String(e.entryId || ("e_" + idx)).trim(),
             nodeId: String(e.nodeId || "").trim(),
@@ -2941,13 +2972,14 @@
             stakeM: (parsePatrolStakeM(e.stakeM, true) ?? parsePatrolStakeM(e.stake)) ?? undefined,
             relocatedFromSkip: Boolean(e.relocatedFromSkip),
             recheckBadge: typeof e.recheckBadge === "string" ? e.recheckBadge : "",
-            entryType: String(e.entryType || "toll_gate").trim(),
+            entryType: entryType,
             name: String(e.name || "").trim(),
             arrivedAt: String(e.arrivedAt || "").trim(),
             leftAt: String(e.leftAt || "").trim(),
             subLeftAt: String(e.subLeftAt || "").trim(),
             times: normalizePatrolTimeSlots(e.times, false),
             lockedTimeSlots: normalizePatrolTimeSlots(e.lockedTimeSlots, true),
+            ...(duration === null ? {} : { serviceAreaDurationMinutes: duration }),
             pinnedArrivedHHMM: typeof e.pinnedArrivedHHMM === "string" ? e.pinnedArrivedHHMM : undefined,
             direction: String(e.direction || "").trim(),
             didUturn: Boolean(e.didUturn),
@@ -3181,6 +3213,18 @@
     return out;
   }
 
+  var SERVICE_AREA_DEFAULT_DURATION_MINUTES = 30;
+  var SERVICE_AREA_MAX_DURATION_MINUTES = 240;
+  var SERVICE_AREA_DURATION_HINT = "请输入 1–" + SERVICE_AREA_MAX_DURATION_MINUTES + " 的整数分钟。";
+
+  /** 解析服务区时长，拒绝空值、小数及超出范围的分钟数。 */
+  function parseServiceAreaDuration(value) {
+    var raw = String(value ?? "").trim();
+    if (!/^\d+$/.test(raw)) return null;
+    var minutes = Number(raw);
+    return minutes >= 1 && minutes <= SERVICE_AREA_MAX_DURATION_MINUTES ? minutes : null;
+  }
+
   // 模板独立定义槽位及顺延关系，站点仅通过动作 ID 选择模板。
   var actionTemplates = [
     { id: "pass", label: "直行", isUturn: false, timeSlots: [["到达", 0]],
@@ -3194,7 +3238,7 @@
       template: "{{t1}}到达{{nodeName}}，沿途路况正常，掉头往{{newDirection}}巡查。" },
     { id: "assist_refuse_uturn", label: "协助拒超", isUturn: true, timeSlots: [["到达", 0], ["拒超结束", 10]],
       template: "{{t1}}到达{{nodeName}}，沿途路况正常，当班人员在现场协助开展入口拒超工作，{{t2}}结束拒超工作，掉头往{{newDirection}}巡查。" },
-    { id: "service_area_check", label: "服务区检查", isUturn: false, timeSlots: [["开始", 0], ["检查结束", 10]],
+    { id: "service_area_check", label: "服务区检查", isUturn: false, timeSlots: [["开始", 0], ["检查结束", SERVICE_AREA_DEFAULT_DURATION_MINUTES]],
       template: "{{t1}}开始检查{{nodeName}}，{卫生范围}良好，{停放前缀}车辆停放有序，危运车辆临时停车位秩序正常，值班人员在岗。充电站设施设备外观未发生损毁、故障、场地沉降情况，污水处理设备运行正常，已按要求落实垃圾分类工作。部省站三级调度平台在线情况正常{服务区施工句}。{{t2}}结束检查。" }
   ].map(function (item) {
     return Object.freeze(Object.assign({}, item, { timeSlots: Object.freeze(item.timeSlots.map(function (slot, i) {
@@ -3285,6 +3329,7 @@
     var nodeType = String(raw.nodeType || "toll_gate").trim();
     var serviceArea = nodeType === "service_area";
     var isCross = !serviceArea && Boolean(raw.crossHighwayUturn);
+    var duration = serviceArea ? parseServiceAreaDuration(raw.defaultCheckDurationMinutes) : null;
     return {
       id: builtinMatch ? builtinMatch.id : id,
       name: name || (builtinMatch ? builtinMatch.name : "未命名站"),
@@ -3299,6 +3344,7 @@
       uturnOnly: isCross ? true : Boolean(raw.uturnOnly),
       hasOuterPlaza: Boolean(raw.hasOuterPlaza),
       crossHighwayUturn: isCross,
+      ...(duration === null ? {} : { defaultCheckDurationMinutes: duration }),
       allowUturn: serviceArea
         ? (raw.allowUturn === true || (raw.allowUturn == null && Array.isArray(raw.actions) && raw.actions.includes("uturn")))
         : raw.allowUturn !== false,
@@ -3350,6 +3396,12 @@
     });
   }
 
+  function isExactStationRuleScope(rule, scope) {
+    return ["orgId", "projectId", "squadId"].every(function (key) {
+      return (rule[key] || "") === (scope[key] || "");
+    });
+  }
+
   function getTollGateRules(scopeArg) {
     var scope = getStationRuleScope(scopeArg);
     var stored = readStoreSection("tollGateRules", null, ensureBuiltinTollGateRules)
@@ -3370,7 +3422,9 @@
     var matches = rules.filter(function (r) {
       return r.nodeType === type && (r.name === target || r.name.replace(/(收费站|站)$/, "") === stripped);
     });
-    return matches.find(function (rule) { return rule.squadId; }) || matches[0] ||
+    var scopeFilter = type === "service_area" ? getStationRuleScope(scope) : null;
+    var scopedServiceRule = scopeFilter && matches.find(function (rule) { return isExactStationRuleScope(rule, scopeFilter); });
+    return scopedServiceRule || matches.find(function (rule) { return rule.squadId; }) || matches[0] ||
       { name: target, nodeType: type, allowUturn: type !== "service_area" };
   }
 
@@ -3400,6 +3454,20 @@
     else list.push(norm);
     s.tollGateRules = list;
     return saveRawStore(s, { requireWrite: true }) ? norm : null;
+  }
+
+  /** 保存当前作用域的服务区默认时长，保留已有站点规则。 */
+  function saveServiceAreaDefaultDuration(name, value, scopeArg) {
+    var minutes = parseServiceAreaDuration(value);
+    if (minutes === null || !String(name || "").trim()) return null;
+    var scope = getStationRuleScope(scopeArg);
+    var rule = getStationRule(name, "service_area", scope);
+    var isScopedRule = isExactStationRuleScope(rule, scope);
+    return saveTollGateRule(Object.assign({}, rule, scope, {
+      id: isScopedRule ? rule.id : undefined,
+      isBuiltin: isScopedRule && rule.isBuiltin,
+      defaultCheckDurationMinutes: minutes
+    }));
   }
 
   function deleteTollGateRule(id) {
@@ -3459,6 +3527,10 @@
     getPatrolActionTemplates: function () { return actionTemplates; },
     getStationActionIds: getStationActionIds,
     saveTollGateRule: saveTollGateRule,
+    parseServiceAreaDuration: parseServiceAreaDuration,
+    saveServiceAreaDefaultDuration: saveServiceAreaDefaultDuration,
+    SERVICE_AREA_DURATION_HINT: SERVICE_AREA_DURATION_HINT,
+    SERVICE_AREA_DEFAULT_DURATION_MINUTES: SERVICE_AREA_DEFAULT_DURATION_MINUTES,
     deleteTollGateRule: deleteTollGateRule,
     resetTollGateRules: resetTollGateRules,
     getRoadTagDefs: getRoadTagDefs,

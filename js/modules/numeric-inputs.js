@@ -129,6 +129,12 @@
     return { flush: flush, isComposing: function () { return composing; } };
   }
 
+  /** 保留整数输入的原始文本，由调用方校验范围并决定是否保存。 */
+  function bindIntegerField(el, options) {
+    disableWheelAndEnsureText(el, "numeric");
+    return attachStableLifecycle(el, options, options.signal);
+  }
+
   /**
    * 1. 统一时间控件绑定（支持 4 位数字直输 905 -> 09:05、跨零点微调、timeDirty 防覆盖）
    */
@@ -350,6 +356,7 @@
     shiftTimeMinutes: shiftTimeMinutes,
     evaluateOdometerDelta: evaluateOdometerDelta,
     sanitizeDecimalInput: sanitizeDecimalInput,
+    bindIntegerField: bindIntegerField,
     bindTimeField: bindTimeField,
     bindStakeField: bindStakeField,
     bindOdometerField: bindOdometerField,

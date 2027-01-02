@@ -10397,6 +10397,63 @@ body:has(.modal-root > *) #global-fab {
   display: none;
 }
 
+.pr-duration {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-main);
+  font-size: 13px;
+}
+.pr-duration-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.pr-duration-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.65fr);
+  gap: 5px;
+}
+.pr-duration-input,
+.pr-duration-actions button {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px;
+  border: 1px solid var(--text-sub);
+  border-radius: 8px;
+  background: var(--bg-card);
+  color: var(--text-main);
+  text-align: center;
+}
+.pr-duration-input {
+  width: 68px;
+  font: 600 16px/1.2 system-ui, sans-serif;
+}
+.pr-duration-actions button {
+  font: inherit;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.pr-duration-actions button[aria-pressed="true"] {
+  border-color: var(--text-main);
+  background: var(--primary-soft);
+  font-weight: 700;
+}
+.pr-duration-message:empty {
+  display: none;
+}
+.pr-duration-config {
+  flex-basis: 100%;
+  min-width: 0;
+}
+.pr-duration-config input,
+.pr-duration-config button {
+  min-height: 44px;
+  font-size: 16px;
+}
+
 /* ==================== 「文件通知」移动端紧凑重构 (ui/polish-docs-fixed-tasks) ==================== */
 .study-hero-actions-grid {
   display: grid;
