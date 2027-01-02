@@ -9,8 +9,15 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.184";
+  const APP_VERSION = "v2.6.185";
   const CHANGELOG = [
+    {
+      version: "v2.6.185",
+      date: "2027-01-03",
+      type: "patch",
+      major: false,
+      items: ["监控群快发的报修模式新增高频病害和常用处置，默认收起占道与时效记录，并扩大正文预览。"]
+    },
     {
       version: "v2.6.184",
       date: "2027-01-02",

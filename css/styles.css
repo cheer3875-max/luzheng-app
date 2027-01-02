@@ -10819,6 +10819,77 @@ body:has(.modal-root > *) #global-fab {
   color: #fff;
 }
 
+.qr-monitor-fast .qr-monitor-library {
+  min-height: 30px;
+  padding: 2px 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.qr-monitor-fast .qr-monitor-repair-options {
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.qr-monitor-fast .qr-monitor-repair-options > summary {
+  padding-block: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.qr-monitor-fast .qr-monitor-repair-options[open] {
+  padding-bottom: 10px;
+}
+
+.qr-monitor-fast .qr-monitor-repair-options > .form-group {
+  margin-bottom: 8px;
+}
+
+.qr-monitor-fast .qr-monitor-repair-items > button {
+  min-height: 34px;
+  padding: 4px 9px;
+}
+
+.qr-monitor-fast .qr-monitor-qty,
+.qr-monitor-fast .qr-monitor-qty-presets,
+.qr-monitor-fast .qr-monitor-qty-custom {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.qr-monitor-fast .qr-monitor-qty {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.qr-monitor-fast .qr-monitor-qty-presets > button {
+  min-width: 34px;
+  min-height: 40px;
+  padding: 0 8px;
+  border-radius: 999px;
+}
+
+.qr-monitor-fast .qr-monitor-qty-custom {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.qr-monitor-fast .qr-monitor-qty-custom > input {
+  width: 52px;
+  padding-inline: 4px;
+  text-align: center;
+}
+
+.qr-monitor-fast textarea.qr-monitor-message {
+  min-height: 116px;
+  font-size: 16px;
+  line-height: 1.45;
+  overflow-y: auto;
+}
+
 .qr-monitor-fast .qr-monitor-error:not(:empty) {
   color: var(--danger, #da4343);
 }

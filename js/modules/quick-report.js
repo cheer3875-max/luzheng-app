@@ -1850,6 +1850,7 @@
       "发现异常/隐患待跟进"
     ];
 
+    const REPAIR_ITEMS = ["编织网受损", "护栏受损", "路面坑槽", "标志牌受损"];
     const PRESET_TYPE_MAP = {
       obstacle: { key: "obstacle", label: "清障", defaultItem: "铁块", defaultPos: "中分带", defaultUnits: [], defaultDisposal: "路政已清理完毕", unit: "处", statDesc: "处理路面障碍物 +N（含路段统计）" },
       diseaseRepair: { key: "diseaseRepair", label: "报修", defaultItem: "护栏板", defaultPos: "慢车道", defaultUnits: ["养护单位"], defaultDisposal: "已登记报修并做好安全警示", unit: "处", statDesc: "报修缺陷 +1（同步至事件跟踪）" },
@@ -1967,7 +1968,10 @@
     // 4. 车道 / 位置胶囊
     const posChipRow = document.createElement("div");
     posChipRow.className = "qr-lane-options";
-    const positionGroup = App.UI.createFormGroup("车道 / 位置", posChipRow);
+    const managePositions = typeof App.CustomDB?.openDutyPositionManager === "function"
+      ? makeMonitorButton("管理位置词库", () => App.CustomDB.openDutyPositionManager(laneScope)) : null;
+    if (managePositions) managePositions.className = "btn btn-sm btn-ghost-subtle qr-monitor-library";
+    const positionGroup = App.UI.createFormGroup("车道 / 位置", posChipRow, { rightEl: managePositions });
     positionGroup.setAttribute("data-monitor-position", "");
     const positionRow = document.createElement("div");
     positionRow.className = "qr-custom-position";
@@ -1993,9 +1997,6 @@
     savePosition.disabled = true;
     positionRow.append(positionInput, savePosition);
     positionGroup.appendChild(positionRow);
-    if (typeof App.CustomDB?.openDutyPositionManager === "function") {
-      positionGroup.appendChild(makeMonitorButton("管理位置词库", () => App.CustomDB.openDutyPositionManager(laneScope)));
-    }
     host.appendChild(positionGroup);
 
     // 5A. 清障 / 行人 / 违停 / 桥涵 专属区（物品名称 + 对应类型胶囊 + 数量）
@@ -2009,36 +2010,38 @@
     itemIn.value = "铁块";
     itemIn.placeholder = "输入物品/桥涵名称";
     const qtyRow = document.createElement("div");
-    qtyRow.style.cssText = "display:flex;gap:6px;align-items:center;";
+    qtyRow.className = "qr-monitor-qty";
+    const qtyPresets = document.createElement("div");
+    qtyPresets.className = "qr-monitor-qty-presets";
     [1, 2, 3].forEach(function (n) {
       const b = document.createElement("button");
       b.type = "button";
       b.setAttribute("data-qty", String(n));
-      b.className = "btn btn-sm " + (qtyVal === n ? "btn-primary" : "btn-outline");
-      b.style.cssText = "min-width:40px;min-height:44px;padding:0 10px;";
+      b.className = "btn btn-sm";
       b.textContent = String(n);
       b.addEventListener("click", function () {
-        qtyVal = n;
-        qtyNumIn.value = String(n);
-        renderMonitorChips();
-        refreshMonitorText();
+        counter.setValue(n);
       });
-      qtyRow.appendChild(b);
+      qtyPresets.appendChild(b);
     });
     const qtyNumIn = document.createElement("input");
-    qtyNumIn.type = "number";
-    qtyNumIn.inputMode = "numeric";
-    qtyNumIn.min = "1";
-    qtyNumIn.step = "1";
     qtyNumIn.className = "form-control";
-    qtyNumIn.style.cssText = "width:68px;text-align:center;font-variant-numeric:tabular-nums;";
     qtyNumIn.value = "1";
-    qtyNumIn.addEventListener("input", function () {
-      qtyVal = Math.max(1, Number(qtyNumIn.value) || 1);
-      renderMonitorChips();
+    const customQty = document.createElement("label");
+    customQty.className = "qr-monitor-qty-custom";
+    qtyNumIn.setAttribute("aria-label", "自填数量");
+    customQty.append("自填", qtyNumIn);
+    qtyRow.append(qtyPresets, customQty);
+    const counter = App.NumericInputs.bindCounterField(qtyNumIn, null, null, { onChange: function (count) {
+      if (count < 1) qtyNumIn.value = "1";
+      updateQty(count);
+    } });
+    bindImeSafePlateInputEvent(qtyNumIn, () => updateQty(counter.getValue()));
+    function updateQty(count) {
+      qtyVal = Math.max(1, count);
+      paintQtyPresets();
       refreshMonitorText();
-    });
-    qtyRow.appendChild(qtyNumIn);
+    }
     const itemQtyGrid = document.createElement("div");
     itemQtyGrid.className = "form-row-2";
     itemQtyGrid.appendChild(App.UI.createFormGroup("名称 / 物品", itemIn));
@@ -2103,12 +2106,18 @@
     lanePanel.className = "qr-monitor-block";
     lanePanel.setAttribute("data-monitor-lanes", "");
     lanePanel.addEventListener("dutylaneschange", refreshLaneLibrary);
-    const laneGroup = App.UI.createFormGroup("封闭车道 / 可通行车道", lanePanel);
-    if (App.CustomDB && App.CustomDB.openDutyLaneManager && laneScope &&
-        ["orgId", "projectId", "squadId"].every(key => laneScope[key])) {
-      laneGroup.appendChild(makeMonitorButton("管理车道词库", () => App.CustomDB.openDutyLaneManager(laneScope)));
-    }
-    host.appendChild(laneGroup);
+    const manageLanes = typeof App.CustomDB?.openDutyLaneManager === "function" && laneScope &&
+        ["orgId", "projectId", "squadId"].every(key => laneScope[key])
+      ? makeMonitorButton("管理车道词库", () => App.CustomDB.openDutyLaneManager(laneScope)) : null;
+    if (manageLanes) manageLanes.className = "btn btn-sm btn-ghost-subtle qr-monitor-library";
+    const laneGroup = App.UI.createFormGroup("封闭车道 / 可通行车道", lanePanel, { rightEl: manageLanes });
+    const repairDetails = document.createElement("details");
+    repairDetails.className = "qr-monitor-repair-options";
+    repairDetails.hidden = true;
+    const repairSummary = document.createElement("summary");
+    repairSummary.textContent = "占道管控与时效记录（可选）";
+    repairDetails.appendChild(repairSummary);
+    host.append(repairDetails, laneGroup);
 
     // 7. 联动单位与各自时效。已挂载的时间输入始终复用。
     const unitRow = document.createElement("div");
@@ -2164,9 +2173,8 @@
     tplChipRow.style.marginBottom = "6px";
 
     const msgTa = document.createElement("textarea");
-    msgTa.className = "form-control";
-    msgTa.rows = 3;
-    msgTa.style.cssText = "font-size:16px;line-height:1.55;min-height:96px;";
+    msgTa.className = "form-control qr-monitor-message";
+    msgTa.rows = 4;
     msgTa.setAttribute("aria-label", "快发正文");
     let bodyComposing = false;
     msgTa.addEventListener("compositionstart", () => { bodyComposing = true; manualEdited = true; });
@@ -2181,9 +2189,27 @@
 
     const snippets = document.createElement("div");
     snippets.className = "qr-monitor-wrap";
-    ["车辆已拖离现场", "伤者已送医", "现场清理完毕", "移交交警跟进", "后方缓行约_公里"].forEach(function (text) {
-      snippets.appendChild(makeMonitorButton(text, () => appendLines([toChineseTime(nowHHMM()) + text + "。"])));
-    });
+    let repairUi;
+    function renderTypeSpecificControls(isRepair) {
+      if (repairUi === isRepair) return;
+      repairUi = isRepair;
+      itemChipRow.classList.toggle("qr-monitor-repair-items", isRepair);
+      if (isRepair) itemQtyGrid.after(itemChipRow);
+      else itemQtyGrid.before(itemChipRow);
+      // 折叠区复用原控件，保留已录入的车道和日报时效。
+      repairDetails.hidden = !isRepair;
+      if (isRepair) repairDetails.appendChild(laneGroup);
+      else {
+        repairDetails.open = false;
+        repairDetails.after(laneGroup);
+      }
+      responseActions.placeTimingBox(isRepair ? repairDetails : null);
+      const phrases = isRepair
+        ? ["已做好安全警示", "已通知养护跟进", "暂不影响正常通行", "已拍照登记"]
+        : ["车辆已拖离现场", "伤者已送医", "现场清理完毕", "移交交警跟进", "后方缓行约_公里"];
+      snippets.replaceChildren(...phrases.map(text =>
+        makeMonitorButton(text, () => appendLines([toChineseTime(nowHHMM()) + text + "。"]))));
+    }
     const guardRow = document.createElement("div");
     guardRow.className = "qr-monitor-wrap";
     const guardStatus = document.createElement("small");
@@ -2563,7 +2589,9 @@
       }
 
       if (sendType.indexOf("diseaseRepair") === 0) {
-        return v.时间 + "巡查至" + loc + (v.车道 ? v.车道 : "") + "发现" + (v.物品 || "设施") + "受损" + (v.处置 ? "，" + v.处置 : "，已登记报修并做好安全警示") + "，请相关单位跟进处治。";
+        const item = v.物品 || "设施";
+        const damage = REPAIR_ITEMS.includes(item) ? item : item + "受损";
+        return v.时间 + "巡查至" + loc + (v.车道 ? v.车道 : "") + "发现" + damage + (v.处置 ? "，" + v.处置 : "，已登记报修并做好安全警示") + "，请相关单位跟进处治。";
       }
 
       if (sendType.indexOf("custom_") === 0) {
@@ -2636,6 +2664,7 @@
       stakeIn.value = state.stake || "";
       timeIn.value = terminal ? nowHHMM() : normalizeMonitorTime(state.time) || nowHHMM();
       qtyVal = Number(state.qty) || 1;
+      qtyNumIn.value = String(qtyVal);
       activeTplId = state.activeTplId || "";
       itemIn.value = state.item || "";
       plateIn.value = state.plate || "";
@@ -2795,6 +2824,8 @@
       if (!SEND_TYPES.some(function (x) { return x.key === sendType; })) {
         sendType = SEND_TYPES[0].key;
       }
+      const isRepair = /^diseaseRepair(?:_|$)/.test(sendType);
+      renderTypeSpecificControls(isRepair);
       sendTypeRow.textContent = "";
       SEND_TYPES.forEach(function (st) {
         const b = document.createElement("button");
@@ -2843,7 +2874,7 @@
 
       // 对应模式下的物品胶囊（不再把铁块/轮胎皮和车型混在一起）
       itemChipRow.textContent = "";
-      const activeList = sendType === "obstacle" ? DEBRIS_ITEMS : (sendType === "bridge" ? BRIDGE_ITEMS : []);
+      const activeList = isRepair ? REPAIR_ITEMS : sendType === "obstacle" ? DEBRIS_ITEMS : (sendType === "bridge" ? BRIDGE_ITEMS : []);
       itemChipRow.style.display = activeList.length > 0 ? "" : "none";
       bridgeStatusGroup.style.display = sendType === "bridge" ? "" : "none";
       bridgeStatusRow.textContent = "";
@@ -2995,7 +3026,11 @@
         tplChipRow.appendChild(b);
       });
 
-      Array.from(qtyRow.querySelectorAll("button[data-qty]")).forEach(function (b) {
+      paintQtyPresets();
+    }
+
+    function paintQtyPresets() {
+      qtyPresets.querySelectorAll("button[data-qty]").forEach(function (b) {
         const active = Number(b.getAttribute("data-qty")) === qtyVal;
         b.className = "btn btn-sm " + (active ? "btn-primary" : "btn-outline");
       });
@@ -3157,6 +3192,8 @@
     const monitorHost = document.createElement("div");
     monitorHost.className = "section-stack";
     body.appendChild(monitorHost);
+    const respBox = document.createElement("div");
+    body.appendChild(respBox);
 
     const formalHost = document.createElement("div");
     formalHost.style.display = "none";
@@ -3172,7 +3209,8 @@
     const monitorCtrl = renderMonitorGroupPanel(monitorHost, shift, dirs, pre, {
       read: () => readResponse(),
       restore: timing => restoreResponse(timing),
-      prefillRecovery: fresh => prefillRecovery(fresh)
+      prefillRecovery: fresh => prefillRecovery(fresh),
+      placeTimingBox: details => details ? details.appendChild(respBox) : monitorHost.after(respBox)
     });
     const formalCtrl = renderFormalEditor(formalHost, shift, Object.assign({}, pre, { draft: savedDraft }), function (txt) {
       formalText = txt;
@@ -3331,7 +3369,6 @@
     updatePreview();
 
     // 可选日报时效记录（供「节假日 / 专项巡查日报」自动汇总到场用时与协助交警宗数）
-    const respBox = document.createElement("div");
     respBox.style.cssText = "padding:8px 10px;border:1px dashed var(--border);border-radius:10px;display:flex;flex-direction:column;gap:6px;font-size:12px;";
     const respHead = document.createElement("div");
     respHead.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;";
@@ -3419,7 +3456,6 @@
         respBadge.style.display = "none";
       }
     }
-    body.appendChild(respBox);
     const initialState = monitorCtrl.capture();
     const initialTiming = readResponse();
     const attachedState = savedDraft && savedDraft.mode === "monitor" ? savedDraft : null;

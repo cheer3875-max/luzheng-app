@@ -52,7 +52,7 @@ async function verifyModal() {
     return match;
   }
   function group(name) {
-    const match = Array.from(root().querySelectorAll(".form-group")).find(node => node.firstElementChild.textContent === name);
+    const match = Array.from(root().querySelectorAll(".form-group")).find(node => node.querySelector(":scope > .form-label-row > .form-label")?.textContent === name);
     check(match, "缺少表单组 " + name);
     return match;
   }
@@ -356,6 +356,59 @@ async function verifyModal() {
       equal(entry.position, "待补录位置", "快报提交保存自定义位置");
     }
   }
+  squad = "报修测试区域";
+  open();
+  const details = root().querySelector(".qr-monitor-repair-options");
+  const reportedAt = field("接报");
+  const lanePanel = root().querySelector("[data-monitor-lanes]");
+  const snippetLabels = () => [...group("常用处置节点").querySelectorAll("button")].map(node => node.textContent);
+  const otherSnippets = ["车辆已拖离现场", "伤者已送医", "现场清理完毕", "移交交警跟进", "后方缓行约_公里"];
+  check(details.hidden && !details.contains(lanePanel) && !details.contains(reportedAt), "清障仍直接显示车道与时效");
+  equal(snippetLabels(), otherSnippets, "清障沿用原处置节点");
+  for (const [name, expected] of [["管理位置词库", "车道 / 位置"], ["管理车道词库", "封闭车道 / 可通行车道"]]) {
+    equal(button(name).parentElement.querySelector(".form-label").textContent, expected, "词库按钮位于对应标题行");
+  }
+  button("报修").click();
+  check(!details.hidden && !details.open && details.contains(lanePanel) && details.contains(reportedAt), "报修默认折叠原有车道与时效控件");
+  equal(snippetLabels(), ["已做好安全警示", "已通知养护跟进", "暂不影响正常通行", "已拍照登记"], "报修仅显示专属处置节点");
+  const preview = field("快发正文");
+  equal(getComputedStyle(preview).minHeight, "116px", "正文预览最小高度");
+  for (const name of ["编织网受损", "护栏受损", "路面坑槽", "标志牌受损"]) {
+    button(name).click();
+    equal(group("名称 / 物品").querySelector("input").value, name, "病害胶囊回填名称");
+    check(preview.value.includes("发现" + name + "，"), "病害直接刷新正文并避免重复受损后缀");
+  }
+  const qty = setField("自填数量", "12");
+  check(qty.type === "text" && qty.inputMode === "numeric", "自填数量使用数字键盘");
+  const summary = details.querySelector("summary");
+  summary.click();
+  check(details.open, "摘要可以展开");
+  button("第一车道", group("封闭 / 占用车道")).click();
+  setField("接报", "08:00");
+  button("已拍照登记").click();
+  check(preview.value.includes("已拍照登记。"), "处置节点追加到正文");
+  summary.click();
+  check(!details.open, "摘要可以收起");
+  button("关闭").click();
+  open();
+  const restoredDetails = root().querySelector(".qr-monitor-repair-options");
+  check(!restoredDetails.hidden && !restoredDetails.open, "恢复报修草稿时默认折叠");
+  equal(field("接报").value, "08:00", "折叠时效保留于草稿");
+  equal(field("自填数量").value, "12", "恢复草稿同时还原自填数量控件");
+  equal(field("到场").value, "", "未填写时效字段保持空值");
+  check(field("快发正文").value.includes("已拍照登记。"), "恢复报修处置正文");
+  check(button("第一车道", group("封闭 / 占用车道")).getAttribute("aria-pressed") === "true", "折叠车道保留于草稿");
+  button("事故").click();
+  check(restoredDetails.hidden && !restoredDetails.contains(field("接报")), "切换事故后时效立即展开");
+  equal(snippetLabels(), otherSnippets, "事故沿用原处置节点");
+  button("报修").click();
+  check(!restoredDetails.hidden && !restoredDetails.open, "返回报修时重新折叠");
+  for (const theme of ["light", "dark"]) {
+    document.documentElement.dataset.theme = theme;
+    const content = root().querySelector(".modal-body");
+    check(content.scrollWidth <= content.clientWidth, theme + "报修弹窗无横向溢出");
+  }
+  button("关闭").click();
 }
 
 async function main() {
@@ -366,11 +419,11 @@ async function main() {
     assert.ok(!source.includes("(?<" + "!") && !source.includes("(?<" + "="), file + " 含后行断言");
   }
   await runBrowserTest({
-    scriptPaths: scripts, assets: scripts.concat("css/styles.css"), test: verifyModal,
-    viewport: { width: 390, height: 844 }, extraHead: '<link rel="stylesheet" href="/css/styles.css">',
+    scriptPaths: scripts, assets: scripts.concat("css/tokens.css", "css/styles.css"), test: verifyModal,
+    viewport: { width: 390, height: 844 }, extraHead: '<link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/styles.css">',
     body: '<div id="modal-root"></div>'
   });
-  console.log("PASS: 监控群快发位置词库、零写盘、方向核对三态、多车与封控、草稿及 390×844 双主题");
+  console.log("PASS: 监控群快发报修、位置词库、零写盘、方向核对三态、多车与封控、草稿及 390×844 双主题");
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });
