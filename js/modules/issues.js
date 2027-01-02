@@ -2064,7 +2064,7 @@
     }
     const data = App.getData();
     const wrap = document.createElement("div");
-    wrap.className = "section-stack";
+    wrap.className = "section-stack issues-page";
 
     // 顶部暗底分段条：道路事件 | 司机索赔 (X)
     const dcUI = App.DriverClaimsUI || null;
@@ -2547,7 +2547,7 @@
    */
   function createIssueCard(item, roadTagMap) {
     const card = document.createElement("article");
-    card.className = "card" + (highlightedIssueId === item.id ? " is-flash" : "");
+    card.className = "card issue-card" + (highlightedIssueId === item.id ? " is-flash" : "");
     card.setAttribute("data-issue-id", item.id);
     const closed = isClosedStatus(item.status);
     const displayStatus = normalizeStatusLabel(item.status);
