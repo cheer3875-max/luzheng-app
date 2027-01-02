@@ -13605,3 +13605,15 @@ body.dark-mode .construction-more-menu .construction-action.is-menu-item.is-dang
   margin: 4px 0;
   background: var(--border, rgba(148, 163, 184, 0.28));
 }
+
+/* 修复底层「更多 ▾」按钮与下拉菜单穿透覆盖全局弹窗 */
+.construction-actions .construction-more-trigger {
+  z-index: auto !important;
+}
+.construction-more-menu {
+  z-index: 80 !important;
+}
+.modal-backdrop,
+.modal-overlay {
+  z-index: 1200 !important;
+}
