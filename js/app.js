@@ -100,7 +100,7 @@
 
   function isFullModeUnlocked() {
     try {
-      return global.sessionStorage.getItem(FULL_MODE_SESSION_KEY) === "1";
+      return global.localStorage.getItem(FULL_MODE_SESSION_KEY) === "1";
     } catch (_) {
       return false;
     }
@@ -950,9 +950,9 @@
         verTapTimes = [];
         try {
           if (isFullModeUnlocked()) {
-            global.sessionStorage.removeItem(FULL_MODE_SESSION_KEY);
+            global.localStorage.removeItem(FULL_MODE_SESSION_KEY);
           } else {
-            global.sessionStorage.setItem(FULL_MODE_SESSION_KEY, "1");
+            global.localStorage.setItem(FULL_MODE_SESSION_KEY, "1");
           }
         } catch (_) {}
         syncSandboxBodyClass();

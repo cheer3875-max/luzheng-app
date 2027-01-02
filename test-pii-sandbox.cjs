@@ -212,4 +212,11 @@ assert.equal(persistedAfter.compensations[0].id, "real_c1", "沙箱态不得覆�
 assert.equal(persistedAfter.lastCompensationPlate, "粤A88888", "沙箱态不得覆盖真实 lastCompensationPlate");
 assert.equal(persistedAfter.priceMemory.length, 2, "沙箱态允许内部非涉事数据正常落盘");
 
+// 4. 校验 js/app.js 解锁键已改为 localStorage 持久保持
+const appSrc = fs.readFileSync(path.join(__dirname, "js", "app.js"), "utf8");
+assert.equal(appSrc.includes("sessionStorage.getItem(FULL_MODE_SESSION_KEY)"), false, "不应再使用 sessionStorage 读取解锁键");
+assert.ok(appSrc.includes("localStorage.getItem(FULL_MODE_SESSION_KEY)"), "应使用 localStorage 读取解锁键");
+assert.ok(appSrc.includes("localStorage.setItem(FULL_MODE_SESSION_KEY, \"1\")"), "应使用 localStorage 写入解锁键");
+assert.ok(appSrc.includes("localStorage.removeItem(FULL_MODE_SESSION_KEY)"), "应使用 localStorage 移除解锁键");
+
 console.log("PASS test-pii-sandbox.cjs: 73h超期、1h已结案、12h未结案、幂等、报修豁免与沙箱字段级拦截全部通过");

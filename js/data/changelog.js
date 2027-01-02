@@ -9,10 +9,10 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.173";
+  const APP_VERSION = "v2.6.179";
   const CHANGELOG = [
     {
-      version: "v2.6.173",
+      version: "v2.6.179",
       date: "2027-01-02",
       type: "patch",
       major: false,
