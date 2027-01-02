@@ -1,67 +1,74 @@
-/* 路政工作台设计变量层（DESIGN.md 方案 B · 浅色 / 夜班深岩蓝双主题）
- * 纯本地零外链，供各业务页面渐进复用；保持与现有 styles.css 变量兼容。
+/* 路政工作台设计变量层（DESIGN.md 方案 H：原厂清透液态玻璃 · 浅色 / 夜班烟熏深色）
+ * 纯本地零外链，严格遵循「控制层液态玻璃、内容层高不透明实底」分层规范。
  */
 
 :root {
-  /* 基础表面、文本与边框（浅色日间） */
-  --lz-bg: #F4F6F9;
+  /* 基础表面、液态玻璃材质与边框（日间清透） */
+  --lz-bg: #F2F4F7;
   --lz-surface: #FFFFFF;
-  --lz-subtle: #F8FAFC;
-  --lz-text-main: #0F172A;
-  --lz-text-sub: #334155;
-  --lz-text-muted: #526277;
-  --lz-border: #E2E8F0;
-  --lz-border-strong: #CBD5E1;
+  --lz-surface-subtle: #F7F8FA;
+  --lz-subtle: var(--lz-surface-subtle);
 
-  /* 主操作色 */
-  --lz-primary: #2563EB;
-  --lz-primary-dark: #1E40AF;
-  --lz-primary-soft: #EFF6FF;
-  --lz-primary-border: #BFDBFE;
+  --lz-glass-bg: rgba(255, 255, 255, 0.72);
+  --lz-glass-bg-solid: #FFFFFF;
+  --lz-glass-border: rgba(17, 20, 24, 0.08);
+  --lz-glass-highlight: rgba(255, 255, 255, 0.85);
+  --lz-glass-blur: blur(20px) saturate(180%);
+
+  --lz-border: #DCE1E8;
+  --lz-border-strong: #C2CBD6;
+
+  /* 文本层级（WCAG AA >= 4.5:1） */
+  --lz-text: #111418;
+  --lz-text-main: var(--lz-text);
+  --lz-text-secondary: #4E5663;
+  --lz-text-sub: var(--lz-text-secondary);
+  --lz-text-muted: #5E6773;
+
+  /* 主操作色（克制深海钴蓝，禁用默认 AI 亮蓝） */
+  --lz-primary: #0055D4;
+  --lz-primary-dark: #003F9E;
   --lz-on-primary: #FFFFFF;
+  --lz-primary-soft: rgba(0, 85, 212, 0.10);
+  --lz-primary-border: #BFDBFE;
 
-  /* 语义状态色（浅色高对比，满足 WCAG AA >= 4.5:1） */
+  /* 语义状态色与风险等级（P1–P4） */
   --lz-danger: #B91C1C;
   --lz-danger-bg: #FEF2F2;
   --lz-danger-border: #FECACA;
 
-  --lz-warning: #C2410C;
-  --lz-warning-bg: #FFF7ED;
-  --lz-warning-border: #FED7AA;
+  --lz-warning: #B45309;
+  --lz-warning-bg: #FFFBEB;
+  --lz-warning-border: #FDE68A;
+
+  --lz-info: #0055D4;
+  --lz-info-bg: #EFF6FF;
+  --lz-info-border: #BFDBFE;
 
   --lz-success: #15803D;
   --lz-success-bg: #F0FDF4;
   --lz-success-border: #BBF7D0;
 
-  /* 路政风险等级 P1–P4 */
+  --lz-neutral: #5E6773;
+  --lz-neutral-bg: #F2F4F7;
+  --lz-neutral-border: #DCE1E8;
+
+  /* P1–P4 风险映射 */
   --lz-risk-p1-text: var(--lz-danger);
   --lz-risk-p1-bg: var(--lz-danger-bg);
   --lz-risk-p1-border: var(--lz-danger-border);
   --lz-risk-p2-text: var(--lz-warning);
   --lz-risk-p2-bg: var(--lz-warning-bg);
   --lz-risk-p2-border: var(--lz-warning-border);
-  --lz-risk-p3-text: var(--lz-primary-dark);
-  --lz-risk-p3-bg: var(--lz-primary-soft);
-  --lz-risk-p3-border: var(--lz-primary-border);
-  --lz-risk-p4-text: var(--lz-text-sub);
-  --lz-risk-p4-bg: var(--lz-subtle);
-  --lz-risk-p4-border: var(--lz-border-strong);
+  --lz-risk-p3-text: var(--lz-info);
+  --lz-risk-p3-bg: var(--lz-info-bg);
+  --lz-risk-p3-border: var(--lz-info-border);
+  --lz-risk-p4-text: var(--lz-neutral);
+  --lz-risk-p4-bg: var(--lz-neutral-bg);
+  --lz-risk-p4-border: var(--lz-neutral-border);
 
-  /* 施工 / 事件状态色 */
-  --lz-status-active-text: var(--lz-primary-dark);
-  --lz-status-active-bg: var(--lz-primary-soft);
-  --lz-status-active-border: var(--lz-primary-border);
-  --lz-status-pending-text: var(--lz-warning);
-  --lz-status-pending-bg: var(--lz-warning-bg);
-  --lz-status-pending-border: var(--lz-warning-border);
-  --lz-status-done-text: var(--lz-success);
-  --lz-status-done-bg: var(--lz-success-bg);
-  --lz-status-done-border: var(--lz-success-border);
-
-  /* 本地系统无衬线字体栈（零外链，iOS PingFang SC / SF Pro 优先） */
-  --lz-font-sans: "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
-
-  /* 字号与行高阶梯 */
+  /* 纯本地系统无衬线字体栈与字阶 */
+  --lz-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --lz-text-title-lg: 18px;
   --lz-lh-title-lg: 24px;
   --lz-text-title-md: 15px;
@@ -77,63 +84,92 @@
   --lz-text-label-sm: 11px;
   --lz-lh-label-sm: 15px;
 
-  /* 间距、圆角、阴影与触控热区 */
+  /* 间距、同心圆角、轻投影与触控热区 */
   --lz-space-1: 4px;
   --lz-space-2: 8px;
   --lz-space-3: 12px;
   --lz-space-3-5: 14px;
   --lz-space-4: 16px;
 
-  --lz-radius-lg: 16px;
-  --lz-radius-md: 12px;
+  --lz-radius-card: 20px;
+  --lz-radius-inner: 12px;
+  --lz-radius-btn: 12px;
+  --lz-radius-lg: var(--lz-radius-card);
+  --lz-radius-md: var(--lz-radius-btn);
   --lz-radius-sm: 10px;
   --lz-radius-pill: 999px;
 
-  --lz-shadow-card: 0 2px 10px rgba(15, 23, 42, 0.05);
-  --lz-shadow-modal: 0 16px 40px rgba(15, 23, 42, 0.18);
+  --lz-shadow-card: 0 1px 2px rgba(17, 20, 24, 0.04);
+  --lz-shadow-glass: 0 8px 24px rgba(17, 20, 24, 0.08);
+  --lz-shadow-modal: 0 12px 32px rgba(17, 20, 24, 0.14);
   --lz-touch-min: 44px;
 
-  /* 层级栈 */
+  /* 全站统一层级栈 */
   --lz-z-base: 1;
   --lz-z-sticky: 20;
-  --lz-z-nav: 40;
-  --lz-z-fab: 60;
-  --lz-z-modal: 100;
+  --lz-z-fab: 40;
+  --lz-z-modal: 1000;
+  --lz-z-portal: 1200;
   --lz-z-toast: 1400;
 }
 
-/* 夜班深岩蓝护眼深色模式 */
+/* 夜班烟熏深色液态玻璃模式 */
 [data-theme="dark"] {
-  --lz-bg: #0F172A;
-  --lz-surface: #1E293B;
-  --lz-subtle: #0F172A;
-  --lz-text-main: #F1F5F9;
-  --lz-text-sub: #CBD5E1;
-  --lz-text-muted: #94A3B8;
-  --lz-border: #334155;
-  --lz-border-strong: #475569;
+  --lz-bg: #0B0C0E;
+  --lz-surface: #16181D;
+  --lz-surface-subtle: #1E2128;
+  --lz-subtle: var(--lz-surface-subtle);
 
-  --lz-primary: #38BDF8;
-  --lz-primary-dark: #7DD3FC;
-  --lz-primary-soft: rgba(56, 189, 248, 0.14);
-  --lz-primary-border: rgba(56, 189, 248, 0.34);
-  --lz-on-primary: #0F172A;
+  --lz-glass-bg: rgba(28, 30, 36, 0.74);
+  --lz-glass-bg-solid: #1C1E24;
+  --lz-glass-border: rgba(255, 255, 255, 0.14);
+  --lz-glass-highlight: rgba(255, 255, 255, 0.22);
+
+  --lz-border: #2A2E37;
+  --lz-border-strong: #3B414E;
+
+  --lz-text: #F3F5F8;
+  --lz-text-main: var(--lz-text);
+  --lz-text-secondary: #B4BCC8;
+  --lz-text-sub: var(--lz-text-secondary);
+  --lz-text-muted: #8E97A6;
+
+  --lz-primary: #5CA8FF;
+  --lz-primary-dark: #93C5FD;
+  --lz-on-primary: #08111F;
+  --lz-primary-soft: rgba(92, 168, 255, 0.16);
+  --lz-primary-border: rgba(147, 197, 253, 0.36);
 
   --lz-danger: #FCA5A5;
-  --lz-danger-bg: rgba(248, 113, 113, 0.14);
-  --lz-danger-border: rgba(248, 113, 113, 0.42);
+  --lz-danger-bg: rgba(239, 68, 68, 0.16);
+  --lz-danger-border: rgba(248, 113, 113, 0.38);
 
-  --lz-warning: #FB923C;
-  --lz-warning-bg: rgba(251, 146, 60, 0.14);
-  --lz-warning-border: rgba(251, 146, 60, 0.42);
+  --lz-warning: #FCD34D;
+  --lz-warning-bg: rgba(245, 158, 11, 0.16);
+  --lz-warning-border: rgba(251, 191, 36, 0.38);
 
-  --lz-success: #4ADE80;
-  --lz-success-bg: rgba(74, 222, 128, 0.14);
-  --lz-success-border: rgba(74, 222, 128, 0.38);
+  --lz-info: #93C5FD;
+  --lz-info-bg: rgba(92, 168, 255, 0.16);
+  --lz-info-border: rgba(147, 197, 253, 0.36);
 
-  --lz-risk-p3-text: var(--lz-primary);
-  --lz-status-active-text: var(--lz-primary);
+  --lz-success: #86EFAC;
+  --lz-success-bg: rgba(34, 197, 94, 0.16);
+  --lz-success-border: rgba(74, 222, 128, 0.36);
 
-  --lz-shadow-card: 0 4px 14px rgba(2, 6, 23, 0.38);
-  --lz-shadow-modal: 0 18px 44px rgba(2, 6, 23, 0.62);
+  --lz-neutral: #9BA4B2;
+  --lz-neutral-bg: #1E2128;
+  --lz-neutral-border: #2A2E37;
+
+  --lz-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.32);
+  --lz-shadow-glass: 0 10px 28px rgba(0, 0, 0, 0.45);
+  --lz-shadow-modal: 0 16px 40px rgba(0, 0, 0, 0.56);
+}
+
+/* 无障碍降级：系统开启「降低透明度」时自动回退为高对比不透明实底 */
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  [data-theme="dark"] {
+    --lz-glass-bg: var(--lz-glass-bg-solid);
+    --lz-glass-blur: none;
+  }
 }

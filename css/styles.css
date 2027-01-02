@@ -1,74 +1,74 @@
 :root {
-  --primary: #2563EB;
-  --primary-dark: #1E40AF;
-  --primary-soft: #EFF6FF;
-  --primary-border: #BFDBFE;
-  --bg-page: #F4F6F9;
-  --bg-card: #FFFFFF;
-  --bg-card-strong: #FFFFFF;
-  --bg-subtle: #F8FAFC;
-  --text-main: #0F172A;
-  --text-sub: #334155;
-  --text-muted: #64748B;
-  --border: #E2E8F0;
-  --border-edge: #E2E8F0;
-  --border-strong: #CBD5E1;
+  --primary: var(--lz-primary, #0055D4);
+  --primary-dark: var(--lz-primary-dark, #003F9E);
+  --primary-soft: var(--lz-primary-soft, rgba(0, 85, 212, 0.10));
+  --primary-border: var(--lz-primary-border, #BFDBFE);
+  --bg-page: var(--lz-bg, #F2F4F7);
+  --bg-card: var(--lz-surface, #FFFFFF);
+  --bg-card-strong: var(--lz-surface, #FFFFFF);
+  --bg-subtle: var(--lz-surface-subtle, #F7F8FA);
+  --text-main: var(--lz-text, #111418);
+  --text-sub: var(--lz-text-secondary, #4E5663);
+  --text-muted: var(--lz-text-muted, #5E6773);
+  --border: var(--lz-border, #DCE1E8);
+  --border-edge: var(--lz-border, #DCE1E8);
+  --border-strong: var(--lz-border-strong, #C2CBD6);
 
-  --danger: #DC2626;
-  --danger-bg: #FEF2F2;
-  --danger-border: #FECACA;
+  --danger: var(--lz-danger, #B91C1C);
+  --danger-bg: var(--lz-danger-bg, #FEF2F2);
+  --danger-border: var(--lz-danger-border, #FECACA);
 
-  --warning: #EA580C;
-  --warning-bg: #FFF7ED;
-  --warning-border: #FED7AA;
+  --warning: var(--lz-warning, #B45309);
+  --warning-bg: var(--lz-warning-bg, #FFFBEB);
+  --warning-border: var(--lz-warning-border, #FDE68A);
 
-  --success: #15803D;
-  --success-bg: #F0FDF4;
-  --success-border: #BBF7D0;
+  --success: var(--lz-success, #15803D);
+  --success-bg: var(--lz-success-bg, #F0FDF4);
+  --success-border: var(--lz-success-border, #BBF7D0);
 
-  --radius-lg: 16px;
-  --radius-md: 12px;
-  --radius-sm: 10px;
-  --glass-blur: blur(14px) saturate(140%);
-  --glass-blur-heavy: blur(20px) saturate(160%);
-  --shadow-sm: 0 2px 10px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.04);
-  --shadow-lg: 0 16px 40px rgba(15, 23, 42, 0.18);
+  --radius-lg: var(--lz-radius-card, 20px);
+  --radius-md: var(--lz-radius-btn, 12px);
+  --radius-sm: var(--lz-radius-sm, 10px);
+  --glass-blur: none;
+  --glass-blur-heavy: none;
+  --shadow-sm: var(--lz-shadow-card, 0 1px 2px rgba(17, 20, 24, 0.04));
+  --shadow-lg: var(--lz-shadow-modal, 0 12px 32px rgba(17, 20, 24, 0.14));
 
   --top-bar-height: 60px;
   --bottom-nav-height: 66px;
 }
 
-/* 夜班深岩蓝护眼深色模式变量体系 */
+/* 夜班烟熏深色变量桥接 */
 [data-theme="dark"] {
-  --primary: #38BDF8;
-  --primary-dark: #7DD3FC;
-  --primary-soft: rgba(56, 189, 248, 0.14);
-  --primary-border: rgba(56, 189, 248, 0.34);
-  --bg-page: #0F172A;
-  --bg-card: #1E293B;
-  --bg-card-strong: #1E293B;
-  --bg-subtle: #0F172A;
-  --text-main: #F1F5F9;
-  --text-sub: #CBD5E1;
-  --text-muted: #94A3B8;
-  --border: #334155;
-  --border-edge: #334155;
-  --border-strong: #475569;
+  --primary: var(--lz-primary, #5CA8FF);
+  --primary-dark: var(--lz-primary-dark, #93C5FD);
+  --primary-soft: var(--lz-primary-soft, rgba(92, 168, 255, 0.16));
+  --primary-border: var(--lz-primary-border, rgba(147, 197, 253, 0.36));
+  --bg-page: var(--lz-bg, #0B0C0E);
+  --bg-card: var(--lz-surface, #16181D);
+  --bg-card-strong: var(--lz-surface, #16181D);
+  --bg-subtle: var(--lz-surface-subtle, #1E2128);
+  --text-main: var(--lz-text, #F3F5F8);
+  --text-sub: var(--lz-text-secondary, #B4BCC8);
+  --text-muted: var(--lz-text-muted, #8E97A6);
+  --border: var(--lz-border, #2A2E37);
+  --border-edge: var(--lz-border, #2A2E37);
+  --border-strong: var(--lz-border-strong, #3B414E);
 
-  --danger: #F87171;
-  --danger-bg: rgba(248, 113, 113, 0.14);
-  --danger-border: rgba(248, 113, 113, 0.42);
+  --danger: var(--lz-danger, #FCA5A5);
+  --danger-bg: var(--lz-danger-bg, rgba(239, 68, 68, 0.16));
+  --danger-border: var(--lz-danger-border, rgba(248, 113, 113, 0.38));
 
-  --warning: #FB923C;
-  --warning-bg: rgba(251, 146, 60, 0.14);
-  --warning-border: rgba(251, 146, 60, 0.42);
+  --warning: var(--lz-warning, #FCD34D);
+  --warning-bg: var(--lz-warning-bg, rgba(245, 158, 11, 0.16));
+  --warning-border: var(--lz-warning-border, rgba(251, 191, 36, 0.38));
 
-  --success: #4ADE80;
-  --success-bg: rgba(74, 222, 128, 0.14);
-  --success-border: rgba(74, 222, 128, 0.38);
+  --success: var(--lz-success, #86EFAC);
+  --success-bg: var(--lz-success-bg, rgba(34, 197, 94, 0.16));
+  --success-border: var(--lz-success-border, rgba(74, 222, 128, 0.36));
 
-  --shadow-sm: 0 4px 14px rgba(2, 6, 23, 0.38);
-  --shadow-lg: 0 18px 44px rgba(2, 6, 23, 0.62);
+  --shadow-sm: var(--lz-shadow-card, 0 1px 2px rgba(0, 0, 0, 0.32));
+  --shadow-lg: var(--lz-shadow-modal, 0 16px 40px rgba(0, 0, 0, 0.56));
 }
 
 *,
@@ -11616,4 +11616,444 @@ body:has(.issues-page) .modal-panel .quick-tag-btn,
 body:has(.issues-page) .modal-panel .chip-btn {
   min-height: var(--lz-touch-min);
   height: auto;
+}
+
+/* ==================== U1：方案 H 原厂清透液态玻璃全站无损桥接层 ==================== */
+html,
+body {
+  background-color: var(--lz-bg);
+  color: var(--lz-text);
+  font-family: var(--lz-font-sans);
+}
+
+/* 移除旧版流光渐变底图，杜绝彩色光斑干扰 */
+body::before,
+[data-theme="dark"] body::before {
+  display: none;
+  background-image: none;
+}
+
+/* 1. 顶部栏：去掉大蓝渐变横幅，改为清透液态玻璃吸顶条 */
+.top-bar,
+[data-theme="dark"] .top-bar {
+  position: sticky;
+  top: 0;
+  z-index: var(--lz-z-sticky);
+  background-color: var(--lz-glass-bg);
+  background-image: none;
+  -webkit-backdrop-filter: var(--lz-glass-blur);
+  backdrop-filter: var(--lz-glass-blur);
+  border-bottom: 1px solid var(--lz-glass-border);
+  color: var(--lz-text);
+  box-shadow: inset 0 1px 0 var(--lz-glass-highlight), var(--lz-shadow-card);
+}
+
+.top-bar .brand-title,
+[data-theme="dark"] .top-bar .brand-title {
+  color: var(--lz-text);
+  font-size: var(--lz-text-title-lg);
+  line-height: var(--lz-lh-title-lg);
+}
+
+.top-bar .brand-subtitle,
+[data-theme="dark"] .top-bar .brand-subtitle {
+  color: var(--lz-text-muted);
+  font-size: var(--lz-text-body-sm);
+  line-height: var(--lz-lh-body-sm);
+}
+
+.top-bar .theme-toggle-btn,
+[data-theme="dark"] .top-bar .theme-toggle-btn {
+  min-width: var(--lz-touch-min);
+  min-height: var(--lz-touch-min);
+  width: var(--lz-touch-min);
+  height: var(--lz-touch-min);
+  border-radius: var(--lz-radius-pill);
+  background: var(--lz-surface-subtle);
+  border: 1px solid var(--lz-border);
+  color: var(--lz-text);
+  box-shadow: inset 0 1px 0 var(--lz-glass-highlight);
+}
+
+.top-bar .icon-pill-btn,
+[data-theme="dark"] .top-bar .icon-pill-btn {
+  min-height: var(--lz-touch-min);
+  height: auto;
+  padding: 0 14px;
+  border-radius: var(--lz-radius-pill);
+  background: var(--lz-surface-subtle);
+  border: 1px solid var(--lz-border);
+  color: var(--lz-text);
+  box-shadow: inset 0 1px 0 var(--lz-glass-highlight);
+}
+
+.top-bar .icon-pill-btn:active,
+.top-bar .theme-toggle-btn:active {
+  background: var(--lz-primary-soft);
+  border-color: var(--lz-primary-border);
+  color: var(--lz-primary);
+}
+
+/* 2. 主内容滚动区：底部留足空间避开离底悬浮胶囊岛与悬浮 + */
+.main-content {
+  padding: 12px 12px calc(156px + env(safe-area-inset-bottom, 0px));
+}
+
+/* 3. 底部 5-Tab 导航：离底悬浮液态玻璃胶囊岛（Floating Pill Bar） */
+.bottom-nav,
+[data-theme="dark"] .bottom-nav {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  max-width: 736px;
+  margin: 0 auto;
+  z-index: var(--lz-z-fab);
+  padding: 4px 6px;
+  border-radius: var(--lz-radius-pill);
+  background-color: var(--lz-glass-bg);
+  background-image: none;
+  -webkit-backdrop-filter: var(--lz-glass-blur);
+  backdrop-filter: var(--lz-glass-blur);
+  border: 1px solid var(--lz-glass-border);
+  box-shadow: inset 0 1px 0 var(--lz-glass-highlight), var(--lz-shadow-glass);
+}
+
+.bottom-nav .nav-tab,
+[data-theme="dark"] .bottom-nav .nav-tab {
+  min-height: 52px;
+  height: auto;
+  padding: 5px 2px;
+  border-radius: var(--lz-radius-pill);
+  color: var(--lz-text-muted);
+  opacity: 1;
+  transform: none;
+}
+
+.bottom-nav .nav-tab.is-active,
+[data-theme="dark"] .bottom-nav .nav-tab.is-active {
+  color: var(--lz-primary);
+  background: var(--lz-primary-soft);
+  font-weight: 700;
+  transform: none;
+}
+
+.bottom-nav .nav-hero-ring,
+[data-theme="dark"] .bottom-nav .nav-hero-ring {
+  width: 36px;
+  height: 36px;
+  margin-top: 0;
+  border: 1px solid var(--lz-border);
+  background: var(--lz-surface-subtle);
+  color: var(--lz-primary);
+  box-shadow: none;
+}
+
+.bottom-nav .nav-tab.is-center-hero.is-active .nav-hero-ring,
+[data-theme="dark"] .bottom-nav .nav-tab.is-center-hero.is-active .nav-hero-ring {
+  background-color: var(--lz-primary);
+  background-image: none;
+  border-color: var(--lz-primary);
+  color: var(--lz-on-primary);
+  transform: none;
+  box-shadow: none;
+}
+
+/* 4. 右下角悬浮 + 按钮：液态玻璃主色圆钮，避开底部胶囊岛 */
+.fab-btn,
+#global-fab,
+[data-theme="dark"] .fab-btn,
+[data-theme="dark"] #global-fab {
+  right: 16px;
+  bottom: calc(74px + max(10px, env(safe-area-inset-bottom, 0px)) + 10px);
+  z-index: var(--lz-z-fab);
+  width: 54px;
+  height: 54px;
+  border-radius: var(--lz-radius-pill);
+  background-color: var(--lz-primary);
+  background-image: none;
+  border: 1px solid var(--lz-glass-highlight);
+  color: var(--lz-on-primary);
+  box-shadow: inset 0 1px 0 var(--lz-glass-highlight), var(--lz-shadow-glass);
+}
+
+/* 5. 内容卡片实底化与同心圆角（严禁玻璃叠玻璃） */
+.card,
+[data-theme="dark"] .card {
+  background-color: var(--lz-surface);
+  background-image: none;
+  border: 1px solid var(--lz-border);
+  border-radius: var(--lz-radius-card);
+  box-shadow: var(--lz-shadow-card);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  color: var(--lz-text);
+}
+
+.card-note,
+.issue-collapse-filter,
+.std-rules-details,
+.backup-mode-option,
+[data-theme="dark"] .card-note,
+[data-theme="dark"] .issue-collapse-filter,
+[data-theme="dark"] .std-rules-details,
+[data-theme="dark"] .backup-mode-option {
+  background: var(--lz-surface-subtle);
+  border: 1px solid var(--lz-border);
+  border-radius: var(--lz-radius-inner);
+  color: var(--lz-text-secondary);
+}
+
+.form-control,
+[data-theme="dark"] .form-control {
+  min-height: var(--lz-touch-min);
+  border-radius: var(--lz-radius-inner);
+  border: 1px solid var(--lz-border-strong);
+  background: var(--lz-surface-subtle);
+  color: var(--lz-text);
+}
+
+.form-control:focus,
+[data-theme="dark"] .form-control:focus {
+  border-color: var(--lz-primary);
+  background: var(--lz-surface);
+  box-shadow: 0 0 0 3px var(--lz-primary-soft);
+}
+
+/* 6. 二级分段轨与顶层更多浮层（统一 z-index 与液态玻璃） */
+.comp-mode-switch,
+.sub-tabs,
+.shift-dual-tabs,
+.routine-view-tabs-4,
+.study-status-seg,
+[data-theme="dark"] .comp-mode-switch,
+[data-theme="dark"] .sub-tabs,
+[data-theme="dark"] .shift-dual-tabs,
+[data-theme="dark"] .routine-view-tabs-4,
+[data-theme="dark"] .study-status-seg {
+  background: var(--lz-surface-subtle);
+  border: 1px solid var(--lz-border);
+  border-radius: var(--lz-radius-pill);
+  padding: 4px;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.comp-mode-btn,
+.sub-tab-btn,
+.routine-view-tab-btn,
+.study-status-seg-btn {
+  min-height: var(--lz-touch-min);
+  height: auto;
+  border-radius: var(--lz-radius-pill);
+  color: var(--lz-text-secondary);
+}
+
+.comp-mode-btn.is-active,
+.sub-tab-btn.is-active,
+.routine-view-tab-btn.is-active,
+.study-status-seg-btn.is-active,
+[data-theme="dark"] .comp-mode-btn.is-active,
+[data-theme="dark"] .sub-tab-btn.is-active,
+[data-theme="dark"] .routine-view-tab-btn.is-active,
+[data-theme="dark"] .study-status-seg-btn.is-active {
+  background: var(--lz-surface);
+  border: 1px solid var(--lz-primary-border);
+  color: var(--lz-primary);
+  box-shadow: var(--lz-shadow-card);
+}
+
+[data-theme="dark"] .comp-mode-btn.is-active,
+[data-theme="dark"] .sub-tab-btn.is-active,
+[data-theme="dark"] .routine-view-tab-btn.is-active,
+[data-theme="dark"] .study-status-seg-btn.is-active {
+  background: var(--lz-primary-soft);
+  box-shadow: none;
+}
+
+/* 顶层更多下拉浮层：挂在 document.body，层级 --lz-z-portal: 1200 */
+.construction-more-menu,
+.pr-more-menu,
+[data-theme="dark"] .construction-more-menu,
+[data-theme="dark"] .pr-more-menu {
+  z-index: var(--lz-z-portal);
+  background-color: var(--lz-glass-bg);
+  -webkit-backdrop-filter: var(--lz-glass-blur);
+  backdrop-filter: var(--lz-glass-blur);
+  border: 1px solid var(--lz-glass-border);
+  border-radius: var(--lz-radius-card);
+  box-shadow: inset 0 1px 0 var(--lz-glass-highlight), var(--lz-shadow-glass);
+  color: var(--lz-text);
+}
+
+/* 7. 弹窗层与 Toast 层级、实底表面与底部安全区 */
+.modal-root {
+  z-index: var(--lz-z-modal);
+}
+
+.toast-root {
+  z-index: var(--lz-z-toast);
+}
+
+.modal-backdrop,
+[data-theme="dark"] .modal-backdrop {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: rgba(11, 12, 14, 0.42);
+}
+
+[data-theme="dark"] .modal-backdrop {
+  background: rgba(0, 0, 0, 0.65);
+}
+
+.modal-panel,
+[data-theme="dark"] .modal-panel {
+  background-color: var(--lz-surface);
+  background-image: none;
+  border: 1px solid var(--lz-border);
+  border-radius: var(--lz-radius-card);
+  box-shadow: var(--lz-shadow-modal);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  color: var(--lz-text);
+}
+
+.modal-header,
+.modal-footer,
+[data-theme="dark"] .modal-header,
+[data-theme="dark"] .modal-footer {
+  background: var(--lz-surface);
+  border-color: var(--lz-border);
+}
+
+.modal-footer {
+  padding-bottom: max(16px, env(safe-area-inset-bottom, 0px));
+}
+
+.modal-close-btn,
+[data-theme="dark"] .modal-close-btn {
+  min-width: var(--lz-touch-min);
+  min-height: var(--lz-touch-min);
+  width: var(--lz-touch-min);
+  height: var(--lz-touch-min);
+  border-radius: var(--lz-radius-inner);
+  border: 1px solid var(--lz-border);
+  background: var(--lz-surface-subtle);
+  color: var(--lz-text-secondary);
+}
+
+/* 8. 全站实心主按钮、次按钮、胶囊与语义徽章（双主题 WCAG AA >= 4.5:1） */
+.btn,
+.btn-sm,
+.chip-btn {
+  min-height: var(--lz-touch-min);
+  height: auto;
+}
+
+.btn-primary,
+.chip-btn.is-active,
+[data-theme="dark"] .btn-primary,
+[data-theme="dark"] .chip-btn.is-active,
+[data-theme="dark"] .shift-choice-btn.is-active,
+[data-theme="dark"] .weekday-tab-btn.is-active,
+[data-theme="dark"] .cz-cat-btn.is-active,
+[data-theme="dark"] .cz-dir-btn.is-active,
+[data-theme="dark"] .vehicle-team-btn.is-active,
+[data-theme="dark"] .counter-step-btn.is-plus,
+[data-theme="dark"] .gd-step-btn.is-plus,
+.stake-direction-actions > .btn-primary {
+  background-color: var(--lz-primary);
+  background-image: none;
+  border-color: var(--lz-primary);
+  color: var(--lz-on-primary);
+  box-shadow: none;
+}
+
+.btn-secondary,
+[data-theme="dark"] .btn-secondary {
+  background: var(--lz-primary-soft);
+  border-color: var(--lz-primary-border);
+  color: var(--lz-info);
+  box-shadow: none;
+}
+
+.btn-outline,
+.chip-btn,
+[data-theme="dark"] .btn-outline,
+[data-theme="dark"] .chip-btn {
+  background: var(--lz-surface-subtle);
+  border-color: var(--lz-border-strong);
+  color: var(--lz-text);
+  box-shadow: none;
+}
+
+.btn-danger-outline,
+[data-theme="dark"] .btn-danger-outline {
+  background: var(--lz-danger-bg);
+  border-color: var(--lz-danger-border);
+  color: var(--lz-danger);
+}
+
+.badge {
+  border-radius: var(--lz-radius-pill);
+  border: 1px solid transparent;
+  box-shadow: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.badge-primary {
+  color: var(--lz-info);
+  background: var(--lz-info-bg);
+  border-color: var(--lz-info-border);
+}
+
+.badge-danger {
+  color: var(--lz-danger);
+  background: var(--lz-danger-bg);
+  border-color: var(--lz-danger-border);
+}
+
+.badge-warning {
+  color: var(--lz-warning);
+  background: var(--lz-warning-bg);
+  border-color: var(--lz-warning-border);
+}
+
+.badge-success {
+  color: var(--lz-success);
+  background: var(--lz-success-bg);
+  border-color: var(--lz-success-border);
+}
+
+.badge-neutral,
+[data-theme="dark"] .badge-neutral {
+  color: var(--lz-neutral);
+  background: var(--lz-neutral-bg);
+  border-color: var(--lz-neutral-border);
+}
+
+/* 等宽数字全局约束（时间、桩号、里程与计数） */
+.card-meta,
+.pr-slot-value,
+.issue-hero-main-num,
+.issue-hero-pill-num,
+.nav-badge,
+.km-last-hint {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 9. 清除主内容区内所有非控制层残余 backdrop-filter（严格确保同屏 <= 4 个） */
+#main-content *,
+.global-alert,
+.alert-banner,
+.search-row,
+.issue-stat-card,
+.total-bar,
+.comp-sticky-bar,
+.issue-hero-pill,
+.toast-item {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
