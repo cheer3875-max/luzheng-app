@@ -1714,7 +1714,7 @@
     }
 
     const missing = candidates.filter(function (item) { return o.isRequired(item.node); });
-    if (!anchored && !missing.length) return null;
+    if (!anchored && !missing.length && o.traversal !== "repeat") return null;
 
     function ahead(dir, includeBaseNeighbor) {
       const step = stakeDirection(dir);
@@ -1743,6 +1743,32 @@
     }
 
     const forward = ahead(direction, !anchored && last.entryType === "base");
+    if (o.traversal) {
+      // 跳过时只看未遍历的同向站，折返和重复过站各有独立入口。
+      function eligible(node, dir) {
+        if (o.traversal === "repeat") return o.canRepeat(node);
+        const configured = resolveDirection(node.outDirection || node.direction);
+        // 掉头节点配置的是离站方向，仍应从当前行驶方向进入。
+        return o.isRequired(node) && (!configured || configured === dir || canTurn(node));
+      }
+      const next = forward.find(function (item) { return eligible(item.node, direction); });
+      let reverse = !next && o.traversal !== "forward"
+        ? ahead(opposite, true).find(function (item) { return eligible(item.node, opposite); }) : null;
+      if (!next && !reverse && o.traversal === "remaining") {
+        const step = stakeDirection(opposite);
+        // 对向未巡段也可能在当前桩号的另一侧，按对向拓扑衔接首站。
+        reverse = missing.filter(function (item) {
+          return step && item.node.name !== last.name && eligible(item.node, opposite);
+        }).sort(function (a, b) { return (a.stake - b.stake) * step; })[0];
+      }
+      const queue = next || reverse ? [{
+        node: (next || reverse).node,
+        direction: (reverse ? opposite : direction).label,
+        didUturn: false,
+        turnedBack: Boolean(reverse)
+      }] : [];
+      return { queue, reverseStops: [], reverseDirection: opposite.label };
+    }
     if (anchored) {
       return { queue: buildQueue(forward, direction, false), reverseStops: [], reverseDirection: opposite.label, stakeDir: stakeDirection(direction) };
     }
