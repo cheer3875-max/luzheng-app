@@ -12707,3 +12707,66 @@ body::before,
   box-shadow: none;
   font-variant-numeric: tabular-nums;
 }
+
+/* ==================== U2「设置页」弹窗去 AI 味精修（方案 H） ==================== */
+
+.settings-top-refresh-btn,
+[data-theme="dark"] .settings-top-refresh-btn {
+  border-radius: 8px;
+  border: 1px solid var(--lz-border);
+  background: var(--lz-surface-subtle);
+  color: var(--lz-text);
+  box-shadow: none;
+}
+
+.modal-body .card,
+[data-theme="dark"] .modal-body .card {
+  border-radius: 12px;
+  border: 1px solid var(--lz-border);
+  background: var(--lz-surface-subtle);
+  box-shadow: none;
+}
+
+.modal-body .issue-collapse-filter,
+[data-theme="dark"] .modal-body .issue-collapse-filter {
+  border-radius: 10px;
+  border: 1px solid var(--lz-border);
+  background: var(--lz-surface);
+  box-shadow: none;
+}
+
+.modal-body .btn,
+.modal-footer .btn {
+  border-radius: 10px;
+}
+
+.modal-body .form-control,
+[data-theme="dark"] .modal-body .form-control {
+  border-radius: 10px;
+  border: 1px solid var(--lz-border);
+  background: var(--lz-surface);
+  color: var(--lz-text);
+}
+
+.modal-body .badge,
+[data-theme="dark"] .modal-body .badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  padding: 1px 0;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.modal-body .badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
