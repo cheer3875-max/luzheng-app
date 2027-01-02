@@ -7,12 +7,13 @@ const continueText = "继续巡查下一站（允许重复过站）";
 
 const exitText = "直接归队 / 结束本趟（跳过未遍历）";
 
-function createFixture(lastName = "黄田站", visits = null, setup = false) {
+function createFixture(lastName = "黄田站", visits = null, setup = false, preparedEntries = null) {
   const storage = new Map();
   const scheduled = [];
   const toasts = [];
   let writes = 0;
   let modal;
+  let focused;
   let now = Date.parse("2026-12-31T20:30:00+08:00");
   class FixtureDate extends Date {
     constructor(...args) { super(...(args.length ? args : [now])); }
@@ -40,7 +41,7 @@ function createFixture(lastName = "黄田站", visits = null, setup = false) {
         this.children.splice(this.children.indexOf(reference), 0, child);
       },
       setAttribute(key, value) { this.attrs[key] = value; },
-      focus() {},
+      focus() { focused = this; },
       addEventListener(key, callback) { this.events[key] = callback; },
       set textContent(value) { this.text = String(value); this.children = []; },
       get textContent() { return (this.text || "") + this.children.map(child => child.textContent).join(""); },
@@ -87,7 +88,11 @@ function createFixture(lastName = "黄田站", visits = null, setup = false) {
   app.getData = () => ({ issues: [], constructionSites: [] });
   app.Utils.copyText = async () => true;
   app.UI.showToast = text => toasts.push(text);
-  app.UI.openModal = options => { modal = options; return () => { modal = null; }; };
+  app.UI.openModal = options => {
+    modal = options;
+    if (modal.bodyEl) body.appendChild(modal.bodyEl);
+    return () => { modal = null; };
+  };
   if (setup) {
     const stats = app.Modules["shift-stats"];
     const planner = app.Modules["patrol-route-planner"];
@@ -135,6 +140,7 @@ function createFixture(lastName = "黄田站", visits = null, setup = false) {
   run.entries = checked.map((entry, index) => ({
     ...entry, arrivedAt: "2026-12-31T19:" + String(index).padStart(2, "0") + ":00+08:00"
   }));
+  if (preparedEntries) run.entries = preparedEntries;
   const store = JSON.parse(storage.get(app.CustomDB.STORAGE_KEY));
   store.patrolRouteRuns = [run, previousRun];
   storage.set(app.CustomDB.STORAGE_KEY, JSON.stringify(store));
@@ -148,7 +154,7 @@ function createFixture(lastName = "黄田站", visits = null, setup = false) {
       if (found) return found;
     }
   }
-  function button(text) { return find(modal?.footerEl || host, element => element.tag === "button" && element.textContent === text); }
+  function button(text) { return find(modal?.footerEl || modal?.bodyEl || host, element => element.tag === "button" && element.textContent === text); }
   function current() { return app.CustomDB.getPatrolRouteRuns().find(item => item.id === run.id); }
   function pending() { return Array.from(current().entries).filter(entry => !entry.skipped && !entry.arrivedAt); }
   function flush() { while (scheduled.length) scheduled.shift()(); }
@@ -156,8 +162,127 @@ function createFixture(lastName = "黄田站", visits = null, setup = false) {
   assert.equal(ui.getShiftTripStatusSummary(shift).tripNo, 2);
   flush();
   assert.equal(writes, 0, "首次渲染和延迟填充均不得写盘");
-  return { app, ui, host, button, current, pending, directionPill, flush, toasts, modal: () => modal, writes: () => writes };
+  return {
+    app, ui, host, button, current, pending, directionPill, flush, toasts, find,
+    modal: () => modal, writes: () => writes, focused: () => focused,
+    render() { host.replaceChildren(); ui.renderInlineTimeline(host, shift); }
+  };
 }
+
+function createSkipFixture(pendingCount) {
+  const names = ["站点A", "站点B", "站点C", "站点D"].slice(0, pendingCount + 1);
+  return createFixture(undefined, null, false, names.map((name, index) => ({
+    entryId: "skip-" + index,
+    name, direction: "方向A", entryType: "toll_gate", actionMode: "pass",
+    linkedConstructionIds: index === 1 ? ["construction-a"] : [],
+    arrivedAt: index === 0 ? "2026-12-31T19:00:00+08:00" : ""
+  })));
+}
+
+const lastOnly = createSkipFixture(1);
+assert.match(lastOnly.host.textContent, /待办 1 站/);
+lastOnly.button("跳过").events.click();
+assert.equal(lastOnly.current().entries.find(entry => entry.entryId === "skip-1")?.skipped, true);
+assert.equal(lastOnly.pending().length, 0);
+assert.match(lastOnly.host.textContent, /待办 0 站/);
+assert.match(lastOnly.toasts.at(-1), /已跳过.*当前方向待办已清空/);
+assert.match(lastOnly.focused().textContent, /当前方向待办已清空/);
+assert.equal(lastOnly.writes(), 1);
+assert.equal(lastOnly.ui.repairActiveRunOnLoad(), false);
+lastOnly.render();
+lastOnly.flush();
+lastOnly.ui.openPatrolRouteModal();
+assert.match(lastOnly.modal().bodyEl.textContent, /当前方向待办已清空/);
+assert.equal(lastOnly.writes(), 1, "归零态重绘和打开完整视图均不得写盘");
+assert.equal(lastOnly.pending().length, 0);
+const skippedDot = lastOnly.find(lastOnly.modal().bodyEl, node =>
+  node.classList.contains("is-skipped") && node.attrs["aria-label"]?.includes("站点B"));
+assert.ok(skippedDot);
+skippedDot.events.click();
+lastOnly.flush();
+lastOnly.button("恢复").events.click();
+assert.equal(lastOnly.pending()[0].entryId, "skip-1");
+assert.match(lastOnly.modal().bodyEl.textContent, /待办 1 站/);
+
+const middle = createSkipFixture(2);
+const oldSkip = middle.button("跳过");
+oldSkip.events.click();
+assert.equal(middle.current().entries[1].skipped, true);
+assert.deepEqual(Array.from(middle.current().entries[1].linkedConstructionIds), ["construction-a"]);
+assert.equal(middle.pending()[0].name, "站点C");
+assert.match(middle.focused().textContent, /站点C/);
+assert.match(middle.toasts.at(-1), /已跳过.*站点B/);
+oldSkip.events.click();
+assert.match(middle.toasts.at(-1), /已跳过|已变化/);
+assert.equal(middle.writes(), 1);
+middle.button("跳过").events.click();
+assert.equal(middle.current().entries[2].skipped, true, "连续点击不同站点不受全局节流影响");
+assert.equal(middle.pending().length, 0);
+assert.equal(middle.writes(), 2);
+middle.button("+ 临时下收费站").events.click();
+const insertModal = middle.modal();
+const insertedName = middle.find(insertModal.bodyEl, node => node.tag === "input" && node.placeholder?.startsWith("名称"));
+insertedName.value = "站点D";
+insertModal.footerEl.events.click();
+assert.equal(middle.pending()[0].name, "站点D");
+assert.equal(middle.current().entries.at(-1).name, "站点D");
+assert.equal(middle.writes(), 3);
+
+const skipFailure = createSkipFixture(1);
+const saveSkip = skipFailure.app.CustomDB.savePatrolRouteRun;
+skipFailure.app.CustomDB.savePatrolRouteRun = () => null;
+skipFailure.button("跳过").events.click();
+assert.match(skipFailure.toasts.at(-1), /跳过未能保存/);
+assert.equal(skipFailure.pending().length, 1);
+assert.equal(skipFailure.writes(), 0);
+skipFailure.app.CustomDB.savePatrolRouteRun = saveSkip;
+skipFailure.button("跳过").events.click();
+assert.equal(skipFailure.pending().length, 0, "保存失败后可重试");
+
+const readOnlyOpen = createSkipFixture(0);
+const loadBeforeOpen = readOnlyOpen.app.CustomDB.getPatrolRouteRuns;
+readOnlyOpen.app.CustomDB.getPatrolRouteRuns = () => loadBeforeOpen().map(run => {
+  if (run.status === "active") run.entries.push({ ...run.entries[0], entryId: "duplicate-open", arrivedAt: "" });
+  return run;
+});
+assert.equal(readOnlyOpen.ui.repairPatrolRunEntries(readOnlyOpen.current()), true, "夹具可触发旧的加载校正");
+readOnlyOpen.ui.openPatrolRouteModal();
+readOnlyOpen.flush();
+assert.equal(readOnlyOpen.writes(), 0, "即使旧路线符合校正条件，打开完整视图也不写盘");
+
+for (const customDirections of [null, {
+  ascendingDir: { code: "east", label: "方向A" },
+  descendingDir: { code: "west", label: "方向B" }
+}]) {
+  const fixture = createSkipFixture(2);
+  const config = fixture.app.ProjectConfig;
+  if (customDirections) {
+    const activeContext = config.getActiveProjectContext();
+    config.getActiveProjectContext = () => ({ ...activeContext, config: { ...activeContext.config, stakeFormat: customDirections } });
+  }
+  const directions = customDirections || config.DEFAULT_PROJECT_CONFIG.stakeFormat;
+  const run = fixture.current();
+  run.entries.forEach(entry => { entry.direction = directions.ascendingDir.label; });
+  run.entries[2].direction = directions.descendingDir.label;
+  run.entries[2].didUturn = true;
+  assert.ok(fixture.app.CustomDB.savePatrolRouteRun(run));
+  fixture.render();
+  fixture.button("跳过").events.click();
+  const stored = fixture.current().entries;
+  assert.equal(stored[1].skipped, true, "去程保留跳过记录");
+  assert.equal(fixture.pending()[0].name, "站点C", "焦点顺延到掉头站");
+  assert.equal(stored[3].direction, directions.descendingDir.label);
+  assert.equal(stored[3].recheckBadge, "补查");
+  assert.match(fixture.toasts.at(-1), /已安排掉头后补查/);
+  const legDot = fixture.find(fixture.host, node =>
+    node.classList.contains("is-skipped") && node.attrs["aria-label"]?.includes("站点B"));
+  legDot.events.click();
+  fixture.flush();
+  fixture.button("恢复").events.click();
+  assert.deepEqual(fixture.pending().map(entry => entry.name), ["站点B", "站点C"]);
+}
+
+console.log("PASS: 普通中间站与末站跳过、连续点击、零写盘重开、插入与恢复、掉头补查及保存失败重试");
 
 const screenshot = createFixture();
 assert.match(screenshot.host.textContent, /尚有 1 站未遍历（龙甫服务区北区）/);

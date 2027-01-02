@@ -155,8 +155,6 @@
     return { entries: kept, removedCount: removedCount };
   }
 
-  var lastSkipClickTs = 0;
-
   /**
    * 动态推导下一站：严格依据「上一打卡站 + 实际驶离方向（掉头后取新方向）」。
    * 自动跳过同趟已打卡收费站（visitedTollGates）、同侧已查服务区（visitedServiceAreas）与已跳过站（skippedNames），
@@ -276,12 +274,12 @@
 
   /**
    * 核心规则：
-   * - service_area / base（单侧场区与基站）：跳过原地灰显，严禁跨掉头移到对向车道
-   * - toll_gate（收费站）：向后找最近未跳过掉头节点 U，移至 U 之后并翻转方向、标「补查」；
+   * - 非收费站节点保留原位跳过。
+   * - 收费站保留去程跳过记录，可在后续掉头节点后安排反向补查。
    *   多站跳过时严格按不变的 origOrder 降序稳定排列（与跳过点击顺序无关）
    * - U 后同方向已存在同名站点时合并标为「去程跳过 · 补查」，不重复生成
    */
-  function relocateSkippedEntry(entries, skipIdx) {
+  function relocateSkippedEntry(entries, skipIdx, run) {
     var list = Array.isArray(entries) ? entries.map(function (x, i) {
       var copy = Object.assign({}, x);
       if (copy && !isFinite(Number(copy.origOrder))) copy.origOrder = i;
@@ -290,8 +288,8 @@
     var target = list[skipIdx];
     if (!target) return { entries: list, relocated: false };
     var tType = String(target.entryType || "toll_gate");
-    // 刚性不变式：service_area/base、已搬移过一次的节点、或同趟已有同名已打卡收费站时，强制原位标记 skipped 打破死循环
-    if (tType === "service_area" || tType === "base") {
+    // 施工、服务区等记录仍须归属原路段。
+    if (tType !== "toll_gate") {
       target.skipped = true;
       return { entries: list, relocated: false, reason: "stay_in_place" };
     }
@@ -318,10 +316,17 @@
       target.skipped = true;
       return { entries: list, relocated: false, reason: "no_uturn_ahead" };
     }
-    var flippedDir = oppositeDir(target.direction || list[uturnIdx].direction || "广州方向");
+    var config = getPatrolDirectionConfig(run);
+    var side = patrolDirectionSide(config, target.direction || list[uturnIdx].direction);
+    if (!side) {
+      target.skipped = true;
+      return { entries: list, relocated: false };
+    }
+    var flippedDir = side === 1 ? config.descending.label : config.ascending.label;
     var dupIdx = -1;
     for (var j = uturnIdx + 1; j < list.length; j++) {
-      if (list[j] && list[j].name === target.name && dirToLabel(list[j].direction || flippedDir) === dirToLabel(flippedDir)) {
+      if (list[j] && !list[j].skipped && !list[j].arrivedAt && list[j].name === target.name &&
+          patrolDirectionSide(config, list[j].direction || flippedDir) === -side) {
         dupIdx = j;
         break;
       }
@@ -335,8 +340,13 @@
       list[dupIdx].originalDirection = target.direction;
       return { entries: list, relocated: true, mergedIntoExisting: true };
     }
-    var removed = list.splice(skipIdx, 1)[0];
-    var adjustedUturnIdx = uturnIdx - 1;
+    // 同一个去程节点只生成一次补查，避免恢复后再跳过时重复排站。
+    target.skipped = true;
+    var recheckId = target.entryId + "_recheck";
+    if (list.some(function (entry) { return entry && entry.entryId === recheckId; })) {
+      return { entries: list, relocated: false };
+    }
+    var removed = Object.assign({}, target, { entryId: recheckId });
     removed.originalIndex = skipIdx;
     removed.originalDirection = removed.direction;
     removed.direction = flippedDir;
@@ -346,10 +356,10 @@
     delete removed.lockedTimeSlots;
     removed.relocatedFromSkip = true;
     removed.recheckBadge = "补查";
-    list.splice(adjustedUturnIdx + 1, 0, removed);
+    list.splice(uturnIdx + 1, 0, removed);
 
     // 对紧邻 U 之后的「补查」站群按 origOrder 降序稳定重排（彻底消除跳过顺序导致的乱序 Bug）
-    var blkStart = adjustedUturnIdx + 1;
+    var blkStart = uturnIdx + 1;
     var blkEnd = blkStart;
     while (blkEnd < list.length && list[blkEnd] && list[blkEnd].relocatedFromSkip && list[blkEnd].recheckBadge === "补查") {
       blkEnd += 1;
@@ -417,6 +427,12 @@
       item.relocatedFromSkip = false;
       var src = list.find(function (x) { return x && x.relocatedToEntryId === entryId; });
       if (src) { src.skipped = false; delete src.relocatedToEntryId; }
+      return list;
+    }
+    var original = list.find(function (x) { return x && x.skipped && x.entryId + "_recheck" === entryId; });
+    if (original) {
+      original.skipped = false;
+      list.splice(idx, 1);
       return list;
     }
     var removed = list.splice(idx, 1)[0];
@@ -3331,7 +3347,6 @@
         return;
       }
       if (e.skipped) {
-        if (doneSet.has(key) && !isPatrolContinuation(e)) { changed = true; return; }
         next.push(e);
         return;
       }
@@ -3796,9 +3811,6 @@
     if (checkedIdx < 0) return changed;
     var checked = entries[checkedIdx];
     var next = entries.slice(checkedIdx + 1).find(function (entry) { return entry && !entry.skipped && !entry.arrivedAt; });
-    if (!next && entries.slice(checkedIdx + 1).some(function (entry) {
-      return entry && entry.skipped && isPatrolContinuation(entry);
-    })) return changed;
     if (next) {
       if (next.isTempStop || next.isManualExtra || next.entryType === "base" || isPatrolContinuation(next)) return changed;
       var oldDir = dirToLabel(checked.direction || "");
@@ -3809,6 +3821,9 @@
       var wrongOrder = oldIdx >= 0 && nextIdx >= 0 && (nextIdx - oldIdx) * step < 0;
       if (!wrongOrder && (!oldDir || !nextDir || oldDir === nextDir || next.didUturn)) return changed;
     }
+
+    // 按最近打卡重算会截断尾部，丢弃显式跳过记录并可能重建同一站。
+    if (entries.slice(checkedIdx + 1).some(function (entry) { return entry && entry.skipped; })) return changed;
 
     recomputeDynamicNextEntry(run, checkedIdx, checked);
     var keys = ["name", "entryType", "baseRole", "direction", "stake", "stakeM", "actionMode", "didUturn"];
@@ -3847,7 +3862,8 @@
       ? global.requestAnimationFrame.bind(global)
       : function (callback) { global.setTimeout(callback, 16); };
 
-    function rerender() {
+    function rerender(moveSkipFocus) {
+      var skipFocusTarget = null;
       durationController?.abort();
       durationController = null;
       var token = ++renderToken;
@@ -4217,7 +4233,8 @@
       var entries = Array.isArray(currentRun.entries) ? currentRun.entries : [];
       var effDirs = computeEffectiveDirections(entries);
       var activeEntryIdx = entries.findIndex(function (e) { return e && !e.skipped && !e.arrivedAt; });
-      if (activeEntryIdx < 0) activeEntryIdx = Math.max(0, entries.length - 1);
+      var noPendingEntries = activeEntryIdx < 0;
+      if (noPendingEntries) activeEntryIdx = Math.max(0, entries.length - 1);
       var bounds = getSquadStakeBounds();
 
       var parsedStakes = indexPatrolStakes(allSites, new Map());
@@ -4339,7 +4356,7 @@
         if (patrolProg.constructionCount > 0 || patrolProg.eventCount > 0) {
           viaText += "（施工 " + patrolProg.constructionCount + " · 事件 " + patrolProg.eventCount + "）";
         }
-        var pendingTail = patrolProg.pendingStations > 0 ? (" · 待办 " + patrolProg.pendingStations + " 站") : "";
+        var pendingTail = isRunFinished ? "" : " · 待办 " + patrolProg.pendingStations + " 站";
         sumLine.textContent = "已打卡 " + patrolProg.doneStations + " 站" +
           viaText +
           (lastDone ? (" · 最近：" + formatCNTime(lastDone.arrivedAt) + " 过 " + (lastDone.name || "") + "（" + shortDirLabel(lastDone.direction || "广州方向") + "）") : "") +
@@ -4463,7 +4480,14 @@
               var restB = document.createElement("button");
               restB.type = "button"; restB.className = "btn btn-sm btn-outline pr-mini-btn"; restB.textContent = "恢复";
               restB.addEventListener("click", function () {
-                de.skipped = false;
+                var recheck = entries.find(function (item) {
+                  return item && item.relocatedFromSkip && item.entryId === de.entryId + "_recheck";
+                });
+                if (recheck && !recheck.arrivedAt && !recheck.skipped) {
+                  currentRun.entries = undoRelocatedEntry(entries, recheck.entryId);
+                } else {
+                  de.skipped = false;
+                }
                 sharedDotDetailKey = "";
                 sharedExpandedEntryId = de.entryId;
                 currentRun.updatedAt = Date.now();
@@ -4983,34 +5007,57 @@
         head.appendChild(hTitle);
         var headActions = document.createElement("div");
         headActions.className = "pr-head-actions";
-        if (!e.arrivedAt) {
+        if (currentRun.status === "active" && !e.arrivedAt && !e.skipped) {
+          if (moveSkipFocus === true && e.entryId === sharedExpandedEntryId) skipFocusTarget = hTitle;
           var insTopBtn = document.createElement("button"); insTopBtn.type = "button";
           insTopBtn.className = "btn btn-sm btn-ghost-subtle pr-head-mini-btn"; insTopBtn.textContent = "插入";
           insTopBtn.addEventListener("click", function () { openInsertEntryModal(idx, currentRun, rerender); });
           var skipTopBtn = document.createElement("button"); skipTopBtn.type = "button";
           skipTopBtn.className = "btn btn-sm btn-ghost-subtle pr-head-mini-btn"; skipTopBtn.textContent = "跳过";
           skipTopBtn.addEventListener("click", function () {
-            var nowTs = Date.now();
-            var continuation = isPatrolContinuation(e);
-            if (!continuation && nowTs - lastSkipClickTs < 800) return;
-            if (!continuation) lastSkipClickTs = nowTs;
-            var res = continuation ? { entries: entries.map(function (item, pos) {
-              return pos === idx ? Object.assign({}, item, { skipped: true }) : item;
-            }) } : relocateSkippedEntry(currentRun.entries, idx);
-            var saved = App.CustomDB.savePatrolRouteRun(Object.assign({}, currentRun, {
-              entries: res.entries, updatedAt: nowTs
-            }));
+            if (card.classList.contains("is-collapsing-to-dot")) {
+              App.UI.showToast("正在保存到达记录，请稍后再操作", "warning");
+              return;
+            }
+            var saved;
+            var res;
+            try {
+              var fresh = loadRuns().find(function (run) { return run.id === currentRun.id; });
+              if (!fresh || fresh.status !== "active" || token !== renderToken) {
+                App.UI.showToast("本趟状态已变化，请在当前卡片操作", "warning");
+                return;
+              }
+              var pos = fresh.entries.findIndex(function (item) { return item && item.entryId === e.entryId; });
+              var target = fresh.entries[pos];
+              if (!target || target.arrivedAt || target.skipped) {
+                App.UI.showToast("该节点已变化，无法跳过", "warning");
+                rerender();
+                return;
+              }
+              if (isPatrolContinuation(target)) {
+                var updated = fresh.entries.slice();
+                updated[pos] = Object.assign({}, target, { skipped: true });
+                res = { entries: updated };
+              } else {
+                res = relocateSkippedEntry(fresh.entries, pos, fresh);
+              }
+              saved = App.CustomDB.savePatrolRouteRun(Object.assign({}, fresh, { entries: res.entries, updatedAt: Date.now() }));
+            } catch (error) {
+              console.error("[巡查跳过]", error);
+            }
             if (!saved) {
               App.UI.showToast("跳过未能保存，请重试", "error");
               return;
             }
             var nextTodo = saved.entries.find(function (x) { return x && !x.skipped && !x.arrivedAt; });
             sharedExpandedEntryId = nextTodo ? nextTodo.entryId : "";
-            if (continuation && !nextTodo) App.UI.showToast("已到续巡队列末尾，可选择折返补查或直接归队", "info");
-            if (res.relocated) {
-              App.UI.showToast(res.mergedIntoExisting ? "已标记返程同名站「补查」" : "已移至掉头后「补查」并翻转方向", "info");
-            }
-            rerender();
+            sharedEditingCheckedId = "";
+            sharedDotDetailKey = "";
+            var message = "已跳过「" + (e.name || "节点") + "」";
+            if (!nextTodo) message += "，当前方向待办已清空";
+            else if (res.relocated) message += res.mergedIntoExisting ? "，返程同名站已标记补查" : "，已安排掉头后补查";
+            App.UI.showToast(message, "info");
+            rerender(true);
           });
           headActions.appendChild(insTopBtn);
           headActions.appendChild(skipTopBtn);
@@ -5763,7 +5810,7 @@
           var tempStopBtnLock = document.createElement("button");
           tempStopBtnLock.type = "button"; tempStopBtnLock.className = "btn btn-outline pr-continue-action"; tempStopBtnLock.textContent = "+ 临时下收费站";
           tempStopBtnLock.addEventListener("click", function () {
-            openInsertEntryModal(Math.max(0, (currentRun.entries || []).length - 1), currentRun, rerender);
+            openInsertEntryModal(entries.length, currentRun, rerender);
           });
           eOpsFb.appendChild(tempStopBtnLock);
 
@@ -5846,7 +5893,7 @@
           var tempStopBtn = document.createElement("button");
           tempStopBtn.type = "button"; tempStopBtn.className = "btn btn-sm btn-outline pr-mini-btn"; tempStopBtn.textContent = "+ 临时下收费站";
           tempStopBtn.addEventListener("click", function () {
-            openInsertEntryModal(Math.max(0, (currentRun.entries || []).length - 1), currentRun, rerender);
+            openInsertEntryModal(entries.length, currentRun, rerender);
           });
           var endTripBtn = document.createElement("button");
           endTripBtn.type = "button"; endTripBtn.className = "btn btn-sm btn-ghost-subtle pr-mini-btn"; endTripBtn.textContent = "结束本趟";
@@ -5865,6 +5912,10 @@
             });
           });
           eOpsFb.appendChild(retBtn); eOpsFb.appendChild(tempStopBtn); eOpsFb.appendChild(endTripBtn);
+        }
+        if (noPendingEntries) {
+          ent.textContent = "当前方向待办已清空 · " + ent.textContent;
+          if (moveSkipFocus === true) skipFocusTarget = ent;
         }
         emptyNextCard.appendChild(eOpsFb);
         root.appendChild(emptyNextCard);
@@ -6135,6 +6186,10 @@
         root.appendChild(pendingBox);
       }
       }
+      if (skipFocusTarget) {
+        skipFocusTarget.tabIndex = -1;
+        skipFocusTarget.focus();
+      }
       if (details.length) nextFrame(function () { nextFrame(fillDetailBatch); });
     }
 
@@ -6147,7 +6202,6 @@
   }
 
   function openPatrolRouteModal() {
-    repairActiveRunOnLoad(true);
     var activeView = "timeline";
     var body = document.createElement("div");
     body.className = "section-stack pr-root";
