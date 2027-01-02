@@ -713,8 +713,106 @@
     return true;
   }
 
+  const PII_EXPIRE_MS = 72 * 3600 * 1000;
+  const PII_STRING_FIELDS = [
+    "partyName", "partyGender", "partyAge", "partyPhone",
+    "partyIdNo", "partyIdCard", "partyAddress", "postcode",
+    "ownerName", "ownerAddress", "companyName", "legalRep",
+    "plateNo", "trailerPlateNo", "customInspectResultText", "note"
+  ];
+  const ISSUE_EXTRA_PII_FIELDS = ["phone", "contactPhone", "driverName", "driverPhone"];
+
+  function isAccidentIssue(item) {
+    if (!item || typeof item !== "object") return false;
+    var cat = String(item.category || item.type || item.kind || "");
+    if (/报修|维修|缺陷|施工|养护/.test(cat) && !/事故|路产|赔/.test(cat)) {
+      return false;
+    }
+    if (/事故|路产|赔/.test(cat)) return true;
+    return Boolean(item.plateNo || item.partyIdNo || item.partyIdCard || item.partyPhone || item.partyName);
+  }
+
+  /**
+   * 纯函数：自动消去已结案或录入超过 72 小时的赔补偿与事故/路产事件敏感信息。
+   * 绝不误清空普通报修、施工类事件的业务描述。
+   */
+  function purgeExpiredCasePII(inputData, nowMs) {
+    var ts = Number(nowMs) > 0 ? Number(nowMs) : Date.now();
+    var src = inputData && typeof inputData === "object" ? inputData : createEmptyData();
+    var changed = false;
+    var purgedCompIds = [];
+    var purgedIssueIds = [];
+    var purgedPlates = {};
+
+    var nextComps = Array.isArray(src.compensations)
+      ? src.compensations.map(function (rec) {
+          if (!rec || typeof rec !== "object" || rec.piiPurgedAt) return rec;
+          var isClosed = rec.claimStatus === "已赔付结案";
+          var created = Number(rec.createdAt) || 0;
+          var isExpired = created > 0 && ts - created > PII_EXPIRE_MS;
+          if (!isClosed && !isExpired) return rec;
+          var copy = Object.assign({}, rec);
+          if (copy.plateNo) purgedPlates[String(copy.plateNo).trim()] = true;
+          PII_STRING_FIELDS.forEach(function (k) {
+            if (k in copy) copy[k] = "";
+          });
+          if (Array.isArray(copy.idDocIds)) copy.idDocIds = [];
+          if (Array.isArray(copy.licenseDocIds)) copy.licenseDocIds = [];
+          copy.piiPurgedAt = ts;
+          changed = true;
+          if (copy.id) purgedCompIds.push(copy.id);
+          return copy;
+        })
+      : [];
+
+    var nextIssues = Array.isArray(src.issues)
+      ? src.issues.map(function (item) {
+          if (!item || typeof item !== "object" || item.piiPurgedAt) return item;
+          if (!isAccidentIssue(item)) return item;
+          var st = String(item.status || "");
+          var isClosed = st === "已闭环" || st === "已结案" || st === "closed";
+          var created = Number(item.createdAt) || 0;
+          var isExpired = created > 0 && ts - created > PII_EXPIRE_MS;
+          if (!isClosed && !isExpired) return item;
+          var copy = Object.assign({}, item);
+          if (copy.plateNo) purgedPlates[String(copy.plateNo).trim()] = true;
+          PII_STRING_FIELDS.concat(ISSUE_EXTRA_PII_FIELDS).forEach(function (k) {
+            if (k in copy) copy[k] = "";
+          });
+          if (Array.isArray(copy.idDocIds)) copy.idDocIds = [];
+          if (Array.isArray(copy.licenseDocIds)) copy.licenseDocIds = [];
+          copy.piiPurgedAt = ts;
+          changed = true;
+          if (copy.id) purgedIssueIds.push(copy.id);
+          return copy;
+        })
+      : [];
+
+    var nextLastPlate = src.lastCompensationPlate || "";
+    if (nextLastPlate && purgedPlates[String(nextLastPlate).trim()]) {
+      nextLastPlate = "";
+      changed = true;
+    }
+
+    if (!changed) {
+      return { data: src, changed: false, purgedCompIds: [], purgedIssueIds: [] };
+    }
+    return {
+      data: Object.assign({}, src, {
+        compensations: nextComps,
+        issues: nextIssues,
+        lastCompensationPlate: nextLastPlate
+      }),
+      changed: true,
+      purgedCompIds: purgedCompIds,
+      purgedIssueIds: purgedIssueIds
+    };
+  }
+
   /**
    * 持久化主业务数据到 localStorage。
+   * 静默沙箱态下仅定向保护 issues / compensations / lastCompensationPlate 不被覆写，
+   * 日常巡查、施工、服务区、通讯录等内部数据照常落盘。
    * @param {object} data - 完整业务数据对象
    * @returns {boolean} 是否写入成功
    */
@@ -723,7 +821,25 @@
       reportError("当前处于只读恢复保护，主业务数据未写入。");
       return false;
     }
-    return writeMainData(data);
+    var toWrite = data;
+    if (App && typeof App.isSilentSandbox === "function" && App.isSilentSandbox()) {
+      try {
+        var rawPersisted = global.localStorage.getItem(DATA_KEY);
+        var persisted = rawPersisted ? JSON.parse(rawPersisted) : createEmptyData();
+        toWrite = Object.assign({}, data, {
+          issues: Array.isArray(persisted.issues) ? persisted.issues : [],
+          compensations: Array.isArray(persisted.compensations) ? persisted.compensations : [],
+          lastCompensationPlate: persisted.lastCompensationPlate || ""
+        });
+      } catch (_) {
+        toWrite = Object.assign({}, data, {
+          issues: [],
+          compensations: [],
+          lastCompensationPlate: ""
+        });
+      }
+    }
+    return writeMainData(toWrite);
   }
 
   function writeMainData(data) {
@@ -2060,6 +2176,7 @@
     createEmptyWeekdayReminders: createEmptyWeekdayReminders,
     setErrorListener: setErrorListener,
     loadData: loadData,
+    purgeExpiredCasePII: purgeExpiredCasePII,
     isMainDataProtected: isMainDataProtected,
     getMainDataReadState: function () { return mainDataReadState; },
     getDamagedMainDataText: function () { return damagedMainDataText; },

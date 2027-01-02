@@ -466,17 +466,29 @@
     });
     tunnelSpeedSelect.value = String(cfg.tunnelSpeedLimit || 100);
 
-    speedRow.appendChild(App.UI.createFormGroup("常规路段限速（联动布设牌）", speedSelect));
+    speedRow.appendChild(App.UI.createFormGroup("常规限速", speedSelect));
     speedRow.appendChild(App.UI.createFormGroup("隧道限速", tunnelSpeedSelect));
     baseCard.appendChild(speedRow);
 
-    // 120 / 100 限速分界点（选填，适配一中队、三中队等混合限速辖区；三中队示例：四会西站附近 K2671+580）
+    // 120 / 100 限速分界点（收口至「高级路段规则」折叠区）
+    const advRulesDetails = document.createElement("details");
+    advRulesDetails.className = "issue-collapse-filter";
+    advRulesDetails.style.marginTop = "10px";
+    advRulesDetails.open = false;
+    const advRulesSummary = document.createElement("summary");
+    advRulesSummary.style.fontWeight = "600";
+    advRulesSummary.textContent = "高级路段规则（分段限速 / 施工间距 / 方向别名）";
+    advRulesDetails.appendChild(advRulesSummary);
+    const advRulesBody = document.createElement("div");
+    advRulesBody.className = "section-stack";
+    advRulesBody.style.marginTop = "8px";
+
     const splitStakeInput = document.createElement("input");
     splitStakeInput.type = "text";
     splitStakeInput.className = "form-control";
-    splitStakeInput.placeholder = "选填，如：K2671+580（四会西站附近）";
+    splitStakeInput.placeholder = "选填，如：K2671+580";
     splitStakeInput.value = cfg.speedSplitStake || "";
-    baseCard.appendChild(App.UI.createFormGroup("120/100 限速分界点桩号（选填）", splitStakeInput));
+    advRulesBody.appendChild(App.UI.createFormGroup("限速分界桩号（选填）", splitStakeInput));
 
     const splitSpeedRow = document.createElement("div");
     splitSpeedRow.className = "form-row-2";
@@ -500,9 +512,9 @@
     });
     afterSplitSelect.value = String(cfg.speedAfterSplit || 120);
 
-    splitSpeedRow.appendChild(App.UI.createFormGroup("分界点前限速（小桩号侧）", beforeSplitSelect));
-    splitSpeedRow.appendChild(App.UI.createFormGroup("分界点后限速（大桩号侧）", afterSplitSelect));
-    baseCard.appendChild(splitSpeedRow);
+    splitSpeedRow.appendChild(App.UI.createFormGroup("分界前限速", beforeSplitSelect));
+    splitSpeedRow.appendChild(App.UI.createFormGroup("分界后限速", afterSplitSelect));
+    advRulesBody.appendChild(splitSpeedRow);
 
     const gapRow = document.createElement("div");
     gapRow.className = "form-row-2";
@@ -520,9 +532,11 @@
     gapEmergencyInput.className = "form-control";
     gapEmergencyInput.value = String(cfg.gapEmergencyKm);
 
-    gapRow.appendChild(App.UI.createFormGroup("常规施工间距 ≥ (km)", gapNormalInput));
-    gapRow.appendChild(App.UI.createFormGroup("抢修施工间距 ≥ (km)", gapEmergencyInput));
-    baseCard.appendChild(gapRow);
+    gapRow.appendChild(App.UI.createFormGroup("常规间距 ≥ (km)", gapNormalInput));
+    gapRow.appendChild(App.UI.createFormGroup("抢修间距 ≥ (km)", gapEmergencyInput));
+    advRulesBody.appendChild(gapRow);
+    advRulesDetails.appendChild(advRulesBody);
+    baseCard.appendChild(advRulesDetails);
 
     const exitCountLabel = document.createElement("label");
     exitCountLabel.className = "inline-check-row";
@@ -698,14 +712,50 @@
     damageDescInput.placeholder = "如：现场无人员伤亡，车辆一般损坏";
     damageDescInput.value = curTpl.defaultDamageDesc || defTpl.defaultDamageDesc;
 
-    // 窄屏单列上下排列，避免文字被截断
+    const squadFullNameInput = document.createElement("input");
+    squadFullNameInput.type = "text";
+    squadFullNameInput.className = "form-control";
+    squadFullNameInput.placeholder = "如：示例高速路政大队第三中队";
+    squadFullNameInput.value = cfg.squadFullName || "";
+
+    const dimMulSelect = document.createElement("select");
+    dimMulSelect.className = "form-control";
+    [
+      { value: "×", label: "×（默认）" },
+      { value: "X", label: "X" },
+      { value: "x", label: "x" },
+      { value: "*", label: "*" }
+    ].forEach(function (it) {
+      const opt = document.createElement("option");
+      opt.value = it.value;
+      opt.textContent = it.label;
+      dimMulSelect.appendChild(opt);
+    });
+    dimMulSelect.value = (cfg.dimensionMultiplySymbol && ["×", "X", "x", "*"].indexOf(cfg.dimensionMultiplySymbol) !== -1)
+      ? cfg.dimensionMultiplySymbol
+      : "×";
+
+    // 分组二：文书与笔录默认值（默认展开，统一收口高速名称、默认伤亡车损、中队全称与尺寸乘号）
+    const docDefaultsCard = document.createElement("div");
+    docDefaultsCard.className = "card";
+    const docDefaultsTitle = document.createElement("h4");
+    docDefaultsTitle.className = "card-title";
+    docDefaultsTitle.style.cssText = "margin:0 0 8px;font-size:14px;";
+    docDefaultsTitle.textContent = "文书与笔录默认值";
+    docDefaultsCard.appendChild(docDefaultsTitle);
+
     const tplMetaStack = document.createElement("div");
     tplMetaStack.style.display = "flex";
     tplMetaStack.style.flexDirection = "column";
     tplMetaStack.style.gap = "8px";
-    tplMetaStack.appendChild(App.UI.createFormGroup("高速名称（{高速名称}）", highwayInput));
-    tplMetaStack.appendChild(App.UI.createFormGroup("默认伤亡车损（{伤亡车损}）", damageDescInput));
-    tplBody.appendChild(tplMetaStack);
+    const docRow1 = document.createElement("div");
+    docRow1.className = "form-row-2";
+    docRow1.appendChild(App.UI.createFormGroup("高速名称", highwayInput));
+    docRow1.appendChild(App.UI.createFormGroup("尺寸乘号", dimMulSelect));
+    tplMetaStack.appendChild(docRow1);
+    tplMetaStack.appendChild(App.UI.createFormGroup("中队全称", squadFullNameInput));
+    tplMetaStack.appendChild(App.UI.createFormGroup("默认伤亡车损", damageDescInput));
+    docDefaultsCard.appendChild(tplMetaStack);
 
     // 顶部切换胶囊（一次仅显示 1 个模板编辑框）
     const tplTabBar = document.createElement("div");
@@ -832,12 +882,13 @@
     const vehBtn = document.createElement("button");
     vehBtn.type = "button";
     vehBtn.className = "btn btn-sm btn-secondary btn-block";
-    vehBtn.textContent = "常用车辆管理（" + (App.getVehicles ? App.getVehicles().length : 0) + "）";
+    vehBtn.style.whiteSpace = "nowrap";
+    vehBtn.textContent = "常用车辆 (" + (App.getVehicles ? App.getVehicles().length : 0) + ")";
     vehBtn.addEventListener("click", function () {
       const sm = App.Modules && App.Modules["shift-stats"];
       if (sm && typeof sm.openVehicleManagerModal === "function") {
         sm.openVehicleManagerModal(function () {
-          vehBtn.textContent = "常用车辆管理（" + (App.getVehicles ? App.getVehicles().length : 0) + "）";
+          vehBtn.textContent = "常用车辆 (" + (App.getVehicles ? App.getVehicles().length : 0) + ")";
         });
       } else {
         App.UI.showToast("请先切换至「当班巡查」管理车辆", "info");
@@ -847,8 +898,9 @@
     const routeBtn = document.createElement("button");
     routeBtn.type = "button";
     routeBtn.className = "btn btn-sm btn-secondary btn-block";
+    routeBtn.style.whiteSpace = "nowrap";
     const pc = App.Modules && App.Modules["patrol-checks"];
-    routeBtn.textContent = "固定巡查路线（" + (pc && pc.loadPresetRoutes ? pc.loadPresetRoutes().length : 0) + "）";
+    routeBtn.textContent = "巡查路线 (" + (pc && pc.loadPresetRoutes ? pc.loadPresetRoutes().length : 0) + ")";
     routeBtn.addEventListener("click", function () {
       if (pc && typeof pc.openPresetRoutesModal === "function") {
         pc.openPresetRoutesModal();
@@ -858,7 +910,8 @@
     const areaBtn = document.createElement("button");
     areaBtn.type = "button";
     areaBtn.className = "btn btn-sm btn-secondary btn-block";
-    areaBtn.textContent = "服务区管理（" + (App.getServiceAreas ? App.getServiceAreas().length : 0) + "）";
+    areaBtn.style.whiteSpace = "nowrap";
+    areaBtn.textContent = "服务区 (" + (App.getServiceAreas ? App.getServiceAreas().length : 0) + ")";
     areaBtn.addEventListener("click", function () {
       if (pc && typeof pc.openServiceAreaManagerModal === "function") {
         pc.openServiceAreaManagerModal();
@@ -868,11 +921,12 @@
     const stakeBtn = document.createElement("button");
     stakeBtn.type = "button";
     stakeBtn.className = "btn btn-sm btn-secondary btn-block";
-    stakeBtn.textContent = "重点管控桩号段（" + (pc && pc.loadKeyStakes ? pc.loadKeyStakes().length : 0) + "）";
+    stakeBtn.style.whiteSpace = "nowrap";
+    stakeBtn.textContent = "重点桩号段 (" + (pc && pc.loadKeyStakes ? pc.loadKeyStakes().length : 0) + ")";
     stakeBtn.addEventListener("click", function () {
       if (pc && typeof pc.openKeyStakesModal === "function") {
         pc.openKeyStakesModal(function () {
-          stakeBtn.textContent = "重点管控桩号段（" + (pc && pc.loadKeyStakes ? pc.loadKeyStakes().length : 0) + "）";
+          stakeBtn.textContent = "重点桩号段 (" + (pc && pc.loadKeyStakes ? pc.loadKeyStakes().length : 0) + ")";
         });
       }
     });
@@ -880,8 +934,8 @@
     const weekdayBtn = document.createElement("button");
     weekdayBtn.type = "button";
     weekdayBtn.className = "btn btn-sm btn-secondary btn-block";
-    weekdayBtn.style.gridColumn = "1 / -1";
-    weekdayBtn.textContent = "固定日工作提醒（" + countWeekdayReminders() + "）";
+    weekdayBtn.style.whiteSpace = "nowrap";
+    weekdayBtn.textContent = "固定日提醒 (" + countWeekdayReminders() + ")";
     weekdayBtn.addEventListener("click", function () {
       const sm = App.Modules && App.Modules["shift-stats"];
       if (sm && typeof sm.openWeekdayReminderModal === "function") {
@@ -899,20 +953,13 @@
     if (App.CustomDB && typeof App.CustomDB.openManagerModal === "function") {
       const descLibBtn = document.createElement("button");
       descLibBtn.type = "button";
-      descLibBtn.className = "btn btn-sm btn-secondary btn-block";
-      descLibBtn.textContent = "描述库（发群/笔录模板）";
+      descLibBtn.className = "btn btn-sm btn-outline btn-block";
+      descLibBtn.style.whiteSpace = "nowrap";
+      descLibBtn.textContent = "发群模板";
       descLibBtn.addEventListener("click", function () {
         App.CustomDB.openManagerModal({ initialGroup: "templates" });
       });
-      const customDbQuickBtn = document.createElement("button");
-      customDbQuickBtn.type = "button";
-      customDbQuickBtn.className = "btn btn-sm btn-primary btn-block";
-      customDbQuickBtn.textContent = "自定义数据库（" + App.CustomDB.getSummaryStats().schemaCount + " 类标签）";
-      customDbQuickBtn.addEventListener("click", function () {
-        App.CustomDB.openManagerModal();
-      });
       resGrid.appendChild(descLibBtn);
-      resGrid.appendChild(customDbQuickBtn);
     }
     resCard.appendChild(resGrid);
     // 勘验笔录模板已统一收起至「描述库」，此处不再展开占屏（保留 DOM/引用以便保存中队设置时不丢既有模板）
@@ -920,7 +967,9 @@
     resCard.appendChild(tplCard);
     resCard.appendChild(baseDetails);
     body.appendChild(resCard);
-    body.appendChild(dirCard);
+    body.appendChild(docDefaultsCard);
+    // 方向别名映射并入「高级路段规则」折叠区
+    advRulesBody.appendChild(dirCard);
 
     // 1.3 重大节假日 / 保通模式开关（平时关闭完全隐藏不占首页空间）
     const curHoliday = cfg.holidayMode && typeof cfg.holidayMode === "object"
@@ -1403,6 +1452,7 @@
 
     const close = App.UI.openModal({
       title: "中队与路段自定义设置",
+      className: "is-squad-settings-modal",
       bodyEl: body,
       footerEl: footer
     });
@@ -1411,6 +1461,8 @@
     saveBtn.addEventListener("click", function () {
       const next = {
         squadName: nameInput.value.trim(),
+        squadFullName: squadFullNameInput.value.trim(),
+        dimensionMultiplySymbol: dimMulSelect.value || "×",
         myTeam: currentDutyPhoneMode ? (cfg.myTeam || "") : teamInput.value.trim(),
         dutyPhoneMode: currentDutyPhoneMode,
         dutyPhonePassword: currentDutyPhonePassword,

@@ -128,7 +128,7 @@
   var GROUPS = [
     { key: "issues", label: "事件与报修" },
     { key: "monitor", label: "发群与处警" },
-    { key: "templates", label: "描述库" },
+    { key: "templates", label: "发群模板" },
     { key: "mobile-squad", label: "机动班模板与人员" },
     { key: "patrol", label: "巡查与专项" },
     { key: "compensation", label: "赔补与勘验" },
@@ -435,7 +435,7 @@
 
   function openDutyWordManager(kind, scope, onSaved) {
     var body = document.createElement("div");
-    body.className = "section-stack";
+    body.className = "section-stack custom-db-modal-body";
     var rows = getDutyWordEntries(kind, scope);
     var label = kind === "positions" ? "位置" : "车道";
     var list = document.createElement("div");
@@ -1662,7 +1662,7 @@
     }
 
     var body = document.createElement("div");
-    body.className = "section-stack";
+    body.className = "section-stack custom-db-modal-body";
 
     var intro = document.createElement("div");
     intro.className = "card-note";
@@ -1753,15 +1753,16 @@
 
     // 6 大分组切换胶囊
     var groupRow = document.createElement("div");
-    groupRow.className = "chip-scroll-x";
+    groupRow.className = "chip-scroll-x custom-db-group-tabs";
     body.appendChild(groupRow);
 
     var contentWrap = document.createElement("div");
-    contentWrap.className = "section-stack";
+    contentWrap.className = "section-stack custom-db-content-scroll";
     body.appendChild(contentWrap);
 
     function renderGroupTabs() {
       groupRow.textContent = "";
+      var activeBtn = null;
       GROUPS.forEach(function (g) {
         var count = g.key === "tables"
           ? getTables().length
@@ -1770,7 +1771,8 @@
             : SCHEMA.filter(function (s) { return s.group === g.key; }).length;
         var b = document.createElement("button");
         b.type = "button";
-        b.className = "chip-btn" + (!searchKw && activeGroup === g.key ? " is-active" : "");
+        var isAct = !searchKw && activeGroup === g.key;
+        b.className = "chip-btn" + (isAct ? " is-active" : "");
         b.textContent = g.key === "mobile-squad" ? g.label : g.label + " (" + count + ")";
         b.addEventListener("click", function () {
           activeGroup = g.key;
@@ -1779,8 +1781,14 @@
           renderGroupTabs();
           renderContent();
         });
+        if (isAct) activeBtn = b;
         groupRow.appendChild(b);
       });
+      if (activeBtn && typeof activeBtn.scrollIntoView === "function") {
+        try {
+          activeBtn.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+        } catch (_) {}
+      }
     }
 
     function renderSchemaCard(schemaItem) {
@@ -2308,6 +2316,13 @@
       if (mobileHit) {
         mobile.appendSettings(contentWrap, markMutated);
         if (!kw) return;
+      }
+      if (!kw && activeGroup === "compensation") {
+        var compHint = document.createElement("div");
+        compHint.className = "card-note";
+        compHint.style.cssText = "margin:0;padding:8px 10px;border-radius:8px;background:var(--bg-soft, rgba(148,163,184,0.12));font-size:12px;";
+        compHint.textContent = "案件勘验笔录模板请在「赔补偿 → 管理模板」中维护";
+        contentWrap.appendChild(compHint);
       }
       if (kw) {
         var matchedSchemas = SCHEMA.filter(function (s) {
@@ -2891,6 +2906,7 @@
 
     var close = App.UI.openModal({
       title: "自定义数据库与全局标签中心",
+      className: "is-custom-db-modal",
       bodyEl: body,
       footerEl: footer,
       closeOnBackdrop: false

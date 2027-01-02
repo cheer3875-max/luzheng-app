@@ -217,6 +217,10 @@
    * 打开「导出 7 份案件文书 (.zip)」弹窗。
    */
   function openCaseDocExportModal(record) {
+    if (record && record.piiPurgedAt) {
+      App.UI.showToast("该记录已自动消去涉事敏感信息，不可导出文书", "warning");
+      return;
+    }
     var builder = App.CaseDocBuilder;
     var exporter = App.CaseDocExporter;
     if (!builder || !exporter) {
@@ -266,6 +270,7 @@
 
     // ② 当事人、执法人员与涉事单位
     var sec2 = makeSection("2. 当事人、执法人员与单位", false);
+    sec2.setAttribute("data-sensitive-accident", "true");
     var driverNameIn = makeInput(rec.partyName || "", "当事人姓名");
     var driverPhoneIn = makeInput(rec.partyPhone || "", "联系电话");
     var driverGenderIn = makeInput(rec.partyGender || "男", "男 / 女");
@@ -307,6 +312,7 @@
 
     // ③ 现场照片（支持批量选图 + 4 个独立有序槽位：照片01 ~ 照片04）
     var sec3 = makeSection("3. 现场照片（最多 4 格，选填）", false);
+    sec3.setAttribute("data-sensitive-accident", "true");
     var batchBar = document.createElement("div");
     batchBar.style.cssText = "display:flex;gap:8px;align-items:center;";
     var batchBtn = document.createElement("button");

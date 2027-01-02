@@ -813,6 +813,9 @@
    * @returns {void}
    */
   function render(container) {
+    if (typeof App.runSilentCasePiiPurge === "function") {
+      App.runSilentCasePiiPurge();
+    }
     const data = App.getData();
     const stdLib = App.CompensationStandards;
     const wrap = document.createElement("div");
@@ -1210,7 +1213,9 @@
       draft.stake = stakeInput.value.trim();
     });
 
-    caseRow1.appendChild(App.UI.createFormGroup("车牌号", plateInput));
+    const plateGroupEl = App.UI.createFormGroup("车牌号", plateInput);
+    plateGroupEl.setAttribute("data-sensitive-accident", "true");
+    caseRow1.appendChild(plateGroupEl);
     caseRow1.appendChild(App.UI.createFormGroup("桩号", stakeInput));
     caseInfoBox.appendChild(caseRow1);
 
@@ -1244,12 +1249,15 @@
     });
 
     caseRow2.appendChild(App.UI.createFormGroup("方向", dirSelect));
-    caseRow2.appendChild(App.UI.createFormGroup("案件备注（选填）", noteInput));
+    const noteGroupEl = App.UI.createFormGroup("案件备注（选填）", noteInput);
+    noteGroupEl.setAttribute("data-sensitive-accident", "true");
+    caseRow2.appendChild(noteGroupEl);
     caseInfoBox.appendChild(caseRow2);
 
     // 可折叠：当事人与证件管理（对齐业务系统字段 + 本地 IndexedDB 证件存档 + 可选本地 OCR）
     const partyDetails = document.createElement("details");
     partyDetails.className = "issue-collapse-filter";
+    partyDetails.setAttribute("data-sensitive-accident", "true");
     partyDetails.style.marginTop = "6px";
     const hasPartyFilled = Boolean(
       draft.partyName ||
