@@ -145,7 +145,7 @@
     const noteIn = document.createElement("input");
     noteIn.type = "text";
     noteIn.className = "form-control";
-    noteIn.placeholder = "选填，如：责任班组钱大勋、破损 4 个需补";
+    noteIn.placeholder = "选填，如：责任班组张三、破损 4 个需补";
     noteIn.value = isEdit ? existing.note || "" : "";
     body.appendChild(App.UI.createFormGroup("缺损情况 / 责任备注", noteIn));
 

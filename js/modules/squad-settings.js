@@ -251,7 +251,7 @@
     const teamInput = document.createElement("input");
     teamInput.type = "text";
     teamInput.className = "form-control";
-    teamInput.placeholder = "如：钱大勋班组 / 潘晓东班组";
+    teamInput.placeholder = "如：张三班组 / 李四班组";
     teamInput.value = cfg.myTeam || "";
 
     // 设备模式：个人手机（自由编辑我的班组）/ 值班手机模式（锁定我的班组，切换需密码）
@@ -1259,7 +1259,7 @@
     const repairHandlersInput = document.createElement("input");
     repairHandlersInput.type = "text";
     repairHandlersInput.className = "form-control";
-    repairHandlersInput.placeholder = "顿号或逗号分隔，如：赵学君、李欣、熊汝杰";
+    repairHandlersInput.placeholder = "顿号或逗号分隔，如：张三、李四";
     repairHandlersInput.value = String(cfg.repairHandlers !== undefined ? cfg.repairHandlers : "赵学君、李欣、熊汝杰、孟庆安、陈海龙、周波");
     customExtCard.appendChild(App.UI.createFormGroup("常用养护经办人（事件录入快捷点选）", repairHandlersInput));
 
@@ -1278,13 +1278,13 @@
     const rescuePlatesInput = document.createElement("input");
     rescuePlatesInput.type = "text";
     rescuePlatesInput.className = "form-control";
-    rescuePlatesInput.placeholder = "顿号或逗号分隔，如：粤R21187、粤R96255";
+    rescuePlatesInput.placeholder = "顿号或逗号分隔，如：粤A00001、粤A0001挂";
     rescuePlatesInput.value = Array.isArray(curRescueObj.plates) ? curRescueObj.plates.join("、") : "";
 
     const rescueCrewInput = document.createElement("input");
     rescueCrewInput.type = "text";
     rescueCrewInput.className = "form-control";
-    rescueCrewInput.placeholder = "如：蓝文锋、肖中秀、李建强";
+    rescueCrewInput.placeholder = "如：张三、李四";
     rescueCrewInput.value = String(curRescueObj.crew || "");
 
     customExtCard.appendChild(App.UI.createFormGroup("本中队粤运拯救车牌（" + curSquadKey + "）", rescuePlatesInput));

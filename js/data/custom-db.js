@@ -2221,7 +2221,7 @@
       var lblIn = document.createElement("input");
       lblIn.type = "text";
       lblIn.className = "form-control";
-      lblIn.placeholder = "如：黄田互通北侧排水口 / 李村村委张主任";
+      lblIn.placeholder = "如：某某省某某市某某路1号 / 某某村委张三";
       lblIn.value = isEd ? existingRow.label : "";
       var row2 = document.createElement("div");
       row2.className = "form-row-2";

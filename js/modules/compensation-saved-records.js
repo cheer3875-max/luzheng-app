@@ -183,6 +183,19 @@
           _comp().openSummaryExportModal(rec);
         });
 
+        const exportDocBtn = document.createElement("button");
+        exportDocBtn.type = "button";
+        exportDocBtn.className = "btn btn-sm btn-outline";
+        exportDocBtn.textContent = "导出文书 (.zip)";
+        exportDocBtn.addEventListener("click", function () {
+          const mod = App.Modules && App.Modules["case-doc-export-modal"];
+          if (mod && typeof mod.openCaseDocExportModal === "function") {
+            mod.openCaseDocExportModal(rec);
+          } else {
+            App.UI.showToast("文书导出弹窗尚未加载", "error");
+          }
+        });
+
         const editBtn = document.createElement("button");
         editBtn.type = "button";
         editBtn.className = "btn btn-sm btn-outline";
@@ -233,6 +246,7 @@
         });
 
         ops.appendChild(copyBtn);
+        ops.appendChild(exportDocBtn);
         ops.appendChild(editBtn);
         ops.appendChild(delBtn);
         card.appendChild(ops);

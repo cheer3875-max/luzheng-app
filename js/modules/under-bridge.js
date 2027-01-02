@@ -130,7 +130,7 @@
     const contactNameIn = document.createElement("input");
     contactNameIn.type = "text";
     contactNameIn.className = "form-control";
-    contactNameIn.placeholder = "如：XX村委陈书记";
+    contactNameIn.placeholder = "如：某某村委张三";
     contactNameIn.value = isEdit ? existing.contactName || "" : "";
 
     const contactPhoneIn = document.createElement("input");

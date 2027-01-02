@@ -316,7 +316,7 @@
     const nameInput = document.createElement("input");
     nameInput.type = "text";
     nameInput.className = "form-control";
-    nameInput.placeholder = "姓名或值班室名称（如：K2684电塔负责人陈应强）";
+    nameInput.placeholder = "姓名或值班室名称（如：某某点位负责人张三）";
     nameInput.value = isEdit ? existing.name || "" : "";
 
     const phoneInput = document.createElement("input");
@@ -637,21 +637,21 @@
     const nameInput = document.createElement("input");
     nameInput.type = "text";
     nameInput.className = "form-control";
-    nameInput.placeholder = "如：潘晓东班组";
+    nameInput.placeholder = "如：张三班组";
     nameInput.value = isEdit ? String(group.name || "") : "";
     form.appendChild(App.UI.createFormGroup("班组名称 *", nameInput));
 
     const leaderInput = document.createElement("input");
     leaderInput.type = "text";
     leaderInput.className = "form-control";
-    leaderInput.placeholder = "如：潘晓东";
+    leaderInput.placeholder = "如：张三";
     leaderInput.value = isEdit ? String(group.leader || "") : "";
     form.appendChild(App.UI.createFormGroup("负责人（选填）", leaderInput));
 
     const membersInput = document.createElement("input");
     membersInput.type = "text";
     membersInput.className = "form-control";
-    membersInput.placeholder = "用顿号/逗号/空格分隔，如：潘晓东、郑锦乾、邓世铭";
+    membersInput.placeholder = "用顿号/逗号/空格分隔，如：张三、李四";
     membersInput.value = isEdit && Array.isArray(group.members) ? group.members.join("、") : "";
     form.appendChild(App.UI.createFormGroup("班组成员 *", membersInput));
 

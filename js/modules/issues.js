@@ -1253,7 +1253,7 @@
     const repairHandlerInput = App.UI.el("input", {
       type: "text",
       className: "form-control",
-      placeholder: "如：赵学君（输入 @姓名 自动填入）",
+      placeholder: "如：张三（输入 @姓名 自动填入）",
       value: isEdit ? String(existingIssue.repairHandler || savedHandler) : savedHandler
     });
     repairHandlerInput.addEventListener("input", function () {

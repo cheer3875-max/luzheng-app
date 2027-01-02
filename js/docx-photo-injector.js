@@ -204,8 +204,11 @@
     }, 0);
   }
 
-  function injectPhotos(bytes, photos) {
+  function injectPhotos(bytes, photos, options) {
     const doc = openTemplate(bytes);
+    const size = (options && options.photoSize && Number(options.photoSize.cx) > 0 && Number(options.photoSize.cy) > 0)
+      ? { cx: Math.round(Number(options.photoSize.cx)), cy: Math.round(Number(options.photoSize.cy)) }
+      : PHOTO_SIZE;
     const anchors = findAnchors(doc.xml, doc.parsed.nodes);
     const result = describeAnchors(anchors);
     if (!result.present.length || result.duplicates.length) throw new Error("母版没有可用的唯一照片锚点");
@@ -229,7 +232,7 @@
         doc.zip.file("word/media/" + name, bytes);
         const relId = "rId" + ++rid;
         relationships.push('<Relationship xmlns="' + REL + '" Id="' + relId + '" Type="' + R + '/image" Target="media/' + name + '"/>');
-        image = drawing(++drawingId, relId, anchor.slot, PHOTO_SIZE);
+        image = drawing(++drawingId, relId, anchor.slot, size);
       }
       if (anchor.drawing) edits.push({ start: anchor.drawing.start, end: anchor.drawing.end, text: image });
       else anchor.ranges.forEach((range, index) => edits.push({

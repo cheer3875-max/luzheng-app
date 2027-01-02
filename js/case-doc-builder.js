@@ -89,30 +89,208 @@
     return d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日';
   }
 
-  function cleanNumberText(num) {
-    var n = Number(num);
-    if (isNaN(n)) return '0';
-    // 消除浮点尾差，最多保留 3 位小数（兼容 0.024 等算量）
-    var fixed = Math.round(n * 1000) / 1000;
-    return String(fixed);
+  function parseDecimalParts(val) {
+    var s = String(val == null ? '0' : val).trim();
+    if (!s) return { neg: false, digits: '0', scale: 0 };
+    var neg = false;
+    if (s.charAt(0) === '-') {
+      neg = true;
+      s = s.slice(1).trim();
+    } else if (s.charAt(0) === '+') {
+      s = s.slice(1).trim();
+    }
+    // 兼容科学计数法
+    if (/^\d+(?:\.\d+)?[eE][+-]?\d+$/.test(s)) {
+      var expParts = s.split(/[eE]/);
+      var base = expParts[0];
+      var exp = parseInt(expParts[1], 10);
+      var baseDot = base.indexOf('.');
+      var baseDigits = baseDot === -1 ? base : base.slice(0, baseDot) + base.slice(baseDot + 1);
+      var baseScale = baseDot === -1 ? 0 : base.length - baseDot - 1;
+      var targetScale = baseScale - exp;
+      if (targetScale < 0) {
+        baseDigits += '0'.repeat(-targetScale);
+        targetScale = 0;
+      }
+      baseDigits = baseDigits.replace(/^0+/, '') || '0';
+      return { neg: neg && baseDigits !== '0', digits: baseDigits, scale: targetScale };
+    }
+    if (!/^\d+(?:\.\d+)?$/.test(s)) {
+      return { neg: false, digits: '0', scale: 0 };
+    }
+    var dot = s.indexOf('.');
+    if (dot === -1) {
+      var intDigits = s.replace(/^0+/, '') || '0';
+      return { neg: neg && intDigits !== '0', digits: intDigits, scale: 0 };
+    }
+    var intStr = s.slice(0, dot);
+    var fracStr = s.slice(dot + 1).replace(/0+$/, '');
+    var rawDigits = (intStr + fracStr).replace(/^0+/, '') || '0';
+    return { neg: neg && rawDigits !== '0', digits: rawDigits, scale: fracStr.length };
   }
 
-  function roundMoney(num) {
-    var n = Number(num);
-    if (isNaN(n)) return 0;
-    return Math.round(n * 100) / 100;
+  function decimalStrFromBigInt(valBigInt, scale) {
+    var neg = valBigInt < 0n;
+    var absStr = (neg ? -valBigInt : valBigInt).toString();
+    if (scale <= 0) return (neg ? '-' : '') + absStr;
+    if (absStr.length <= scale) {
+      absStr = '0'.repeat(scale - absStr.length + 1) + absStr;
+    }
+    var intPart = absStr.slice(0, absStr.length - scale);
+    var fracPart = absStr.slice(absStr.length - scale).replace(/0+$/, '');
+    return (neg ? '-' : '') + (fracPart ? (intPart + '.' + fracPart) : intPart);
+  }
+
+  /**
+   * 精确十进制乘法（BigInt 整数移位，消除 IEEE 754 浮点误差，不进位）。
+   */
+  function exactMulStr(a, b) {
+    var pa = parseDecimalParts(a);
+    var pb = parseDecimalParts(b);
+    if (pa.digits === '0' || pb.digits === '0') return '0';
+    var prod = BigInt(pa.digits) * BigInt(pb.digits);
+    if (pa.neg !== pb.neg) prod = -prod;
+    return decimalStrFromBigInt(prod, pa.scale + pb.scale);
+  }
+
+  function exactMul(a, b) {
+    return Number(exactMulStr(a, b));
+  }
+
+  /**
+   * 精确十进制求和（BigInt 对齐最大小数位整数累加，不进位）。
+   */
+  function exactAddStr(nums) {
+    var list = Array.isArray(nums) ? nums : [];
+    if (list.length === 0) return '0';
+    var parts = list.map(parseDecimalParts);
+    var maxScale = parts.reduce(function (m, p) { return Math.max(m, p.scale); }, 0);
+    var sum = 0n;
+    parts.forEach(function (p) {
+      var scaled = BigInt(p.digits + '0'.repeat(maxScale - p.scale));
+      sum += p.neg ? -scaled : scaled;
+    });
+    return decimalStrFromBigInt(sum, maxScale);
+  }
+
+  function exactAdd(nums) {
+    return Number(exactAddStr(nums));
+  }
+
+  /**
+   * 保留未取整精确小数（如 0.478125、0.024），仅去除末尾无效 0，严禁截断或进位。
+   */
+  function cleanNumberText(num) {
+    var s = String(num == null ? '0' : num).trim();
+    if (!s) return '0';
+    var p = parseDecimalParts(s);
+    if (p.digits === '0') return '0';
+    if (p.scale === 0) return (p.neg ? '-' : '') + p.digits;
+    var absStr = p.digits;
+    if (absStr.length <= p.scale) {
+      absStr = '0'.repeat(p.scale - absStr.length + 1) + absStr;
+    }
+    var intPart = absStr.slice(0, absStr.length - p.scale);
+    var fracPart = absStr.slice(absStr.length - p.scale).replace(/0+$/, '');
+    return (p.neg ? '-' : '') + (fracPart ? (intPart + '.' + fracPart) : intPart);
   }
 
   function formatMoney(num) {
-    return roundMoney(num).toFixed(2);
+    return cleanNumberText(num);
   }
 
   function formatMoneyCompact(num) {
-    var r = roundMoney(num);
-    if (Math.abs(r - Math.round(r)) < 1e-6) {
-      return String(Math.round(r)) + '元整';
+    var exactStr = cleanNumberText(num);
+    if (exactStr.indexOf('.') === -1) {
+      return exactStr + '元整';
     }
-    return String(r) + '元';
+    return exactStr + '元';
+  }
+
+  /**
+   * 拆分兼容主车牌与挂车牌（支持 "粤A12345（粤A1234挂）" / "粤A12345(粤A1234挂)" / "粤A12345/粤A1234挂"）
+   */
+  function splitPlateNumbers(rawPlate, rawTrailer) {
+    var main = String(rawPlate || '').trim().toUpperCase();
+    var trailer = String(rawTrailer || '').trim().toUpperCase();
+    if (!trailer && main) {
+      var parenMatch = main.match(/^([^（(]+)[（(]([^）)]+)[)）]$/);
+      if (parenMatch) {
+        main = parenMatch[1].trim();
+        trailer = parenMatch[2].trim();
+      } else if (main.indexOf('/') !== -1) {
+        var slashParts = main.split('/');
+        main = slashParts[0].trim();
+        trailer = slashParts.slice(1).join('/').trim();
+      }
+    }
+    return { plateNo: main, trailerPlateNo: trailer };
+  }
+
+  /**
+   * 适配器：将 compensation.js 案件记录映射为 buildCaseDocData() 的标准 input 结构。
+   */
+  function adaptCompensationRecordToDocInput(record, overrides) {
+    var r = record || {};
+    var o = overrides || {};
+    var plates = splitPlateNumbers(
+      o.plateNo !== undefined ? o.plateNo : r.plateNo,
+      o.trailerPlateNo !== undefined ? o.trailerPlateNo : r.trailerPlateNo
+    );
+    var isOffSite = (o.vehicleSceneStatus !== undefined ? o.vehicleSceneStatus : r.vehicleSceneStatus) === 'offSite';
+    var scenePos = String(o.vehicleScenePos !== undefined ? o.vehicleScenePos : (r.vehicleScenePos || '')).trim();
+    var stationName = String(
+      o.movedToStationName !== undefined
+        ? o.movedToStationName
+        : (isOffSite ? (r.movedToStationName || r.stationName || scenePos) : '')
+    ).trim();
+    var stationFull = String(
+      o.stationLocationFull !== undefined
+        ? o.stationLocationFull
+        : (isOffSite ? (r.stationLocationFull || stationName) : '')
+    ).trim();
+    var postPosition = String(
+      o.postPosition !== undefined
+        ? o.postPosition
+        : (isOffSite ? (scenePos || ('事故发生后车辆已驶离至' + (stationName || '指定地点'))) : (scenePos || '事故发生后车辆停在紧急停车带'))
+    ).trim();
+
+    var rawItems = Array.isArray(o.damages)
+      ? o.damages
+      : (Array.isArray(r.items) ? r.items : []);
+    var damages = rawItems.map(function (it) {
+      var qtyVal = it.qty != null ? it.qty : (it.quantity != null ? it.quantity : 0);
+      var priceVal = it.price != null ? it.price : (it.unitPrice != null ? it.unitPrice : 0);
+      return {
+        name: it.name || it.itemName || '',
+        unit: it.unit || '',
+        qty: qtyVal,
+        price: priceVal,
+        amount: it.amount != null ? it.amount : (it.subtotal != null ? it.subtotal : undefined),
+        standard: it.standard || '1998',
+        remark: it.remark || it.spec || ''
+      };
+    });
+
+    return Object.assign({}, o, {
+      plateNo: plates.plateNo,
+      trailerPlateNo: plates.trailerPlateNo,
+      vehicleType: o.vehicleType !== undefined ? o.vehicleType : (r.vehicleType || ''),
+      accidentLocation: o.accidentLocation !== undefined
+        ? o.accidentLocation
+        : [r.direction || '', r.stake || ''].filter(Boolean).join(''),
+      movedToStationName: stationName,
+      stationLocationFull: stationFull,
+      postPosition: postPosition,
+      customInspectResultText: o.customInspectResultText !== undefined
+        ? String(o.customInspectResultText || '').trim()
+        : String(r.customInspectResultText || '').trim(),
+      adjustAmount: o.adjustAmount !== undefined ? o.adjustAmount : r.adjustAmount,
+      totalAmount: o.totalAmount !== undefined ? o.totalAmount : r.totalAmount,
+      rawTotal: o.rawTotal !== undefined ? o.rawTotal : r.rawTotal,
+      adjustNote: o.adjustNote !== undefined ? o.adjustNote : r.adjustNote,
+      damages: damages
+    });
   }
 
   /**
@@ -215,6 +393,21 @@
       if (backtrack > cursor + 4) {
         end = backtrack;
       }
+      // 避免把高频双字词从中间劈开
+      var protectedWords = ['路产', '公路', '车辆', '事故', '损坏', '高速', '方向', '车道', '人员', '一般', '发生', '驾驶', '防护'];
+      for (var wIdx = 0; wIdx < protectedWords.length; wIdx++) {
+        var word = protectedWords[wIdx];
+        if (end > cursor && end < src.length && src.slice(end - 1, end + 1) === word) {
+          end -= 1;
+          break;
+        }
+      }
+      // 避免下一行行首出现孤立标点（若当前切点后紧跟标点，将标点留在本行或回退 1 字）
+      if (end < src.length && /[，。；、：！？）)]/.test(src.charAt(end))) {
+        if (end + 1 <= src.length) {
+          end += 1;
+        }
+      }
       lines.push(src.slice(cursor, end));
       cursor = end;
     }
@@ -258,13 +451,19 @@
    */
   function buildCaseDocData(input, squadConfig) {
     var cfg = squadConfig || {};
-    var squadFullName = cfg.squadFullName || '';
+    var squadFullName = (
+      (input.squadFullName && String(input.squadFullName).trim()) ||
+      (cfg.squadFullName && String(cfg.squadFullName).trim()) ||
+      (cfg.name && String(cfg.name).trim()) ||
+      ''
+    );
     var defaultTitlePrefix = squadFullName;
 
     var caseYear = String(input.caseYear || (parseLocalDate(input.accidentTime) ? parseLocalDate(input.accidentTime).getFullYear() : '')).trim();
     var caseSeq = String(input.caseSeq || '').trim();
 
-    var fullPlate = formatFullPlate(input.plateNo, input.trailerPlateNo);
+    var splitPlates = splitPlateNumbers(input.plateNo, input.trailerPlateNo);
+    var fullPlate = formatFullPlate(splitPlates.plateNo, splitPlates.trailerPlateNo);
     var vehicleType = String(input.vehicleType || '').trim();
     var caseCause = fullPlate + vehicleType + '损坏公路路产案';
 
@@ -281,17 +480,37 @@
       : accidentLocation;
 
     var driverName = String(input.driverName || '').trim();
-    var isCompany = Boolean(input.companyName && String(input.companyName).trim() && String(input.companyName).trim() !== '无');
-    var companyName = isCompany ? String(input.companyName).trim() : '无';
+    var rawCompany = String(input.companyName || '').trim();
+    var isCompany = Boolean(
+      rawCompany &&
+      rawCompany !== '无' &&
+      (!driverName || rawCompany !== driverName)
+    );
+    var companyName = isCompany ? rawCompany : '无';
     var legalRep = isCompany ? (String(input.legalRep || '').trim() || '无') : '无';
-    var driverUnitTitle = isCompany ? (companyName + '司机') : '个体司机';
+    var driverUnitTitle = input.driverUnitTitle && String(input.driverUnitTitle).trim()
+      ? String(input.driverUnitTitle).trim()
+      : (isCompany ? (companyName + '司机') : '司机');
 
     var officer1 = input.officer1 || {};
     var officer2 = input.officer2 || {};
     var officer1Name = String(officer1.name || '').trim();
-    var officer1Title = officer1.title || (defaultTitlePrefix + (officer1.role || '路政员'));
     var officer2Name = String(officer2.name || '').trim();
-    var officer2Title = officer2.title || (defaultTitlePrefix + (officer2.role || '路政员'));
+
+    function formatOfficerTitle(officerObj) {
+      var rawTitle = String(officerObj.title || officerObj.role || '路政员').trim() || '路政员';
+      if (
+        defaultTitlePrefix &&
+        rawTitle.indexOf(defaultTitlePrefix) === -1 &&
+        !/(?:公司|大队|中队)/.test(rawTitle)
+      ) {
+        return defaultTitlePrefix + rawTitle;
+      }
+      return rawTitle;
+    }
+
+    var officer1Title = formatOfficerTitle(officer1);
+    var officer2Title = formatOfficerTitle(officer2);
 
     var inquirerIdx = input.inquirerIndex === 2 ? 2 : 1;
     var recorderIdx = input.recorderIndex === 1 ? 1 : 2;
@@ -299,44 +518,88 @@
     var recorderName = recorderIdx === 1 ? officer1Name : officer2Name;
     var recorderTitle = recorderIdx === 1 ? officer1Title : officer2Title;
 
-    // 损毁路产明细计算（单数据源）
+    // 损毁路产明细计算（单数据源，BigInt 精确乘加，严禁中间截断或 .toFixed(2)）
+    var dimAllowed = ['×', 'X', 'x', '*'];
+    var dimMulSym = (input.dimensionMultiplySymbol && dimAllowed.indexOf(input.dimensionMultiplySymbol) !== -1)
+      ? input.dimensionMultiplySymbol
+      : ((cfg.dimensionMultiplySymbol && dimAllowed.indexOf(cfg.dimensionMultiplySymbol) !== -1)
+        ? cfg.dimensionMultiplySymbol
+        : '×');
     var damages = Array.isArray(input.damages) ? input.damages : [];
-    var totalAmount = 0;
+    var subtotalStrs = [];
     var inspectDamageParts = [];
     var closeDamageParts = [];
 
     for (var i = 0; i < damages.length; i++) {
       var item = damages[i];
-      var qty = Number(item.qty) || 0;
-      var price = Number(item.price) || 0;
-      var amount = item.amount != null ? roundMoney(item.amount) : roundMoney(qty * price);
-      totalAmount = roundMoney(totalAmount + amount);
+      var qtyRaw = item.qty != null ? item.qty : 0;
+      var priceRaw = item.price != null ? item.price : 0;
+      var amountStr = item.amount != null ? cleanNumberText(item.amount) : exactMulStr(qtyRaw, priceRaw);
+      subtotalStrs.push(amountStr);
 
-      var qtyStr = cleanNumberText(qty);
+      var qtyStr = cleanNumberText(qtyRaw);
       var unitStr = String(item.unit || '').trim();
       var nameStr = String(item.name || '').trim();
-      var specNote = item.remark ? '（' + String(item.remark).trim() + '）' : '';
+      var specText = '';
+      if (item.remark) {
+        specText = String(item.remark).trim().replace(/(\d)\s*[×Xx*]\s*(\d)/g, '$1' + dimMulSym + '$2');
+      } else {
+        var dimParts = [];
+        if (Number(item.length) > 0) dimParts.push('长' + cleanNumberText(item.length) + '米');
+        if (Number(item.width) > 0) dimParts.push('宽' + cleanNumberText(item.width) + '米');
+        if (Number(item.height) > 0) dimParts.push('高' + cleanNumberText(item.height) + '米');
+        if (dimParts.length > 0) specText = dimParts.join(dimMulSym);
+      }
+      var specNote = specText ? '（' + specText + '）' : '';
 
       inspectDamageParts.push(nameStr + qtyStr + unitStr + specNote);
-      closeDamageParts.push(nameStr + qtyStr + unitStr + specNote + '（' + cleanNumberText(price) + '元/' + unitStr + '）');
+      closeDamageParts.push(nameStr + qtyStr + unitStr + specNote + '（' + cleanNumberText(priceRaw) + '元/' + unitStr + '）');
     }
 
+    var rawTotalStr = exactAddStr(subtotalStrs);
+    var hasAdjDelta = input.adjustAmount !== undefined && input.adjustAmount !== null &&
+      String(input.adjustAmount).trim() !== '' && cleanNumberText(input.adjustAmount) !== '0';
+    var hasFinalOverride = input.totalAmount !== undefined && input.totalAmount !== null &&
+      String(input.totalAmount).trim() !== '';
+    var totalAmountStr = rawTotalStr;
+    if (hasFinalOverride && (hasAdjDelta || cleanNumberText(input.totalAmount) !== rawTotalStr)) {
+      totalAmountStr = cleanNumberText(input.totalAmount);
+    } else if (hasAdjDelta) {
+      totalAmountStr = exactAddStr([rawTotalStr, input.adjustAmount]);
+    }
+    var totalAmount = Number(totalAmountStr);
     var inspectDamageText = inspectDamageParts.join('、');
     var closeDamageText = closeDamageParts.join('、');
-    var totalAmountNum = formatMoney(totalAmount);
+    var totalAmountNum = totalAmountStr;
 
     // 事故事实句
     var causeReason = String(input.causeReason || '因驾驶不当撞向右侧防护栏发生交通事故').trim();
-    var postPosition = String(input.postPosition || '事故发生后车辆停在紧急停车带').trim();
+    var rawPostPos = String(input.postPosition || '停在紧急停车带').trim();
+    var postPosition = rawPostPos;
+    if (/^事故发生后/.test(rawPostPos)) {
+      postPosition = rawPostPos;
+    } else if (/^车辆/.test(rawPostPos)) {
+      postPosition = '事故发生后' + rawPostPos;
+    } else {
+      postPosition = '事故发生后车辆' + rawPostPos;
+    }
     var casualtyText = String(input.casualtyText || '无人员伤亡').trim();
     var vehicleDamageText = String(input.vehicleDamageText || '车辆一般损坏').trim();
 
+    var highwayPrefix = String(input.highwayPrefix || cfg.highwayPrefix || cfg.highwayName || '').trim();
+    var inquiryAccidentLoc = accidentLocation;
+    if (highwayPrefix && inquiryAccidentLoc && inquiryAccidentLoc.indexOf(highwayPrefix) === -1) {
+      inquiryAccidentLoc = highwayPrefix + inquiryAccidentLoc;
+    }
+
     var coreFact = '于' + accidentTimeCN + '驾驶' + fullPlate + vehicleType +
-      '行至' + accidentLocation + '，' + causeReason + '导致损坏公路路产，' +
+      '行至' + inquiryAccidentLoc + '，' + causeReason + '导致损坏公路路产，' +
       postPosition;
 
-    var inspectResultText = '当事人' + driverName + coreFact + '，现场' + casualtyText +
+    var autoInspectResultText = '当事人' + driverName + coreFact + '，现场' + casualtyText +
       '，' + vehicleDamageText + '，经与当事人现场勘查，损坏路产如下：' + inspectDamageText + '。';
+    var customInspect = String(input.customInspectResultText || '').trim();
+    var inspectResultText = customInspect || autoInspectResultText;
 
     var legal = buildLegalBasis(damages, cfg.maintenanceContractName || input.maintenanceContractName);
 
@@ -344,10 +607,12 @@
       '，当事人应当依法承担民事责任，拟责令其赔偿路产损失费共计' + totalAmountNum + '元。';
 
     var closeDecisionText = '当事人' + driverName + '赔（补）偿损坏' + closeDamageText +
-      '，合计金额' + formatMoneyCompact(totalAmount) + '。';
+      '，合计金额' + formatMoneyCompact(totalAmountStr) + '。';
 
-    // 询问笔录第1答（第一人称，拆为3行）
-    var inquiryA1Full = '明白，我' + coreFact + '。';
+    // 询问笔录第1答（第一人称，含车损描述，拆为3行）
+    var inquiryA1Full = '明白，我' + coreFact +
+      (vehicleDamageText && coreFact.indexOf(vehicleDamageText) === -1 ? '，' + vehicleDamageText : '') +
+      '。';
     var inquiryA1Lines = splitTextByLines(inquiryA1Full, [32, 35, 999]);
 
     var timeCheck = validateTimeChain({
@@ -429,6 +694,7 @@
         totalAmount: totalAmount,
         damageCount: damages.length,
         legalStandard: legal.standardText,
+        dimensionMultiplySymbol: dimMulSym,
         // 兼容模板中的 {&photo01} 与 {%photo01}
         photoTagAliases: {
           photo01: ['{&photo01}', '{&amp;photo01}', '{%photo01}'],
@@ -442,6 +708,11 @@
 
   return {
     buildCaseDocData: buildCaseDocData,
+    adaptCompensationRecordToDocInput: adaptCompensationRecordToDocInput,
+    splitPlateNumbers: splitPlateNumbers,
+    exactMul: exactMul,
+    exactAdd: exactAdd,
+    cleanNumberText: cleanNumberText,
     validateTimeChain: validateTimeChain,
     inferVehicleRegion: inferVehicleRegion,
     formatFullPlate: formatFullPlate,
