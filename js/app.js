@@ -1211,6 +1211,12 @@
       }));
     }
 
+    if (App.CustomDB?.openPatrolStationLibrary && App.PatrolRouteUI?.getPatrolStations) {
+      tabBiz.appendChild(makeCompactSettingsRow("巡查站点与专项库", "站点描述、收费站动作、检查时长与区间专项", function () {
+        App.CustomDB.openPatrolStationLibrary();
+      }));
+    }
+
     // 路段特征库入口（紧凑列表行）
     if (App.RoadFeaturesUI && typeof App.RoadFeaturesUI.openManagerModal === "function") {
       tabBiz.appendChild(makeCompactSettingsRow("路段特征库", "弯道 · 下坡 · 积水与重点观察区间", function () {

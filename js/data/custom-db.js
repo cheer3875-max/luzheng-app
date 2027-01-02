@@ -3696,6 +3696,297 @@
     return Array.from(progress.values());
   }
 
+  function openPatrolStationLibrary() {
+    var route = App.PatrolRouteUI;
+    var scope = getStationRuleScope();
+    var stations = route.getPatrolStations(scope);
+    var stationById = new Map(stations.map(function (station) { return [station.id, station]; }));
+    var body = document.createElement("div");
+    body.className = "section-stack";
+    var tabs = document.createElement("div");
+    tabs.className = "badge-row";
+    tabs.setAttribute("role", "tablist");
+    tabs.setAttribute("aria-label", "巡查站点与专项库");
+    var stationPanel = document.createElement("div");
+    var taskPanel = document.createElement("div");
+    var editingStationId = "";
+    var editingTask = null;
+    var tabItems = [
+      { label: "站点参数与收费站", panel: stationPanel, id: "patrol-library-stations" },
+      { label: "站点间专项工作", panel: taskPanel, id: "patrol-library-tasks" }
+    ];
+
+    function button(text, className, onClick) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = className;
+      btn.textContent = text;
+      btn.addEventListener("click", onClick);
+      return btn;
+    }
+
+    function field(parent, label, input) {
+      var wrap = document.createElement("label");
+      wrap.className = "form-group";
+      var text = document.createElement("span");
+      text.className = "form-label";
+      text.textContent = label;
+      wrap.append(text, input);
+      parent.appendChild(wrap);
+      return input;
+    }
+
+    function control(tag, value) {
+      var input = document.createElement(tag);
+      input.className = "form-control";
+      if (value != null) input.value = String(value);
+      return input;
+    }
+
+    function addOption(select, value, label) {
+      var option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      select.appendChild(option);
+    }
+
+    function checkbox(label, checked, parent) {
+      var input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = checked;
+      var wrap = document.createElement("label");
+      wrap.append(input, " " + label);
+      parent.appendChild(wrap);
+      return input;
+    }
+
+    function actionRow(parent) {
+      var row = document.createElement("div");
+      row.className = "badge-row";
+      parent.appendChild(row);
+      return row;
+    }
+
+    function onSaved(message, result, onSuccess) {
+      if (!result) {
+        App.UI.showToast("保存失败，请重试", "error");
+        return;
+      }
+      onSuccess();
+      App.UI.showToast(message, "success");
+      App.renderCurrentTab?.();
+    }
+
+    function renderStationEditor(parent, station) {
+      var settings = route.getPatrolStationSettings(station, scope);
+      var rule = getStationRule(station.name, "toll_gate", scope);
+      var desc = field(parent, "默认描述", control("textarea", settings.defaultDesc));
+      desc.rows = 2;
+      desc.placeholder = "留空时沿用系统原有文案";
+      function minutes(label, value) {
+        var input = control("input", value);
+        input.type = "text";
+        input.inputMode = "numeric";
+        input.placeholder = "留空时沿用原默认时长";
+        input.addEventListener("wheel", function (event) { event.preventDefault(); }, { passive: false });
+        return field(parent, label, input);
+      }
+      var service = station.nodeType === "service_area"
+        ? minutes("服务区默认时长（分钟）", settings.serviceAreaDurationMin) : null;
+      var overload = minutes("拒超默认时长（分钟）", settings.overloadDurationMin);
+      var enabled = control("select");
+      addOption(enabled, "", "沿用站点类型");
+      addOption(enabled, "on", "启用");
+      addOption(enabled, "off", "停用");
+      enabled.value = settings.tollActions.enabled == null ? "" : settings.tollActions.enabled ? "on" : "off";
+      field(parent, "收费站功能", enabled);
+
+      var actionList = document.createElement("div");
+      actionList.className = "section-stack";
+      parent.appendChild(actionList);
+      var inherited = getStationActionIds(rule);
+      var order = settings.tollActions.order?.slice() ?? null;
+      var labels = new Map(actionTemplates.filter(function (tpl) { return tpl.id !== "service_area_check"; })
+        .map(function (tpl) { return [tpl.id, tpl.label]; }));
+      function renderActions(focusId) {
+        var focusTarget;
+        actionList.textContent = "";
+        actionList.hidden = enabled.value === "off" || (!enabled.value && station.nodeType !== "toll_gate");
+        if (actionList.hidden) return;
+        var selected = (order ?? inherited).filter(function (id) { return labels.has(id); });
+        var visible = selected.concat(Array.from(labels.keys()).filter(function (id) { return !selected.includes(id); }));
+        visible.forEach(function (id) {
+          var index = selected.indexOf(id);
+          var row = actionRow(actionList);
+          var check = checkbox(labels.get(id), index >= 0, row);
+          if (id === focusId) focusTarget = check;
+          check.addEventListener("change", function () {
+            order = check.checked ? selected.concat(id) : selected.filter(function (key) { return key !== id; });
+            renderActions(id);
+          });
+          if (index < 0) return;
+          [-1, 1].forEach(function (delta) {
+            var target = index + delta;
+            var move = button(delta < 0 ? "上移" : "下移", "btn btn-sm btn-outline", function () {
+              order = selected.slice();
+              [order[index], order[target]] = [order[target], order[index]];
+              renderActions(id);
+            });
+            move.setAttribute("aria-label", (delta < 0 ? "上移" : "下移") + labels.get(id));
+            move.disabled = target < 0 || target >= selected.length;
+            row.appendChild(move);
+          });
+        });
+        focusTarget?.focus();
+      }
+      enabled.addEventListener("change", function () { renderActions(); });
+      renderActions();
+
+      var actions = actionRow(parent);
+      actions.appendChild(button("保存站点", "btn btn-sm btn-primary", function () {
+        var serviceValue = service?.value.trim() || "";
+        var overloadValue = overload.value.trim();
+        var serviceMin = parseServiceAreaDuration(serviceValue);
+        var overloadMin = parseServiceAreaDuration(overloadValue);
+        if ((serviceValue && serviceMin === null) || (overloadValue && overloadMin === null)) {
+          App.UI.showToast(SERVICE_AREA_DURATION_HINT, "warning");
+          (serviceValue && serviceMin === null ? service : overload).focus();
+          return;
+        }
+        onSaved("站点参数已保存", savePatrolStationParams(station.id, {
+          defaultDesc: desc.value,
+          serviceAreaDurationMin: serviceMin,
+          overloadDurationMin: overloadMin,
+          tollActions: { enabled: enabled.value ? enabled.value === "on" : null, order: order }
+        }, scope), renderStations);
+      }));
+      actions.appendChild(button("恢复默认", "btn btn-sm btn-outline", function () {
+        onSaved("已恢复站点默认设置", resetPatrolStationParams(station.id, scope), renderStations);
+      }));
+    }
+
+    function renderStations() {
+      stationPanel.textContent = "";
+      if (!stations.length) {
+        stationPanel.appendChild(App.UI.createEmptyState("当前中队暂无巡查站点", "请先配置巡查路线或站点。"));
+        return;
+      }
+      stations.forEach(function (station) {
+        var card = document.createElement("div");
+        card.className = "card section-stack";
+        var open = station.id === editingStationId;
+        var heading = button(station.name, "btn btn-sm btn-outline", function () {
+          editingStationId = open ? "" : station.id;
+          renderStations();
+        });
+        heading.setAttribute("aria-expanded", String(open));
+        card.appendChild(heading);
+        if (open) renderStationEditor(card, station);
+        stationPanel.appendChild(card);
+      });
+    }
+
+    function stationSelect(parent, label, value) {
+      var select = control("select");
+      addOption(select, "", "请选择站点");
+      stations.forEach(function (station) {
+        var line = station.lineCode || station.lineId;
+        addOption(select, station.id, station.name + (line ? "（" + line + "）" : ""));
+      });
+      select.value = stationById.has(value) ? value : "";
+      return field(parent, label, select);
+    }
+
+    function renderTaskEditor(parent, task) {
+      var from = stationSelect(parent, "起始站点", task.fromStationId);
+      var to = stationSelect(parent, "结束站点", task.toStationId);
+      var twoWay = checkbox("双向生效", task.bidirectional !== false, parent);
+      var title = field(parent, "专项名称", control("input", task.title));
+      var desc = field(parent, "默认说明", control("textarea", task.defaultDesc));
+      desc.rows = 2;
+      var actions = actionRow(parent);
+      actions.appendChild(button("保存专项", "btn btn-sm btn-primary", function () {
+        if (!from.value || !to.value || from.value === to.value || !title.value.trim()) {
+          App.UI.showToast("请选择两个不同的站点并填写专项名称", "warning");
+          return;
+        }
+        onSaved("专项工作已保存", saveSegmentTask({
+          id: task.id, fromStationId: from.value, toStationId: to.value,
+          bidirectional: twoWay.checked, title: title.value, defaultDesc: desc.value, enabled: task.enabled !== false
+        }, scope), function () { editingTask = null; renderTasks(); });
+      }));
+      actions.appendChild(button("取消", "btn btn-sm btn-outline", function () { editingTask = null; renderTasks(); }));
+    }
+
+    function renderTasks() {
+      taskPanel.textContent = "";
+      var add = button("新增专项", "btn btn-sm btn-primary", function () { editingTask = {}; renderTasks(); });
+      add.disabled = stations.length < 2;
+      taskPanel.appendChild(add);
+      var tasks = getSegmentTasks(scope);
+      if (!tasks.length && !editingTask) {
+        taskPanel.appendChild(App.UI.createEmptyState("暂无站点间专项工作",
+          add.disabled ? "配置至少两个站点后即可新增专项。" : "选择起止站点，设置巡查途中要完成的工作。"));
+      }
+      if (editingTask && !editingTask.id) {
+        var form = document.createElement("div");
+        form.className = "card section-stack";
+        renderTaskEditor(form, editingTask);
+        taskPanel.appendChild(form);
+      }
+      tasks.forEach(function (task) {
+        var card = document.createElement("div");
+        card.className = "card section-stack";
+        var title = document.createElement("strong");
+        title.textContent = task.title;
+        var path = document.createElement("small");
+        path.className = "text-muted";
+        path.textContent = (stationById.get(task.fromStationId)?.name || "未配置站点") +
+          (task.bidirectional ? " ↔ " : " → ") + (stationById.get(task.toStationId)?.name || "未配置站点") +
+          (task.enabled ? " · 已启用" : " · 已停用");
+        card.append(title, path);
+        if (editingTask?.id === task.id) renderTaskEditor(card, task);
+        else {
+          var actions = actionRow(card);
+          actions.appendChild(button("编辑", "btn btn-sm btn-outline", function () { editingTask = task; renderTasks(); }));
+          actions.appendChild(button(task.enabled ? "停用" : "启用", "btn btn-sm btn-outline", function () {
+            onSaved(task.enabled ? "专项已停用" : "专项已启用",
+              saveSegmentTask(Object.assign({}, task, { enabled: !task.enabled }), scope), renderTasks);
+          }));
+          actions.appendChild(button("删除", "btn btn-sm btn-outline", async function () {
+            if (!await App.UI.confirmDialog("删除专项工作", "确定删除「" + task.title + "」？", { danger: true })) return;
+            onSaved("专项已删除", deleteSegmentTask(task.id, scope), renderTasks);
+          }));
+        }
+        taskPanel.appendChild(card);
+      });
+    }
+
+    function activate(index) {
+      tabItems.forEach(function (item, i) {
+        item.panel.hidden = index !== i;
+        item.button.className = index === i ? "btn btn-sm btn-primary" : "btn btn-sm btn-outline";
+        item.button.setAttribute("aria-selected", String(index === i));
+      });
+    }
+    tabItems.forEach(function (item, i) {
+      item.button = button(item.label, "", function () { activate(i); });
+      item.button.id = item.id + "-tab";
+      item.button.setAttribute("role", "tab");
+      item.button.setAttribute("aria-controls", item.id);
+      item.panel.id = item.id;
+      item.panel.className = "section-stack";
+      item.panel.setAttribute("role", "tabpanel");
+      item.panel.setAttribute("aria-labelledby", item.button.id);
+      tabs.appendChild(item.button);
+    });
+    body.append(tabs, stationPanel, taskPanel);
+    renderStations();
+    renderTasks();
+    activate(0);
+    App.UI.openModal({ title: "巡查站点与专项库", bodyEl: body });
+  }
+
   function getStationRuleScope(scope) {
     var project = App.ProjectConfig;
     var active = project && project.getScopeFilter ? project.getScopeFilter() : {};
@@ -3865,6 +4156,7 @@
     getRoadFeatureZones: getRoadFeatureZones,
     getStakeAnchors: getStakeAnchors,
     getDriverClaims: getDriverClaims,
+    openPatrolStationLibrary: openPatrolStationLibrary,
     getPatrolStationParams: getPatrolStationParams,
     savePatrolStationParams: savePatrolStationParams,
     resetPatrolStationParams: resetPatrolStationParams,

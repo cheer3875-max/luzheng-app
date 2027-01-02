@@ -79,3 +79,83 @@ db.mergePayload({ patrolRouteRuns: [{ ...legacy.patrolRouteRuns[0], updatedAt: 1
 assert.equal(db.getPatrolRouteRuns()[0].segmentTaskProgress[0].completed, false);
 assert.equal(db.getPatrolRouteRuns()[0].segmentTaskProgress[0].note, "复查");
 console.log("PASS: 巡查站点默认值、专项备份和墓碑、旧趟次读写、异构项目隔离");
+
+async function testLibraryModal() {
+  const { CustomDB: db, PatrolRouteUI: route, ProjectConfig: projects } = window.LuzhengApp;
+  function check(value, message) { if (!value) throw new Error(message); }
+  function click(label, root = document) {
+    const button = Array.from(root.querySelectorAll("button")).find(element => element.textContent === label && !element.disabled);
+    check(button && !button.disabled, "找不到可操作按钮 " + label);
+    button.click();
+  }
+  function field(label) {
+    const node = Array.from(document.querySelectorAll("label")).find(element => element.firstChild?.textContent === label);
+    check(node, "找不到字段 " + label);
+    return node.querySelector("input, select, textarea");
+  }
+  const initial = route.getPatrolStations();
+  const service = initial.find(station => station.nodeType === "service_area");
+  check(service && initial.some(station => station.nodeType === "toll_gate"), "二广默认路线站点");
+  check(new Set(initial.map(station => station.name)).size === initial.length, "正反向模板去重");
+  db.openPatrolStationLibrary();
+  click(service.name);
+  field("默认描述").value = "前往停车区检查";
+  field("服务区默认时长（分钟）").value = "20";
+  field("拒超默认时长（分钟）").value = "8";
+  const toggle = field("收费站功能");
+  toggle.value = "on";
+  toggle.dispatchEvent(new Event("change"));
+  click("上移");
+  click("保存站点");
+  const saved = db.getPatrolStationParams(service.id);
+  check(saved.defaultDesc === "前往停车区检查" && saved.serviceAreaDurationMin === 20 &&
+    saved.overloadDurationMin === 8 && saved.tollActions.enabled && saved.tollActions.order[0] === "refuse_overload", "站点表单和动作排序保存");
+  click("恢复默认");
+  check(!db.getPatrolStationParams(service.id).defaultDesc, "恢复默认");
+
+  click("站点间专项工作");
+  click("新增专项");
+  field("起始站点").value = initial[0].id;
+  field("结束站点").value = initial[1].id;
+  field("专项名称").value = "重点复查";
+  field("默认说明").value = "记录检查结果";
+  click("保存专项");
+  const [task] = db.getSegmentTasks();
+  check(task.title === "重点复查" && task.defaultDesc === "记录检查结果" && task.bidirectional, "新增专项");
+  click("停用");
+  check(!db.getSegmentTasks()[0].enabled, "停用专项");
+  click("编辑");
+  field("专项名称").value = "复查护栏";
+  click("保存专项");
+  click("启用");
+  check(db.getSegmentTasks()[0].enabled && db.getSegmentTasks()[0].title === "复查护栏", "编辑及启用专项");
+  click("删除");
+  click("确认");
+  await new Promise(resolve => setTimeout(resolve, 0));
+  check(db.getSegmentTasks().length === 0, "删除专项");
+  click("×");
+
+  const getActive = projects.getActiveProjectContext;
+  const getScope = projects.getScopeFilter;
+  const other = {
+    orgId: "o", projectId: "p", featureFlags: { hasServiceArea: false },
+    squads: [{ squadId: "s", stations: [
+      { id: "one", name: "北连接口", lineCode: "L1", defaultDesc: "检查北口" },
+      { id: "two", name: "北连接口", lineCode: "L2" },
+      { id: "sa", name: "仅测试服务区", nodeType: "service_area" }
+    ] }]
+  };
+  projects.getActiveProjectContext = () => getActive(other);
+  projects.getScopeFilter = () => getScope(other);
+  const next = route.getPatrolStations();
+  check(next.length === 2 && next.every(station => station.name === "北连接口"), "异构配置中同名异线站点隔离");
+  check(route.getPatrolStationSettings(next[0]).defaultDesc === "检查北口", "配置站点的描述默认值");
+  check(!db.getSegmentTasks().length, "专项按当前中队加载");
+}
+
+require("./test-vms-export.cjs").runBrowserTest({
+  scriptPaths: ["js/utils.js", "js/ui.js", "js/config/project-config.js", "js/data/custom-db.js", "js/modules/patrol-route-ui.js"],
+  body: '<div id="modal-root"></div>',
+  test: testLibraryModal
+}).then(() => console.log("PASS: 站点专项库弹窗、动作排序、专项增改启停及删除"))
+  .catch(error => { console.error(error); process.exitCode = 1; });

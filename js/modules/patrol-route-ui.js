@@ -3713,6 +3713,91 @@
     return config && typeof config.getScopeFilter === "function" ? config.getScopeFilter() : { squadId: getCurrentSquadId() };
   }
 
+  function patrolStationType(node) {
+    return node.entryType || node.nodeType || node.type || "toll_gate";
+  }
+
+  function patrolStationLine(node) {
+    return String(node.lineCode || node.lineId || "").trim().toUpperCase();
+  }
+
+  function patrolStationNameKey(node) {
+    return patrolStationType(node) === "toll_gate" ? normalizeStationKey(node.name) : String(node.name || "").trim();
+  }
+
+  /** 同一物理站点可在不同巡查模板中使用不同 nodeId，配置中的 stationId 优先。 */
+  function getPatrolStationId(node, stations) {
+    if (!node || !node.name) return "";
+    if (node.stationId) return String(node.stationId).trim();
+    var type = patrolStationType(node);
+    var line = patrolStationLine(node);
+    var key = patrolStationNameKey(node);
+    var matches = (stations || []).filter(function (station) {
+      return patrolStationType(station) === type && patrolStationNameKey(station) === key &&
+        (!line || !patrolStationLine(station) || patrolStationLine(station) === line);
+    });
+    var exact = matches.find(function (station) { return line && patrolStationLine(station) === line; });
+    if (exact) return exact.id;
+    if (matches.length === 1) return matches[0].id;
+    return JSON.stringify([type, line, key]);
+  }
+
+  /** 汇总当前作用域的配置站点和路线站点，保留同名异线路站点。 */
+  function getPatrolStations(scopeArg) {
+    var scope = scopeArg || getPatrolRunScope();
+    var project = App.ProjectConfig;
+    var context = project?.getActiveProjectContext?.(undefined, scope.squadId);
+    var config = context?.config || {};
+    var squad = context?.activeSquad || {};
+    var matchesScope = function (record) {
+      return typeof project?.matchesScope === "function" ? project.matchesScope(record, scope) :
+        (!record.squadId || record.squadId === scope.squadId);
+    };
+    var templates = loadTemplates().filter(matchesScope);
+    var directions = getPatrolDirectionConfig(scope);
+    if (matchesLegacyPatrolCorridor(directions)) {
+      [1, -1].forEach(function (side) {
+        if (!templates.some(function (template) {
+          return patrolDirectionSide(directions, template.nodes?.[0]?.outDirection) === side;
+        })) templates.push(buildExampleTemplate(side > 0 ? "gz_first" : "gx_first", scope.squadId));
+      });
+    }
+
+    var stations = new Map();
+    function add(node, configured) {
+      if (!node || !node.name || !matchesScope(node)) return;
+      var type = patrolStationType(node);
+      if (type === "service_area" && config.featureFlags?.hasServiceArea === false) return;
+      if (!["base", "toll_gate", "service_area"].includes(type)) return;
+      var id = configured && (node.stationId || node.id);
+      if (!id) id = getPatrolStationId(node, Array.from(stations.values()));
+      if (id && !stations.has(id)) stations.set(id, Object.assign({}, node, { id: id, nodeType: type }));
+    }
+    [squad.stations, config.stations].forEach(function (list) {
+      if (Array.isArray(list)) list.forEach(function (node) { add(node, true); });
+    });
+    templates.forEach(function (template) { (template.nodes || []).forEach(function (node) { add(node, false); }); });
+    (App.CustomDB?.getTollGateRules?.(scope) || []).forEach(function (rule) {
+      if (rule.squadId && rule.squadId === scope.squadId) add(rule, false);
+    });
+    return Array.from(stations.values());
+  }
+
+  function getPatrolStationSettings(station, scope) {
+    var db = App.CustomDB;
+    var saved = db?.getPatrolStationParams?.(station.id, scope);
+    if (saved?.updatedAt) return saved;
+    return {
+      defaultDesc: typeof station.defaultDesc === "string" ? station.defaultDesc : "",
+      serviceAreaDurationMin: db?.parseServiceAreaDuration(station.serviceAreaDurationMin) ?? null,
+      overloadDurationMin: db?.parseServiceAreaDuration(station.overloadDurationMin) ?? null,
+      tollActions: {
+        enabled: station.tollActions?.enabled ?? null,
+        order: Array.isArray(station.tollActions?.order) ? station.tollActions.order : null
+      }
+    };
+  }
+
   function getActivePatrolShiftContext() {
     var shiftStats = App.Modules && App.Modules["shift-stats"];
     return shiftStats && typeof shiftStats.getActivePatrolShiftContext === "function" ? shiftStats.getActivePatrolShiftContext() : null;
@@ -6953,6 +7038,9 @@
   }
 
   App.PatrolRouteUI = {
+    getPatrolStations: getPatrolStations,
+    getPatrolStationId: getPatrolStationId,
+    getPatrolStationSettings: getPatrolStationSettings,
     getShiftTripStatusSummary: getShiftTripStatusSummary,
     getActivePatrolDirection: getActivePatrolDirection,
     getDepartureOptions: getDepartureOptions,
