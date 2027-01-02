@@ -12899,15 +12899,18 @@ body::before,
   box-shadow: none;
 }
 
-/* 彻底清除文件通知与事件跟踪筛选区外层细线框 */
+/* 彻底清除文件通知与事件跟踪筛选区外层细线框（含 .card 第 520 行继承的 outline） */
 .card.study-filter-card,
 [data-theme="dark"] .card.study-filter-card,
+.card.issue-filter-card,
+[data-theme="dark"] .card.issue-filter-card,
 .issues-page .card:has(.issue-search-input),
 [data-theme="dark"] .issues-page .card:has(.issue-search-input),
 .issues-page .card:has(.chip-scroll-x),
 [data-theme="dark"] .issues-page .card:has(.chip-scroll-x) {
   background: transparent !important;
   border: none !important;
+  outline: none !important;
   border-radius: 0 !important;
   padding: 0 !important;
   box-shadow: none !important;
@@ -12922,9 +12925,18 @@ body::before,
 [data-theme="dark"] #main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .card:has(.search-row) {
   background: transparent;
   border: none;
+  outline: none;
   border-radius: 0;
   padding: 0;
   box-shadow: none;
+}
+
+/* 清除 .routine-item（第 1344 行）与设置页 .modal-body .card 继承的 outline */
+.routine-item,
+[data-theme="dark"] .routine-item,
+.modal-body .card,
+[data-theme="dark"] .modal-body .card {
+  outline: none;
 }
 
 /* 4. 接班页去多余外层套娃框与虚线分隔 */
