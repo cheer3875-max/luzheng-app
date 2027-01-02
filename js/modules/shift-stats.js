@@ -5069,6 +5069,8 @@
         });
       }
 
+      App.Modules?.["vms-inspection"]?.appendShiftReminder(rightWrap, current, weekdayInfo.label.replace("星期", "周"));
+
       if (current.shiftKey === "middle") {
         const auditInlineBtn = document.createElement("button");
         auditInlineBtn.type = "button";

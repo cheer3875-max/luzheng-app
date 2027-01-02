@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.172";
+  const APP_VERSION = "v2.6.173";
   const CHANGELOG = [
+    {
+      version: "v2.6.173",
+      date: "2027-01-02",
+      type: "patch",
+      major: false,
+      items: [
+        "情报板点位和提醒班次可按中队配置，班次状态栏支持查看进度并直接打卡。",
+        "巡查时间轴摘要右上角提供更多操作，非提醒班次也可从菜单补查情报板。"
+      ]
+    },
     {
       version: "v2.6.172",
       date: "2027-01-02",

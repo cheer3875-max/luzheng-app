@@ -8561,6 +8561,36 @@ body.sat-body-lock {
   border-color: currentColor;
 }
 
+.vms-shift-capsule.chip-btn,
+.vms-shift-notice {
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+.vms-shift-capsule.chip-btn,
+.vms-shift-notice > button {
+  min-height: 44px;
+}
+
+.vms-shift-capsule.chip-btn.is-complete {
+  border-color: currentColor;
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.vms-shift-notice {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 8px;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: var(--radius-md);
+}
+
 .vms-inline {
   margin-top: 8px;
   border: 1px solid var(--border);
@@ -8793,12 +8823,6 @@ body.sat-body-lock {
   border: 1px solid var(--border);
   background: var(--bg-card);
 }
-.pr-acc-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
 .pr-status-tag {
   display: inline-flex;
   align-items: center;
@@ -8832,6 +8856,12 @@ body.sat-body-lock {
 .pr-more-menu > summary::-webkit-details-marker {
   display: none;
 }
+.pr-more-menu.btn {
+  min-height: 44px;
+  min-width: 44px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 .pr-more-panel {
   position: absolute;
   right: 0;
@@ -8846,6 +8876,15 @@ body.sat-body-lock {
   background: var(--bg-card);
   box-shadow: 0 8px 20px rgba(15, 23, 42, 0.22);
 }
+.pr-more-panel.is-portal {
+  position: fixed;
+  right: auto;
+  width: max-content;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow: auto;
+  z-index: 110;
+}
 .pr-more-item {
   text-align: left;
   border: 0;
@@ -8856,6 +8895,11 @@ body.sat-body-lock {
   border-radius: 7px;
   cursor: pointer;
   white-space: nowrap;
+}
+.is-portal > .pr-more-item {
+  min-height: 44px;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .pr-more-item:hover {
   background: rgba(56, 189, 248, 0.12);
@@ -9500,14 +9544,14 @@ body.sat-body-lock {
 .patrol-dot-summary-row {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
   gap: 8px;
   margin-bottom: 6px;
-  flex-wrap: wrap;
 }
 .patrol-dot-summary-row .patrol-dot-summary {
   margin-bottom: 0;
-  flex: 1 1 180px;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .patrol-prog-pill {
   display: inline-flex;

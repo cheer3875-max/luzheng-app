@@ -3850,6 +3850,68 @@
     return Boolean(App.CustomDB.savePatrolRouteRun(run));
   }
 
+  var closeOpenPatrolMore = null;
+
+  function bindPatrolMore(trigger, panel) {
+    var cleanup;
+    var observer;
+    var viewport = global.visualViewport;
+    function close(restoreFocus) {
+      if (!cleanup) return;
+      cleanup.abort();
+      cleanup = null;
+      observer.disconnect();
+      panel.remove();
+      trigger.setAttribute("aria-expanded", "false");
+      closeOpenPatrolMore = null;
+      if (restoreFocus && trigger.isConnected) trigger.focus();
+    }
+    function place() {
+      if (!trigger.isConnected || !trigger.getClientRects().length) { close(); return; }
+      var rect = trigger.getBoundingClientRect();
+      var margin = 8;
+      var left = (viewport ? viewport.offsetLeft : 0) + margin;
+      var right = (viewport ? viewport.offsetLeft + viewport.width : document.documentElement.clientWidth) - margin;
+      var top = (viewport ? viewport.offsetTop : 0) + margin;
+      var bottom = (viewport ? viewport.offsetTop + viewport.height : document.documentElement.clientHeight) - margin;
+      if (rect.bottom <= top || rect.top >= bottom) { close(); return; }
+      panel.style.maxWidth = Math.max(0, right - left) + "px";
+      var below = bottom - rect.bottom - 4;
+      var above = rect.top - top - 4;
+      var openAbove = below < panel.scrollHeight && above > below;
+      panel.style.maxHeight = Math.max(0, openAbove ? above : below) + "px";
+      var panelRect = panel.getBoundingClientRect();
+      panel.style.left = Math.max(left, Math.min(rect.right - panelRect.width, right - panelRect.width)) + "px";
+      panel.style.top = (openAbove ? rect.top - 4 - panelRect.height : rect.bottom + 4) + "px";
+    }
+    trigger.addEventListener("click", function () {
+      if (cleanup) { close(true); return; }
+      if (closeOpenPatrolMore) closeOpenPatrolMore();
+      cleanup = new AbortController();
+      var signal = cleanup.signal;
+      observer = new MutationObserver(function () { if (!trigger.isConnected) close(); });
+      document.body.appendChild(panel);
+      observer.observe(document.body, { childList: true, subtree: true });
+      trigger.setAttribute("aria-expanded", "true");
+      closeOpenPatrolMore = close;
+      document.addEventListener("click", function (event) {
+        if (!panel.contains(event.target) && !trigger.contains(event.target)) close();
+      }, { capture: true, signal: signal });
+      document.addEventListener("keydown", function (event) {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        close(true);
+      }, { capture: true, signal: signal });
+      global.addEventListener("scroll", place, { capture: true, passive: true, signal: signal });
+      global.addEventListener("resize", place, { signal: signal });
+      viewport?.addEventListener("scroll", place, { signal: signal });
+      viewport?.addEventListener("resize", place, { signal: signal });
+      place();
+      if (cleanup) panel.firstElementChild?.focus({ preventScroll: true });
+    });
+    return close;
+  }
+
   function renderAccordionTimeline(container, opts) {
     if (!container) return;
     var o = opts || {};
@@ -3858,6 +3920,7 @@
     var root = document.createElement("div");
     root.className = "pr-acc-root";
     var renderToken = 0;
+    var closeMoreMenu;
     var nextFrame = typeof global.requestAnimationFrame === "function"
       ? global.requestAnimationFrame.bind(global)
       : function (callback) { global.setTimeout(callback, 16); };
@@ -3882,6 +3945,7 @@
         }
         if (cursor < details.length) nextFrame(fillDetailBatch);
       }
+      if (closeMoreMenu) closeMoreMenu();
       root.textContent = "";
       var runs = loadRuns();
       if (shift) runs = selectShiftRuns(runs, shift);
@@ -3911,29 +3975,17 @@
           });
       var openIssues = scopedIssues.filter(function (ev) { return !isIssueClosedStatus(ev.status); });
 
-      // 1. 顶部紧凑条（状态已上移至班组卡片行内，已移除「闭环跟踪」按钮）
-      var topBar = document.createElement("div");
-      topBar.className = "pr-acc-topbar";
-      var topLeft = document.createElement("div");
-      topLeft.className = "pr-inline-ops";
       var trackIssuesOn = false;
-      topBar.appendChild(topLeft);
-      var vms = App.Modules && App.Modules["vms-inspection"];
-      var vmsPanel = null;
-      if (vms && vms.createPatrolPanel && (currentRun || shift)) {
-        var shiftStats = App.Modules["shift-stats"];
-        var crewDraft = shiftStats && shiftStats.getActiveDraft ? shiftStats.getActiveDraft() : null;
-        vmsPanel = vms.createPatrolPanel({
-          dateKey: formatIsoWithOffset(nowScopeMs).slice(0, 10),
-          shiftKey: (shift && shift.shiftType) || (currentRun && currentRun.shiftType) || "",
-          runId: currentRun && currentRun.id || "",
-          crewName: (crewDraft && crewDraft.crewName) || (currentRun && currentRun.inspectors) || "",
-          nowHHMM: function () { return formatIsoWithOffset(Date.now()).slice(11, 16); }
-        }, topLeft);
-      }
-
-      var topOps = document.createElement("div");
-      topOps.className = "pr-inline-ops";
+      var vms = App.Modules?.["vms-inspection"];
+      var crewDraft = App.Modules?.["shift-stats"]?.getActiveDraft?.();
+      var inspectionShift = shift?.shiftType || currentRun?.shiftType || "";
+      var vmsPanel = vms?.createPatrolPanel?.({
+        dateKey: shift?.shiftDate || curShiftDate,
+        shiftKey: inspectionShift, daily: !inspectionShift,
+        runId: currentRun?.id || "",
+        crewName: crewDraft?.crewName || currentRun?.inspectors || "",
+        nowHHMM: function () { return formatIsoWithOffset(Date.now()).slice(11, 16); }
+      });
       if (!currentRun) {
         var startBtn = document.createElement("button");
         startBtn.type = "button"; startBtn.className = "btn btn-sm btn-primary pr-mini-btn"; startBtn.textContent = "开始巡查";
@@ -3946,23 +3998,23 @@
           if (onChanged) onChanged();
           rerender();
         });
-        topOps.appendChild(startBtn);
       }
 
-      var moreDet = document.createElement("details");
-      moreDet.className = "pr-more-menu";
-      var moreSum = document.createElement("summary");
-      moreSum.className = "btn btn-sm btn-ghost-subtle pr-mini-btn";
-      moreSum.textContent = "更多 ▾";
-      moreDet.appendChild(moreSum);
+      var moreBtn = document.createElement("button");
+      moreBtn.type = "button";
+      moreBtn.className = "btn btn-sm btn-ghost-subtle pr-more-menu";
+      moreBtn.textContent = "更多 ▾";
+      moreBtn.setAttribute("aria-expanded", "false");
       var morePanel = document.createElement("div");
-      morePanel.className = "pr-more-panel";
+      morePanel.className = "pr-more-panel is-portal";
+      closeMoreMenu = bindPatrolMore(moreBtn, morePanel);
       function addMoreAction(label, fn) {
         var b = document.createElement("button");
         b.type = "button"; b.className = "pr-more-item"; b.textContent = label;
-        b.addEventListener("click", function () { moreDet.open = false; fn(); });
+        b.addEventListener("click", function () { closeMoreMenu(true); fn(); });
         morePanel.appendChild(b);
       }
+      if (vmsPanel) addMoreAction("情报板打卡", vmsPanel.open);
       addMoreAction("修改班次信息", function () {
         var sm = App.Modules && App.Modules["shift-stats"];
         if (sm && typeof sm.openEditCurrentShift === "function") {
@@ -4095,10 +4147,16 @@
       if (!o.inModal) {
         addMoreAction("路线管理 / 完整视图", openPatrolRouteModal);
       }
-      moreDet.appendChild(morePanel);
-      topOps.appendChild(moreDet);
-      topBar.appendChild(topOps);
-      root.appendChild(topBar);
+      function appendSummary(card, text) {
+        var row = document.createElement("div");
+        row.className = "patrol-dot-summary-row";
+        var summary = document.createElement("div");
+        summary.className = "patrol-dot-summary";
+        summary.textContent = text;
+        row.appendChild(summary);
+        row.appendChild(moreBtn);
+        card.appendChild(row);
+      }
 
       // 班组当前进度条（与下方圆点轨 lastDoneStation 同源，超过 30 分钟弱化提示防误判，零经纬度）
       var liveRaw = App.CustomDB && typeof App.CustomDB.getSquadLiveStatus === "function"
@@ -4120,11 +4178,11 @@
       // 已移除重复的蓝色通栏状态条（pr-live-bar），最近打卡时间直接标注在进度条对应站点节点下方
 
       if (!currentRun) {
-        var tip = document.createElement("div");
-        tip.className = "text-muted";
-        tip.style.cssText = "font-size:12px;padding:2px 0;";
-        tip.textContent = "点击「开始巡查」自动匹配当前班次路线，过站打卡后自动收起并聚焦下一站。";
-        root.appendChild(tip);
+        var emptyCard = document.createElement("div");
+        emptyCard.className = "patrol-dot-chain";
+        appendSummary(emptyCard, "点击「开始巡查」自动匹配当前班次路线");
+        emptyCard.appendChild(startBtn);
+        root.appendChild(emptyCard);
         return;
       }
 
@@ -4344,25 +4402,19 @@
         });
         return b;
       }
+      var chainBox = document.createElement("div");
+      chainBox.className = "patrol-dot-chain";
+      var lastDone = patrolProg.lastDoneStation;
+      var viaText = " · 途经 " + patrolProg.viaTotal + " 项";
+      if (patrolProg.constructionCount > 0 || patrolProg.eventCount > 0) {
+        viaText += "（施工 " + patrolProg.constructionCount + " · 事件 " + patrolProg.eventCount + "）";
+      }
+      var pendingTail = isRunFinished ? "" : " · 待办 " + patrolProg.pendingStations + " 站";
+      appendSummary(chainBox, "已打卡 " + patrolProg.doneStations + " 站" + viaText +
+        (lastDone ? " · 最近：" + formatCNTime(lastDone.arrivedAt) + " 过 " + (lastDone.name || "") +
+          (lastDone.direction ? "（" + shortDirLabel(lastDone.direction) + "）" : "") : "") + pendingTail);
+      root.appendChild(chainBox);
       if (useDotChain) {
-        var chainBox = document.createElement("div");
-        chainBox.className = "patrol-dot-chain";
-        var lastDone = patrolProg.lastDoneStation;
-        var sumRow = document.createElement("div");
-        sumRow.className = "patrol-dot-summary-row";
-        var sumLine = document.createElement("div");
-        sumLine.className = "patrol-dot-summary";
-        var viaText = " · 途经 " + patrolProg.viaTotal + " 项";
-        if (patrolProg.constructionCount > 0 || patrolProg.eventCount > 0) {
-          viaText += "（施工 " + patrolProg.constructionCount + " · 事件 " + patrolProg.eventCount + "）";
-        }
-        var pendingTail = isRunFinished ? "" : " · 待办 " + patrolProg.pendingStations + " 站";
-        sumLine.textContent = "已打卡 " + patrolProg.doneStations + " 站" +
-          viaText +
-          (lastDone ? (" · 最近：" + formatCNTime(lastDone.arrivedAt) + " 过 " + (lastDone.name || "") + "（" + shortDirLabel(lastDone.direction || "广州方向") + "）") : "") +
-          pendingTail;
-        sumRow.appendChild(sumLine);
-        chainBox.appendChild(sumRow);
         appendTurnStakeStatus(chainBox, lastDone);
 
         var track = document.createElement("div");
@@ -4704,7 +4756,6 @@
         chainBox.appendChild(track);
         if (sharedDotDetailKey) details.push(renderDotDetail);
         chainBox.appendChild(detailSlot);
-        root.appendChild(chainBox);
       }
 
       // 闭环跟踪联动面板（单数据源直连 issues）
@@ -5660,7 +5711,7 @@
           }
           vmsPanel.mount(card, {
             prevStakeM: vmsStake(prior), nextStakeM: vmsStake(e),
-            nextStation: e.name, direction: dirToLabel(getPatrolIncomingDirection(currentRun, e))
+            nextStation: e.name, direction: getPatrolIncomingDirection(currentRun, e)
           });
         }
         root.appendChild(card);

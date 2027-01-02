@@ -642,6 +642,8 @@
   function _rf() { return App.RoadFeatures || null; }
 
   var storeReadCache = null;
+  var vmsMemoryStore = null;
+  var vmsLegacyScope = null;
 
   function invalidateStoreReadCache() {
     storeReadCache = null;
@@ -661,13 +663,13 @@
     try {
       txt = global.localStorage ? global.localStorage.getItem(STORAGE_KEY) : null;
     } catch (_) {
-      return { data: {}, sections: {} };
+      return { data: vmsMemoryStore || {}, sections: {} };
     }
     if (storeReadCache && storeReadCache.text === txt) return storeReadCache;
     var parsed;
     try { if (txt) parsed = JSON.parse(txt); } catch (_) {}
     var base = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-    storeReadCache = { text: txt, data: base, sections: {} };
+    storeReadCache = { text: txt, data: Object.assign(base, vmsMemoryStore), sections: {} };
     return storeReadCache;
   }
 
@@ -769,7 +771,7 @@
     }
     var stake = parseVmsStake(input.stake);
     if (!stake) return null;
-    var direction = ["广州方向", "广西方向", "双向"].includes(input.direction) ? input.direction : "双向";
+    var direction = vmsText(input.direction) || "双向";
     return Object.assign({
       name: [direction, stake.stake, customLabel].filter(Boolean).join(" "),
       stationName: "", stationSuffix: "", customLabel: customLabel, direction: direction
@@ -787,7 +789,8 @@
       var stake = vmsText(board.stake);
       return {
         id: vmsText(board.id), name: vmsText(board.name),
-        direction: ["广州方向", "广西方向", "双向"].includes(board.direction) ? board.direction : "双向",
+        direction: vmsText(board.direction) || "双向",
+        remark: vmsText(board.remark),
         stake: stake, stakeM: stake ? parsePatrolStakeM(stake) : parsePatrolStakeM(board.stakeM, true),
         stationName: vmsText(board.stationName),
         stationSuffix: vmsText(board.stationSuffix),
@@ -798,15 +801,18 @@
     });
     return {
       formCode: vmsText(config.formCode) || "GH-JK-3-001",
+      reminderEnabled: config.reminderEnabled !== false && (config.reminderEnabled === true || Array.isArray(config.weekdays)),
       weekdays: Array.isArray(config.weekdays) ? Array.from(new Set(config.weekdays.filter(function (day) {
         return Number.isInteger(day) && day >= 0 && day <= 6;
-      }))).sort() : [1, 4],
-      shifts: Array.isArray(config.shifts) ? Array.from(new Set(config.shifts.map(normalizeVmsShift).filter(function (shift) {
-        return ["morning", "middle", "night"].includes(shift);
-      }))) : (raw ? [] : ["morning"]),
+      }))).sort() : [],
+      shifts: Array.isArray(config.shifts) ? Array.from(new Set(config.shifts.map(normalizeVmsShift).filter(Boolean))) : [],
       phrases: cleanStringArray(Array.isArray(config.phrases) ? config.phrases : ["示例标语一", "示例标语二"]),
       boards: boards, updatedAt: vmsStamp(config.updatedAt)
     };
+  }
+
+  function vmsItemKey(boardId, shift) {
+    return shift ? JSON.stringify([boardId, shift]) : boardId;
   }
 
   function normalizeVmsDay(raw, date) {
@@ -827,10 +833,13 @@
       lastRecorder: vmsText(day.lastRecorder),
       items: Object.fromEntries(Object.entries(vmsObject(day.items)).map(function (pair) {
         var item = vmsObject(pair[1]);
-        return [pair[0], {
+        var boardId = vmsText(item.boardId) || pair[0];
+        var shift = normalizeVmsShift(item.shiftKey);
+        return [vmsItemKey(boardId, shift), {
+          boardId: boardId,
           location: vmsText(item.location), reportTime: /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(item.reportTime) ? item.reportTime : "",
           content: vmsText(item.content), reporter: vmsText(item.reporter), recorder: vmsText(item.recorder),
-          remark: vmsText(item.remark), shiftKey: vmsText(item.shiftKey), runId: vmsText(item.runId),
+          remark: vmsText(item.remark), shiftKey: shift, runId: vmsText(item.runId),
           updatedAt: vmsStamp(item.updatedAt), deleted: item.deleted === true
         }];
       })),
@@ -847,14 +856,38 @@
     }
   }
 
+  function vmsScopedEntries(raw, isUnscoped) {
+    var data = vmsObject(raw);
+    var legacyKey = JSON.stringify(["", "", ""]);
+    var entries = Object.entries(data).filter(function (pair) {
+      return pair[0] !== legacyKey && isVmsScopePair(pair);
+    });
+    var legacy = data[legacyKey] || (isUnscoped(data) ? data : null);
+    if (legacy) {
+      var scope = vmsLegacyScope || (vmsLegacyScope = scopedConfigKey());
+      if (!entries.some(function (pair) { return pair[0] === scope; })) entries.push([scope, legacy]);
+    }
+    return entries;
+  }
+
+  function vmsConfigEntries(raw) {
+    return vmsScopedEntries(raw, function (data) {
+      return ["boards", "weekdays", "shifts", "reminderEnabled", "phrases", "formCode"].some(function (key) {
+        return Object.hasOwn(data, key);
+      });
+    });
+  }
+
   function normalizeVmsConfigs(raw) {
-    return Object.fromEntries(Object.entries(vmsObject(raw)).filter(isVmsScopePair).map(function (pair) {
+    return Object.fromEntries(vmsConfigEntries(raw).map(function (pair) {
       return [pair[0], normalizeVmsConfig(pair[1])];
     }));
   }
 
   function normalizeVmsLogs(raw) {
-    return Object.fromEntries(Object.entries(vmsObject(raw)).filter(isVmsScopePair).map(function (pair) {
+    return Object.fromEntries(vmsScopedEntries(raw, function (data) {
+      return Object.keys(data).some(vmsDate);
+    }).map(function (pair) {
       return [pair[0], Object.fromEntries(Object.entries(vmsObject(pair[1])).filter(function (day) {
         return vmsDate(day[0]);
       }).map(function (day) { return [day[0], normalizeVmsDay(day[1], day[0])]; }))];
@@ -895,7 +928,10 @@
 
   function getVmsConfig() {
     var key = scopedConfigKey();
-    return readStoreSection("vmsConfig", key, function (raw) { return normalizeVmsConfig(vmsObject(raw)[key]); });
+    return readStoreSection("vmsConfig", key, function (raw) {
+      var config = vmsConfigEntries(raw).find(function (pair) { return pair[0] === key; });
+      return normalizeVmsConfig(config && config[1]);
+    });
   }
 
   function saveVmsPhrase(text, previous) {
@@ -912,14 +948,36 @@
     return saveVmsConfig({ phrases: getVmsConfig().phrases.filter(function (phrase) { return phrase !== vmsText(text); }) });
   }
 
-  function getVmsDay(date) {
+  function getVmsDay(date, shiftKey) {
     if (!vmsDate(date)) return null;
     var key = scopedConfigKey();
-    return readStoreSection("vmsLogsByDate", key + date, function (raw) {
-      var day = normalizeVmsDay(vmsObject(vmsObject(raw)[key])[date], date);
-      day.items = Object.fromEntries(Object.entries(day.items).filter(function (pair) { return !pair[1].deleted; }));
+    var shift = normalizeVmsShift(shiftKey);
+    return readStoreSection("vmsLogsByDate", JSON.stringify([key, date, shift]), function (raw) {
+      var scoped = vmsScopedEntries(raw, function (data) { return Object.keys(data).some(vmsDate); });
+      var pair = scoped.find(function (entry) { return entry[0] === key; });
+      var day = normalizeVmsDay(pair && vmsObject(pair[1])[date], date);
+      var items = new Map();
+      // 无班次查询为日台账，每个点位取当天最新的有效登记。
+      Object.values(day.items).forEach(function (item) {
+        var dayTombstone = Object.hasOwn(day.items, item.boardId) && day.items[item.boardId];
+        if (item.deleted || (shift && item.shiftKey !== shift) ||
+            (dayTombstone && dayTombstone.deleted && dayTombstone.updatedAt >= item.updatedAt)) return;
+        var previous = items.get(item.boardId);
+        if (!previous || item.updatedAt >= previous.updatedAt) items.set(item.boardId, item);
+      });
+      day.items = Object.fromEntries(items);
       return day;
     });
+  }
+
+  function saveVmsStore(store) {
+    return Boolean(saveRawStore(store, {
+      requireWrite: true, skipLegacyLists: true,
+      onStorageUnavailable: function (normalized) {
+        vmsMemoryStore = { vmsConfig: normalized.vmsConfig, vmsLogsByDate: normalized.vmsLogsByDate };
+        App.UI?.showToast?.("本机存储不可用，情报板改动仅在本次会话保留", "warning", { key: "vms-memory" });
+      }
+    }));
   }
 
   function saveVmsConfig(patch) {
@@ -930,7 +988,9 @@
     store.vmsConfig[key] = normalizeVmsConfig(Object.assign({}, base, patch, {
       updatedAt: Math.max(Date.now(), base.updatedAt + 1)
     }));
-    return Boolean(saveRawStore(store, { requireWrite: true, skipLegacyLists: true }));
+    if (!saveVmsStore(store)) return false;
+    App.Modules?.["vms-inspection"]?.refreshShiftReminder?.();
+    return true;
   }
 
   function saveVmsBoard(board) {
@@ -938,7 +998,8 @@
     var config = getVmsConfig();
     var id = vmsText(board.id) || App.Utils.generateId("vms");
     var index = config.boards.findIndex(function (item) { return item.id === id; });
-    var next = Object.assign({ order: config.boards.length }, config.boards[index], board, { id: id });
+    var lastOrder = config.boards.reduce(function (last, item) { return Math.max(last, item.order); }, -1);
+    var next = Object.assign({ order: lastOrder + 1 }, config.boards[index], board, { id: id });
     if (index < 0) config.boards.push(next);
     else config.boards[index] = next;
     return saveVmsConfig({ boards: config.boards });
@@ -957,7 +1018,7 @@
     day.updatedAt = Math.max(Date.now(), day.updatedAt + 1);
     days[date] = normalizeVmsDay(update(day), date);
     store.vmsLogsByDate[key] = days;
-    return Boolean(saveRawStore(store, { requireWrite: true, skipLegacyLists: true }));
+    return saveVmsStore(store);
   }
 
   function saveVmsDay(date, fields) {
@@ -973,7 +1034,8 @@
   function finishVmsItemWrite(saved, date) {
     if (!saved) return false;
     var vms = App.Modules && App.Modules["vms-inspection"];
-    if (vms && vms.syncRoutineAfterVmsWrite && !vms.syncRoutineAfterVmsWrite(date) && App.UI) {
+    if (vms && vms.refreshShiftReminder) vms.refreshShiftReminder();
+    if (!vmsMemoryStore && vms && vms.syncRoutineAfterVmsWrite && !vms.syncRoutineAfterVmsWrite(date) && App.UI) {
       App.UI.showToast("情报板记录已保存，固定工作联动保存失败", "warning");
     }
     return true;
@@ -983,20 +1045,22 @@
     if (!vmsText(boardId) || !item || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(item.reportTime || "")) return false;
     var saved = updateVmsDay(date, function (day) {
       day.items = Object.assign(Object.create(null), day.items);
-      var previous = day.items[boardId];
-      var updatedAt = Math.max(day.updatedAt, (previous ? previous.updatedAt : 0) + 1);
-      day.items[boardId] = Object.assign({}, previous, item, { updatedAt: updatedAt, deleted: false });
-      day.updatedAt = updatedAt;
+      var shift = normalizeVmsShift(item.shiftKey);
+      var key = vmsItemKey(boardId, shift);
+      var previous = day.items[key];
+      day.updatedAt = Math.max(day.updatedAt, previous ? previous.updatedAt + 1 : 0);
+      day.items[key] = Object.assign({}, previous, item, {
+        boardId: boardId, shiftKey: shift, updatedAt: day.updatedAt, deleted: false
+      });
       day.lastReporter = vmsText(item.reporter) || day.lastReporter;
       day.lastRecorder = vmsText(item.recorder) || day.lastRecorder;
-      var shift = normalizeVmsShift(item.shiftKey);
       if (shift) {
         var people = new Map(Object.entries(day.lastPeopleByShift));
         var last = people.get(shift) || {};
         people.set(shift, {
           reporter: vmsText(item.reporter) || last.reporter || "",
           recorder: vmsText(item.recorder) || last.recorder || "",
-          updatedAt: updatedAt
+          updatedAt: day.updatedAt
         });
         day.lastPeopleByShift = Object.fromEntries(people);
       }
@@ -1005,14 +1069,15 @@
     return finishVmsItemWrite(saved, date);
   }
 
-  function revokeVmsItem(date, boardId) {
+  function revokeVmsItem(date, boardId, shiftKey) {
     if (!vmsText(boardId)) return false;
     var saved = updateVmsDay(date, function (day) {
       day.items = Object.assign(Object.create(null), day.items);
-      var previous = day.items[boardId];
-      var updatedAt = Math.max(day.updatedAt, (previous ? previous.updatedAt : 0) + 1);
-      day.items[boardId] = { updatedAt: updatedAt, deleted: true };
-      day.updatedAt = updatedAt;
+      var shift = normalizeVmsShift(shiftKey);
+      var key = vmsItemKey(boardId, shift);
+      var previous = day.items[key];
+      day.updatedAt = Math.max(day.updatedAt, previous ? previous.updatedAt + 1 : 0);
+      day.items[key] = { boardId: boardId, shiftKey: shift, updatedAt: day.updatedAt, deleted: true };
       return day;
     });
     return finishVmsItemWrite(saved, date);
@@ -1109,16 +1174,24 @@
     try {
       if (global.localStorage) {
         global.localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+        vmsMemoryStore = null;
         // 先存下迁入的新库，再标记旧模板已迁移。
         try {
           if (global.localStorage.getItem(LEGACY_TPL_MIGRATED_KEY) !== "1") {
             global.localStorage.setItem(LEGACY_TPL_MIGRATED_KEY, "1");
           }
         } catch (_) {}
+      } else if (opts && opts.onStorageUnavailable) {
+        opts.onStorageUnavailable(normalized);
+        return normalized;
       } else if (opts && opts.requireWrite) {
         return null;
       }
-    } catch (_) {
+    } catch (error) {
+      if (opts && opts.onStorageUnavailable && ["SecurityError", "QuotaExceededError"].includes(error.name)) {
+        opts.onStorageUnavailable(normalized);
+        return normalized;
+      }
       if (opts && opts.requireWrite) return null;
     }
 
@@ -3542,6 +3615,7 @@
     saveMobileSquadConfig: saveMobileSquadConfig,
     getDefaultMobileTemplates: function () { return Object.assign({}, MOBILE_SQUAD_TEMPLATES); },
     getVmsConfig: getVmsConfig,
+    getVmsScopeKey: scopedConfigKey,
     parseVmsStake: parseVmsStake,
     buildVmsBoardFields: buildVmsBoardFields,
     normalizeVmsShift: normalizeVmsShift,

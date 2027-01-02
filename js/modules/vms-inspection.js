@@ -7,6 +7,8 @@
   const MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
   const ROW_FIELDS = ["location", "reportTime", "content", "reporter", "recorder", "remark"];
   let builtinTemplate;
+  let shiftReminder;
+  const shownShiftReminders = new Set();
 
   function dateParts(dateKey) {
     if (typeof dateKey !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) throw new Error("请选择有效的巡查日期");
@@ -38,8 +40,8 @@
     return { date: date.text, formCode: config.formCode, docRecorder: day && day.docRecorder || "", rows: rows };
   }
 
-  function buildVmsTextSummary(dateKey) {
-    const data = buildVmsData(dateKey);
+  function buildVmsTextSummary(dateKey, config, day) {
+    const data = buildVmsData(dateKey, config, day);
     const lines = [data.date + " 可变情报板巡查"];
     if (data.docRecorder) lines.push("记录人：" + data.docRecorder);
     data.rows.forEach(function (row) {
@@ -51,8 +53,8 @@
     return lines.join("\n");
   }
 
-  function copyVmsTextSummary(dateKey) {
-    return App.Utils.copyText(buildVmsTextSummary(dateKey));
+  function copyVmsTextSummary(dateKey, config, day) {
+    return App.Utils.copyText(buildVmsTextSummary(dateKey, config, day));
   }
 
   async function getCustomTemplateRecord() {
@@ -241,7 +243,8 @@
     if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== dateKey) return false;
     const shift = shiftKey === "afternoon" ? "middle" : shiftKey;
     const shifts = config.shifts || [];
-    return manual === true || (config.weekdays.includes(date.getUTCDay()) &&
+    return manual === true || (config.reminderEnabled !== false && Boolean(shift) &&
+      (config.weekdays || []).includes(date.getUTCDay()) &&
       (!shifts.length || shifts.includes(shift) || (shift === "middle" && shifts.includes("afternoon"))));
   }
 
@@ -249,9 +252,10 @@
     return String(name || "").normalize("NFKC").toLowerCase().replace(/\s+/g, "").replace(/(?:收费站|站)(?:入口|出口)?$/, "");
   }
 
-  function travelDirection(value) {
+  function travelDirection(value, config) {
     const text = String(value || "").trim().replace(/^往/, "");
-    return text === "广州" || text === "广西" ? text + "方向" : text;
+    const direction = config && App.ProjectConfig.resolveConstructionDirection?.(value, config);
+    return direction || { code: text, both: text === "双向" };
   }
 
   // 站点绑定与桩号区间各走自己的匹配条件，跳过和掉头只改变下一段输入。
@@ -260,12 +264,16 @@
     const station = stationKey(context.nextStation);
     const end = context.nextStakeM;
     const start = Number.isFinite(context.prevStakeM) ? context.prevStakeM : end;
-    const direction = travelDirection(context.direction);
+    const project = App.ProjectConfig?.getActiveProjectContext?.();
+    const format = project?.activeSquad?.stakeFormat || project?.config?.stakeFormat;
+    const directionConfig = format ? { stakeFormat: format } : null;
+    const direction = travelDirection(context.direction, directionConfig);
     return enabledBoards(config).filter(function (board) {
       if (isReported(day, board.id)) return false;
       if (board.stationName) return Boolean(station) && station === stationKey(board.stationName);
+      const boardDirection = travelDirection(board.direction, directionConfig);
       return Number.isFinite(board.stakeM) && Number.isFinite(start) && Number.isFinite(end) &&
-        (board.direction === "双向" || board.direction === direction) &&
+        (boardDirection.both || (direction.code && boardDirection.code === direction.code)) &&
         board.stakeM >= Math.min(start, end) && board.stakeM <= Math.max(start, end);
     });
   }
@@ -329,7 +337,7 @@
     });
     form.appendChild(phraseBar);
     form.appendChild(App.UI.createFormGroup("情报板内容", content));
-    const remark = textField(previous.remark);
+    const remark = textField(previous.remark ?? board.remark);
     form.appendChild(App.UI.createFormGroup("备注（选填）", remark));
     const people = element("details", "vms-people");
     people.appendChild(element("summary", "", "上报人和记录人"));
@@ -352,7 +360,7 @@
       }
       const ok = App.CustomDB.saveVmsItem(context.dateKey, board.id, {
         location: board.name, reportTime: reportTime, content: content.value, remark: remark.value,
-        reporter: reporter.value, recorder: recorder.value, shiftKey: shift, runId: context.runId
+        reporter: reporter.value, recorder: recorder.value, shiftKey: shift, runId: context.runId || previous.runId || ""
       });
       App.UI.showToast(ok ? "情报板登记已保存" : "登记保存失败，请重试", ok ? "success" : "error");
       if (ok) onSaved();
@@ -360,9 +368,9 @@
     return form;
   }
 
-  async function revokeReport(date, board) {
+  async function revokeReport(context, board) {
     if (!(await App.UI.confirmDialog("撤销情报板登记？", board.name))) return false;
-    if (App.CustomDB.revokeVmsItem(date, board.id)) return true;
+    if (App.CustomDB.revokeVmsItem(context.dateKey, board.id, context.daily ? "" : context.shiftKey)) return true;
     reportError(new Error("撤销保存失败，请重试"));
     return false;
   }
@@ -375,7 +383,8 @@
     body.appendChild(dayLabel);
     const completion = element("strong", "vms-progress");
     body.appendChild(completion);
-    let day = db.getVmsDay(context.dateKey);
+    const readDay = () => db.getVmsDay(context.dateKey, context.daily ? "" : context.shiftKey);
+    let day = readDay();
     const reminder = element("input");
     reminder.type = "checkbox";
     reminder.checked = day.manualReminder;
@@ -389,10 +398,12 @@
     body.appendChild(editor);
 
     function refresh() {
-      day = db.getVmsDay(context.dateKey);
+      day = readDay();
       reminder.checked = day.manualReminder;
-      completion.textContent = progressLabel(context.dateKey, config, day, null, true);
-      completion.classList.toggle("is-complete", getVmsProgress(config, day).complete);
+      const progress = getVmsProgress(config, day);
+      completion.textContent = context.daily ? progressLabel(context.dateKey, config, day, null, true) :
+        "情报板 " + progress.done + "/" + progress.total + (progress.complete ? " ✓" : "");
+      completion.classList.toggle("is-complete", progress.complete);
       list.textContent = "";
       boards.forEach(function (board) {
         const saved = Object.hasOwn(day.items, board.id);
@@ -406,7 +417,7 @@
           }));
         });
         if (saved) button(row, "撤销", async function () {
-          if (!(await revokeReport(context.dateKey, board))) return;
+          if (!(await revokeReport(context, board))) return;
           if (editor.firstChild && editor.firstChild.textContent === board.name) editor.textContent = "";
           changed();
         });
@@ -445,7 +456,7 @@
     button(operations, "复制文本汇总", async function () {
       try {
         confirmRecorder();
-        const copied = await copyVmsTextSummary(context.dateKey);
+        const copied = await copyVmsTextSummary(context.dateKey, config, readDay());
         App.UI.showToast(copied ? "汇总已复制" : "复制失败", copied ? "success" : "warning");
       } catch (error) { reportError(error); }
     });
@@ -456,7 +467,7 @@
       exporting = true;
       try {
         confirmRecorder();
-        const output = prepared || await prepareDocx(context.dateKey);
+        const output = prepared || await prepareDocx(context.dateKey, buildVmsData(context.dateKey, config, readDay()));
         if (mode === "share" && !prepared && needsFreshShareClick(output)) {
           prepared = output;
           App.UI.showToast("文档已就绪，请再点一次系统分享", "info");
@@ -471,7 +482,7 @@
     button(operations, "系统分享 / 发 OA (.docx)", () => exportAction("share"));
     button(operations, "下载 .docx", () => exportAction("download"));
     refresh();
-    App.UI.openModal({ title: "今日情报板", bodyEl: body, footerEl: footer, bottomSheet: true, onClose: onClose });
+    App.UI.openModal({ title: context.daily ? "今日情报板" : "当班情报板", bodyEl: body, footerEl: footer, bottomSheet: true, onClose: onClose });
   }
 
   function appendRoutineActions(parent, task, date, onChanged) {
@@ -486,7 +497,7 @@
     const shifts = App.Modules && App.Modules["shift-stats"];
     const draft = shifts && shifts.getActiveDraft && shifts.getActiveDraft();
     const context = {
-      dateKey: date, shiftKey: draft && draft.shiftKey || "", runId: "",
+      dateKey: date, shiftKey: draft && draft.shiftKey || "", runId: "", daily: true,
       crewName: draft && draft.crewName || "",
       nowHHMM: function () {
         const route = App.PatrolRouteUI;
@@ -538,11 +549,81 @@
     refresh();
   }
 
-  function createPatrolPanel(context, toolbar) {
+  function openShiftCheckin(context, onChanged = function () {}) {
     const config = App.CustomDB.getVmsConfig();
-    const boards = enabledBoards(config);
-    if (!boards.length) return null;
-    const badge = button(toolbar, "", () => openPatrolDrawer(context, config, refresh), "btn btn-outline vms-progress");
+    if (!config.boards.length) return;
+    openPatrolDrawer(context, config, onChanged);
+  }
+
+  function dismissShiftNotice(reminder) {
+    if (!reminder.notice) return;
+    reminder.notice.remove();
+    reminder.notice = null;
+  }
+
+  function refreshShiftReminder() {
+    if (shiftReminder && shiftReminder.parent.isConnected) updateShiftReminder(shiftReminder);
+  }
+
+  function updateShiftReminder(reminder) {
+    const { parent, context, scope, key, weekdayLabel } = reminder;
+    const db = App.CustomDB;
+    const config = db.getVmsConfig();
+    if (scope !== db.getVmsScopeKey() || !isPatrolReminderActive(config, context.dateKey, context.shiftKey)) {
+      dismissShiftNotice(reminder);
+      if (reminder.capsule) reminder.capsule.remove();
+      reminder.capsule = null;
+      return;
+    }
+    const progress = getVmsProgress(config, db.getVmsDay(context.dateKey, context.shiftKey));
+    function open() {
+      dismissShiftNotice(reminder);
+      reminder.capsule.focus();
+      openShiftCheckin(reminder.context);
+    }
+    if (!reminder.capsule) reminder.capsule = button(parent, "", open, "chip-btn vms-shift-capsule");
+    reminder.capsule.textContent = weekdayLabel + " · 情报板 " + progress.done + "/" + progress.total + (progress.complete ? " ✓" : "");
+    reminder.capsule.classList.toggle("is-complete", progress.complete);
+    if (progress.complete) {
+      dismissShiftNotice(reminder);
+      return;
+    }
+    if (!shownShiftReminders.has(key)) {
+      shownShiftReminders.add(key);
+      const notice = element("div", "vms-shift-notice");
+      const message = element("span", "", "本班情报板待打卡");
+      message.setAttribute("role", "status");
+      notice.appendChild(message);
+      button(notice, "去打卡", open, "btn btn-sm btn-primary");
+      button(notice, "稍后处理", () => {
+        dismissShiftNotice(reminder);
+        reminder.capsule.focus();
+      }, "btn btn-sm btn-outline");
+      parent.appendChild(notice);
+      reminder.notice = notice;
+    }
+  }
+
+  function appendShiftReminder(parent, shift, weekdayLabel) {
+    const scope = App.CustomDB.getVmsScopeKey();
+    const context = {
+      dateKey: shift.date, shiftKey: shift.shiftKey, crewName: shift.crewName,
+      nowHHMM: () => App.PatrolRouteUI.formatIsoWithOffset(Date.now()).slice(11, 16)
+    };
+    const key = JSON.stringify([scope, context.dateKey, App.CustomDB.normalizeVmsShift(context.shiftKey)]);
+    if (shiftReminder?.key === key) {
+      Object.assign(shiftReminder, { parent, context, weekdayLabel });
+      if (shiftReminder.capsule) parent.appendChild(shiftReminder.capsule);
+      if (shiftReminder.notice) parent.appendChild(shiftReminder.notice);
+    } else {
+      shiftReminder = { parent, context, scope, key, weekdayLabel };
+    }
+    updateShiftReminder(shiftReminder);
+  }
+
+  function createPatrolPanel(context) {
+    const config = App.CustomDB.getVmsConfig();
+    if (!config.boards.length) return null;
     let inline;
     let segment;
     let recent;
@@ -550,15 +631,13 @@
     let currentId;
     let countLabel;
     function refresh() {
-      const day = App.CustomDB.getVmsDay(context.dateKey);
-      badge.textContent = progressLabel(context.dateKey, config, day, null, false);
-      badge.classList.toggle("is-complete", getVmsProgress(config, day).complete);
       if (!inline) return;
+      const day = App.CustomDB.getVmsDay(context.dateKey, context.shiftKey);
       recent.textContent = "";
       const last = lastSaved;
       if (last && isReported(day, last.id)) {
         button(recent, "撤销刚登记：" + last.name, async function () {
-          if (await revokeReport(context.dateKey, last)) {
+          if (await revokeReport(context, last)) {
             lastSaved = null;
             refresh();
           }
@@ -585,8 +664,8 @@
       }));
       inline.appendChild(details);
     }
-    refresh();
     return {
+      open: () => openShiftCheckin(context, refresh),
       mount: function (card, routeSegment) {
         inline = element("div", "vms-inline");
         segment = routeSegment;
@@ -602,6 +681,7 @@
   App.Modules["vms-inspection"] = {
     buildVmsData, buildVmsTextSummary, copyVmsTextSummary, exportVmsDocx, prepareDocx, deliverDocx, needsFreshShareClick,
     renderDocx, validateTemplate, getCustomTemplateRecord, saveTemplate, restoreBuiltinTemplate, prepareSampleDocx,
-    isPatrolReminderActive, matchPatrolBoards, createPatrolPanel, getVmsProgress, syncRoutineAfterVmsWrite, appendRoutineActions
+    isPatrolReminderActive, matchPatrolBoards, createPatrolPanel, appendShiftReminder, refreshShiftReminder,
+    getVmsProgress, syncRoutineAfterVmsWrite, appendRoutineActions
   };
 })(window);
