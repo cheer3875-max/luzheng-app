@@ -9336,6 +9336,34 @@ body.sat-body-lock {
   cursor: pointer;
   white-space: nowrap;
 }
+.pr-segment-task-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.pr-segment-task-done.btn {
+  min-height: 24px;
+  padding: 1px 6px;
+  font-size: 11px;
+}
+
+.pr-segment-task-pill {
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pr-segment-task-warning {
+  align-self: flex-start;
+  min-height: 32px;
+  color: var(--text-main);
+  background: var(--warning-bg);
+  border-color: var(--warning);
+}
+
 .patrol-dot-cons-pill .shift-dual-dot {
   width: 6px;
   height: 6px;

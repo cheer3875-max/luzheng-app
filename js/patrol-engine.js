@@ -141,6 +141,7 @@
 
       var norm = {
         id: id,
+        stationId: String(raw.stationId || "").trim(),
         name: String(raw.name || id).trim(),
         type: type,
         isBase: isBase,
@@ -673,7 +674,111 @@
     };
   }
 
+  /**
+   * 从确认到达和掉头锚点推导实际经过的专项。跳过仅影响待办，后续到达才能证实走过该段。
+   * 同线按方向与站序匹配，可跨越未打卡站；每个专项保留首次命中的到达记录。
+   */
+  function matchSegmentTasks(routeConfig, logs, tasks) {
+    if (!routeConfig || !Array.isArray(tasks) || !tasks.length) return [];
+    var norm = normalizeNodes(routeConfig);
+    var dirs = buildDirectionMetaMap(routeConfig);
+    var byStation = new Map();
+    norm.nodes.forEach(function (node) {
+      var id = node.stationId || node.id;
+      if (!byStation.has(id)) byStation.set(id, []);
+      byStation.get(id).push(node);
+    });
+    var pairs = tasks.filter(function (task) {
+      return task && task.enabled !== false && byStation.has(task.fromStationId) && byStation.has(task.toStationId);
+    });
+    var found = new Map();
+    var confirmed = new Set();
+    var previous = null;
+    var legStart = null;
+    var legStep = 0;
+
+    function point(node, order, lineId, dir) {
+      if (!node && !Number.isFinite(order)) return null;
+      return { node: node, order: Number.isFinite(order) ? order : node.order, lineId: lineId || node?.lineId, dir: dir || "" };
+    }
+
+    function reset(anchor) {
+      previous = legStart = anchor;
+      legStep = 0;
+    }
+
+    function travel(target, entryId) {
+      if (!target) return;
+      if (!previous) {
+        if (target.node) confirmed.add(target.node.id);
+        reset(target);
+        return;
+      }
+      var sameLine = previous.lineId && previous.lineId === target.lineId;
+      var step = sameLine ? Math.sign(target.order - previous.order) : 0;
+      if (step && legStep && step !== legStep) legStart = previous;
+      if (step) legStep = step;
+      var dir = target.dir || previous.dir;
+      var info = getDirInfo(dirs, dir);
+      if (step && info.step !== step && info.opposite) dir = info.opposite;
+      var origin = legStart;
+      function reaches(from, to) {
+        if (from.id === to.id) return false;
+        if (target.node?.id === to.id &&
+            (previous.node?.id === from.id || (from.lineId !== to.lineId && confirmed.has(from.id)))) return true;
+        return sameLine && step && from.lineId === target.lineId && to.lineId === target.lineId &&
+          nodeMatchesDir(from, dir) && nodeMatchesDir(to, dir) &&
+          (from.order - origin.order) * step >= 0 && (to.order - from.order) * step > 0 &&
+          (to.order - previous.order) * step >= 0 && (target.order - to.order) * step >= 0;
+      }
+      pairs.forEach(function (task) {
+        if (found.has(task.id)) return;
+        var fromNodes = byStation.get(task.fromStationId);
+        var toNodes = byStation.get(task.toStationId);
+        fromNodes.some(function (from) {
+          return toNodes.some(function (to) {
+            var forward = reaches(from, to);
+            if (!forward && (task.bidirectional === false || !reaches(to, from))) return false;
+            found.set(task.id, {
+              id: task.id, arrivalEntryId: entryId || "",
+              fromName: forward ? from.name : to.name, toName: forward ? to.name : from.name
+            });
+            return true;
+          });
+        });
+      });
+      if (target.node) confirmed.add(target.node.id);
+      if (!sameLine) reset(target);
+      else previous = target;
+    }
+
+    for (var event of (Array.isArray(logs) ? logs : [])) {
+      if (!event) continue;
+      if (event.type === "handover_end") break;
+      var node = norm.nodeById[event.anchorNodeId || event.nodeId];
+      if (event.type === "depart") {
+        confirmed.clear();
+        if (node) confirmed.add(node.id);
+        reset(point(node, event.order, event.lineId || node?.lineId || norm.nodes[0]?.lineId, event.dir));
+      } else if (event.type === "checkin" || event.type === "return_base") {
+        var arrival = node || (event.type === "return_base" ? norm.nodeById[norm.baseNodeId] : null);
+        travel(point(arrival, event.order, event.lineId, event.dir), event.entryId);
+        if (event.type === "return_base") break;
+      } else if (event.type === "uturn") {
+        var turnNode = node || norm.nodeById[event.traversalNodeId];
+        var turn = point(turnNode, event.traversalOrder ?? event.anchorOrder,
+          event.lineId || turnNode?.lineId || previous?.lineId, event.dir || previous?.dir);
+        if (turn) travel(turn, event.entryId);
+        if (turn && (!event.toLineId || event.toLineId === turn.lineId)) {
+          reset(Object.assign({}, turn, { dir: event.toDir || getDirInfo(dirs, turn.dir).opposite || "" }));
+        } else reset(null);
+      }
+    }
+    return Array.from(found.values());
+  }
+
   return {
-    derivePatrolState: derivePatrolState
+    derivePatrolState: derivePatrolState,
+    matchSegmentTasks: matchSegmentTasks
   };
 });

@@ -3137,6 +3137,8 @@
             direction: String(e.direction || "").trim(),
             didUturn: Boolean(e.didUturn),
             actionMode: String(e.actionMode || "pass").trim(),
+            ...(e.stationTollAction === true ? { stationTollAction: true } : {}),
+            ...(e.noteManuallyEdited === true ? { noteManuallyEdited: true } : {}),
             serviceAreaFlags: (e.serviceAreaFlags && typeof e.serviceAreaFlags === "object")
               ? {
                   hygieneScope: typeof e.serviceAreaFlags.hygieneScope === "string" ? e.serviceAreaFlags.hygieneScope : "",
@@ -3349,6 +3351,27 @@
     s.patrolRouteRuns = list;
     return saveRawStore(s, { requireWrite: true }) ? norm : null;
   }
+  /** 仅写趟次的专项进度，独立版本既有巡查记录与专项补勾。 */
+  function savePatrolSegmentTaskResult(runId, task, fields) {
+    if (!task || !fields || App.PiiGuard?.blockSensitiveWrite(fields)) return null;
+    var store = loadRawStore();
+    var active = getStationRuleScope();
+    var run = store.patrolRouteRuns.find(function (row) {
+      return row.id === runId && !row.deleted && stationRuleMatchesScope(row, active);
+    });
+    if (!run) return null;
+    var current = run.segmentTaskProgress.find(function (row) { return row.id === task.id; });
+    var next = Object.assign({}, task, {
+      completed: fields.completed ?? current?.completed ?? task.completed,
+      note: fields.note ?? current?.note ?? task.note,
+      arrivalEntryId: current?.arrivalEntryId || (task.reached ? task.arrivalEntryId : ""),
+      updatedAt: Math.max(Date.now(), (current?.updatedAt || 0) + 1)
+    });
+    run.segmentTaskProgress = mergeSegmentTaskProgress(run.segmentTaskProgress, [next]);
+    var saved = run.segmentTaskProgress.find(function (row) { return row.id === task.id; });
+    return saved && saveRawStore(store, { requireWrite: true }) ? saved : null;
+  }
+
   function deletePatrolRouteRun(id) {
     var cleanId = String(id || "").trim();
     if (!cleanId) return false;
@@ -3875,7 +3898,9 @@
         var card = document.createElement("div");
         card.className = "card section-stack";
         var open = station.id === editingStationId;
-        var heading = button(station.name, "btn btn-sm btn-outline", function () {
+        var line = station.lineCode || station.lineId;
+        var duplicateName = line && stations.some(function (row) { return row.id !== station.id && row.name === station.name; });
+        var heading = button(station.name + (duplicateName ? "（" + line + "）" : ""), "btn btn-sm btn-outline", function () {
           editingStationId = open ? "" : station.id;
           renderStations();
         });
@@ -4161,6 +4186,7 @@
     savePatrolStationParams: savePatrolStationParams,
     resetPatrolStationParams: resetPatrolStationParams,
     getSegmentTasks: getSegmentTasks,
+    savePatrolSegmentTaskResult: savePatrolSegmentTaskResult,
     saveSegmentTask: saveSegmentTask,
     deleteSegmentTask: deleteSegmentTask,
     getPatrolRouteTemplates: getPatrolRouteTemplates,

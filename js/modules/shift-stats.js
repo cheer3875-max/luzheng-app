@@ -7301,11 +7301,16 @@
         : Promise.resolve({ proceed: true, reason: "", note: "", warnings: [] });
 
       gatePromise
-        .then(function (gateRes) {
+        .then(async function (gateRes) {
           if (!gateRes || !gateRes.proceed) {
             return;
           }
           try {
+            const patrolShift = getPatrolShiftContext(current);
+            const segmentDecision = App.PatrolRouteUI?.confirmShiftSegmentTasks?.(patrolShift, function () {
+              App.renderCurrentTab?.();
+            });
+            if (segmentDecision && !await segmentDecision) return;
             // 1. 组装清爽交接班报告（不再附带未闭环事件清单与在施施工点清单）
             let reportText = buildHandoverReport(current);
             if (gateRes.warnings && gateRes.warnings.length > 0 && gateRes.reason) {
@@ -7371,8 +7376,7 @@
             };
 
             if (App.PatrolRouteUI && typeof App.PatrolRouteUI.archiveActiveRunsForShift === "function") {
-              const shift = getPatrolShiftContext(current);
-              if (App.PatrolRouteUI.archiveActiveRunsForShift(shift.shiftId, shift) === null) return;
+              if (App.PatrolRouteUI.archiveActiveRunsForShift(patrolShift.shiftId, patrolShift) === null) return;
             }
             if (!Array.isArray(data.shiftHistory)) {
               data.shiftHistory = [];

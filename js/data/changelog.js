@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.184";
+  const APP_VERSION = "v2.6.185";
   const CHANGELOG = [
+    {
+      version: "v2.6.185",
+      date: "2027-01-03",
+      type: "patch",
+      major: false,
+      items: [
+        "新增巡查站点与专项库，可按中队配置站点描述、检查时长、收费站动作和站点间专项。",
+        "巡查时间轴支持专项勾选与备注，到站、归队及交班时提醒未完成项。"
+      ]
+    },
     {
       version: "v2.6.184",
       date: "2027-01-02",
