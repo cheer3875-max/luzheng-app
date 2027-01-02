@@ -13635,6 +13635,42 @@ body:has(.modal-root > *) .construction-more-menu {
   pointer-events: none !important;
 }
 
+/* ==================== 统一修复：层级、暗黑未选中Tab、底栏安全区 ==================== */
+.pr-more-menu,
+.construction-actions .construction-more-trigger,
+[data-theme="dark"] .pr-more-menu {
+  z-index: auto !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.pr-more-panel,
+.pr-more-panel.is-portal,
+.construction-more-menu {
+  z-index: 50 !important;
+}
+
+#modal-root,
+.modal-root,
+.modal-backdrop,
+.modal-overlay {
+  z-index: 2000 !important;
+}
+
+html[data-theme="dark"] .modal-panel:has([role="tab"]) [role="tab"][aria-selected="false"],
+body.dark-mode .modal-panel:has([role="tab"]) [role="tab"][aria-selected="false"],
+[data-theme="dark"] .modal-panel:has([role="tab"]) [role="tab"][aria-selected="false"] {
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: rgba(226, 232, 240, 0.85) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  box-shadow: none !important;
+}
+
+#main-content,
+.main-content {
+  padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important;
+}
+
 /* ==================== 全局 Liquid Glass 半透明毛玻璃层级 ==================== */
 :root {
   --glass-modal-bg: rgba(255, 255, 255, 0.78);

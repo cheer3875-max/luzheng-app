@@ -2122,7 +2122,43 @@
       themeBtn.addEventListener("click", cycleThemeMode);
     }
 
-    // 点击顶部「路政工作台」标题返回默认首页（当班情况），已在首页时平滑回顶
+    // 点击顶部「路政工作台」标题返回默认首页（当班情况），已在首页时平滑回顶；长按 1500ms 静默切换完整/沙箱模式
+    const brandTitleEl = document.querySelector(".brand-title");
+    if (brandTitleEl) {
+      brandTitleEl.style.userSelect = "none";
+      brandTitleEl.style.webkitUserSelect = "none";
+      let longPressTimer = null;
+      const clearLongPress = function () {
+        if (longPressTimer) {
+          global.clearTimeout(longPressTimer);
+          longPressTimer = null;
+        }
+      };
+      brandTitleEl.addEventListener("pointerdown", function () {
+        clearLongPress();
+        longPressTimer = global.setTimeout(function () {
+          longPressTimer = null;
+          try {
+            if (isFullModeUnlocked()) {
+              global.localStorage.removeItem(FULL_MODE_SESSION_KEY);
+            } else {
+              global.localStorage.setItem(FULL_MODE_SESSION_KEY, "1");
+            }
+          } catch (_) {}
+          if (global.navigator && typeof global.navigator.vibrate === "function") {
+            try { global.navigator.vibrate(30); } catch (_) {}
+          }
+          syncSandboxBodyClass();
+          if (!isSilentSandbox()) {
+            runSilentCasePiiPurge();
+          }
+          renderCurrentTab();
+        }, 1500);
+      });
+      brandTitleEl.addEventListener("pointerup", clearLongPress);
+      brandTitleEl.addEventListener("pointercancel", clearLongPress);
+      brandTitleEl.addEventListener("pointerleave", clearLongPress);
+    }
     const brandHomeBtn = document.getElementById("brand-home-btn");
     if (brandHomeBtn) {
       brandHomeBtn.addEventListener("click", function () {
