@@ -13617,6 +13617,17 @@ body.dark-mode .construction-more-menu .construction-action.is-menu-item.is-dang
 .modal-overlay {
   z-index: 1200 !important;
 }
+.modal-root {
+  z-index: 1200 !important;
+}
+.pr-more-menu,
+[data-theme="dark"] .pr-more-menu {
+  z-index: auto !important;
+}
+.pr-more-panel,
+.pr-more-panel.is-portal {
+  z-index: 80 !important;
+}
 
 /* ==================== 全局 Liquid Glass 半透明毛玻璃层级 ==================== */
 :root {
