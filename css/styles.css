@@ -11049,18 +11049,18 @@ body:has(.issues-page) {
   max-width: 100%;
 }
 
-/* 控制层：顶部二级分段液态玻璃胶囊轨（道路事件 / 司机索赔） */
+/* 控制层：顶部二级分段液态玻璃胶囊轨（收紧框感 + 镜面高光边） */
 #main-content .issues-page .dc-issues-switch {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--lz-space-1);
-  padding: var(--lz-space-1);
+  gap: 3px;
+  padding: 3px;
   border-radius: var(--lz-radius-pill);
   background: var(--lz-glass-bg);
   -webkit-backdrop-filter: var(--lz-glass-blur);
   backdrop-filter: var(--lz-glass-blur);
   border: 1px solid var(--lz-glass-border);
-  box-shadow: inset 0 1px 0 var(--lz-glass-highlight), var(--lz-shadow-card);
+  box-shadow: inset 0 1px 0 var(--lz-glass-highlight), 0 4px 14px rgba(17, 20, 24, 0.05);
 }
 
 .issues-page .dc-issues-switch .comp-mode-btn {
@@ -11068,7 +11068,7 @@ body:has(.issues-page) {
   height: auto;
   padding: 6px 10px;
   border-radius: var(--lz-radius-pill);
-  border: 1px solid transparent;
+  border: 0;
   background: transparent;
   color: var(--lz-text-secondary);
   font-size: var(--lz-text-label-md);
@@ -11082,16 +11082,16 @@ body:has(.issues-page) {
 
 .issues-page .dc-issues-switch .comp-mode-btn.is-active {
   background: var(--lz-surface);
-  border-color: var(--lz-primary-border);
+  border: 0;
   color: var(--lz-primary);
-  box-shadow: var(--lz-shadow-card);
+  box-shadow: 0 1px 4px rgba(17, 20, 24, 0.08);
 }
 
 [data-theme="dark"] .issues-page .dc-issues-switch .comp-mode-btn.is-active {
   background: var(--lz-primary-soft);
-  border-color: var(--lz-primary-border);
+  border: 0;
   color: var(--lz-primary);
-  box-shadow: none;
+  box-shadow: inset 0 1px 0 var(--lz-glass-highlight);
 }
 
 /* 顶部仪表盘主卡片：去渐变、纯色实底 + 1px 清晰描边 */
@@ -11131,50 +11131,69 @@ body:has(.issues-page) {
   font-variant-numeric: tabular-nums;
 }
 
+/* 顶部 KPI：无框大数字 + 小字标签 + 1px 极细竖线分隔 */
 .issues-page .issue-hero-pills {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0;
 }
 
 .issues-page .issue-hero-pill,
 [data-theme="dark"] .issues-page .issue-hero-pill {
   min-height: var(--lz-touch-min);
   height: auto;
-  padding: 6px 12px;
-  border-radius: var(--lz-radius-pill);
-  border: 1px solid var(--lz-border);
-  background: var(--lz-surface-subtle);
+  display: inline-flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
   color: var(--lz-text);
   box-shadow: none;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 
+.issues-page .issue-hero-pill + .issue-hero-pill,
+[data-theme="dark"] .issues-page .issue-hero-pill + .issue-hero-pill {
+  border-left: 1px solid var(--lz-border);
+}
+
+.issues-page .issue-hero-pill-num {
+  font-size: 18px;
+  line-height: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 .issues-page .issue-hero-pill-label,
 [data-theme="dark"] .issues-page .issue-hero-pill-label {
-  font-size: var(--lz-text-body-sm);
-  line-height: var(--lz-lh-body-sm);
-  color: var(--lz-text-secondary);
+  font-size: var(--lz-text-label-sm);
+  line-height: var(--lz-lh-label-sm);
+  color: var(--lz-text-muted);
 }
 
 .issues-page .issue-hero-pill.is-active,
 [data-theme="dark"] .issues-page .issue-hero-pill.is-active {
-  background: var(--lz-primary);
-  border-color: var(--lz-primary);
-  color: var(--lz-on-primary);
+  background: transparent;
+  border-bottom-color: var(--lz-primary);
+  color: var(--lz-primary);
   box-shadow: none;
 }
 
 .issues-page .issue-hero-pill.is-active .issue-hero-pill-label,
 [data-theme="dark"] .issues-page .issue-hero-pill.is-active .issue-hero-pill-label {
-  color: var(--lz-on-primary);
+  color: var(--lz-primary);
 }
 
 .issues-page .issue-hero-pill.is-overdue,
 [data-theme="dark"] .issues-page .issue-hero-pill.is-overdue {
-  background: var(--lz-danger-bg);
-  border-color: var(--lz-danger-border);
+  background: transparent;
   color: var(--lz-danger);
 }
 
@@ -11185,23 +11204,25 @@ body:has(.issues-page) {
 
 .issues-page .issue-hero-pill.is-overdue.is-active,
 [data-theme="dark"] .issues-page .issue-hero-pill.is-overdue.is-active {
-  background: var(--lz-danger);
-  border-color: var(--lz-danger);
-  color: var(--lz-on-primary);
+  background: transparent;
+  border-bottom-color: var(--lz-danger);
+  color: var(--lz-danger);
 }
 
 .issues-page .issue-hero-pill.is-overdue.is-active .issue-hero-pill-label,
 [data-theme="dark"] .issues-page .issue-hero-pill.is-overdue.is-active .issue-hero-pill-label {
-  color: var(--lz-on-primary);
+  color: var(--lz-danger);
 }
 
 .issues-page .issue-hero-actions,
 [data-theme="dark"] .issues-page .issue-hero-actions {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
   margin: 0 calc(var(--lz-space-4) * -1);
+  padding: 10px 12px 12px;
   border-top: 1px solid var(--lz-border);
-  background: var(--lz-surface-subtle);
+  background: transparent;
 }
 
 .issues-page .issue-hero-divider {
@@ -11213,6 +11234,9 @@ body:has(.issues-page) {
   min-height: var(--lz-touch-min);
   height: auto;
   padding: 6px 2px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--lz-surface-subtle);
   font-size: var(--lz-text-body-sm);
   line-height: var(--lz-lh-body-sm);
   font-weight: 600;
@@ -11224,7 +11248,7 @@ body:has(.issues-page) {
 
 .issues-page .issue-hero-action-btn + .issue-hero-divider + .issue-hero-action-btn,
 [data-theme="dark"] .issues-page .issue-hero-action-btn + .issue-hero-divider + .issue-hero-action-btn {
-  border-left: 1px solid var(--lz-border);
+  border-left: 0;
 }
 
 /* 去掉搜索与筛选区的外层套娃边框，直接透出画布 */
@@ -11237,11 +11261,9 @@ body:has(.issues-page) {
   box-shadow: none;
 }
 
-/* 列表卡片与空态：高不透明实底 + 同心圆角 + 舒展内边距 */
+/* 列表卡片实底；空态去重边框直接透出画布 */
 .issues-page .issue-card,
-.issues-page .empty-state,
-[data-theme="dark"] .issues-page .issue-card,
-[data-theme="dark"] .issues-page .empty-state {
+[data-theme="dark"] .issues-page .issue-card {
   background: var(--lz-surface);
   border: 1px solid var(--lz-border);
   border-radius: var(--lz-radius-card);
@@ -11252,14 +11274,25 @@ body:has(.issues-page) {
   -webkit-backdrop-filter: none;
 }
 
-/* 搜索与筛选区 */
+.issues-page .empty-state,
+[data-theme="dark"] .issues-page .empty-state {
+  background: transparent;
+  border: 0;
+  border-radius: var(--lz-radius-card);
+  padding: 28px 16px;
+  box-shadow: none;
+  color: var(--lz-text);
+}
+
+/* 搜索框去重边框，聚焦时轻显主色描边 */
 .issues-page .issue-search-input {
   min-height: var(--lz-touch-min);
   height: auto;
   padding: 8px 14px;
-  border-radius: var(--lz-radius-inner);
-  border: 1px solid var(--lz-border);
+  border-radius: var(--lz-radius-pill);
+  border: 1px solid transparent;
   background: var(--lz-surface);
+  box-shadow: var(--lz-shadow-card);
   color: var(--lz-text);
   font-size: var(--lz-text-body-md);
   line-height: var(--lz-lh-body-md);
@@ -11272,26 +11305,30 @@ body:has(.issues-page) {
 .issues-page .chip-scroll-x {
   display: flex;
   flex-wrap: nowrap;
-  gap: 8px;
+  gap: 4px;
   overflow-x: auto;
   max-width: 100%;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
-  padding: 2px 0;
+  padding: 0;
+  border-bottom: 1px solid var(--lz-border);
 }
 
 .issues-page .chip-scroll-x::-webkit-scrollbar {
   display: none;
 }
 
-.issues-page .chip-btn {
+/* 筛选栏：纯文字 + 选中底部 2px 强调线，取消彩底彩框大胶囊 */
+.issues-page .chip-btn,
+[data-theme="dark"] .issues-page .chip-btn {
   min-height: var(--lz-touch-min);
   height: auto;
   flex-shrink: 0;
-  padding: 6px 13px;
-  border-radius: var(--lz-radius-pill);
-  border: 1px solid var(--lz-border);
-  background: var(--lz-surface);
+  padding: 8px 10px 6px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
   color: var(--lz-text-secondary);
   font-size: var(--lz-text-label-md);
   line-height: var(--lz-lh-label-md);
@@ -11301,43 +11338,51 @@ body:has(.issues-page) {
   font-variant-numeric: tabular-nums;
 }
 
-.issues-page .chip-btn.is-active {
-  background: var(--lz-primary);
-  border-color: var(--lz-primary);
-  color: var(--lz-on-primary);
+.issues-page .chip-btn.is-active,
+[data-theme="dark"] .issues-page .chip-btn.is-active {
+  background: transparent;
+  border-color: transparent;
+  border-bottom-color: var(--lz-primary);
+  color: var(--lz-primary);
+  font-weight: 700;
   box-shadow: none;
 }
 
-.issues-page .chip-btn-danger {
-  background: var(--lz-danger-bg);
-  border-color: var(--lz-danger-border);
+.issues-page .chip-btn-danger,
+[data-theme="dark"] .issues-page .chip-btn-danger {
+  background: transparent;
+  border-color: transparent;
   color: var(--lz-danger);
 }
 
-.issues-page .chip-btn-danger.is-active {
-  background: var(--lz-danger);
-  border-color: var(--lz-danger);
-  color: var(--lz-on-primary);
+.issues-page .chip-btn-danger.is-active,
+[data-theme="dark"] .issues-page .chip-btn-danger.is-active {
+  background: transparent;
+  border-bottom-color: var(--lz-danger);
+  color: var(--lz-danger);
 }
 
-.issues-page .chip-btn-warning {
-  background: var(--lz-warning-bg);
-  border-color: var(--lz-warning-border);
+.issues-page .chip-btn-warning,
+[data-theme="dark"] .issues-page .chip-btn-warning {
+  background: transparent;
+  border-color: transparent;
   color: var(--lz-warning);
 }
 
-.issues-page .chip-btn-warning.is-active {
-  background: var(--lz-warning);
-  border-color: var(--lz-warning);
-  color: var(--lz-on-primary);
+.issues-page .chip-btn-warning.is-active,
+[data-theme="dark"] .issues-page .chip-btn-warning.is-active {
+  background: transparent;
+  border-bottom-color: var(--lz-warning);
+  color: var(--lz-warning);
 }
 
-.issues-page .issue-collapse-filter {
-  margin-top: var(--lz-space-2);
-  padding: 0 12px;
-  border-radius: var(--lz-radius-inner);
-  border: 1px solid var(--lz-border);
-  background: var(--lz-surface);
+.issues-page .issue-collapse-filter,
+[data-theme="dark"] .issues-page .issue-collapse-filter {
+  margin-top: var(--lz-space-1);
+  padding: 0 2px;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
 }
 
 .issues-page .issue-collapse-filter[open] {
@@ -11389,12 +11434,15 @@ body:has(.issues-page) {
   font-variant-numeric: tabular-nums;
 }
 
+/* 状态提示：6px 实心圆点 + 文字 + 8px 克制圆角 */
 .issues-page .badge {
   display: inline-flex;
   align-items: center;
-  padding: 3px 9px;
-  border-radius: var(--lz-radius-pill);
-  border: 1px solid transparent;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--lz-border);
+  background: transparent;
   font-size: var(--lz-text-label-sm);
   line-height: var(--lz-lh-label-sm);
   font-weight: 600;
@@ -11403,34 +11451,43 @@ body:has(.issues-page) {
   font-variant-numeric: tabular-nums;
 }
 
+.issues-page .badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
 .issues-page .badge-primary {
-  color: var(--lz-risk-p3-text);
-  background: var(--lz-primary-soft);
-  border-color: var(--lz-primary-border);
+  color: var(--lz-info);
+  background: transparent;
+  border-color: var(--lz-border);
 }
 
 .issues-page .badge-danger {
   color: var(--lz-danger);
-  background: var(--lz-danger-bg);
+  background: transparent;
   border-color: var(--lz-danger-border);
 }
 
 .issues-page .badge-warning {
   color: var(--lz-warning);
-  background: var(--lz-warning-bg);
+  background: transparent;
   border-color: var(--lz-warning-border);
 }
 
 .issues-page .badge-success {
   color: var(--lz-success);
-  background: var(--lz-success-bg);
+  background: transparent;
   border-color: var(--lz-success-border);
 }
 
 .issues-page .badge-neutral {
-  color: var(--lz-text-sub);
-  background: var(--lz-subtle);
-  border-color: var(--lz-border-strong);
+  color: var(--lz-text-secondary);
+  background: transparent;
+  border-color: var(--lz-border);
 }
 
 .issues-page .card-meta {

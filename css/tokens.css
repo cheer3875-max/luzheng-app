@@ -9,11 +9,11 @@
   --lz-surface-subtle: #F7F8FA;
   --lz-subtle: var(--lz-surface-subtle);
 
-  --lz-glass-bg: rgba(255, 255, 255, 0.72);
+  --lz-glass-bg: rgba(255, 255, 255, 0.64);
   --lz-glass-bg-solid: #FFFFFF;
-  --lz-glass-border: rgba(17, 20, 24, 0.08);
-  --lz-glass-highlight: rgba(255, 255, 255, 0.85);
-  --lz-glass-blur: blur(20px) saturate(180%);
+  --lz-glass-border: rgba(17, 20, 24, 0.09);
+  --lz-glass-highlight: rgba(255, 255, 255, 0.92);
+  --lz-glass-blur: blur(24px) saturate(190%);
 
   --lz-border: #DCE1E8;
   --lz-border-strong: #C2CBD6;
@@ -120,10 +120,10 @@
   --lz-surface-subtle: #1E2128;
   --lz-subtle: var(--lz-surface-subtle);
 
-  --lz-glass-bg: rgba(28, 30, 36, 0.74);
+  --lz-glass-bg: rgba(28, 30, 36, 0.66);
   --lz-glass-bg-solid: #1C1E24;
-  --lz-glass-border: rgba(255, 255, 255, 0.14);
-  --lz-glass-highlight: rgba(255, 255, 255, 0.22);
+  --lz-glass-border: rgba(255, 255, 255, 0.16);
+  --lz-glass-highlight: rgba(255, 255, 255, 0.26);
 
   --lz-border: #2A2E37;
   --lz-border-strong: #3B414E;
