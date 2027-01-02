@@ -2059,6 +2059,9 @@
 
 
   function render(container) {
+    if (typeof App.runSilentCasePiiPurge === "function") {
+      App.runSilentCasePiiPurge();
+    }
     const data = App.getData();
     const wrap = document.createElement("div");
     wrap.className = "section-stack";

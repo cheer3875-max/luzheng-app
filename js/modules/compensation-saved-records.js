@@ -23,8 +23,38 @@
 
     function renderList() {
       body.textContent = "";
+      const isSandbox = App && typeof App.isSilentSandbox === "function" && App.isSilentSandbox();
+      if (!isSandbox && typeof App.runSilentCasePiiPurge === "function") {
+        App.runSilentCasePiiPurge();
+      }
       const data = App.getData();
-      const sorted = (data.compensations || []).slice().sort(function (a, b) {
+      const rawList = isSandbox
+        ? [
+            {
+              id: "sandbox_demo_comp_1",
+              shiftDate: "2027-01-02",
+              shiftKey: "morning",
+              plateNo: "粤A00001",
+              vehicleType: "小型轿车",
+              direction: "往甲方向",
+              stake: "K100+100",
+              partyName: "张三",
+              partyPhone: "13800138000",
+              partyIdNo: "440000199001010000",
+              partyAddress: "某某省某某市某某路1号",
+              postcode: "510000",
+              companyName: "某某运输有限公司",
+              items: [{ name: "波形护栏板", unit: "米", pricingType: "unit", unitPrice: 1000, quantity: 2, subtotal: 2000 }],
+              rawTotal: 2000,
+              adjustAmount: 0,
+              totalAmount: 2000,
+              claimStatus: "待索赔",
+              createdAt: Date.now(),
+              updatedAt: Date.now()
+            }
+          ]
+        : (data.compensations || []);
+      const sorted = rawList.slice().sort(function (a, b) {
         return (b.createdAt || 0) - (a.createdAt || 0);
       });
       if (sorted.length === 0) {
@@ -153,6 +183,9 @@
           onclick: function () {
             rec.claimStatus = rec.claimStatus === "已赔付结案" ? "待索赔" : "已赔付结案";
             rec.updatedAt = Date.now();
+            if (rec.claimStatus === "已赔付结案" && typeof App.runSilentCasePiiPurge === "function") {
+              App.runSilentCasePiiPurge();
+            }
             App.commitData();
             renderList();
             App.UI.showToast(rec.claimStatus === "已赔付结案" ? "已标记为已赔付结案" : "已恢复为待索赔", "success");
@@ -186,15 +219,20 @@
         const exportDocBtn = document.createElement("button");
         exportDocBtn.type = "button";
         exportDocBtn.className = "btn btn-sm btn-outline";
-        exportDocBtn.textContent = "导出文书 (.zip)";
-        exportDocBtn.addEventListener("click", function () {
-          const mod = App.Modules && App.Modules["case-doc-export-modal"];
-          if (mod && typeof mod.openCaseDocExportModal === "function") {
-            mod.openCaseDocExportModal(rec);
-          } else {
-            App.UI.showToast("文书导出弹窗尚未加载", "error");
-          }
-        });
+        if (rec.piiPurgedAt) {
+          exportDocBtn.textContent = "已消隐不可导";
+          exportDocBtn.disabled = true;
+        } else {
+          exportDocBtn.textContent = "导出文书 (.zip)";
+          exportDocBtn.addEventListener("click", function () {
+            const mod = App.Modules && App.Modules["case-doc-export-modal"];
+            if (mod && typeof mod.openCaseDocExportModal === "function") {
+              mod.openCaseDocExportModal(rec);
+            } else {
+              App.UI.showToast("文书导出弹窗尚未加载", "error");
+            }
+          });
+        }
 
         const editBtn = document.createElement("button");
         editBtn.type = "button";

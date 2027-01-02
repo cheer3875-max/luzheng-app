@@ -283,14 +283,77 @@
 ## 接班页 UI 改造检查清单
 
 - [ ] 只读确认接班页 HTML/渲染/CSS 文件清单
+
 - [ ] 保持业务逻辑、事件绑定、数据结构与 `js/patrol-engine.js` 不变
+
 - [ ] 去除多层外框、增强半透明玻璃质感与留白，统一底栏与加号按钮
+
 - [ ] 全文展示施工单位、桩号、内容、时段、检查问题、新增报修、案件详情（无截断/折叠漏看）
+
 - [ ] 胶囊化突出高危施工（占第一/二车道、隧道、长期/过夜施工）与关键状态
+
 - [ ] 完成深色/浅色双模式对比度与移动端滚动遮挡自检
 
 - **接班页 UI 改造（方案 A 封板）**：
+  
   - 仓库与分支：`D:\Projects\luzheng-workbench-ui`（`feat/ui-design-tokens`），单文件纯 CSS 改动 `css/styles.css`，未触碰 HTML/JS 及主仓。
   - 已完成：浅色/深色液态玻璃质感、班组/班次胶囊对齐、Toast 遮挡主标题修复、深色底栏激活态统一、390×844 安全区与全文无截断核对（`localStorage.setItem === 0`）。
   - 暂缓项：主副标题双行拆分与顶部独立玻璃主卡（受限于现有 DOM 结构，留待后续需要重构模板时再处理）。
+
 - **下一步**：回到主仓 `D:\Projects\luzheng-workbench`，执行 `node --check js/case-doc-builder.js`，正式推进路产赔（补）偿案件文书导出联调。
+
+
+
+# DEVELOPMENT_CHECKPOINT — 路政工作台 (`luzheng-workbench`)
+
+> 更新日期：2027-01-02  
+> 适用分支：`feat/case-doc-export`（文书导出与表单优化） / `feat/data-desensitize`（静默沙箱与自动消去）
+
+---
+
+## 一、已完成功能 (`feat/case-doc-export`)
+
+### 1. 7 份案件文书导出与照片规范
+
+- **现场照片**：`现场照片张贴表模板.docx` 锁定导出尺寸为宽 `9.50 cm` × 高 `14.61 cm`（`3420000 × 5259600` EMU）。
+- **批量选图**：`js/modules/case-doc-export-modal.js` 支持「批量选择照片（最多 4 张）」按序填满空槽及「清空全部」，保留单格预览、替换与清空，压缩 4 格卡片高度适配 `390×844`。
+- **防误触机制**：禁用点击空白遮罩层关闭导出弹窗；表单或照片存在修改（`isDirty`）时，点击「取消」/`×` 或按 `Esc` 触发二次确认。
+
+### 2. 赔补偿录入与勘验笔录优化
+
+- **自定义勘验笔录模板库**：`js/modules/compensation.js` 新增模板管理与初稿生成（内置车辆在现场/不在现场 2 套模板），支持 `{事发时间}`、`{路产明细}`、`{总金额}` 等中文占位符与手改防覆盖（`isDirty`）。
+- **尺寸乘号可配置**：新增 `dimensionMultiplySymbol` 配置项（默认 `×`，支持 `X` / `x` / `*`），界面初稿与导出文书统一读取。
+- **金额微调与落库一致**：微调支持直接修改最终金额，`BigInt` 精确计算；`js/case-doc-builder.js` 导出 `totalAmountNum`、`reportBodyText`、`closeDecisionText` 及笔录 `{总金额}` 均优先采用微调后最终金额。
+- **保存 Bug 修复**：修复 `{事发时间}` 缺失显示 `___`、修改微调金额后保存未更新、手改勘验笔录保存未落库的问题。
+
+### 3. 文书文案与排版对齐
+
+- `squadFullName` 优先级修正为 `用户手填 > squadConfig.squadFullName > squadConfig.name`，并在本地记忆上次填写的中队全称。
+- 执法员与记录人「单位及职务」自动拼接 `${squadFullName}${职务}`（已含单位前缀时不重复）；当事人无单位时仅输出 `司机`。
+- `inquiryA1` 补齐高速路名与编号前缀、衔接语及车损描述；优化 `splitTextByLines()` 避免跨行劈开「路产」等双字词。
+- 全仓 `index.html` 与 `js/` 的 `placeholder` 及示例文案完成脱敏替换。
+
+---
+
+## 二、当前进行中 / 待实施 (`feat/data-desensitize`)
+
+### 1. 默认静默沙箱模式（仅锁定事故涉事信息）
+
+- **默认态**：启动默认处于静默沙箱，零提示横幅/徽章；仅隐藏 `[data-sensitive-accident]`（赔补偿当事人/证件/车牌/涉事单位/照片、事件涉事隐私）；放行中队配置、执法员、通讯录、巡查、施工、服务区与纯路产算量。
+- **隐蔽解锁**：设置页 `versionBadge` 3 秒内连点 5 次切入完整模式（存 `sessionStorage`，关闭页面自动回锁；再连点 5 次手动锁回，不破坏本地真实数据）。
+- **定向拦截**：`js/storage.js` 与 `js/modules/realtime-sync.js` 在沙箱态拦截 `issues`、`compensations`、`lastCompensationPlate` 的落盘与 Gist 同步；历史列表隔离真实数据，仅展示 1 条虚构示例。
+
+### 2. 3 天 / 结案自动消去 (`purgeExpiredCasePII`)
+
+- **触发条件**：仅在完整模式下，满足「录入超 72 小时」或「已赔付结案 / 已闭环」时静默执行（启动、进入模块、切换结案状态时触发）。
+- **擦除范围**：彻底置空当事人/单位/车辆隐私字段、`note` 备注、`customInspectResultText` 及清理照片缓存，写入 `piiPurgedAt`；保留时间、地点、车型、明细、金额与状态骨架；`issues.js` 仅擦除事故隐私，不误伤普通施工/报修描述。
+- **导出防呆**：含 `piiPurgedAt` 的记录禁用「导出文书 (.zip)」按钮，弹窗入口加兜底拦截。
+
+---
+
+## 三、下一步与发布门禁
+
+1. 确认 `feat/case-doc-export` 干净提交后，在 `feat/data-desensitize` 落地上述沙箱与自动消去代码。
+2. 新建并跑通 `node test-pii-sandbox.cjs`，同步回归 `node test-case-doc-builder.cjs`、`node test-case-doc-export-e2e.cjs` 及全改动文件 `node --check`。
+3. 移动端 `390×844` 视口冒烟验证通过后，合并至 `main`。
+4. 合并完成后统一递增 `sw.js` 缓存版本号并推送部署。

@@ -2616,11 +2616,21 @@
       closeConstructionMenu = null;
     }
 
+    let addedDivider = false;
     for (const [label, action] of actions) {
-      menu.appendChild(createConstructionAction(label, () => {
+      const isRecordOp = /复制|编辑|删除|查看|明细/.test(String(label || ""));
+      if (isRecordOp && !addedDivider) {
+        const div = document.createElement("div");
+        div.className = "construction-more-divider";
+        menu.appendChild(div);
+        addedDivider = true;
+      }
+      const isDangerOp = /删除/.test(String(label || ""));
+      const itemBtn = createConstructionAction(label, () => {
         close();
         action();
-      }));
+      }, isDangerOp ? "is-menu-item is-danger-text" : "is-menu-item");
+      menu.appendChild(itemBtn);
     }
     document.body.appendChild(menu);
     closeConstructionMenu = close;
@@ -2761,7 +2771,12 @@
         setConstructionExitStatus(site, "未撤场");
         options?.onDone?.();
       }]
-    ];
+    ].filter(([label]) => {
+      if (label === "切换状态：在施" && site.status === "在施" && exitStatus !== "正在撤场" && site.stage !== "布设中") {
+        return false;
+      }
+      return true;
+    });
     if (exitStatus !== "正在撤场") {
       actions.push(["标记为「正在撤场」", () => {
         site.stage = "撤场中";
@@ -2775,7 +2790,7 @@
     }
     if (options?.moreActions) actions.push(...options.moreActions);
 
-    const more = createConstructionAction("更多 ▾", () => toggleConstructionMenu(more, actions));
+    const more = createConstructionAction("更多 ▾", () => toggleConstructionMenu(more, actions), "construction-more-trigger");
     more.setAttribute("aria-expanded", "false");
     targetEl.append(
       createConstructionAction(checked ? "已查 ✓" : "检查", () => markConstructionNormal(site, options), checked ? "is-checked" : "is-primary"),

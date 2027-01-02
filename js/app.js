@@ -96,6 +96,44 @@
   // 应用统一版本号（遵循语义化版本：大版本 X.0.0 / 中版本 X.Y.0 / 小版本 X.Y.Z，与 sw.js CACHE_NAME 保持同步）
   // major: true（或 type: "major"）= 大版本更新（首次升级后弹一次 What's New 提醒）；minor/patch 不弹窗
   const LAST_SEEN_VERSION_KEY = "luzheng_last_seen_version";
+  const FULL_MODE_SESSION_KEY = "lz_full_mode_unlocked_v1";
+
+  function isFullModeUnlocked() {
+    try {
+      return global.sessionStorage.getItem(FULL_MODE_SESSION_KEY) === "1";
+    } catch (_) {
+      return false;
+    }
+  }
+  function isSilentSandbox() {
+    return !isFullModeUnlocked();
+  }
+  function syncSandboxBodyClass() {
+    if (global.document && global.document.body && global.document.body.classList) {
+      global.document.body.classList.toggle("lz-silent-sandbox", isSilentSandbox());
+    }
+  }
+  function runSilentCasePiiPurge() {
+    if (isSilentSandbox()) return false;
+    if (!App.Storage || typeof App.Storage.purgeExpiredCasePII !== "function") return false;
+    if (!state || !state.data) return false;
+    const res = App.Storage.purgeExpiredCasePII(state.data, Date.now());
+    if (res && res.changed) {
+      state.data = res.data;
+      if (App.ImageStore && typeof App.ImageStore.deleteCaseDocImagesByCase === "function") {
+        (res.purgedCompIds || []).forEach(function (cid) {
+          App.ImageStore.deleteCaseDocImagesByCase(cid).catch(function () {});
+        });
+      }
+      App.Storage.saveData(state.data);
+      return true;
+    }
+    return false;
+  }
+  App.isFullModeUnlocked = isFullModeUnlocked;
+  App.isSilentSandbox = isSilentSandbox;
+  App.syncSandboxBodyClass = syncSandboxBodyClass;
+  App.runSilentCasePiiPurge = runSilentCasePiiPurge;
   const changelogData = (App.Data && App.Data.Changelog) || {};
   const APP_VERSION = changelogData.APP_VERSION || App.APP_VERSION || "v2.2.3";
   const CHANGELOG = Array.isArray(changelogData.CHANGELOG) ? changelogData.CHANGELOG : (Array.isArray(App.CHANGELOG) ? App.CHANGELOG : []);
@@ -845,17 +883,52 @@
     const body = document.createElement("div");
     body.className = "section-stack";
 
-    // 顶部极紧凑「检查更新并刷新缓存」操作条（原位于底部 PWA 卡片，上移至首行）
-    const topRefreshBtn = document.createElement("button");
-    topRefreshBtn.type = "button";
-    topRefreshBtn.className = "btn btn-sm btn-outline btn-block settings-top-refresh-btn";
-    topRefreshBtn.textContent = "↻ 检查更新并刷新缓存";
-    topRefreshBtn.addEventListener("click", function () {
-      forceCheckUpdate();
-    });
-    body.appendChild(topRefreshBtn);
+    // 顶部 3 段式 Tab 栏（业务与显示 / 同步与备份 / 系统与关于）
+    const tabBar = document.createElement("div");
+    tabBar.style.cssText = "display:flex;gap:6px;padding:4px;border-radius:12px;background:var(--bg-soft, rgba(148,163,184,0.12));margin-bottom:4px;";
+    const tabBiz = document.createElement("div");
+    tabBiz.className = "section-stack";
+    const tabSync = document.createElement("div");
+    tabSync.className = "section-stack";
+    tabSync.hidden = true;
+    const tabSys = document.createElement("div");
+    tabSys.className = "section-stack";
+    tabSys.hidden = true;
 
-    // 底部版本信息栏 + 可折叠更新记录（稍后挂载到弹窗最底部）
+    const tabDefs = [
+      { key: "biz", label: "业务与显示", panel: tabBiz },
+      { key: "sync", label: "同步与备份", panel: tabSync },
+      { key: "sys", label: "系统与关于", panel: tabSys }
+    ];
+    const tabButtons = {};
+    function activateSettingsTab(activeKey) {
+      tabDefs.forEach(function (def) {
+        const isAct = def.key === activeKey;
+        def.panel.hidden = !isAct;
+        const btn = tabButtons[def.key];
+        if (btn) {
+          btn.className = isAct ? "btn btn-sm btn-primary" : "btn btn-sm btn-ghost";
+          btn.setAttribute("aria-selected", isAct ? "true" : "false");
+        }
+      });
+    }
+    tabDefs.forEach(function (def) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = def.label;
+      b.style.cssText = "flex:1;min-height:36px;padding:0 6px;font-size:13px;white-space:nowrap;";
+      b.setAttribute("role", "tab");
+      b.addEventListener("click", function () { activateSettingsTab(def.key); });
+      tabButtons[def.key] = b;
+      tabBar.appendChild(b);
+    });
+    body.appendChild(tabBar);
+    body.appendChild(tabBiz);
+    body.appendChild(tabSync);
+    body.appendChild(tabSys);
+    activateSettingsTab("biz");
+
+    // 底部版本信息栏 + 可折叠更新记录（稍后挂载到「系统与关于」Tab，保留 versionBadge 5连点解锁）
     const versionCard = document.createElement("div");
     versionCard.className = "card version-bar-card";
     const latestEntry = CHANGELOG[0] || { version: APP_VERSION, date: "" };
@@ -868,6 +941,27 @@
     const versionBadge = document.createElement("span");
     versionBadge.className = "version-badge";
     versionBadge.textContent = "当前版本：" + APP_VERSION;
+    let verTapTimes = [];
+    versionBadge.addEventListener("click", function () {
+      const nowTap = Date.now();
+      verTapTimes = verTapTimes.filter(function (t) { return nowTap - t <= 3000; });
+      verTapTimes.push(nowTap);
+      if (verTapTimes.length >= 5) {
+        verTapTimes = [];
+        try {
+          if (isFullModeUnlocked()) {
+            global.sessionStorage.removeItem(FULL_MODE_SESSION_KEY);
+          } else {
+            global.sessionStorage.setItem(FULL_MODE_SESSION_KEY, "1");
+          }
+        } catch (_) {}
+        syncSandboxBodyClass();
+        if (!isSilentSandbox()) {
+          runSilentCasePiiPurge();
+        }
+        renderCurrentTab();
+      }
+    });
     versionLeft.appendChild(versionBadge);
     if (latestEntry.date) {
       const versionDate = document.createElement("span");
@@ -1048,23 +1142,45 @@
     scaleCard.appendChild(scaleHead);
     scaleCard.appendChild(sliderRow);
     scaleCard.appendChild(chipRow);
-    body.appendChild(scaleCard);
+    tabBiz.appendChild(scaleCard);
 
-    // 中队与路段自定义设置入口（让一/二/三中队各自设置路段限速、辖区、车辆、路线、服务区等）
-    const squadCard = document.createElement("div");
-    squadCard.className = "card";
+    // 紧凑型列表行辅助函数（左标题+副标题，右箭头，减少大按钮堆砌）
+    function makeCompactSettingsRow(titleText, subText, onClickFn) {
+      const row = document.createElement("div");
+      row.className = "card";
+      row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;cursor:pointer;";
+      row.setAttribute("role", "button");
+      row.setAttribute("tabindex", "0");
+      const left = document.createElement("div");
+      left.style.cssText = "min-width:0;flex:1;";
+      const t = document.createElement("div");
+      t.style.cssText = "font-size:14px;font-weight:600;line-height:1.35;";
+      t.textContent = titleText;
+      const s = document.createElement("div");
+      s.className = "text-muted";
+      s.style.cssText = "font-size:12px;margin-top:2px;line-height:1.35;";
+      s.textContent = subText;
+      left.appendChild(t);
+      left.appendChild(s);
+      const arrow = document.createElement("span");
+      arrow.className = "text-muted";
+      arrow.style.cssText = "font-size:18px;line-height:1;flex-shrink:0;";
+      arrow.textContent = "›";
+      row.appendChild(left);
+      row.appendChild(arrow);
+      row.addEventListener("click", onClickFn);
+      row.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); onClickFn(); }
+      });
+      return row;
+    }
+
+    // 中队与路段自定义设置入口（紧凑列表行）
     const sCfg =
       App.Storage && typeof App.Storage.loadSquadSettings === "function"
         ? App.Storage.loadSquadSettings()
         : { squadName: "", speedLimit: 120, jurisdictionMin: "K2658+639", jurisdictionMax: "K2706+000" };
-    const squadTitle = document.createElement("h3");
-    squadTitle.className = "card-title";
-    squadTitle.style.marginBottom = "4px";
-    squadTitle.textContent = "中队与路段自定义设置";
-    const squadSub = document.createElement("p");
-    squadSub.className = "text-muted";
-    squadSub.style.margin = "0 0 10px";
-    squadSub.textContent =
+    const squadSubText =
       (sCfg.squadName ? sCfg.squadName + " · " : "") +
       "限速 " +
       (sCfg.speedLimit || 120) +
@@ -1072,78 +1188,50 @@
       sCfg.jurisdictionMin +
       " ～ " +
       sCfg.jurisdictionMax;
-    const squadBtn = document.createElement("button");
-    squadBtn.type = "button";
-    squadBtn.className = "btn btn-secondary btn-block";
-    squadBtn.textContent = "打开中队与路段设置";
-    squadBtn.addEventListener("click", function () {
+    tabBiz.appendChild(makeCompactSettingsRow("中队与路段设置", squadSubText, function () {
       const ss = App.Modules && App.Modules["squad-settings"];
       if (ss && typeof ss.openSquadSettingsModal === "function") {
         ss.openSquadSettingsModal();
       }
-    });
-    squadCard.appendChild(squadTitle);
-    squadCard.appendChild(squadSub);
-    squadCard.appendChild(squadBtn);
-    body.appendChild(squadCard);
+    }));
 
-    // 自定义数据库与全局动态标签中心（19 类动态标签 + 自建速查资料表）
+    // 自定义数据库与全局动态标签中心（紧凑列表行）
     if (App.CustomDB && typeof App.CustomDB.openManagerModal === "function") {
-      const dbCard = document.createElement("div");
-      dbCard.className = "card";
       const dbStats = App.CustomDB.getSummaryStats();
-      const dbTitle = document.createElement("h3");
-      dbTitle.className = "card-title";
-      dbTitle.style.marginBottom = "4px";
-      dbTitle.textContent = "自定义数据库与全局标签中心";
-      const dbSub = document.createElement("p");
-      dbSub.className = "text-muted";
-      dbSub.style.margin = "0 0 10px";
-      dbSub.textContent =
-        dbStats.schemaCount + " 类系统业务动态标签（共 " + dbStats.totalTags + " 个词条） · " +
-        "自建速查资料表 " + dbStats.tableCount + " 张（" + dbStats.tableRowCount + " 条数据）";
-      const openDbBtn = document.createElement("button");
-      openDbBtn.type = "button";
-      openDbBtn.className = "btn btn-primary btn-block";
-      openDbBtn.textContent = "打开自定义数据库与标签中心";
-      openDbBtn.addEventListener("click", function () {
+      const dbSubText =
+        dbStats.schemaCount + " 类动态标签（" + dbStats.totalTags + " 词条） · " +
+        "速查表 " + dbStats.tableCount + " 张（" + dbStats.tableRowCount + " 条）";
+      tabBiz.appendChild(makeCompactSettingsRow("自定义数据库与标签中心", dbSubText, function () {
         App.CustomDB.openManagerModal();
-      });
-      dbCard.appendChild(dbTitle);
-      dbCard.appendChild(dbSub);
-      dbCard.appendChild(openDbBtn);
-      body.appendChild(dbCard);
+      }));
     }
 
-    // 路段特征库入口（弯道 · 下坡 · 积水与重点观察区间）
+    // 路段特征库入口（紧凑列表行）
     if (App.RoadFeaturesUI && typeof App.RoadFeaturesUI.openManagerModal === "function") {
-      const rfCard = document.createElement("div");
-      rfCard.className = "card";
-      const rfTitle = document.createElement("h3");
-      rfTitle.className = "card-title";
-      rfTitle.style.marginBottom = "4px";
-      rfTitle.textContent = "路段特征库";
-      const rfSub = document.createElement("p");
-      rfSub.className = "text-muted";
-      rfSub.style.margin = "0 0 10px";
-      rfSub.textContent = "弯道 · 下坡 · 积水与重点观察区间";
-      const openRfBtn = document.createElement("button");
-      openRfBtn.type = "button";
-      openRfBtn.className = "btn btn-sm btn-secondary btn-block";
-      openRfBtn.textContent = "打开路段特征库";
-      openRfBtn.addEventListener("click", function () {
+      tabBiz.appendChild(makeCompactSettingsRow("路段特征库", "弯道 · 下坡 · 积水与重点观察区间", function () {
         App.RoadFeaturesUI.openManagerModal();
-      });
-      rfCard.appendChild(rfTitle);
-      rfCard.appendChild(rfSub);
-      rfCard.appendChild(openRfBtn);
-      body.appendChild(rfCard);
+      }));
     }
 
-    // 卫星地图配置（百度 AK 严格仅存本机，不写入导出备份或云同步）
+    // 卫星地图配置（改为可折叠区块，百度 AK 严格仅存本机）
     if (App.SatelliteMapUI && typeof App.SatelliteMapUI.createSettingsCard === "function") {
-      body.appendChild(App.SatelliteMapUI.createSettingsCard());
+      const satDetails = document.createElement("details");
+      satDetails.className = "card";
+      satDetails.style.cssText = "padding:10px 14px;";
+      const satSum = document.createElement("summary");
+      satSum.style.cssText = "font-size:14px;font-weight:600;cursor:pointer;list-style:none;";
+      satSum.textContent = "卫星地图配置（仅存本机）";
+      satDetails.appendChild(satSum);
+      const satInner = App.SatelliteMapUI.createSettingsCard();
+      satInner.style.marginTop = "8px";
+      satDetails.appendChild(satInner);
+      tabBiz.appendChild(satDetails);
     }
+
+    // 施工「已撤场」开关节点与系统离线状态节点（按分组挂载到对应 Tab）
+    let sysOffNode = null;
+    let sysAuNode = null;
+    let cleanImgNode = null;
 
     // 多端实时同步中心 + AI 多源智能研判快捷卡
     if (App.Sync && typeof App.Sync.openSyncModal === "function") {
@@ -1251,9 +1339,14 @@
         exitTxt.textContent = "施工「已撤场」计入当班检查次数";
         exitCfgRow.appendChild(exitCb);
         exitCfgRow.appendChild(exitTxt);
-        syncCard.appendChild(exitCfgRow);
+        const exitWrapCard = document.createElement("div");
+        exitWrapCard.className = "card";
+        exitWrapCard.style.padding = "10px 14px";
+        exitCfgRow.style.marginTop = "0";
+        exitWrapCard.appendChild(exitCfgRow);
+        tabBiz.appendChild(exitWrapCard);
       }
-      // 自动更新开关（关闭时保持当前版本，不自动检测或刷新）
+      // 自动更新开关（归入「系统与关于」Tab）
       {
         const auRow = document.createElement("label");
         auRow.className = "inline-check-row";
@@ -1273,7 +1366,7 @@
         auTxt.textContent = "自动更新新版本（关闭则保留当前版本）";
         auRow.appendChild(auCb);
         auRow.appendChild(auTxt);
-        syncCard.appendChild(auRow);
+        sysAuNode = auRow;
       }
       // 本地离线就绪状态卡片（仅操作静态 CacheStorage，严禁清空 IndexedDB/localStorage 业务数据）
       {
@@ -1373,7 +1466,7 @@
         offBtns.appendChild(chkUpdBtn);
         offBtns.appendChild(rebuildBtn);
         offCard.appendChild(offBtns);
-        syncCard.appendChild(offCard);
+        sysOffNode = offCard;
       }
       if (App.ActionBus && typeof App.ActionBus.openAnalytics === "function") {
         const aiAnalyticsBtn = document.createElement("button");
@@ -1413,8 +1506,8 @@
           });
         });
       });
-      syncCard.appendChild(cleanImgBtn);
-      body.appendChild(syncCard);
+      cleanImgNode = cleanImgBtn;
+      tabSync.appendChild(syncCard);
     }
 
     // 定期备份状态提示条（超过 14 天或从未备份时高亮提示）
@@ -1422,7 +1515,7 @@
     const backupNotice = document.createElement("div");
     backupNotice.className = backupStatus.needRemind ? "alert-banner is-warning" : "backup-status-ok";
     backupNotice.textContent = backupStatus.label;
-    body.appendChild(backupNotice);
+    tabSync.appendChild(backupNotice);
 
     // 按模块选择导出范围（全部 / 事件跟踪 / 当班情况 / 通讯录）
     let exportScope = "all";
@@ -1646,11 +1739,11 @@
     tip.style.margin = "0";
     tip.textContent = "说明：JSON 备份仅导出纯文字数据（体积小、秒导出），建议定期备份至手机或电脑。";
 
-    body.appendChild(scopeWrap);
-    body.appendChild(exportBtn);
-    body.appendChild(importModeGroup);
-    body.appendChild(importBtn);
-    body.appendChild(tip);
+    tabSync.appendChild(scopeWrap);
+    tabSync.appendChild(exportBtn);
+    tabSync.appendChild(importModeGroup);
+    tabSync.appendChild(importBtn);
+    tabSync.appendChild(tip);
 
     // 本地图片存储空间估算与已闭环清理区
     const imgCard = document.createElement("div");
@@ -1750,7 +1843,25 @@
     });
 
     refreshImageStorageStats();
-    body.appendChild(imgCard);
+    if (cleanImgNode) {
+      imgCard.appendChild(cleanImgNode);
+    }
+    tabSync.appendChild(imgCard);
+
+    // 系统与关于：离线就绪状态 + 自动更新开关
+    if (sysOffNode) {
+      if (sysAuNode) {
+        sysOffNode.appendChild(sysAuNode);
+      }
+      sysOffNode.style.marginTop = "0";
+      tabSys.appendChild(sysOffNode);
+    } else if (sysAuNode) {
+      const auWrap = document.createElement("div");
+      auWrap.className = "card";
+      auWrap.style.padding = "10px 14px";
+      auWrap.appendChild(sysAuNode);
+      tabSys.appendChild(auWrap);
+    }
 
     // 手机安装为桌面 App（PWA）指引区
     const pwaCard = document.createElement("div");
@@ -1787,9 +1898,9 @@
       "• 离线生效前提：通过 HTTPS 网址或局域网 HTTP 首次打开后，页面与两份赔偿标准将自动缓存在本机。";
     pwaCard.appendChild(pwaGuide);
 
-    body.appendChild(pwaCard);
-    // 将「版本与更新记录」卡片统一置底
-    body.appendChild(versionCard);
+    tabSys.appendChild(pwaCard);
+    // 将「版本与更新记录」卡片统一置于「系统与关于」底部（保留 versionBadge 5连点解锁）
+    tabSys.appendChild(versionCard);
 
     const footer = document.createElement("button");
     footer.type = "button";
@@ -2440,6 +2551,8 @@
     runOptionalStartupStep("全局事件", bindGlobalEvents);
     if (!protectedData) runOptionalStartupStep("底部角标", updateUrgentBadge);
     runOptionalStartupStep("备份提醒", updateBackupReminderDot);
+    syncSandboxBodyClass();
+    if (!protectedData) runOptionalStartupStep("自动消去敏感信息", runSilentCasePiiPurge);
     App.renderCurrentTab();
     if (typeof global.hideAppSplash === "function") global.hideAppSplash();
     // 延后启动云同步与只读看板后台轮询，避免与首屏资源抢占带宽

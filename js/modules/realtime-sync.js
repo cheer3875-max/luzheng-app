@@ -273,6 +273,15 @@
       });
     }
 
+    // 静默沙箱态下定向剔除事故/赔补偿数据，避免将示例推上云端或覆盖远端真实数据
+    if (App && typeof App.isSilentSandbox === "function" && App.isSilentSandbox() && payload.data) {
+      payload.data = Object.assign({}, payload.data, {
+        issues: [],
+        compensations: [],
+        lastCompensationPlate: ""
+      });
+    }
+
     payload.syncProtocol = "luzheng-realtime-v1";
     payload.syncedAt = Date.now();
     payload.roomName = cfg.roomName;
@@ -353,6 +362,14 @@
       // 合并墓碑并剔除已删除记录
       var mergedTombs = mergeTombstones(loadTombstones(), rawObj.tombstones);
       stripTombstonedRecords(merged.data, mergedTombs);
+
+      // 静默沙箱态下定向保留本机已有真实事故/赔补偿数据，不向视图或云端暴露
+      if (App && typeof App.isSilentSandbox === "function" && App.isSilentSandbox() && merged.data) {
+        var localPersisted = App.Storage.loadData();
+        merged.data.issues = Array.isArray(localPersisted.issues) ? localPersisted.issues : [];
+        merged.data.compensations = Array.isArray(localPersisted.compensations) ? localPersisted.compensations : [];
+        merged.data.lastCompensationPlate = localPersisted.lastCompensationPlate || "";
+      }
 
       // 核心数据落盘后才更新墓碑和附属数据，写入失败由同步流程统一处理。
       if (!App.Storage.saveData(merged.data)) {
