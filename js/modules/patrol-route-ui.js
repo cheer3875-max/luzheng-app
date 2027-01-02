@@ -1775,7 +1775,8 @@
     var policy = sq.routePolicy || {};
     var rawTurnarounds = Array.isArray(sq.turnaroundEndpoints) ? sq.turnaroundEndpoints : [];
     var isTurnaroundMode = policy.mode !== "ordered_stops" && rawTurnarounds.length >= 2;
-    var requireFull = policy.requireFullTraversalBeforeReturn !== false;
+    var rules = resolvePatrolRunRules(cfg, sq);
+    var requireFull = rules.requireFullTraversalBeforeReturn !== false;
 
     function normKey(obj) {
       if (!obj) return "";
@@ -1809,7 +1810,6 @@
     });
 
     var entries = (run && Array.isArray(run.entries)) ? run.entries : [];
-    var waivedSet = new Set((run && Array.isArray(run.waivedSkipKeys)) ? run.waivedSkipKeys.map(String) : []);
     var curStakeM = null;
     var curDirCode = ascDir.code;
 
@@ -1858,10 +1858,8 @@
       }
     });
 
-    var coverage = getPatrolStopCoverage(run, Array.from(turnKeySet).concat(intermediateOrder));
-    coverage.skipCounts.forEach(function (count, key) {
-      if (count >= 2) waivedSet.add(key);
-    });
+    var coverage = getPatrolStopCoverage(run, Array.from(turnKeySet).concat(intermediateOrder), rules);
+    var waivedSet = coverage.waived;
     var visitedTurnaroundKeys = Array.from(turnKeySet).filter(function (key) { return coverage.done.has(key); });
     var missingTurnaroundKeys = isTurnaroundMode ? Array.from(turnKeySet).filter(function (key) {
       return !coverage.done.has(key) && !waivedSet.has(key);
@@ -1877,16 +1875,16 @@
     var unvisitedNodes = [];
     intermediateOrder.forEach(function (k) {
       if (coverage.done.has(k) || waivedSet.has(k)) return;
-      if (coverage.skipCounts.has(k)) skippedUnwaivedKeys.push(k);
+      if (coverage.skipped.has(k)) skippedUnwaivedKeys.push(k);
       else missingIntermediateKeys.push(k);
-      unvisitedNodes.push(intermediateMap[k]);
+      if (!coverage.skipped.has(k)) unvisitedNodes.push(intermediateMap[k]);
     });
 
     // 补充缺失的必到掉头位节点
     missingTurnaroundKeys.forEach(function (tk) {
       var tObj = turnByKey[tk];
       if (!tObj) return;
-      if (coverage.skipCounts.has(tk)) skippedUnwaivedKeys.push(tk);
+      if (coverage.skipped.has(tk)) { skippedUnwaivedKeys.push(tk); return; }
       unvisitedNodes.push({
         stopKey: tk,
         name: tObj.name,
@@ -1968,73 +1966,120 @@
     };
   }
 
-  function getPatrolStopCoverage(run, requiredStopKeys) {
-    var required = new Set(requiredStopKeys);
+  function getPatrolRunRules(run) {
+    var context = getPatrolDirectionConfig(run).ctx;
+    var config = context?.config;
+    var squad = context?.activeSquad;
+    return resolvePatrolRunRules(config, squad);
+  }
+
+  function resolvePatrolRunRules(config, squad) {
+    var rules = Object.assign({}, config?.rules, squad?.routePolicy, squad?.rules);
+    rules.maxSkipsBeforeExempt = squad?.maxSkipsBeforeExempt ?? rules.maxSkipsBeforeExempt ?? config?.maxSkipsBeforeExempt;
+    rules.baseNodeId = squad?.baseNodeId ?? rules.baseNodeId ?? config?.baseNodeId;
+    return rules;
+  }
+
+  function getSkipDirection(config, value) {
+    var side = patrolDirectionSide(config, value);
+    return side === 1 ? config.ascending.code : (side === -1 ? config.descending.code : String(value || "").trim());
+  }
+
+  function getSkipAttempts(run, entry) {
+    if (entry.skipAttemptDirections?.length) return entry.skipAttemptDirections;
+    return entry.skipped ? [getSkipDirection(getPatrolDirectionConfig(run), getPatrolIncomingDirection(run, entry))] : [];
+  }
+
+  function restoreSkippedPatrolEntry(run, entry) {
+    entry.skipAttemptDirections = getSkipAttempts(run, entry);
+    entry.skipped = false;
+    var required = resolveRunRequiredStopKeys(run);
+    var key = getCoverageKey(entry, required);
+    if (Array.isArray(run.waivedSkipKeys)) {
+      run.waivedSkipKeys = run.waivedSkipKeys.filter(waived => getCoverageKey({ stopKey: waived }, required) !== key);
+    }
+  }
+
+  function getCoverageKey(entry, required) {
+    var key = normalizeStopKey(entry);
+    // 没有线路编号的旧记录只能匹配唯一的计划站点。
+    if (!required.includes(key) && !entry.lineCode && (!entry.stopKey || key.startsWith("|"))) {
+      var suffix = key.slice(key.indexOf("|"));
+      var matches = required.filter(function (stopKey) { return stopKey.slice(stopKey.indexOf("|")) === suffix; });
+      if (matches.length === 1) return matches[0];
+    }
+    return key;
+  }
+
+  function getPatrolStopCoverage(run, required, ruleOverrides) {
+    var rules = Object.assign(getPatrolRunRules(run), ruleOverrides);
+    var threshold = rules.maxSkipsBeforeExempt;
+    if (!Number.isSafeInteger(threshold) || threshold < 1) threshold = 2;
+    var config = getPatrolDirectionConfig(run);
     var done = new Set();
-    var skipCounts = new Map();
-    var seenSkips = new Set();
-    ((run && run.entries) || []).forEach(function (entry) {
-      if (!entry || entry.isManualExtra || !["toll_gate", "service_area"].includes(entry.entryType)) return;
-      var key = normalizeStopKey(entry);
-      // 旧记录可能没有线路编号。只有唯一匹配的计划站点可以承接旧记录。
-      if (!required.has(key) && !entry.lineCode && !entry.stopKey) {
-        var suffix = key.slice(key.indexOf("|"));
-        var matches = requiredStopKeys.filter(function (stopKey) { return stopKey.slice(stopKey.indexOf("|")) === suffix; });
-        if (matches.length === 1) key = matches[0];
-      }
-      if (!required.has(key)) return;
-      if (entry.skipped) {
-        if (entry.entryId && seenSkips.has(entry.entryId)) return;
-        if (entry.entryId) seenSkips.add(entry.entryId);
-        skipCounts.set(key, (skipCounts.get(key) || 0) + 1);
-      } else if (entry.arrivedAt) {
-        done.add(key);
-      }
+    var skipped = new Set();
+    var waived = new Set((run?.waivedSkipKeys || []).map(key => getCoverageKey({ stopKey: key }, required)));
+    var counts = new Map();
+    var seen = new Set();
+    (run?.entries || []).forEach(function (entry) {
+      if (!entry || !["toll_gate", "service_area"].includes(entry.entryType) || (entry.entryId && seen.has(entry.entryId))) return;
+      if (entry.entryId) seen.add(entry.entryId);
+      var key = getCoverageKey(entry, required);
+      if (entry.skipped) skipped.add(key);
+      else if (entry.arrivedAt) done.add(key);
+      var attempts = getSkipAttempts(run, entry);
+      if (!attempts.length) return;
+      var directions = counts.get(key) || new Map();
+      attempts.forEach(function (attempt) {
+        var direction = getSkipDirection(config, attempt);
+        directions.set(direction, (directions.get(direction) || 0) + 1);
+      });
+      counts.set(key, directions);
     });
-    return { done: done, skipCounts: skipCounts };
+    skipped.forEach(function (key) {
+      var directions = counts.get(key);
+      if (!done.has(key) && directions && Array.from(directions.values()).some(count => count >= threshold)) waived.add(key);
+    });
+    return { done: done, skipped: skipped, waived: waived, excluded: new Set([...done, ...skipped, ...waived]) };
   }
 
   function evaluateReturnToBaseGate(run, requiredStopKeys, rules) {
-    var r = rules || {};
-    var requireFull = r.requireFullTraversalBeforeReturn !== false;
-    if (!requireFull) {
+    var r = Object.assign(getPatrolRunRules(run), rules);
+    if (r.requireFullTraversalBeforeReturn === false) {
       return { returnUnlocked: true, pendingStopKeys: [], skippedStopKeys: [], reason: "rule_disabled" };
     }
     if (run && run.earlyReturnAuthorized === true) {
       return { returnUnlocked: true, pendingStopKeys: [], skippedStopKeys: [], reason: "early_return" };
     }
     var reqKeys = Array.isArray(requiredStopKeys) ? Array.from(new Set(requiredStopKeys.filter(Boolean))) : [];
-    var waivedSet = new Set((run && Array.isArray(run.waivedSkipKeys)) ? run.waivedSkipKeys.map(String) : []);
-    var coverage = getPatrolStopCoverage(run, reqKeys);
+    var coverage = getPatrolStopCoverage(run, reqKeys, r);
     var pendingStopKeys = [];
     var skippedStopKeys = [];
-    var twiceSkippedStopKeys = [];
-    reqKeys.forEach(function (k) {
-      if (coverage.done.has(k)) return;
-      var skips = coverage.skipCounts.get(k) || 0;
-      if (skips >= 2) {
-        twiceSkippedStopKeys.push(k);
-      } else if (skips) {
-        if (!waivedSet.has(k)) skippedStopKeys.push(k);
-      } else {
-        pendingStopKeys.push(k);
-      }
+    var waivedStopKeys = [];
+    reqKeys.forEach(function (key) {
+      if (coverage.done.has(key)) return;
+      if (coverage.waived.has(key)) waivedStopKeys.push(key);
+      else if (coverage.skipped.has(key)) skippedStopKeys.push(key);
+      else pendingStopKeys.push(key);
     });
-    if (pendingStopKeys.length > 0) {
-      return { returnUnlocked: false, pendingStopKeys: pendingStopKeys, skippedStopKeys: skippedStopKeys, twiceSkippedStopKeys: twiceSkippedStopKeys, reason: "has_pending" };
-    }
-    if (skippedStopKeys.length > 0) {
-      return { returnUnlocked: false, pendingStopKeys: [], skippedStopKeys: skippedStopKeys, twiceSkippedStopKeys: twiceSkippedStopKeys, reason: "has_unwaived_skipped" };
-    }
-    return { returnUnlocked: true, pendingStopKeys: [], skippedStopKeys: [], twiceSkippedStopKeys: twiceSkippedStopKeys, reason: "all_traversed" };
+    return {
+      returnUnlocked: !pendingStopKeys.length && !skippedStopKeys.length,
+      pendingStopKeys: pendingStopKeys, skippedStopKeys: skippedStopKeys, waivedStopKeys: waivedStopKeys,
+      reason: pendingStopKeys.length ? "has_pending" : (skippedStopKeys.length ? "has_unwaived_skipped" : "all_traversed")
+    };
   }
 
   function createReturnBaseEntry(run, templates, direction) {
     var template = resolveRunRouteTemplate(run, templates);
     var nodes = template && Array.isArray(template.nodes) ? template.nodes : [];
-    var base = nodes.slice().reverse().find(function (node) { return node && node.nodeType === "base"; });
-    var start = run.entries.find(function (entry) { return entry && entry.entryType === "base"; });
-    var site = base || start;
+    var baseId = getPatrolRunRules(run).baseNodeId;
+    var base = nodes.slice().reverse().find(function (node) {
+      return node && node.nodeType === "base" && (!baseId || (node.nodeId || node.id) === baseId);
+    });
+    var recordedBase = run.entries.find(function (entry) {
+      return entry && entry.entryType === "base" && (!baseId || entry.nodeId === baseId);
+    });
+    var site = base || recordedBase;
     return {
       entryId: "e_ret_" + (run.entries[run.entries.length - 1]?.entryId || run.id),
       nodeId: (site && (site.nodeId || site.id)) || "", entryType: "base", baseRole: "end", name: (site && site.name) || "归队",
@@ -2150,7 +2195,7 @@
       return isRealStationEntry(entry) && (entry.skipped || entry.arrivedAt);
     });
     return last && last.skipped ? Object.assign({}, last, {
-      direction: getPatrolIncomingDirection(run, last), didUturn: false
+      direction: getPatrolIncomingDirection(run, last), outgoingDirection: "", didUturn: false
     }) : last;
   }
 
@@ -2227,6 +2272,8 @@
       var center = legacyRoute && SQUAD3_CORRIDOR.find(function (node) { return node.nodeType === "service_area"; });
       baseStake = center ? center.stakeM : (squad && squad.splitStakeM);
     }
+    var coverageKeys = resolveRunRequiredStopKeys(run, tpls);
+    var coverage = getPatrolStopCoverage(run, coverageKeys);
     var required = new Set(pendingKeys.map(function (key) {
       return useCorridor ? key.slice(key.indexOf("|")) : key;
     }));
@@ -2240,7 +2287,7 @@
     return planner.planPatrolContinuation(last, nodes, {
       anchorStakeM: anchorStakeM,
       forwardOnly: options && options.forwardOnly,
-      includeVisited: options && options.includeVisited,
+      isExcluded: function (node) { return coverage.excluded.has(getCoverageKey(node, coverageKeys)); },
       segments: squad && squad.segments,
       stopKey: normalizeStopKey,
       orderedNodes: orderedNodes,
@@ -2259,7 +2306,6 @@
   function buildPatrolContinuationQueue(run, last, pendingKeys, tpls, anchorStakeM, options) {
     var plan = getPatrolContinuationPlan(run, last, pendingKeys, tpls, anchorStakeM, options);
     if (!plan) return [];
-    var visited = buildVisitedSets(run.entries);
     return plan.queue.map(function (step) {
       var node = step.node;
       var serviceArea = node.nodeType === "service_area";
@@ -2267,7 +2313,6 @@
         direction: step.direction,
         didUturn: step.didUturn,
         turnedBack: step.turnedBack,
-        isRevisitPass: serviceArea ? visited.visitedServiceAreas.has(node.name) : visited.visitedTollGates.has(normalizeStationKey(node.name)),
         actionMode: step.didUturn ? "uturn" : (serviceArea ? "service_area" : "pass"),
         noteTemplate: step.didUturn ? TOLL_GATE_MODES[3].tpl : (serviceArea ? SERVICE_AREA_TPL : TOLL_GATE_MODES[0].tpl)
       }), true);
@@ -2281,7 +2326,7 @@
       stake: predicted.stake, stakeM: predicted.stakeM, lineCode: predicted.lineCode, stopKey: predicted.stopKey,
       arrivedAt: "", leftAt: "", subLeftAt: "",
       direction: predicted.direction, didUturn: Boolean(predicted.didUturn), actionMode: predicted.actionMode,
-      recheckBadge: continuation ? (predicted.turnedBack ? "折返补查" : (predicted.isRevisitPass ? "重复过站" : "续巡补查")) : "",
+      recheckBadge: continuation ? (predicted.turnedBack ? "折返补查" : "续巡补查") : "",
       serviceAreaFlags: predicted.nodeType === "service_area" ? defaultServiceAreaFlags(predicted.name) : { hygieneScope: "", parkPrefix: "", lngConstructionEnclosed: false },
       skipped: false, note: predicted.noteTemplate || "",
       geo: null, autoMatchedIssueIds: [], linkedIssueIds: [], linkedConstructionIds: [], excludedIds: []
@@ -2322,23 +2367,34 @@
     if (anchoredTurn && entry.uturnStake && anchor === null) return;
     var isReturn = entry.entryType === "base" && entry.actionMode === "return_standby";
     if (gate.returnUnlocked && reqKeys.length && !isReturn && (entry.arrivedAt || entry.skipped)) {
-      var returnEntry = pending.find(function (item) { return item.entryType === "base" && item.actionMode === "return_standby"; });
+      var baseId = getPatrolRunRules(planningRun).baseNodeId;
+      var returnEntry = pending.find(function (item) {
+        return item.entryType === "base" && item.actionMode === "return_standby" && (!baseId || item.nodeId === baseId);
+      });
       var returnDirection = cursor && cursor.direction;
       kept.push(returnEntry ? Object.assign({}, returnEntry, { direction: returnDirection }) :
         createReturnBaseEntry(planningRun, templates, returnDirection));
       currentRun.entries = kept;
       return;
     }
-    var remaining = gate.pendingStopKeys.concat(gate.skippedStopKeys);
+    var remaining = gate.pendingStopKeys;
     if (!entry.arrivedAt && !entry.skipped) {
       remaining = remaining.filter(function (key) { return key !== normalizeStopKey(entry); });
     }
     var queue = buildPatrolContinuationQueue(planningRun, cursor, remaining, templates, anchor, {
-      forwardOnly: true,
-      includeVisited: o.changedDirection && isPatrolContinuation(entry)
+      forwardOnly: true
     });
     if (queue.length && !anchoredTurn && !isPatrolContinuation(entry) && !o.keepQueue) queue = queue.slice(0, 1);
-    if (!queue.length && !entry.didUturn && !o.changedDirection) queue = pending;
+    if (!queue.length && !entry.didUturn && !o.changedDirection) {
+      var coverage = getPatrolStopCoverage(planningRun, reqKeys);
+      var config = getPatrolDirectionConfig(planningRun);
+      var currentSide = patrolDirectionSide(config, cursor?.direction);
+      queue = pending.filter(function (item) {
+        if (!isRealStationEntry(item)) return item.entryType !== "base" || item.actionMode !== "return_standby";
+        var side = patrolDirectionSide(config, getPatrolIncomingDirection(planningRun, item));
+        return !coverage.excluded.has(getCoverageKey(item, reqKeys)) && (!currentSide || !side || side === currentSide);
+      });
+    }
     currentRun.entries = kept.concat(queue.map(function (planned) {
       var existing = pending.find(function (item) {
         return !item.isTempStop && !item.isManualExtra && normalizeStopKey(item) === normalizeStopKey(planned);
@@ -3283,12 +3339,12 @@
   }
 
   /**
-   * 清理进行中趟次的重复待办节点：同趟内每个收费站与同侧服务区只需遍历一次，
-   * 已打卡（arrivedAt && !skipped）后自动去除后续重复待办（不影响手工临时加站与已打卡记录）。
+   * 清除本趟已打卡、已跳过或已豁免站点的自动待办，保留历史记录与手工加站。
    */
   function pruneDuplicatePendingEntries(run) {
     if (!run || !Array.isArray(run.entries)) return false;
-    var doneSet = new Set();
+    var required = resolveRunRequiredStopKeys(run);
+    var coverage = getPatrolStopCoverage(run, required);
     var seenPendingSet = new Set();
     var changed = false;
     var next = [];
@@ -3298,18 +3354,12 @@
         next.push(e);
         return;
       }
-      var key = normalizeStopKey(e);
-      if (e.arrivedAt && !e.skipped) {
-        doneSet.add(key);
+      var key = getCoverageKey(e, required);
+      if (e.arrivedAt || e.skipped) {
         next.push(e);
         return;
       }
-      if (e.skipped) {
-        next.push(e);
-        return;
-      }
-      // 待办节点：若同趟已遍历过或前方已存在相同待办，去重移除
-      if ((doneSet.has(key) && !isPatrolContinuation(e)) || seenPendingSet.has(key)) {
+      if (coverage.excluded.has(key) || seenPendingSet.has(key)) {
         changed = true;
         return;
       }
@@ -3778,11 +3828,11 @@
       var nextDir = patrolDirectionSide(config, getPatrolIncomingDirection(run, next));
       if (!oldDir || !nextDir) return changed;
       var gate = evaluateReturnToBaseGate(run, resolveRunRequiredStopKeys(run), {});
-      var remaining = gate.pendingStopKeys.concat(gate.skippedStopKeys);
+      var remaining = gate.pendingStopKeys;
       var plan = getPatrolContinuationPlan(run, checked, remaining, undefined, undefined, { forwardOnly: true });
       var expected = plan && plan.queue[0];
-      if (!expected || (oldDir === nextDir && (isPatrolContinuation(next) ||
-          normalizeStopKey(next) === normalizeStopKey(expected.node)))) return changed;
+      if (oldDir === nextDir && (!expected || isPatrolContinuation(next) ||
+          normalizeStopKey(next) === normalizeStopKey(expected.node))) return changed;
     }
 
     // 跳过记录已推进巡查游标，校正旧待办时不可退回上一笔打卡。
@@ -4250,7 +4300,7 @@
       var timelineItems = buildPatrolTimelineItems(currentRun, allSites, scopedIssues);
       var patrolProg = computePatrolProgress(currentRun, timelineItems, { legMap: legAssign.legMap });
       var routeGate = evaluateReturnToBaseGate(currentRun, resolveRunRequiredStopKeys(currentRun, tpls), {});
-      var twiceSkipped = new Set(routeGate.twiceSkippedStopKeys || []);
+      var waivedStops = new Set(routeGate.waivedStopKeys || []);
       var useDotChain = entries.length > 0 || timelineItems.length > 0;
       var dotSeqMap = {};
       var seqCounterDot = 0;
@@ -4411,7 +4461,7 @@
             var dt = document.createElement("strong");
             dt.textContent = (de.skipped ? "已跳过 " : ("（" + (dotSeqMap[dIdx] || "") + "）")) + (de.name || "节点") + " · " +
               (!de.skipped && isRealUturnNode(de) ? ("掉头→" + shortDirLabel(dDir)) : shortDirLabel(dDir)) +
-              (de.skipped && twiceSkipped.has(normalizeStopKey(de)) ? " · 本趟二次跳过已豁免" : "") +
+              (de.skipped && waivedStops.has(normalizeStopKey(de)) ? " · 本趟跳过已豁免" : "") +
               (de.arrivedAt ? (" · " + formatCNTime(de.arrivedAt)) : "");
             var dClose = document.createElement("button");
             dClose.type = "button"; dClose.className = "btn btn-sm btn-ghost-subtle pr-mini-btn"; dClose.textContent = "收起";
@@ -4476,8 +4526,13 @@
                 });
                 if (recheck && !recheck.arrivedAt && !recheck.skipped) {
                   currentRun.entries = undoRelocatedEntry(entries, recheck.entryId);
+                  var restored = currentRun.entries.find(function (entry) { return entry.entryId === de.entryId; });
+                  if (restored) {
+                    restored.skipAttemptDirections = getSkipAttempts(currentRun, de);
+                    restoreSkippedPatrolEntry(currentRun, restored);
+                  }
                 } else {
-                  de.skipped = false;
+                  restoreSkippedPatrolEntry(currentRun, de);
                 }
                 sharedDotDetailKey = "";
                 sharedExpandedEntryId = de.entryId;
@@ -4630,7 +4685,7 @@
               (isJustPopped ? " is-dot-pop-in" : "") +
               (isSel ? " is-selected" : "");
             var cDir = ce.skipped ? getPatrolIncomingDirection(currentRun, ce) : (ce.direction || effDirs[ci]);
-            var stLabel = ce.skipped ? (twiceSkipped.has(normalizeStopKey(ce)) ? "已跳过 · 本趟已豁免" : "已跳过")
+            var stLabel = ce.skipped ? (waivedStops.has(normalizeStopKey(ce)) ? "已跳过 · 本趟已豁免" : "已跳过")
               : (isDoneCe ? "已完成" : (isNextCe ? "下一站" : "待到站"));
             dBtn.setAttribute("data-entry-id", ce.entryId);
             dBtn.setAttribute("aria-label", (ce.skipped ? "跳过 " : ("（" + (dotSeqMap[ci] || "") + "）")) + (ce.name || "节点") + " " + stLabel + (ce.arrivedAt ? (" " + formatCNTime(ce.arrivedAt)) : "") + " " + shortDirLabel(cDir));
@@ -4938,7 +4993,7 @@
           rightBtn.addEventListener("click", function (ev) {
             if (ev && ev.stopPropagation) ev.stopPropagation();
             if (e.skipped) {
-              e.skipped = false;
+              restoreSkippedPatrolEntry(currentRun, e);
               currentRun.updatedAt = Date.now();
               App.CustomDB.savePatrolRouteRun(currentRun);
               if (onChanged) onChanged();
@@ -4955,19 +5010,23 @@
             runWithCheckinGuard(entries, idx, e, nowIso, function () {
               var previousEntry = Object.assign({}, e);
               var previousUpdatedAt = currentRun.updatedAt;
+              var previousEntries = currentRun.entries;
               setPatrolEntryTime(e, "t1", nowIso, currentRun);
               var template = e.note || resolveActionTemplate(e).template;
               e.note = renderNodeNoteTemplate(template, Object.assign({}, e, {
                 direction: dirToLabel(e.direction || dir), newDirection: dirToLabel(e.direction || dir)
               }));
+              if (e.didUturn && !hasLaterCheckins(entries, idx)) recomputeDynamicNextEntry(currentRun, idx, e);
+              pruneDuplicatePendingEntries(currentRun);
               currentRun.updatedAt = Date.now();
               if (!App.CustomDB.savePatrolRouteRun(currentRun)) {
                 restorePatrolState(e, previousEntry);
+                currentRun.entries = previousEntries;
                 currentRun.updatedAt = previousUpdatedAt;
                 App.UI.showToast("打卡保存失败，请重试", "error");
                 return;
               }
-              var nextTodo = entries.slice(idx + 1).find(function (x) { return x && !x.skipped && !x.arrivedAt; });
+              var nextTodo = currentRun.entries.find(function (x) { return x && !x.skipped && !x.arrivedAt; });
               sharedExpandedEntryId = nextTodo ? nextTodo.entryId : "";
               updateSquadLiveStatusFromEntry(currentRun, e, e.entryType === "service_area" ? "checking" : "passed", dir);
               App.Utils.copyText(e.note).then(function (ok) {
@@ -5005,7 +5064,6 @@
               return;
             }
             var saved;
-            var res;
             try {
               var fresh = loadRuns().find(function (run) { return run.id === currentRun.id; });
               if (!fresh || fresh.status !== "active" || token !== renderToken) {
@@ -5019,28 +5077,23 @@
                 rerender();
                 return;
               }
-              var required = resolveRunRequiredStopKeys(fresh, tpls);
-              var configuredStop = required.includes(normalizeStopKey(target));
-              if (configuredStop || isPatrolContinuation(target)) {
-                var updated = fresh.entries.slice();
-                var actualDirection = getPatrolIncomingDirection(fresh, target);
-                updated[pos] = Object.assign({}, target, { skipped: true, direction: actualDirection, didUturn: false });
-                if (target.didUturn && target.entryType === "toll_gate") {
-                  updated[pos].actionMode = "pass";
-                  updated[pos].note = TOLL_GATE_MODES[0].tpl;
-                  updateContinuationTurn(updated[pos], false);
-                }
-                res = { entries: updated };
-              } else {
-                res = relocateSkippedEntry(fresh.entries, pos, fresh);
+              var actualDirection = getPatrolIncomingDirection(fresh, target);
+              var updated = fresh.entries.slice();
+              var attempts = getSkipAttempts(fresh, target).concat(getSkipDirection(getPatrolDirectionConfig(fresh), actualDirection));
+              var skipped = Object.assign({}, target, {
+                skipped: true, direction: actualDirection, didUturn: false, skipAttemptDirections: attempts
+              });
+              if (target.didUturn && target.entryType === "toll_gate") {
+                skipped.actionMode = "pass";
+                skipped.note = TOLL_GATE_MODES[0].tpl;
+                updateContinuationTurn(skipped, false);
               }
-              var updatedRun = Object.assign({}, fresh, { entries: res.entries, updatedAt: Date.now() });
-              var covered = getPatrolStopCoverage(fresh, required).done;
-              if (configuredStop && !covered.has(normalizeStopKey(target)) && !hasLaterCheckins(fresh.entries, pos)) {
-                recomputeDynamicNextEntry(updatedRun, pos, res.entries[pos], {
-                  templates: tpls, keepQueue: true, changedDirection: target.didUturn
-                });
+              updated[pos] = skipped;
+              var updatedRun = Object.assign({}, fresh, { entries: updated, updatedAt: Date.now() });
+              if (isRealStationEntry(target) && !hasLaterCheckins(fresh.entries, pos)) {
+                recomputeDynamicNextEntry(updatedRun, pos, skipped, { templates: tpls, keepQueue: true });
               }
+              pruneDuplicatePendingEntries(updatedRun);
               saved = App.CustomDB.savePatrolRouteRun(updatedRun);
             } catch (error) {
               console.error("[巡查跳过]", error);
@@ -5055,9 +5108,8 @@
             sharedDotDetailKey = "";
             var message = "已跳过「" + (e.name || "节点") + "」";
             var savedGate = evaluateReturnToBaseGate(saved, resolveRunRequiredStopKeys(saved, tpls), {});
-            if (savedGate.twiceSkippedStopKeys?.includes(normalizeStopKey(e))) message += "，本趟二次跳过已豁免";
+            if (savedGate.waivedStopKeys?.includes(normalizeStopKey(e))) message += "，本趟跳过已豁免";
             if (!nextTodo) message += "，当前方向待办已清空";
-            else if (res.relocated) message += res.mergedIntoExisting ? "，返程同名站已标记补查" : "，已安排掉头后补查";
             App.UI.showToast(message, "info");
             rerender(true);
           });
@@ -5083,7 +5135,7 @@
         if (!e.arrivedAt && isPatrolContinuation(e) && !e.didUturn &&
             (serviceTurnAllowed || allowedModes.some(function (mode) { return mode.isUturn; }))) {
           var hintGate = evaluateReturnToBaseGate(currentRun, resolveRunRequiredStopKeys(currentRun, tpls), {});
-          var hintPlan = getPatrolContinuationPlan(currentRun, e, hintGate.pendingStopKeys.concat(hintGate.skippedStopKeys), tpls);
+          var hintPlan = getPatrolContinuationPlan(currentRun, e, hintGate.pendingStopKeys, tpls);
           if (hintPlan && hintPlan.reverseStops.length) {
             var turnHint = document.createElement("p");
             turnHint.className = "pr-continuation-hint";
@@ -5549,7 +5601,7 @@
               var checkinRequired = resolveRunRequiredStopKeys(currentRun, tpls);
               var coverageComplete = checkinRequired.length && evaluateReturnToBaseGate(currentRun, checkinRequired, {}).returnUnlocked;
               if (!isReturnBaseEntry && curPos >= 0 && !hasLaterCheckins(currentRun.entries, curPos) &&
-                  (coverageComplete || (!previousEntry.arrivedAt && isInsertedOrServiceTurn(e)) || !nextRaw ||
+                  (coverageComplete || e.didUturn || !nextRaw ||
                    (!nextRaw.isTempStop && !nextRaw.isManualExtra && !isPatrolContinuation(nextRaw)))) {
                 recomputeDynamicNextEntry(currentRun, curPos, e);
               }
@@ -5731,7 +5783,7 @@
 
       // 存量/空队列活跃趟次兜底：严格受「路线遍历完成门控」约束，未遍历完禁止显示「回四会中心站」与「结束本趟」
       if (!isRunFinished && patrolProg.nextPendingIdx < 0) {
-        var fbRules = (App.ProjectConfig && App.ProjectConfig.DEFAULT_PROJECT_CONFIG && App.ProjectConfig.DEFAULT_PROJECT_CONFIG.rules) || {};
+        var fbRules = getPatrolRunRules(currentRun);
         var fbReqKeys = resolveRunRequiredStopKeys(currentRun, tpls);
         var fbGate = evaluateReturnToBaseGate(currentRun, fbReqKeys, fbRules);
         var emptyNextCard = document.createElement("div");
@@ -5748,14 +5800,14 @@
           var missingNames = missingStops.join("、");
           ent.textContent = fbGate.reason === "has_unwaived_skipped"
             ? ("尚有 " + missingStops.length + " 站跳过未查（" + missingNames + "），可提前归队")
-            : ("尚有 " + missingStops.length + " 站未遍历（" + missingNames + "），可继续前行重复过站折返");
+            : ("尚有 " + missingStops.length + " 站未遍历（" + missingNames + "），可继续巡查或安排掉头");
           enh.appendChild(ent);
           emptyNextCard.appendChild(enh);
 
           eOpsFb.className += " pr-continue-actions";
-          if (fbGate.pendingStopKeys.length || fbGate.skippedStopKeys.length) {
+          if (fbGate.pendingStopKeys.length) {
             var contBtn = document.createElement("button");
-            contBtn.type = "button"; contBtn.className = "btn btn-primary pr-continue-action"; contBtn.textContent = "继续巡查下一站（允许重复过站）";
+            contBtn.type = "button"; contBtn.className = "btn btn-primary pr-continue-action"; contBtn.textContent = "继续巡查下一站";
             contBtn.addEventListener("click", function () {
               try {
                 var fresh = loadRuns().find(function (run) { return run.id === currentRun.id; });
@@ -5777,7 +5829,7 @@
                   rerender();
                   return;
                 }
-                var queue = buildPatrolContinuationQueue(fresh, last, gate.pendingStopKeys.concat(gate.skippedStopKeys), tpls);
+                var queue = buildPatrolContinuationQueue(fresh, last, gate.pendingStopKeys, tpls);
                 if (!queue.length) {
                   App.UI.showToast("无法从已配置路线确定下一站，请用「+ 临时下收费站」手动选站", "warning");
                   return;

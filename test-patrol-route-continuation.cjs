@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const continueText = "继续巡查下一站（允许重复过站）";
+const continueText = "继续巡查下一站";
 
 const exitText = "直接归队 / 结束本趟（跳过未遍历）";
 
@@ -282,9 +282,8 @@ for (const customDirections of [null, {
   const stored = fixture.current().entries;
   assert.equal(stored[1].skipped, true, "去程保留跳过记录");
   assert.equal(fixture.pending()[0].name, "站点C", "焦点顺延到掉头站");
-  assert.equal(stored[3].direction, directions.descendingDir.label);
-  assert.equal(stored[3].recheckBadge, "补查");
-  assert.match(fixture.toasts.at(-1), /已安排掉头后补查/);
+  assert.equal(stored.length, 3);
+  assert.equal(fixture.pending().some(entry => entry.entryId === stored[1].entryId || entry.name === stored[1].name), false);
   const legDot = fixture.find(fixture.host, node =>
     node.classList.contains("is-skipped") && node.attrs["aria-label"]?.includes("站点B"));
   legDot.events.click();
@@ -301,28 +300,21 @@ assert.doesNotMatch(screenshot.host.textContent, /北区北区/);
 assert.match(screenshot.button(continueText).className, /pr-continue-action/);
 assert.match(screenshot.button("+ 临时下收费站").className, /pr-continue-action/);
 screenshot.button(continueText).events.click();
-const next = screenshot.pending()[0];
-assert.equal(next.name, "四会西站");
-assert.equal(next.recheckBadge, "重复过站");
-assert.equal(next.arrivedAt, "");
-assert.ok(screenshot.button("确认到达并复制"));
-assert.equal(screenshot.writes(), 1);
-assert.equal(screenshot.ui.repairActiveRunOnLoad(), false, "加载校正保留已明确选择的复查站");
-assert.equal(screenshot.writes(), 1);
+assert.equal(screenshot.pending().length, 0, "没有合法前行路径时保持待办为空");
+assert.match(screenshot.toasts.at(-1), /手动选站/);
+assert.equal(screenshot.writes(), 0);
 
 const end = createFixture("云东海站");
 end.button(continueText).events.click();
 const entriesAfterTurn = end.current().entries;
 assert.equal(entriesAfterTurn.find(entry => entry.name === "云东海站").direction, "广州方向", "保留上一笔历史方向");
-assert.equal(end.pending()[0].name, "唐家站");
-assert.equal(end.pending()[0].direction, "广西方向");
+assert.equal(end.pending()[0].entryType, "service_area");
 assert.equal(end.pending()[0].recheckBadge, "折返补查");
-assert.equal(end.pending().at(-1).name, "龙甫服务区北区");
-assert.equal(end.pending().at(-1).entryType, "service_area");
+assert.equal(end.pending().length, 1, "续巡只纳入未覆盖的节点");
 assert.ok(end.button("确认到达并复制"));
 assert.equal(end.writes(), 1);
 
-const failure = createFixture();
+const failure = createFixture(entriesAfterTurn.filter(entry => entry.arrivedAt).at(-1).name);
 failure.app.CustomDB.savePatrolRouteRun = () => null;
 failure.button(continueText).events.click();
 assert.equal(failure.current().entries.some(entry => !entry.skipped && !entry.arrivedAt), false);
@@ -378,38 +370,10 @@ assert.match(repeated.host.textContent, /尚有 1 站未遍历（云东海）/);
 assert.equal(repeated.directionPill.textContent, "往广西 ↓");
 assert.equal(repeated.app.Modules["patrol-route-planner"].getActiveRouteSummary({ metadataOnly: true }).name, "广西方向");
 repeated.button(continueText).events.click();
-assert.deepEqual(repeated.pending().map(entry => entry.name), ["大旺站", "龙甫服务区北区", "四会西站", "黄田站"]);
-assert.match(repeated.host.textContent, /未遍历「云东海站」在往广州方向，可在本站选「掉头」折返/);
-repeated.button("跳过").events.click();
-assert.equal(repeated.pending()[0].name, "龙甫服务区北区");
-assert.equal(repeated.current().entries.at(-4).skipped, true);
-repeated.button("跳过").events.click();
-repeated.button("跳过").events.click();
-repeated.button("跳过").events.click();
-assert.equal(repeated.pending().length, 0);
-assert.equal(repeated.ui.repairActiveRunOnLoad(), false, "加载校正不得重新生成刚跳过的队尾");
-repeated.button(continueText).events.click();
-assert.notEqual(repeated.pending()[0].name, "黄田站");
-assert.equal(repeated.pending()[0].recheckBadge, "折返补查");
+assert.equal(repeated.pending().length, 0, "仅有已打卡的前向站时不生成重复过站");
+assert.equal(repeated.ui.repairActiveRunOnLoad(), false);
 repeated.flush();
-assert.equal(repeated.writes(), 6);
-
-const straight = createFixture("唐家站", midTripTurns);
-straight.button(continueText).events.click();
-const originalTail = straight.pending().slice(1).map(entry => entry.entryId);
-straight.button("确认到达并复制").events.click();
-straight.flush();
-assert.deepEqual(straight.pending().map(entry => entry.entryId), originalTail, "打卡后保留原续巡队列");
-
-const turned = createFixture("唐家站", midTripTurns);
-turned.button(continueText).events.click();
-turned.button("掉头").events.click();
-assert.deepEqual(turned.pending().map(entry => entry.name), ["大旺站", "唐家站", "云东海站"]);
-assert.equal(turned.pending()[0].direction, "广州方向");
-assert.equal(turned.directionPill.textContent, "往广州 ↑");
-turned.button("确认到达并复制").events.click();
-turned.flush();
-assert.deepEqual(turned.pending().map(entry => entry.name), ["唐家站", "云东海站"]);
+assert.equal(repeated.writes(), 0);
 
 for (const finishNow of [false, true]) {
   const exit = createFixture("唐家站", midTripTurns);
@@ -657,6 +621,10 @@ function makeTopologyModel(suffix, segments, nodes, labels, hasServiceArea) {
       defaultAction: id === "turn" ? "uturn" : (id === "service" ? "service_area" : (id === "start" && hasServiceArea ? "depart" : "pass"))
     }))
   };
+  template.nodes.push({
+    nodeId: "home-" + suffix, name: "虚构归队点" + suffix, nodeType: "base",
+    lineCode: segments[0].lineCode, stakeM: segments[0].startM, defaultAction: "return_standby"
+  });
   const turn = template.nodes.find(node => node.nodeId === "turn");
   return {
     template, labels, hasServiceArea,
@@ -669,6 +637,7 @@ function makeTopologyModel(suffix, segments, nodes, labels, hasServiceArea) {
       },
       squads: [{
         squadId, segments,
+        rules: { maxSkipsBeforeExempt: hasServiceArea ? 2 : 3, baseNodeId: "home-" + suffix },
         turnaroundEndpoints: [{ stopKey: turn.stopKey, name: turn.name, stakeM: turn.stakeM, turnToDirCode: turn.outDirection }]
       }]
     }
@@ -712,11 +681,31 @@ for (const model of [
   fixture.button("跳过").events.click();
   assert.deepEqual(Array.from(gate().skippedStopKeys), [skipKey]);
   assert.equal(gate().returnUnlocked, false);
+  assert.equal(next().nodeId, "near", "跳过立刻推进到下一未查站");
+  assert.match(fixture.focused().textContent, /虚构前序站/, "主卡片立即聚焦下一站");
+  const skipped = fixture.current().entries.find(entry => entry.entryId === firstSkip);
+  const firstDir = skipped.skipAttemptDirections[0];
+  const otherDir = model.config.stakeFormat.descendingDir.code;
+  const threshold = model.config.squads[0].rules.maxSkipsBeforeExempt;
+  const simulated = tries => fixture.ui.evaluateReturnToBaseGate({ ...fixture.current(), entries: [
+    { ...skipped, skipAttemptDirections: tries }
+  ] }, [skipKey], {});
+  assert.equal(simulated([...Array(threshold - 1).fill(firstDir), otherDir]).returnUnlocked, false, "不同方向的跳过不累加");
+  assert.deepEqual(Array.from(simulated(Array(threshold).fill(firstDir)).waivedStopKeys), [skipKey]);
+  if (model.hasServiceArea) {
+    const dot = fixture.find(fixture.host, el => el.attrs["data-entry-id"] === firstSkip && el.classList.contains("patrol-dot-btn"));
+    dot.events.click();
+    fixture.flush();
+    fixture.button("恢复").events.click();
+    assert.equal(next().entryId, firstSkip, "只有显式恢复才重新进入待办");
+    fixture.button("跳过").events.click();
+    assert.deepEqual(Array.from(gate().waivedStopKeys), [skipKey], "同方向再次明确跳过达到中队阈值");
+    assert.match(fixture.toasts.at(-1), /本趟跳过已豁免/);
+  }
   checkIn("near", out);
   if (model.hasServiceArea) {
-    assert.equal(next().nodeId, "shared", "跨路段之后才经过相同桩号的另一站");
+    assert.equal(next().nodeId, "shared", "跨路段的同名同桩号站不受另一线路的跳过影响");
     checkIn("shared", out);
-    assert.deepEqual(Array.from(gate().skippedStopKeys), [skipKey], "同名、同桩号的另一线路站点独立计数");
   }
 
   assert.equal(next().nodeId, "turn");
@@ -725,37 +714,35 @@ for (const model of [
   fixture.button("掉头").events.click();
   assert.equal(fixture.directionPill.textContent, back + " ↓");
   assert.equal(next().direction, back);
-  const returnLeg = model.hasServiceArea ? ["shared", "near", "service"] : ["near"];
-  assert.deepEqual(fixture.pending().slice(1).map(entry => [entry.nodeId, entry.direction]),
-    returnLeg.concat("skip").map(id => [id, back]));
+  const afterTurn = fixture.pending().slice(1);
+  assert.ok(afterTurn.every(entry => !["skip", "near", "shared"].includes(entry.nodeId)), "掉头时不回显已跳过或已打卡站");
   const turn = checkIn("turn", back);
   const readRuns = fixture.app.CustomDB.getPatrolRouteRuns;
-  const beforeOldRoute = fixture.writes();
-  fixture.app.CustomDB.getPatrolRouteRuns = () => readRuns().map(run => {
-    if (run.status === "active") run.entries.find(entry => !entry.arrivedAt && !entry.skipped).direction = out;
-    return run;
-  });
-  fixture.render();
-  fixture.flush();
-  const oldRouteCard = fixture.find(fixture.host, el => el.classList.contains("pr-inline-title"));
-  assert.ok(oldRouteCard.textContent.includes(back), "存量冲突方向应在内存中校正");
-  assert.equal(fixture.writes(), beforeOldRoute);
-  fixture.app.CustomDB.getPatrolRouteRuns = readRuns;
-  fixture.render();
-  returnLeg.forEach(id => checkIn(id, back));
-  assert.equal(next().nodeId, "skip");
-  assert.equal(next().direction, back);
-  assert.notEqual(next().entryId, firstSkip);
-  const secondSkip = next().entryId;
-  fixture.button("跳过").events.click();
-  assert.equal(gate().returnUnlocked, true);
-  assert.equal(gate().pendingStopKeys.length + gate().skippedStopKeys.length, 0);
-  assert.deepEqual(Array.from(gate().twiceSkippedStopKeys), [skipKey]);
-  assert.equal(next().actionMode, "return_standby");
-  assert.equal(next().direction, back);
-  assert.match(fixture.toasts.at(-1), /本趟二次跳过已豁免/);
-  assert.doesNotMatch(fixture.host.textContent, /跳过未查|当前方向待办已清空/);
-  assert.ok(fixture.button("确认归队并复制"));
+  if (model.hasServiceArea) {
+    assert.equal(next().nodeId, "service");
+    const beforeOldRoute = fixture.writes();
+    fixture.app.CustomDB.getPatrolRouteRuns = () => readRuns().map(run => {
+      if (run.status === "active") run.entries.find(entry => !entry.arrivedAt && !entry.skipped).direction = out;
+      return run;
+    });
+    fixture.render();
+    fixture.flush();
+    const oldRouteCard = fixture.find(fixture.host, el => el.classList.contains("pr-inline-title"));
+    assert.ok(oldRouteCard.textContent.includes(back), "存量冲突方向应在内存中校正");
+    assert.equal(fixture.writes(), beforeOldRoute);
+    fixture.app.CustomDB.getPatrolRouteRuns = readRuns;
+    fixture.render();
+    checkIn("service", back);
+    assert.equal(gate().returnUnlocked, true);
+    assert.equal(next().nodeId, model.config.squads[0].rules.baseNodeId);
+    assert.equal(next().direction, back);
+    assert.ok(fixture.button("确认归队并复制"));
+  } else {
+    assert.equal(fixture.pending().length, 0, "未达阈值的跳过不被续巡兜底重新加入");
+    assert.deepEqual(Array.from(gate().skippedStopKeys), [skipKey]);
+    assert.equal(gate().returnUnlocked, false);
+    assert.equal(fixture.button(continueText), undefined);
+  }
 
   const beforeOpen = fixture.writes();
   fixture.render();
@@ -766,7 +753,7 @@ for (const model of [
   const dots = fixture.find(modal, el => el.classList.contains("patrol-dot-track"));
   const dotIds = dots.children.filter(el => el.classList.contains("patrol-dot-btn")).map(el => el.attrs["data-entry-id"]);
   assert.deepEqual(dotIds, Array.from(fixture.current().entries, entry => entry.entryId));
-  for (const id of [firstSkip, turn.entryId, secondSkip]) {
+  for (const id of [firstSkip, turn.entryId]) {
     const dot = fixture.find(modal, el => el.classList.contains("patrol-dot-btn") && el.attrs["data-entry-id"] === id);
     const isTurn = id === turn.entryId;
     assert.equal(dot.classList.contains("is-uturn"), isTurn);
@@ -779,6 +766,7 @@ for (const model of [
     if (isTurn) assert.ok(detail.textContent.includes(dot.attrs["aria-label"].match(/^（[0-9]+）/)[0]));
   }
   assert.equal(fixture.writes(), beforeOpen, "重绘、打开完整时间轴与展开历史节点全程零写盘");
+  if (!model.hasServiceArea) continue;
   fixture.app.CustomDB.getPatrolRouteRuns = () => readRuns().map(run => {
     if (run.status === "active") run.entries = run.entries.filter(entry => entry.actionMode !== "return_standby");
     return run;
@@ -797,4 +785,4 @@ for (const model of [
   assert.equal(fixture.current().entries.at(-1).actionMode, "return_standby");
 }
 
-console.log("PASS: 两套虚构拓扑顺序、掉头方向、跳过豁免、归队打卡、历史节点逐笔对齐与零写盘");
+console.log("PASS: 两套虚构拓扑、跳过推进、掉头排除已查和已跳过站、方向隔离计数、配置归队点与零写盘");

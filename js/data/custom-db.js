@@ -3043,6 +3043,7 @@
                 }
               : { hygieneScope: "", parkPrefix: "", lngConstructionEnclosed: false },
             skipped: Boolean(e.skipped),
+            skipAttemptDirections: Array.isArray(e.skipAttemptDirections) ? e.skipAttemptDirections.map(String) : [],
             note: typeof e.note === "string" ? e.note : "",
             geo: (e.geo && typeof e.geo === "object" && isFinite(Number(e.geo.lat)) && isFinite(Number(e.geo.lng)))
               ? { lat: Number(e.geo.lat), lng: Number(e.geo.lng) }
@@ -3084,6 +3085,9 @@
       startedAt: String(raw.startedAt || "").trim(),
       finishedAt: String(raw.finishedAt || "").trim(),
       requiredStopKeys: Array.isArray(raw.requiredStopKeys) ? raw.requiredStopKeys.filter(Boolean).map(String) : [],
+      waivedSkipKeys: cleanStringArray(raw.waivedSkipKeys),
+      earlyReturnAuthorized: raw.earlyReturnAuthorized === true,
+      earlyReturnAt: String(raw.earlyReturnAt || "").trim(),
       entries: entries,
       collapsedConstructionIds: Array.isArray(raw.collapsedConstructionIds) ? raw.collapsedConstructionIds.map(String) : [],
       handoverItems: handoverItems,

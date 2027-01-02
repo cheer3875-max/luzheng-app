@@ -1681,7 +1681,7 @@
     const canTurn = o.canTurn || function (node) { return node && node.defaultUturn; };
     const seen = new Set();
     const candidates = stops.filter(function (node) {
-      if (!node || !node.name || !["toll_gate", "service_area"].includes(node.nodeType)) return false;
+      if (!node || !node.name || !["toll_gate", "service_area"].includes(node.nodeType) || o.isExcluded?.(node)) return false;
       const key = stopKey(node);
       if (seen.has(key)) return false;
       seen.add(key);
@@ -1761,7 +1761,7 @@
         const needed = remaining.delete(item);
         const terminal = canTurn(item.node);
         const didUturn = terminal && (o.forwardOnly || item === list[list.length - 1]);
-        if (needed || didUturn || anchored || !o.forwardOnly || o.includeVisited) {
+        if (needed || didUturn || anchored || !o.forwardOnly) {
           queue.push({
             node: item.node, direction: (didUturn ? other : dir).label,
             didUturn: Boolean(didUturn), turnedBack: Boolean(turnedBack && queue.length === 0)
