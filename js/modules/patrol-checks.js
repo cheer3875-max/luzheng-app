@@ -5,7 +5,7 @@
 
   const DIRECTIONS = ["广州方向", "广西方向", "双向"];
   let activeView = "construction";
-  let siteFilter = "active"; // "active"（在施+待整改） | "planned"（待进场/计划） | "rectify"（待整改） | "ended"（已结束）
+  let siteFilter = "active"; // "active"（待查） | "ended"（已撤场）
   let siteDirFilter = "all"; // "all" | "up"（往广州） | "down"（往广西）
   let siteKeyword = "";
   let quickCapsuleFilter = ""; // "p1" | "high_lane" | "overnight" | "special" | "morning" | "record_high"
@@ -97,12 +97,41 @@
     return "未撤场";
   }
 
+  function getConstructionArchiveState(site) {
+    if (site.entryStatus === "不进场" || site.status === "不进场" || site.status === "未进场（已归档）" ||
+        site.exitStatus === "未进场" || site.exitStatus === "未进场（已归档）") return "no-entry";
+    if (site.status === "已撤场" || site.stage === "已撤场" || getExitStatus(site) === "已撤场") return "withdrawn";
+    return "";
+  }
+
   /**
-   * 计算施工点的唯一主状态徽章，避免“未进场”和“在施”同时出现造成混淆。
-   * 只有点击确认已进场后，才会显示为「在施」。
-   * @param {object} site - 施工点对象
-   * @returns {{label: string, tone: string}} 主状态标签与样式色调
+   * 统一列表分栏、徽章、操作和统计。历史记录的「未进场」默认值仍表示待确认，显式归档字段优先。
+   * @param {object} site - 施工台账记录
+   * @returns {string} 卡片业务状态
    */
+  function getConstructionState(site) {
+    const archive = getConstructionArchiveState(site);
+    if (archive) return archive;
+    if (site.status === "待整改" || site.stage === "整改") return "rectify";
+    if (getExitStatus(site) === "正在撤场" || [site.stage, site.status].some(function (value) {
+      return value === "撤场中" || value === "正在撤场";
+    })) return "exiting";
+    if (site.stage === "布设中" || site.status === "布设中") return "setup";
+    // 手动恢复的报备可以重新确认，即使原计划日期已经过去。
+    if (site.stage === "待进场") return "pending";
+    if (site.manualEnteredAt) return "active";
+    if (isFutureConstructionSite(site)) return "pending";
+    if (site.status !== "待进场" && site.status !== "计划" &&
+        (getEntryStatus(site) === "已进场" || (site.status === "在施" && !site.entryStatus))) return "active";
+    if (isPastConstructionSite(site)) return "no-entry";
+    return "pending";
+  }
+
+  function isConstructionArchived(site) {
+    const state = getConstructionState(site);
+    return state === "no-entry" || state === "withdrawn";
+  }
+
   // ==================== 出发前速览与 4 行信息胶囊纯函数（复用 App.ConstructionRiskEngine） ====================
   function getShiftDefs() {
     const cfgShifts = (App.ProjectConfig && App.ProjectConfig.getActiveProjectContext && (App.ProjectConfig.getActiveProjectContext().config || {}).shifts) || null;
@@ -145,16 +174,13 @@
   }
 
   function computeDynamicPlanStatus(site, nowMs) {
-    const entry = getEntryStatus(site);
-    const exit = getExitStatus(site);
-    if (exit === "未进场（已归档）" || site.entryStatus === "不进场") {
-      if (site.noEntryReason === "已过期自动归档") return { label: "已过期（自动归档）", tone: "neutral" };
-      return { label: "未进场（已归档）", tone: "neutral" };
-    }
-    if (exit === "已撤场") return { label: "已撤场", tone: "neutral" };
-    if (site && site.status === "待整改") return { label: "待整改", tone: "danger" };
-    if (exit === "正在撤场") return { label: "正在撤场", tone: "warning" };
-    if (entry === "已进场") return { label: "在施", tone: "primary" };
+    const state = getConstructionState(site);
+    if (state === "no-entry") return { label: "未进场", tone: "warning" };
+    if (state === "withdrawn") return { label: "已撤场", tone: "neutral" };
+    if (state === "rectify") return { label: "待整改", tone: "danger" };
+    if (state === "exiting") return { label: "撤场中", tone: "warning" };
+    if (state === "setup") return { label: "布设中", tone: "primary" };
+    if (state === "active") return { label: "在施", tone: "primary" };
 
     const now = new Date(nowMs || Date.now());
     const sched = String(site.schedule || "").replace(/：/g, ":");
@@ -374,13 +400,14 @@
     // 2）已过期日期（严格早于今天）且从未进场 → 自动归档为「不进场（已过期自动归档）」，不干扰今日施工与巡查路线
     data.constructionSites.forEach(function (s) {
       if (!s || typeof s !== "object") return;
-      if (s.status === "已结束" || s.exitStatus === "已撤场" || s.entryStatus === "不进场") return;
-      if (isFutureConstructionSite(s) && !s.manualEnteredAt) {
+      if (getConstructionArchiveState(s)) return;
+      const state = getConstructionState(s);
+      if (state === "pending" && isFutureConstructionSite(s)) {
         s.entryStatus = "未进场";
         if (s.status === "在施") {
           s.status = "未进场";
         }
-      } else if (isPastConstructionSite(s) && getEntryStatus(s) !== "已进场" && !s.manualEnteredAt) {
+      } else if (state === "no-entry") {
         s.entryStatus = "不进场";
         s.status = "已结束";
         s.noEntryReason = "已过期自动归档";
@@ -518,9 +545,10 @@
   /**
    * 打开「标记不进场并归档」轻量弹窗（支持快捷标签：天气原因 / 临时取消 / 其他）。
    * @param {object} site - 施工点对象
+   * @param {Function} onDone - 归档成功后刷新发起操作的视图
    * @returns {void}
    */
-  function openNoEntryModal(site) {
+  function openNoEntryModal(site, onDone) {
     const body = document.createElement("div");
     body.className = "section-stack";
 
@@ -579,13 +607,18 @@
     cancelBtn.addEventListener("click", close);
     okBtn.addEventListener("click", function () {
       const reason = reasonInput.value.trim() || selectedReason || "";
+      const { entryStatus, status, exitStatus, noEntryReason, updatedAt } = site;
       site.entryStatus = "不进场";
       site.status = "已结束";
       site.exitStatus = "未进场（已归档）";
       site.noEntryReason = reason;
       site.updatedAt = Date.now();
-      if (!App.commitData()) return;
+      if (!App.commitData({ skipRender: true })) {
+        Object.assign(site, { entryStatus, status, exitStatus, noEntryReason, updatedAt });
+        return;
+      }
       close();
+      onDone();
       App.UI.showToast(
         reason ? "已标记为未进场归档（" + reason + "）" : "已标记为未进场并归档",
         "info"
@@ -987,6 +1020,8 @@
   function confirmConstructionEntry(site) {
     site.entryStatus = "已进场";
     site.status = "在施";
+    site.stage = "";
+    site.exitStatus = "未撤场";
     site.manualEnteredAt = Date.now();
     site.enteredAt = shortNow();
     site.updatedAt = Date.now();
@@ -999,8 +1034,9 @@
       }
     });
     const rec = recordConstructionAction(site, "enter");
-    if (!App.commitData()) return;
+    if (!App.commitData({ skipRender: true })) return false;
     App.UI.showToast(rec.feedback || "已确认进场", rec.counted ? "success" : "info");
+    return true;
   }
 
   function openWithdrawConfirmDialog(site, onDone) {
@@ -1554,8 +1590,9 @@
    * @returns {void}
    */
   function markConstructionNormal(site, options) {
-    if (getEntryStatus(site) !== "已进场") {
-      App.UI.showToast("请先在「更多」中确认已进场", "warning");
+    const state = getConstructionState(site);
+    if (state === "pending" || state === "no-entry" || state === "withdrawn") {
+      App.UI.showToast("请先确认施工已进场", "warning");
       return;
     }
 
@@ -2692,34 +2729,39 @@
    * 两页共用的施工卡片操作栏。巡查入口可提供时间线定位和原有管理项。
    */
   function appendConstructionActionButtons(targetEl, site, options) {
-    const entered = getEntryStatus(site) === "已进场";
+    const state = getConstructionState(site);
+    if (state === "no-entry" || state === "withdrawn") return;
+    targetEl.classList.add("construction-actions");
+    if (state === "pending") {
+      const onDone = options?.onDone || App.renderCurrentTab || rerenderActiveHost;
+      targetEl.append(
+        createConstructionAction("已进场", () => {
+          if (confirmConstructionEntry(site)) onDone();
+        }, "is-primary"),
+        createConstructionAction("不进场", () => openNoEntryModal(site, onDone))
+      );
+      return;
+    }
     const exitStatus = getExitStatus(site);
     const checked = isConstructionCheckedThisShift(site);
-    const actions = [];
-
-    if (!entered) {
-      actions.push(["已进场", () => { confirmConstructionEntry(site); options?.onDone?.(); }]);
-      actions.push(["不进场", () => openNoEntryModal(site)]);
-    } else {
-      actions.push(["重选进场/不进场", () => {
-        Object.assign(site, { entryStatus: "", stage: "", exitStatus: "", status: "待查", updatedAt: Date.now() });
+    const actions = [
+      ["重选进场/不进场", () => {
+        Object.assign(site, { entryStatus: "未进场", stage: "待进场", exitStatus: "", status: "未进场", manualEnteredAt: 0, updatedAt: Date.now() });
         if (App.commitData()) options?.onDone?.();
-      }]);
-      actions.push(["布设中", () => {
+      }],
+      ["布设中", () => {
         Object.assign(site, { stage: "布设中", status: "在施", exitStatus: "未撤场", updatedAt: Date.now() });
         if (!App.commitData()) return;
         options?.onDone?.();
         promptCopyStageGroupMsg(site, "布设中");
-      }]);
-    }
-    if (entered) {
-      actions.push(["切换状态：在施", () => {
+      }],
+      ["切换状态：在施", () => {
         site.stage = "检查";
         site.status = "在施";
         setConstructionExitStatus(site, "未撤场");
         options?.onDone?.();
-      }]);
-    }
+      }]
+    ];
     if (exitStatus !== "正在撤场") {
       actions.push(["标记为「正在撤场」", () => {
         site.stage = "撤场中";
@@ -2733,7 +2775,6 @@
     }
     if (options?.moreActions) actions.push(...options.moreActions);
 
-    targetEl.classList.add("construction-actions");
     const more = createConstructionAction("更多 ▾", () => toggleConstructionMenu(more, actions));
     more.setAttribute("aria-expanded", "false");
     targetEl.append(
@@ -2755,7 +2796,14 @@
    * @returns {void}
    */
   function renderConstructionView(wrap) {
-    const rawAllSites = getConstructionSites();
+    // 兼容旧分栏选中值，只在内存中回到默认分栏。
+    if (siteFilter !== "ended") siteFilter = "active";
+    const project = App.ProjectConfig;
+    const scope = project?.getScopeFilter?.();
+    const rawAllSites = getConstructionSites().filter(function (site) {
+      return site && !site.deleted && (!scope || !project.matchesScope ||
+        project.matchesScope(site, scope, { includeAllSquads: !onlyMySquad }));
+    });
     const nonLaneSites = rawAllSites.filter(function (s) { return isNonLaneWork(s); });
     const laneOnlySites = rawAllSites.filter(function (s) { return !isNonLaneWork(s); });
     const allSites = onlyMySquad
@@ -2763,14 +2811,10 @@
       : laneOnlySites;
     const ctx = getShiftCtx();
 
-    const activeCount = allSites.filter(function (s) {
-      return s.status !== "已结束" && getEntryStatus(s) === "已进场";
-    }).length;
-    const plannedCount = allSites.filter(function (s) {
-      return s.status !== "已结束" && getEntryStatus(s) !== "已进场";
-    }).length;
-    const rectifyCount = allSites.filter(function (s) { return s.status === "待整改"; }).length;
-    const endedCount = allSites.filter(function (s) { return s.status === "已结束"; }).length;
+    const endedCount = allSites.filter(isConstructionArchived).length;
+    const activeCount = allSites.length - endedCount;
+    const showArchived = siteFilter === "ended";
+    const sitesInTab = allSites.filter(function (site) { return isConstructionArchived(site) === showArchived; });
 
     // 顶部操作与筛选卡片（对齐「当班巡查」克制层次：1 紧凑操作与汇总行 → 2 暗底分段 Tab 条 → 3 排序与轻量开关栏）
     const ctrlCard = document.createElement("section");
@@ -2864,30 +2908,13 @@
     copySumBtn.className = "btn btn-sm btn-secondary pc-copy-sum-btn";
     copySumBtn.textContent = "复制汇总";
     copySumBtn.addEventListener("click", function () {
-      const listToCopy = (onlyMySquad
-        ? getConstructionSites().filter(function (s) { return s && !isNonLaneWork(s) && isStakeInJurisdiction(s.stake); })
-        : getConstructionSites().filter(function (s) { return s && !isNonLaneWork(s); })
-      ).filter(function (s) {
-        if (s.entryStatus === "不进场") return false;
-        if (siteFilter === "planned") return s.status !== "已结束" && getEntryStatus(s) !== "已进场";
-        if (siteFilter === "rectify") return s.status === "待整改";
-        if (siteFilter === "ended") return s.status === "已结束";
-        return s.status !== "已结束" && getEntryStatus(s) === "已进场";
-      });
-      if (listToCopy.length === 0) {
+      if (sitesInTab.length === 0) {
         App.UI.showToast("当前筛选下暂无施工点可复制", "warning");
         return;
       }
-      const fLabel =
-        siteFilter === "planned"
-          ? "待进场/计划"
-          : siteFilter === "rectify"
-            ? "待整改"
-            : siteFilter === "ended"
-              ? "已撤场"
-              : "在施/待查";
-      App.Utils.copyText(formatFilteredConstructionSummary(listToCopy, fLabel)).then(function (ok) {
-        App.UI.showToast(ok ? "已复制 " + listToCopy.length + " 处施工汇总" : "复制失败", ok ? "success" : "error");
+      const fLabel = showArchived ? "已撤场" : "待查";
+      App.Utils.copyText(formatFilteredConstructionSummary(sitesInTab, fLabel)).then(function (ok) {
+        App.UI.showToast(ok ? "已复制 " + sitesInTab.length + " 处施工汇总" : "复制失败", ok ? "success" : "error");
       });
     });
 
@@ -2897,16 +2924,15 @@
 
     // 第 2 层：复用「当班巡查」同款暗底圆角分段 Tab 条（comp-mode-switch）
     const statusSwitch = document.createElement("div");
-    statusSwitch.className = "comp-mode-switch comp-mode-switch-4 pc-status-switch";
+    statusSwitch.className = "comp-mode-switch pc-status-switch";
     [
-      { key: "active", label: "在施/待查 (" + activeCount + ")", danger: false },
-      { key: "planned", label: "待进场/计划 (" + plannedCount + ")", danger: false },
-      { key: "rectify", label: "待整改 (" + rectifyCount + ")", danger: rectifyCount > 0 },
-      { key: "ended", label: "已撤场 (" + endedCount + ")", danger: false }
+      { key: "active", label: "待查 (" + activeCount + ")" },
+      { key: "ended", label: "已撤场 (" + endedCount + ")" }
     ].forEach(function (f) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "comp-mode-btn" + (siteFilter === f.key ? " is-active" : "") + (f.danger ? " is-danger-text" : "");
+      btn.className = "comp-mode-btn" + (siteFilter === f.key ? " is-active" : "");
+      btn.setAttribute("aria-pressed", String(siteFilter === f.key));
       btn.textContent = f.label;
       btn.addEventListener("click", function () {
         siteFilter = f.key;
@@ -3003,17 +3029,8 @@
     wrap.appendChild(ctrlCard);
 
     const kwNorm = siteKeyword.trim().toLowerCase();
-    let filtered = allSites
+    let filtered = sitesInTab
       .filter(function (s) {
-        if (siteFilter === "planned") {
-          if (!(s.status !== "已结束" && getEntryStatus(s) !== "已进场")) return false;
-        } else if (siteFilter === "rectify") {
-          if (s.status !== "待整改") return false;
-        } else if (siteFilter === "ended") {
-          if (s.status !== "已结束") return false;
-        } else {
-          if (!(s.status !== "已结束" && getEntryStatus(s) === "已进场")) return false;
-        }
         if (siteDirFilter !== "all") {
           const dirTxt = normalizeDirection(s.direction);
           if (siteDirFilter === "up" && !/广州|双向/.test(dirTxt)) return false;
@@ -3045,7 +3062,7 @@
       ? App.ConstructionRiskEngine.analyzeConstructionBatch(filtered, { nowMs: Date.now() })
       : null;
 
-    if (siteFilter === "planned" || siteFilter === "active") {
+    if (!showArchived) {
       const ctxCap = getShiftCtx();
       const actionLogsCap = getConstructionActionLogs();
       function matchQuickCap(site, capKey) {
@@ -3099,22 +3116,25 @@
     if (filtered.length === 0) {
       wrap.appendChild(
         App.UI.createEmptyState(
-          siteFilter === "ended" ? "暂无已撤场的施工记录" : "当前暂无在施施工点",
+          showArchived ? "暂无已归档施工记录" : "当前暂无待查施工点",
           "中班审核计划或巡查出车前，可点击上方「粘贴施工报备计划」或「+ 登记施工点」，巡查途中沿线核查。"
         )
       );
     } else {
       filtered.forEach(function (site) {
-      const isPendingRect = site.status === "待整改";
-      const isEnded = site.status === "已结束";
-      const checkedThisShift = site.lastCheckShiftDate === ctx.date && site.lastCheckShiftKey === ctx.shiftKey;
+      const state = getConstructionState(site);
+      const isPendingEntry = state === "pending";
+      const isPendingRect = state === "rectify";
+      const isEnded = showArchived;
+      const showCheckDetails = !isPendingEntry && state !== "no-entry";
+      const checkedThisShift = showCheckDetails && site.lastCheckShiftDate === ctx.date && site.lastCheckShiftKey === ctx.shiftKey;
       const creMod = App.ConstructionRiskEngine;
       const an = (batchRisk && batchRisk.analysesById && batchRisk.analysesById[site.id]) || null;
       const rLevel = (an && an.riskLevel) || "P4";
       const shiftInfo = computeShiftOverlapInfo(site.schedule);
       const cp = parseContractorPhone(site);
       const rectCount30 = cp.unit ? countContractorRecentRectifies(allSites, cp.unit, 30) : 0;
-      const csrCard = App.ConstructionStatRules;
+      const csrCard = showCheckDetails && App.ConstructionStatRules;
       let isSiteCounted = false;
       if (csrCard) {
         const ctxBadge = getShiftCtx();
@@ -3248,7 +3268,7 @@
         row3.appendChild(cfB);
       }
       const sitePdfs = getSiteRectifyPdfs(site);
-      if (sitePdfs.length > 0) {
+      if (!isPendingEntry && sitePdfs.length > 0) {
         const archBadge = App.UI.createBadge("已归档 " + sitePdfs.length + " 份", "primary");
         archBadge.classList.add("pc-cap-pill", "scan-archive-badge");
         archBadge.title = "点击展开/收起已归档的整改通知书 PDF";
@@ -3270,7 +3290,7 @@
         rcB.classList.add("pc-cap-pill");
         row4.appendChild(rcB);
       }
-      if (site.lastCheckedAt) {
+      if (showCheckDetails && site.lastCheckedAt) {
         const timeEl = document.createElement("span");
         timeEl.className = "text-muted pc-site-time";
         timeEl.style.marginLeft = "auto";
@@ -3278,6 +3298,15 @@
         row4.appendChild(timeEl);
       }
       card.appendChild(row4);
+
+      if (isPendingEntry) {
+        const actions = document.createElement("div");
+        actions.className = "card-actions pc-site-actions";
+        appendConstructionActionButtons(actions, site, { onDone: rerenderActiveHost });
+        card.appendChild(actions);
+        wrap.appendChild(card);
+        return;
+      }
 
       // 展示问题整改记录
       const rectLogs = Array.isArray(site.rectifyLogs) ? site.rectifyLogs : [];
@@ -3295,7 +3324,7 @@
           rTitle.textContent = (r.resolved ? "[已整改] " : "[待整改] ") + rTypePrefix + r.problem;
           rTop.appendChild(rTitle);
 
-          if (!r.resolved) {
+          if (!r.resolved && state !== "no-entry") {
             const resolveBtn = document.createElement("button");
             resolveBtn.type = "button";
             resolveBtn.className = "btn btn-sm btn-primary";
@@ -3419,23 +3448,25 @@
         const reopenBtn = document.createElement("button");
         reopenBtn.type = "button";
         reopenBtn.className = "btn btn-sm btn-secondary";
-        reopenBtn.textContent = "恢复在施";
+        reopenBtn.textContent = state === "no-entry" ? "恢复待进场" : "恢复在施";
         reopenBtn.addEventListener("click", function () {
-          if (site.exitStatus === "未进场（已归档）" || site.entryStatus === "不进场") {
-            site.entryStatus = "未进场";
+          if (state === "no-entry") {
+            Object.assign(site, { status: "未进场", entryStatus: "未进场", stage: "待进场", noEntryReason: "", manualEnteredAt: 0 });
+          } else {
+            Object.assign(site, { status: "在施", entryStatus: "已进场", stage: "", manualEnteredAt: Date.now() });
           }
-          site.status = "在施";
           site.exitStatus = "未撤场";
           site.updatedAt = Date.now();
-          if (!App.commitData()) return;
-          App.UI.showToast("已恢复为在施未撤场状态", "info");
+          if (!App.commitData({ skipRender: true })) return;
+          rerenderActiveHost();
+          App.UI.showToast(state === "no-entry" ? "已恢复为待进场" : "已恢复为在施未撤场状态", "info");
         });
         leftOps.appendChild(reopenBtn);
       }
       actions.appendChild(leftOps);
 
       // 只有存在问题整改记录（待整改 / 有整改历史 / 已有归档PDF）时，才显示整改通知书归档按钮
-      const hasRectifyRecord = rectLogs.length > 0 || isPendingRect || sitePdfs.length > 0;
+      const hasRectifyRecord = state !== "no-entry" && (rectLogs.length > 0 || isPendingRect || sitePdfs.length > 0);
       let scanPdfBtn = null;
       let importPdfBtn = null;
       if (hasRectifyRecord) {
@@ -3960,6 +3991,8 @@
     render: render,
     getFabConfig: getFabConfig,
     getDisplayStatusBadge: getDisplayStatusBadge,
+    getConstructionState: getConstructionState,
+    isConstructionArchived: isConstructionArchived,
     getConstructionSites: getConstructionSites,
     getServiceAreaLogs: getServiceAreaLogs,
     getShiftCtx: getShiftCtx,

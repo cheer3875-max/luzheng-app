@@ -3825,8 +3825,13 @@
       var tpls = loadTemplates();
       var currentRun = getActiveRun(runs);
       var dAll = App.getData ? App.getData() : {};
+      var constructionChecks = App.Modules?.["patrol-checks"];
+      var project = App.ProjectConfig;
+      var constructionScope = project?.getScopeFilter?.();
       var allSites = (Array.isArray(dAll.constructionSites) ? dAll.constructionSites : []).filter(function (s) {
-        return s && !s.deleted && s.status !== "已结束" && s.exitStatus !== "已撤场" && s.entryStatus !== "不进场";
+        if (!s || s.deleted || (constructionScope && project.matchesScope && !project.matchesScope(s, constructionScope))) return false;
+        if (constructionChecks?.isConstructionArchived) return !constructionChecks.isConstructionArchived(s);
+        return s.status !== "已结束" && s.exitStatus !== "已撤场" && s.entryStatus !== "不进场";
       });
       var nowScopeMs = Date.now();
       var curShiftDate = (currentRun && currentRun.shiftDate) || formatIsoWithOffset(nowScopeMs).slice(0, 10);
@@ -4775,10 +4780,8 @@
             headR.appendChild(leftR);
 
             var oor = detectOutOfRangeStakeTag(cs.stake, bounds.minM, bounds.maxM, parsedStakes.get(cs));
-            var stLabel = cs.exitStatus === "已撤场" ? "已撤场"
-              : cs.entryStatus === "不进场" ? "不进场"
-                : cs.stage || (cs.entryStatus === "已进场" ? (cs.status || "在施") : "待确认进场");
-            headR.appendChild(App.UI.createBadge(oor ? oor : stLabel, oor ? "warning" : (cs.entryStatus === "已进场" ? "info" : "neutral")));
+            var statusBadge = pcMod?.getDisplayStatusBadge?.(cs) || { label: "待确认进场", tone: "neutral" };
+            headR.appendChild(App.UI.createBadge(oor ? oor : statusBadge.label, oor ? "warning" : statusBadge.tone));
             cardEl.appendChild(headR);
 
             if (pcMod?.appendConstructionLanePills && pcMod.appendConstructionContact) {
@@ -5750,6 +5753,7 @@
       var realTomorrowStr = formatIsoWithOffset(nowScopeMs + 86400000).slice(0, 10);
       var shiftPendingSites = allSites.filter(function (cs) {
         if (!cs) return false;
+        if (constructionChecks?.getConstructionState?.(cs) === "pending") return true;
         if (cs.isLongTerm || /长期/.test(String(cs.termType || ""))) return true;
         if (cs.status === "待整改" || cs.entryStatus === "已进场" || cs.stage === "布设中" || cs.exitStatus === "正在撤场") return true;
         var sched = String(cs.schedule || "");
@@ -5837,6 +5841,12 @@
         });
 
         function resolveTrueStageLabel(cs) {
+          var state = constructionChecks?.getConstructionState?.(cs);
+          if (state) {
+            var badge = constructionChecks.getDisplayStatusBadge(cs);
+            var stateClasses = { pending: "is-setup", setup: "is-setup", rectify: "is-rectify", exiting: "is-exiting" };
+            return { label: badge.label, cls: stateClasses[state] || "", tone: badge.tone };
+          }
           if (cs.status === "已结束" || cs.exitStatus === "已撤场" || cs.stage === "已撤场") return { label: "已撤场", cls: "is-ended", tone: "neutral" };
           if (cs.status === "待整改" || cs.stage === "整改") return { label: "待整改", cls: "is-rectify", tone: "danger" };
           if (cs.exitStatus === "正在撤场" || cs.stage === "撤场中" || cs.stage === "正在撤场") return { label: "撤场中", cls: "is-exiting", tone: "warning" };

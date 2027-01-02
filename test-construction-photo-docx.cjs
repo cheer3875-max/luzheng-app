@@ -131,7 +131,7 @@ async function engineTests() {
   console.log("PASS: 拆分锚点、占位图、六图异步顺序、空格、固定尺寸、关系／MIME／ID、原文和版式保持");
 }
 
-async function browserTests(encoded) {
+async function browserTests({ encoded, encodedChecks }) {
   const app = window.LuzhengApp;
   const api = app.Modules["construction-photo-docx"];
   let databaseWrites = 0, localWrites = 0;
@@ -388,6 +388,103 @@ async function browserTests(encoded) {
   duty = null;
   submitCheck(managementCard(), "已查 ✓");
   check(writes === 5 && routeWrites === 3 && databaseWrites === before && localWrites === 0, "非执勤只保存检查状态");
+
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const futureDate = app.Utils.formatDateOnly(tomorrow);
+  const fixtureSite = (title, fields) => ({ ...scope, id: title, title, ...fields });
+  const toEnter = fixtureSite("示例未来报备", { status: "在施", entryStatus: "已进场", date: futureDate });
+  const toArchive = fixtureSite("示例待进场", {
+    status: "未进场", entryStatus: "未进场", lastCheckResult: "正常", lastCheckShiftDate: date,
+    lastCheckShiftKey: "morning", lastCheckedAt: date + "T09:05:00+08:00", countedShiftTokens: [date + "_morning"],
+    rectifyLogs: [{ problem: "示例整改" }], rectifyPdfs: [{ id: "fixture-pdf", fileName: "示例附件.pdf" }]
+  });
+  const rectify = fixtureSite("示例待整改", { status: "待整改" });
+  const setup = fixtureSite("示例布设", { status: "布设中" });
+  const exiting = fixtureSite("示例撤场中", { status: "撤场中" });
+  const withdrawn = fixtureSite("示例已撤场", { status: "已撤场" });
+  const neverEntered = fixtureSite("示例历史不进场", { status: "已结束", exitStatus: "未进场（已归档）", updatedAt: Date.now() });
+  const foreign = { ...toArchive, id: "fixture-foreign", title: "示例其他项目", projectId: "示例其他项目" };
+  data.constructionSites.push(toEnter, toArchive, rectify, setup, exiting, withdrawn, neverEntered, foreign);
+  data.constructionActionLogs.push({ siteId: toArchive.id, shiftId: date + "_morning", isCounted: true });
+  app.ConstructionStatRules = {
+    getActiveRule: () => null,
+    readConstructionWorkType: () => "unclassified",
+    getActionFeedbackText: () => "",
+    evaluateConstructionCount: () => ({ count: 0, countedIds: [] })
+  };
+
+  const tabs = () => [...management.querySelectorAll(".pc-status-switch button")];
+  const summaryText = () => management.querySelector(".pc-summary-main span").textContent;
+  const cardFor = (container, title) => [...container.querySelectorAll(".pc-site-card, .pr-site-card-v2")]
+    .find(card => card.querySelector("h3, .pr-leg-cons-title")?.textContent === title);
+  const managementFor = site => cardFor(management, site.title);
+  const checkSummary = (checked, noEntry) => check(summaryText() === `施工汇总 · 已查 ${checked} / 未进场 ${noEntry}`, "顶部汇总口径");
+  const tabLabels = () => tabs().map(button => button.textContent).join("|");
+  const checkPendingCard = card => {
+    check(card && [...card.querySelectorAll("button")].map(button => button.textContent).join("|") === "已进场|不进场", "待进场卡片只渲染两个操作按钮");
+    check(!/本班已查|已计入统计|最近检查/.test(card.textContent), "待进场卡片隐藏检查状态");
+  };
+  renderManagement();
+  check(tabLabels() === "待查 (6)|已撤场 (3)", "仅两个分栏且状态归属完整");
+  check([site, toEnter, toArchive, rectify, setup, exiting].every(managementFor) && !managementFor(foreign), "待查包含在施与计划并按项目隔离");
+  checkSummary(1, 1);
+  for (const theme of ["light", "dark"]) {
+    document.documentElement.dataset.theme = theme;
+    const [first, second] = tabs().map(button => button.getBoundingClientRect());
+    check(first.top === second.top && Math.abs(first.width - second.width) < 1 && second.right <= innerWidth, theme + "双栏单行等宽无溢出");
+    tabs()[1].click();
+    check(managementFor(withdrawn).querySelector(".pc-site-head > .pc-cap-pill").textContent === "已撤场" &&
+      managementFor(neverEntered).querySelector(".pc-site-head > .pc-cap-pill").textContent === "未进场", "归档分栏显示独立状态徽章");
+    check(!managementFor(rectify) && !managementFor(toEnter), "归档分栏排除未归档记录");
+    tabs()[0].click();
+    checkPendingCard(managementFor(toEnter));
+    checkPendingCard(managementFor(toArchive));
+  }
+
+  runs = [makeRun("fixture-pending-trip", shift)];
+  route.renderInlineTimeline(patrol, shift);
+  const patrolFor = site => cardFor(patrol, site.title);
+  await until(() => patrolFor(toEnter) && patrolFor(toArchive), "巡查页渲染未来与待进场施工");
+  checkPendingCard(patrolFor(toEnter));
+  checkPendingCard(patrolFor(toArchive));
+  check(!patrolFor(neverEntered) && !patrolFor(foreign) && !patrolFor(withdrawn), "巡查待办排除归档及其他项目");
+  check(writes === 5 && routeWrites === 3 && localWrites === 0, "渲染与来回切换分栏零写盘");
+
+  buttons("已进场", managementFor(toEnter)).click();
+  check(toEnter.status === "在施" && toEnter.entryStatus === "已进场" && tabLabels() === "待查 (6)|已撤场 (3)", "未来报备确认进场后留在待查");
+  check(toolbarLabels(managementFor(toEnter)).join("|") === "检查|整改|导表|发群|更多 ▾", "确认进场立即解锁完整操作栏");
+  checkSummary(1, 1);
+
+  buttons("不进场", patrolFor(toArchive)).click();
+  buttons("确认归档", document.querySelector(".modal-panel")).click();
+  await until(() => !patrolFor(toArchive), "不进场后立即移出巡查待办");
+  renderManagement();
+  check(toArchive.entryStatus === "不进场" && toArchive.status === "已结束" && !managementFor(toArchive), "不进场移出待查");
+  check(tabLabels() === "待查 (5)|已撤场 (4)", "不进场同步更新双栏计数");
+  checkSummary(1, 2);
+  tabs()[1].click();
+  const archivedCard = managementFor(toArchive);
+  check(archivedCard.querySelector(".pc-site-head > .pc-cap-pill").textContent === "未进场" &&
+    buttons("删除", archivedCard), "未进场归档保留基本信息与删除操作");
+  buttons("恢复待进场", archivedCard).click();
+  check(!managementFor(toArchive), "误操作恢复后移出归档分栏");
+  checkSummary(1, 1);
+  tabs()[0].click();
+  checkPendingCard(managementFor(toArchive));
+  check(writes === 8 && routeWrites === 3 && databaseWrites === before && localWrites === 0, "仅显式进场、归档和恢复保存数据");
+
+  const checksSource = new TextDecoder().decode(Uint8Array.from(atob(encodedChecks), char => char.charCodeAt(0)));
+  for (const oldSelection of ["planned", "rectify"]) {
+    const source = checksSource.replace('let siteFilter = "active"', `let siteFilter = "${oldSelection}"`);
+    check(source !== checksSource, "历史分栏夹具已注入");
+    window.eval(source);
+    const legacyView = document.createElement("div");
+    app.Modules["patrol-checks"].render(legacyView, { hideServiceArea: true });
+    check(legacyView.querySelector('.pc-status-switch [aria-pressed="true"]')?.textContent === "待查 (6)", "历史分栏在内存中回退到待查");
+  }
+  app.Modules["patrol-checks"] = checks;
+  check(writes === 8 && routeWrites === 3 && localWrites === 0, "历史分栏回退零写盘");
 }
 
 async function main() {
@@ -397,10 +494,14 @@ async function main() {
   assert.ok([...files, "css/styles.css"].every(asset => sw.includes('"./' + asset + '"')), "离线资源齐备");
   await runBrowserTest({
     scriptPaths: files, assets: [...files, "css/styles.css"], test: browserTests,
-    argument: Buffer.from(bytes(template())).toString("base64"), viewport: { width: 390, height: 844 },
+    argument: {
+      encoded: Buffer.from(bytes(template())).toString("base64"),
+      encodedChecks: fs.readFileSync("js/modules/patrol-checks.js").toString("base64")
+    },
+    viewport: { width: 390, height: 844 },
     extraHead: '<link rel="stylesheet" href="/css/styles.css">', body: '<div id="modal-root"></div>'
   });
-  console.log("PASS: 双主题 390px、打开零写盘、上传与无网下载、Canvas、互换与草稿恢复、作用域隔离、双页共享操作栏、浮层清理与翻转、巡查记录去重");
+  console.log("PASS: 双主题 390px、双栏与历史回退、双页待进场操作、进场和归档恢复、施工汇总、零写盘、导表与浮层、巡查记录去重");
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -7,10 +7,15 @@
 
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   function _pc() { return (App.Modules && App.Modules["patrol-checks"]) || {}; }
-  function getConstructionSites() { return _pc().getConstructionSites ? _pc().getConstructionSites() : []; }
+  function getConstructionSites() {
+    const project = App.ProjectConfig;
+    const scope = project?.getScopeFilter?.();
+    return (_pc().getConstructionSites?.() || []).filter(function (site) {
+      return site && !site.deleted && !isNonLaneWork(site) && (!scope || !project.matchesScope || project.matchesScope(site, scope));
+    });
+  }
   function getShiftCtx() { return _pc().getShiftCtx ? _pc().getShiftCtx() : { date: "", shiftKey: "morning", shiftName: "早班" }; }
-  function getEntryStatus(s) { return _pc().getEntryStatus ? _pc().getEntryStatus(s) : "未进场"; }
-  function getExitStatus(s) { return _pc().getExitStatus ? _pc().getExitStatus(s) : "未撤场"; }
+  function getConstructionState(s) { return _pc().getConstructionState(s); }
   function isNonLaneWork(s) { return _pc().isNonLaneWork ? _pc().isNonLaneWork(s) : false; }
   function normalizeDirection(raw) { return _pc().normalizeDirection ? _pc().normalizeDirection(raw) : String(raw || ""); }
 
@@ -31,6 +36,11 @@
     return "";
   }
 
+  function getNoEntryDate(site) {
+    if (site.noEntryReason === "已过期自动归档") return toDateOnlyStr(site.date || site.schedule);
+    return toDateOnlyStr(site.updatedAt) || toDateOnlyStr(site.date || site.schedule);
+  }
+
   /**
    * 计算指定日期的施工汇总（当日检查、当日未进场、正在撤场、已撤场）。
    * @param {string} dateStr - 目标日期 YYYY-MM-DD
@@ -48,9 +58,13 @@
     const exitedTodayItems = [];
 
     sites.forEach(function (s) {
-      if (!s || isNonLaneWork(s)) return;
-      const entry = getEntryStatus(s);
-      const exit = getExitStatus(s);
+      const state = getConstructionState(s);
+      if (state === "no-entry") {
+        const noEntryDate = getNoEntryDate(s);
+        if (!noEntryDate || noEntryDate === dateStr) notEnteredItems.push(s);
+        return;
+      }
+      if (state === "pending") return;
       const entryHits = (Array.isArray(s.countedShiftTokens) ? s.countedShiftTokens : []).filter(function (t) {
         return typeof t === "string" && t.indexOf(prefix) === 0;
       });
@@ -64,13 +78,10 @@
         exitCheckCount += exitHits.length;
         checkedItems.push(s);
       }
-      if (exit !== "已撤场" && entry !== "已进场") {
-        notEnteredItems.push(s);
-      }
-      if (exit === "正在撤场") {
+      if (state === "exiting") {
         exitingItems.push(s);
       }
-      if (exit === "已撤场" && (toDateOnlyStr(s.exitedAt) === dateStr || exitHits.length > 0 || toDateOnlyStr(s.updatedAt) === dateStr)) {
+      if (state === "withdrawn" && (toDateOnlyStr(s.exitedAt) === dateStr || exitHits.length > 0 || toDateOnlyStr(s.updatedAt) === dateStr)) {
         exitedTodayItems.push(s);
       }
     });
@@ -107,7 +118,7 @@
     let rectifyPending = 0;
 
     sites.forEach(function (s) {
-      if (!s || isNonLaneWork(s)) return;
+      const state = getConstructionState(s);
       const entryHits = (Array.isArray(s.countedShiftTokens) ? s.countedShiftTokens : []).filter(function (t) {
         return typeof t === "string" && t.indexOf(prefix) === 0;
       });
@@ -116,9 +127,10 @@
       });
       const createdInMonth = toDateOnlyStr(s.createdAt).indexOf(prefix) === 0;
       const updatedInMonth = toDateOnlyStr(s.updatedAt).indexOf(prefix) === 0;
-      const checkedInMonth =
-        entryHits.length > 0 || exitHits.length > 0 || String(s.lastCheckShiftDate || "").indexOf(prefix) === 0;
-      const related = createdInMonth || updatedInMonth || checkedInMonth;
+      const checkedInMonth = state !== "pending" && state !== "no-entry" && (
+        entryHits.length > 0 || exitHits.length > 0 || String(s.lastCheckShiftDate || "").indexOf(prefix) === 0);
+      const noEntryInMonth = state === "no-entry" && getNoEntryDate(s).startsWith(prefix);
+      const related = createdInMonth || updatedInMonth || checkedInMonth || noEntryInMonth;
 
       if (related) {
         totalSites += 1;
@@ -127,10 +139,10 @@
         checkedSitesCount += 1;
         totalCheckCount += entryHits.length + exitHits.length;
       }
-      if (getExitStatus(s) !== "已撤场" && getEntryStatus(s) !== "已进场" && related) {
+      if (noEntryInMonth) {
         notEnteredCount += 1;
       }
-      if (getExitStatus(s) === "已撤场" && related) {
+      if (state === "withdrawn" && related) {
         exitedCount += 1;
       }
       (Array.isArray(s.rectifyLogs) ? s.rectifyLogs : []).forEach(function (r) {
@@ -196,7 +208,7 @@
         "【施工检查月报 · " + m.month + "】",
         "· 涉及占道施工：" + m.totalSites + " 处",
         "· 已检查施工：" + m.checkedSitesCount + " 处（累计 " + m.totalCheckCount + " 次）",
-        "· 当前未进场：" + m.notEnteredCount + " 处",
+        "· 本月未进场：" + m.notEnteredCount + " 处",
         "· 本月已撤场：" + m.exitedCount + " 处",
         "· 施工整改：" + m.rectifyTotal + " 条（待整改 " + m.rectifyPending + " 条）"
       ].join("\n");
@@ -299,7 +311,7 @@
           renderStatGrid([
             { label: "本月涉及施工", value: m.totalSites + " 处" },
             { label: "本月已检查", value: m.checkedSitesCount + " 处 / " + m.totalCheckCount + " 次" },
-            { label: "当前未进场", value: m.notEnteredCount + " 处", color: m.notEnteredCount > 0 ? "var(--danger)" : "" },
+            { label: "本月未进场", value: m.notEnteredCount + " 处", color: m.notEnteredCount > 0 ? "var(--danger)" : "" },
             { label: "本月已撤场", value: m.exitedCount + " 处" }
           ])
         );
@@ -344,7 +356,6 @@
 
   // 内部两视图：construction（施工检查） / serviceArea（服务区检查）；沿线顺路已移至「事件跟踪」
   let activeView = "construction";
-  let siteFilter = "active"; // "active"（在施+待整改） | "planned"（待进场/计划） | "rectify"（待整改） | "ended"（已结束）
   let onlyMySquad = true; // 默认仅看本中队辖区桩号范围内的施工点
   let nonLaneExpanded = false; // 「不占道 / 移动作业（备查）」默认折叠
   let nonLaneKeyword = "";
