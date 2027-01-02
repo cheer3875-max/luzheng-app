@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.186";
+  const APP_VERSION = "v2.6.187";
   const CHANGELOG = [
+    {
+      version: "v2.6.187",
+      date: "2027-01-03",
+      type: "patch",
+      major: false,
+      items: [
+        "站点间专项支持纯数字桩号简输，按行驶方向自动归属相邻站点。",
+        "新建专项默认单向，单向提醒校验实际行驶方向，双向专项支持折返触发。"
+      ]
+    },
     {
       version: "v2.6.186",
       date: "2027-01-03",

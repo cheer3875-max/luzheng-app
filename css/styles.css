@@ -9336,6 +9336,12 @@ body.sat-body-lock {
   cursor: pointer;
   white-space: nowrap;
 }
+.pr-segment-interval-hint {
+  margin: 0;
+  color: var(--text-sub);
+  font-size: 13px;
+}
+
 .pr-segment-task-description {
   min-height: 112px;
 }

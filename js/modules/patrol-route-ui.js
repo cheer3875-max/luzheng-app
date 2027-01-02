@@ -2909,10 +2909,11 @@
     var project = App.ProjectConfig;
     var ctx = project && typeof project.getActiveProjectContext === "function"
       ? project.getActiveProjectContext(undefined, run && run.squadId) : null;
-    var fmt = (ctx && ctx.config && ctx.config.stakeFormat) ||
-      (project && project.DEFAULT_PROJECT_CONFIG && project.DEFAULT_PROJECT_CONFIG.stakeFormat) || {};
+    var projectFormat = ctx?.config?.stakeFormat || project?.DEFAULT_PROJECT_CONFIG?.stakeFormat || {};
+    var fmt = Object.assign({}, projectFormat, ctx?.activeSquad?.stakeFormat);
     return {
       ctx: ctx,
+      both: fmt.bothDir,
       ascending: fmt.ascendingDir || { code: "up", label: dirToLabel("up"), aliases: [shortDirLabel("up")] },
       descending: fmt.descendingDir || { code: "down", label: dirToLabel("down"), aliases: [shortDirLabel("down")] },
       turns: ctx && ctx.activeSquad && ctx.activeSquad.turnaroundEndpoints
@@ -3863,6 +3864,41 @@
     return Array.from(stations.values());
   }
 
+  function getSegmentDirectionOptions(scope) {
+    var config = getPatrolDirectionConfig(scope);
+    return [config.ascending, config.descending].map(function (dir) {
+      return { code: dir.code || dir.label, label: dir.label || dir.code };
+    });
+  }
+
+  /** 仅使用有配置桩号的同线路站点，避免从其他中队或旧默认线路补出虚假区间。 */
+  function locatePatrolSegment(stake, direction, scope, catalog) {
+    var config = getPatrolDirectionConfig(scope);
+    var side = patrolDirectionSide(config, direction);
+    if (!side) return null;
+    var parse = App.CustomDB?.parsePatrolStakeM;
+    var stakeM = parse?.(stake);
+    if (stakeM == null) return null;
+    var lines = new Set((config.ctx?.activeSquad?.segments || []).map(function (segment) {
+      return String(segment.lineCode || "").trim().toUpperCase();
+    }).filter(Boolean));
+    var defaultLine = lines.size === 1 ? lines.values().next().value : "";
+    var stations = (catalog || getPatrolStations(scope)).filter(function (station) {
+      var explicit = station.directions || (station.direction && [station.direction]);
+      var directions = Array.isArray(explicit) && explicit.length ? explicit :
+        (station.nodeType === "service_area" && station.outDirection ? [station.outDirection] : []);
+      if (directions.length && !directions.some(function (dir) {
+        return patrolDirectionSide(config, dir) === (station.defaultUturn && !explicit ? -side : side) ||
+          [config.both?.code, config.both?.label].concat(config.both?.aliases || []).some(function (alias) { return alias && dir === alias; });
+      })) return false;
+      return station.nodeType !== "base" || (parse?.(station.stakeM, true) ?? parse?.(station.stake)) != null;
+    }).map(function (station) {
+      return { id: station.id, name: station.name, lineCode: patrolStationLine(station) || defaultLine,
+        stakeM: parse?.(station.stakeM, true) ?? parse?.(station.stake) };
+    });
+    return App.PatrolEngine?.locateSegmentByStake(stations, stakeM, side) || null;
+  }
+
   function getPatrolStationSettings(station, scope) {
     var db = App.CustomDB;
     var saved = db?.getPatrolStationParams?.(station.id, scope);
@@ -3929,14 +3965,20 @@
         }));
       });
     }
-    include(App.PatrolEngine.matchSegmentTasks(topology, events, library), true);
+    var directions = getPatrolDirectionConfig(run);
+    var matchingTasks = library.map(function (task) {
+      var side = task.direction && patrolDirectionSide(directions, task.direction);
+      var label = side === 1 ? directions.ascending.label : side === -1 ? directions.descending.label : task.direction;
+      return Object.assign({}, task, { direction: label });
+    });
+    include(App.PatrolEngine.matchSegmentTasks(topology, events, matchingTasks), true);
     if (nextEntry && !nextEntry.arrivedAt && !nextEntry.skipped && !nextEntry.isTempStop) {
       var nodeId = resolveEngineStopId(nextEntry, config);
       if (nodeId) {
         var type = nextEntry.entryType === "base" && config.baseNodeId === nodeId ? "return_base" : "checkin";
         var preview = { type: type, nodeId: nodeId, entryId: nextEntry.entryId,
           dir: config._direction(getPatrolIncomingDirection(run, nextEntry)) };
-        include(App.PatrolEngine.matchSegmentTasks(topology, events.concat(preview), library), false);
+        include(App.PatrolEngine.matchSegmentTasks(topology, events.concat(preview), matchingTasks), false);
       }
     }
     return Array.from(result.values());
@@ -7518,6 +7560,8 @@
   App.PatrolRouteUI = {
     getPatrolStations: getPatrolStations,
     getPatrolStationId: getPatrolStationId,
+    getSegmentDirectionOptions: getSegmentDirectionOptions,
+    locatePatrolSegment: locatePatrolSegment,
     getPatrolStationSettings: getPatrolStationSettings,
     getShiftTripStatusSummary: getShiftTripStatusSummary,
     getActivePatrolDirection: getActivePatrolDirection,

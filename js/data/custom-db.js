@@ -3619,7 +3619,8 @@
       id: id,
       fromStationId: from,
       toStationId: to,
-      bidirectional: raw.bidirectional !== false,
+      direction: vmsText(raw.direction),
+      bidirectional: raw.bidirectional == null ? !vmsText(raw.direction) : raw.bidirectional === true,
       title: title,
       defaultDesc: vmsText(raw.defaultDesc),
       stake: vmsText(raw.stake),
@@ -3714,7 +3715,9 @@
 
   function saveSegmentTask(fields, scope) {
     var id = vmsText(fields?.id) || ("pst_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2));
-    return savePatrolLibraryRecord("segmentTasks", normalizeSegmentTask(Object.assign({}, fields, { id: id })), scope);
+    var interval = App.PatrolRouteUI?.locatePatrolSegment?.(fields?.stake, fields?.direction, scope);
+    var endpoints = interval ? { fromStationId: interval.from.id, toStationId: interval.to.id } : {};
+    return savePatrolLibraryRecord("segmentTasks", normalizeSegmentTask(Object.assign({}, fields, endpoints, { id: id })), scope);
   }
 
   function deleteSegmentTask(id, scope) {
@@ -3736,6 +3739,8 @@
           id: task.id,
           title: task.title,
           defaultDesc: task.defaultDesc,
+          direction: task.direction,
+          bidirectional: task.bidirectional,
           stake: task.stake,
           enableTimeRange: task.enableTimeRange,
           defaultDurationMin: task.defaultDurationMin,
@@ -3969,13 +3974,44 @@
     }
 
     function renderTaskEditor(parent, task) {
-      var from = stationSelect(parent, "起始站点", task.fromStationId);
-      var to = stationSelect(parent, "结束站点", task.toStationId);
-      var twoWay = checkbox("双向生效", task.bidirectional !== false, parent);
       var title = field(parent, "专项名称", control("input", task.title));
+      var directions = route.getSegmentDirectionOptions(scope);
+      var direction = control("select");
+      if (task.id && !task.direction) addOption(direction, "", "沿用原方向规则");
+      directions.forEach(function (option) { addOption(direction, option.code, option.label); });
+      var savedDirection = directions.find(function (option) {
+        return option.code === task.direction || option.label === task.direction;
+      });
+      if (task.direction && !savedDirection) addOption(direction, task.direction, task.direction);
+      direction.value = savedDirection?.code || task.direction || (task.id ? "" : directions[0]?.code || "");
+      field(parent, "行驶方向", direction);
       var stake = field(parent, "桩号", control("input", task.stake));
-      stake.placeholder = "如 K2689+250";
-      App.NumericInputs?.bindStakeField(stake, { inputMode: "text" });
+      stake.placeholder = "如 2689250 → K2689+250";
+      App.NumericInputs?.bindStakeField(stake, { mode: "single" });
+      var intervalHint = document.createElement("p");
+      intervalHint.className = "pr-segment-interval-hint";
+      intervalHint.setAttribute("aria-live", "polite");
+      parent.appendChild(intervalHint);
+      var manual = document.createElement("div");
+      parent.appendChild(manual);
+      var from = stationSelect(manual, "起始站点", task.fromStationId);
+      var to = stationSelect(manual, "结束站点", task.toStationId);
+      var composing = false;
+      function refreshInterval() {
+        var interval = route.locatePatrolSegment(stake.value, direction.value, scope, stations);
+        manual.hidden = Boolean(interval) || (!stake.value.trim() && !task.id);
+        var text = interval ? "自动归属区间：" + interval.from.name + " → " + interval.to.name :
+          manual.hidden ? "输入桩号后自动定位区间。" : "无法自动定位，请手动选择起止站点。";
+        if (intervalHint.textContent !== text) intervalHint.textContent = text;
+        return interval;
+      }
+      stake.addEventListener("compositionstart", function () { composing = true; });
+      stake.addEventListener("compositionend", function () { composing = false; refreshInterval(); });
+      stake.addEventListener("input", function (event) { if (!composing && !event.isComposing) refreshInterval(); });
+      stake.addEventListener("focusout", refreshInterval);
+      direction.addEventListener("change", refreshInterval);
+      refreshInterval();
+      var twoWay = checkbox("双向生效", task.bidirectional === true, parent);
       var timeRange = checkbox("记录到达与结束时间（可选）", task.enableTimeRange, parent);
       var durationBox = document.createElement("div");
       parent.appendChild(durationBox);
@@ -3986,8 +4022,19 @@
       desc.classList.add("pr-segment-task-description");
       var actions = actionRow(parent);
       actions.appendChild(button("保存专项", "btn btn-sm btn-primary", function () {
-        if (!from.value || !to.value || from.value === to.value || !title.value.trim()) {
-          App.UI.showToast("请选择两个不同的站点并填写专项名称", "warning");
+        if (composing) return;
+        var interval = refreshInterval();
+        if (!title.value.trim()) {
+          App.UI.showToast("请填写专项名称", "warning");
+          return;
+        }
+        if ((!stake.value.trim() && !task.id) || (stake.value.trim() && parsePatrolStakeM(stake.value) === null)) {
+          App.UI.showToast("请输入有效桩号，例如 K2689+250", "warning");
+          stake.focus();
+          return;
+        }
+        if (!interval && (!from.value || !to.value || from.value === to.value)) {
+          App.UI.showToast("请选择两个不同的站点", "warning");
           return;
         }
         var minutes = timeRange.checked ? parseServiceAreaDuration(duration.value) : null;
@@ -3997,7 +4044,8 @@
           return;
         }
         onSaved("专项工作已保存", saveSegmentTask({
-          id: task.id, fromStationId: from.value, toStationId: to.value,
+          id: task.id, direction: direction.value,
+          fromStationId: interval?.from.id || from.value, toStationId: interval?.to.id || to.value,
           bidirectional: twoWay.checked, title: title.value, defaultDesc: desc.value, enabled: task.enabled !== false,
           stake: stake.value, enableTimeRange: timeRange.checked, defaultDurationMin: minutes
         }, scope), function () { editingTask = null; renderTasks(); });
@@ -4013,7 +4061,7 @@
       var tasks = getSegmentTasks(scope);
       if (!tasks.length && !editingTask) {
         taskPanel.appendChild(App.UI.createEmptyState("暂无站点间专项工作",
-          add.disabled ? "配置至少两个站点后即可新增专项。" : "选择起止站点，设置巡查途中要完成的工作。"));
+          add.disabled ? "配置至少两个站点后即可新增专项。" : "选择方向并输入桩号，设置巡查途中要完成的工作。"));
       }
       if (editingTask && !editingTask.id) {
         var form = document.createElement("div");

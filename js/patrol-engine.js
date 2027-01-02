@@ -718,27 +718,29 @@
       var step = sameLine ? Math.sign(target.order - previous.order) : 0;
       if (step && legStep && step !== legStep) legStart = previous;
       if (step) legStep = step;
-      var dir = target.dir || previous.dir;
+      var travelDirection = target.dir || previous.dir;
+      var dir = travelDirection;
       var info = getDirInfo(dirs, dir);
       if (step && info.step !== step && info.opposite) dir = info.opposite;
       var origin = legStart;
-      function reaches(from, to) {
+      function reaches(from, to, allowOppositeSide) {
         if (from.id === to.id) return false;
         if (target.node?.id === to.id &&
             (previous.node?.id === from.id || (from.lineId !== to.lineId && confirmed.has(from.id)))) return true;
         return sameLine && step && from.lineId === target.lineId && to.lineId === target.lineId &&
-          nodeMatchesDir(from, dir) && nodeMatchesDir(to, dir) &&
+          (allowOppositeSide || (nodeMatchesDir(from, dir) && nodeMatchesDir(to, dir))) &&
           (from.order - origin.order) * step >= 0 && (to.order - from.order) * step > 0 &&
           (to.order - previous.order) * step >= 0 && (target.order - to.order) * step >= 0;
       }
       pairs.forEach(function (task) {
         if (found.has(task.id)) return;
+        if (task.bidirectional === false && task.direction && task.direction !== travelDirection) return;
         var fromNodes = byStation.get(task.fromStationId);
         var toNodes = byStation.get(task.toStationId);
         fromNodes.some(function (from) {
           return toNodes.some(function (to) {
             var forward = reaches(from, to);
-            if (!forward && (task.bidirectional === false || !reaches(to, from))) return false;
+            if (!forward && (task.bidirectional === false || !reaches(to, from, Boolean(task.direction)))) return false;
             found.set(task.id, {
               id: task.id, arrivalEntryId: entryId || "",
               fromName: forward ? from.name : to.name, toName: forward ? to.name : from.name
@@ -777,8 +779,37 @@
     return Array.from(found.values());
   }
 
+  /**
+   * 在方向过滤后的同一条线路上取相邻站。多线路或同桩号重叠时交给用户选择。
+   */
+  function locateSegmentByStake(stations, stakeM, step) {
+    if (!Number.isFinite(stakeM) || (step !== 1 && step !== -1)) return null;
+    var lines = new Map();
+    stations.forEach(function (station) {
+      var line = station.lineCode || DEFAULT_LINE_ID;
+      if (!lines.has(line)) lines.set(line, []);
+      lines.get(line).push(station);
+    });
+    var candidates = [];
+    for (var lineStations of lines.values()) {
+      if (lineStations.some(function (station) { return !Number.isFinite(station.stakeM); })) continue;
+      var sorted = lineStations.slice().sort(function (a, b) { return (a.stakeM - b.stakeM) * step; });
+      var index = sorted.findIndex(function (station, i) {
+        return i > 0 && (stakeM - sorted[i - 1].stakeM) * step >= 0 &&
+          ((station.stakeM - stakeM) * step > 0 || (i === sorted.length - 1 && station.stakeM === stakeM));
+      });
+      if (index < 1) continue;
+      var from = sorted[index - 1];
+      var to = sorted[index];
+      if (sorted.filter(function (station) { return station.stakeM === from.stakeM || station.stakeM === to.stakeM; }).length !== 2) return null;
+      candidates.push({ from: from, to: to });
+    }
+    return candidates.length === 1 ? candidates[0] : null;
+  }
+
   return {
     derivePatrolState: derivePatrolState,
+    locateSegmentByStake: locateSegmentByStake,
     matchSegmentTasks: matchSegmentTasks
   };
 });

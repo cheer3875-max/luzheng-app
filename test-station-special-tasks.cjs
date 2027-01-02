@@ -118,18 +118,35 @@ async function testLibraryModal() {
 
   click("站点间专项工作");
   click("新增专项");
-  field("起始站点").value = initial[0].id;
-  field("结束站点").value = initial[1].id;
   field("专项名称").value = "重点复查";
   field("默认说明").value = "记录检查结果";
-  field("桩号").value = "K2689+250";
+  const twoWay = [...document.querySelectorAll("label")].find(label => label.textContent.includes("双向生效"));
+  check(!twoWay.querySelector("input").checked, "新专项默认单向");
+  const direction = field("行驶方向");
+  const stake = field("桩号");
+  stake.value = "2679000";
+  stake.dispatchEvent(new Event("input"));
+  check(stake.value === "K2679+000", "纯数字实时补齐桩号前缀和加号");
+  const hint = document.querySelector(".pr-segment-interval-hint");
+  check(hint.textContent.includes("龙甫服务区南区 → 大旺站"), "广州方向自动归属对应相邻站");
+  check(field("起始站点").closest("[hidden]"), "自动定位时隐藏手动站点选择");
+  direction.selectedIndex = 1;
+  direction.dispatchEvent(new Event("change"));
+  check(hint.textContent.includes("大旺站 → 龙甫服务区北区"), "广西方向选择相反站序及对应幅服务区");
+  stake.value = "K9999+999";
+  stake.dispatchEvent(new Event("input"));
+  check(!field("起始站点").closest("[hidden]"), "超界时展开手动选择");
+  stake.value = "K2679+000";
+  stake.dispatchEvent(new Event("input"));
   const timeRange = [...document.querySelectorAll("label")].find(label => label.textContent.includes("记录到达与结束时间"));
   timeRange.querySelector("input").click();
   field("默认时长（分钟）").value = "12";
   click("保存专项");
   const [task] = db.getSegmentTasks();
-  check(task.title === "重点复查" && task.defaultDesc === "记录检查结果" && task.bidirectional &&
-    task.stake === "K2689+250" && task.enableTimeRange && task.defaultDurationMin === 12, "新增专项及时间设置");
+  check(task.title === "重点复查" && task.defaultDesc === "记录检查结果" && !task.bidirectional &&
+    task.direction === direction.value && task.fromStationId === initial.find(station => station.name === "大旺站").id &&
+    task.toStationId === initial.find(station => station.name === "龙甫服务区北区").id &&
+    task.stake === "K2679+000" && task.enableTimeRange && task.defaultDurationMin === 12, "自动归属与时间设置落盘");
   click("停用");
   check(!db.getSegmentTasks()[0].enabled, "停用专项");
   click("编辑");
@@ -163,7 +180,12 @@ async function testLibraryModal() {
 
 
 function testTraversal() {
-  const { matchSegmentTasks } = require("./js/patrol-engine.js");
+  const { matchSegmentTasks, locateSegmentByStake } = require("./js/patrol-engine.js");
+  const stations = [{ id: "a", stakeM: 1000, lineCode: "T1" }, { id: "b", stakeM: 3000, lineCode: "T1" }];
+  assert.equal(locateSegmentByStake(stations, 1700, -1).from.id, "b");
+  assert.equal(locateSegmentByStake(stations, 5010, 1), null);
+  assert.equal(locateSegmentByStake(stations.concat({ id: "c", stakeM: null, lineCode: "T1" }), 1700, 1), null);
+  assert.equal(locateSegmentByStake(stations.concat(stations.map(row => ({ ...row, lineCode: "T2" }))), 1700, 1), null);
   const corridors = [
     { line: "G55", dirs: { asc: "广州方向", desc: "广西方向" }, names: ["黄田站", "四会西站", "龙甫服务区南区", "大旺站"],
       orders: [2659073, 2671133, 2677794, 2693786] },
@@ -205,6 +227,12 @@ function testTraversal() {
     const across = { id: "across", fromStationId: "s0", toStationId: "branch-station", bidirectional: false };
     assert.deepEqual(matchSegmentTasks(multiLine, [depart, reach, { type: "checkin", nodeId: "branch", entryId: "branch-entry" }],
       [across]).map(hit => hit.arrivalEntryId), ["branch-entry"]);
+    const oneWay = { ...task("directed", 0, 3, false), direction: dirs.asc };
+    const bidirectional = { ...oneWay, id: "directed-both", bidirectional: true };
+    assert.deepEqual(matchSegmentTasks(config, [depart, reach], [oneWay]).map(hit => hit.id), ["directed"]);
+    assert.deepEqual(matchSegmentTasks(config, [depart, { ...reach, dir: dirs.desc }], [oneWay]), []);
+    assert.deepEqual(matchSegmentTasks(config, [event("depart", 3, dirs.desc), event("checkin", 0, dirs.desc, "return")],
+      [oneWay, bidirectional]).map(hit => hit.id), ["directed-both"]);
     if (line === "G55") {
       assert.deepEqual(matchSegmentTasks(config, [event("depart", 3, dirs.desc), event("checkin", 0, dirs.desc, "return")],
         [task("same-side-only", 2, 0, true)]), []);
@@ -387,7 +415,8 @@ async function testPatrolLinkage() {
 }
 
 require("./test-vms-export.cjs").runBrowserTest({
-  scriptPaths: ["js/utils.js", "js/ui.js", "js/config/project-config.js", "js/data/custom-db.js", "js/modules/patrol-route-ui.js"],
+  scriptPaths: ["js/utils.js", "js/ui.js", "js/config/project-config.js", "js/data/custom-db.js", "js/patrol-engine.js",
+    "js/modules/road-features.js", "js/modules/numeric-inputs.js", "js/modules/patrol-route-ui.js"],
   body: '<div id="modal-root"></div>',
   test: testLibraryModal
 }).then(() => {
