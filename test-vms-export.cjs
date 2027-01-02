@@ -30,7 +30,7 @@ async function browserTests(templatePath) {
   check(rejected, "拒绝缺少字段的模板");
 
   const date = "2027-01-04";
-  check(JSON.stringify(db.getVmsConfig().weekdays) === "[1,4]", "旧库默认巡查日");
+  check(!db.getVmsConfig().reminderEnabled && !db.getVmsConfig().weekdays.length, "新库等待中队配置提醒");
   check(db.saveVmsConfig({ formCode: "TEST-001" }), "保存配置");
   check(db.saveVmsPhrase("占位新增标语") && db.saveVmsPhrase("占位修改标语", "占位新增标语") &&
     db.deleteVmsPhrase("占位修改标语"), "标语增改删");

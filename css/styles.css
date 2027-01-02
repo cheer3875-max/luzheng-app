@@ -8561,11 +8561,80 @@ body.sat-body-lock {
   border-color: currentColor;
 }
 
+.vms-shift-capsule.chip-btn,
+.vms-shift-notice {
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+.vms-shift-capsule.chip-btn,
+.vms-shift-notice > button {
+  min-height: 44px;
+}
+
+.vms-shift-capsule.chip-btn.is-complete {
+  border-color: currentColor;
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.vms-shift-notice {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 8px;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: var(--radius-md);
+}
+
 .vms-inline {
-  margin-top: 8px;
+  margin-top: 4px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 10px;
+  padding: 6px;
+}
+
+.vms-drawer,
+.vms-drawer-editor,
+.vms-report-form {
+  gap: 6px;
+}
+
+.vms-shortcuts > summary,
+.vms-drawer-points > summary {
+  min-height: 44px;
+  padding-block: 10px;
+  cursor: pointer;
+}
+
+.vms-point-switcher {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+}
+
+.vms-phrase-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5rem), 1fr));
+  gap: 4px;
+}
+
+.vms-point-switcher > button,
+.vms-phrase-grid > button {
+  min-width: 44px;
+  min-height: 44px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.vms-point-count {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .vms-inline-details > summary,
@@ -8793,12 +8862,6 @@ body.sat-body-lock {
   border: 1px solid var(--border);
   background: var(--bg-card);
 }
-.pr-acc-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
 .pr-status-tag {
   display: inline-flex;
   align-items: center;
@@ -8832,6 +8895,12 @@ body.sat-body-lock {
 .pr-more-menu > summary::-webkit-details-marker {
   display: none;
 }
+.pr-more-menu.btn {
+  min-height: 44px;
+  min-width: 44px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 .pr-more-panel {
   position: absolute;
   right: 0;
@@ -8846,6 +8915,15 @@ body.sat-body-lock {
   background: var(--bg-card);
   box-shadow: 0 8px 20px rgba(15, 23, 42, 0.22);
 }
+.pr-more-panel.is-portal {
+  position: fixed;
+  right: auto;
+  width: max-content;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow: auto;
+  z-index: 110;
+}
 .pr-more-item {
   text-align: left;
   border: 0;
@@ -8856,6 +8934,11 @@ body.sat-body-lock {
   border-radius: 7px;
   cursor: pointer;
   white-space: nowrap;
+}
+.is-portal > .pr-more-item {
+  min-height: 44px;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .pr-more-item:hover {
   background: rgba(56, 189, 248, 0.12);
@@ -8951,6 +9034,10 @@ body.sat-body-lock {
   flex-direction: column;
   gap: 6px;
   border-color: rgba(37, 99, 235, 0.48);
+}
+.pr-acc-expanded.is-service-area {
+  padding-block: 5px;
+  gap: 4px;
 }
 .pr-acc-expanded.is-done {
   border-left: 3px solid #16A34A;
@@ -9500,14 +9587,14 @@ body.sat-body-lock {
 .patrol-dot-summary-row {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
   gap: 8px;
   margin-bottom: 6px;
-  flex-wrap: wrap;
 }
 .patrol-dot-summary-row .patrol-dot-summary {
   margin-bottom: 0;
-  flex: 1 1 180px;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .patrol-prog-pill {
   display: inline-flex;
@@ -10397,53 +10484,6 @@ body:has(.modal-root > *) #global-fab {
   display: none;
 }
 
-.pr-duration {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-  color: var(--text-main);
-  font-size: 13px;
-}
-.pr-duration-label {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.pr-duration-actions {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.65fr);
-  gap: 5px;
-}
-.pr-duration-input,
-.pr-duration-actions button {
-  box-sizing: border-box;
-  min-width: 0;
-  min-height: 44px;
-  padding: 4px;
-  border: 1px solid var(--text-sub);
-  border-radius: 8px;
-  background: var(--bg-card);
-  color: var(--text-main);
-  text-align: center;
-}
-.pr-duration-input {
-  width: 68px;
-  font: 600 16px/1.2 system-ui, sans-serif;
-}
-.pr-duration-actions button {
-  font: inherit;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-.pr-duration-actions button[aria-pressed="true"] {
-  border-color: var(--text-main);
-  background: var(--primary-soft);
-  font-weight: 700;
-}
-.pr-duration-message:empty {
-  display: none;
-}
 .pr-duration-config {
   flex-basis: 100%;
   min-width: 0;

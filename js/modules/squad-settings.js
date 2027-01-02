@@ -1527,46 +1527,60 @@
       return ok;
     }
     const config = db.getVmsConfig();
+    const project = App.ProjectConfig?.getActiveProjectContext?.();
     const formCode = input(config.formCode);
     content.appendChild(App.UI.createFormGroup("表单编号", formCode));
+    function checkbox(parent, text, checked) {
+      const label = document.createElement("label");
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.checked = checked;
+      label.appendChild(check);
+      label.appendChild(document.createTextNode(text));
+      parent.appendChild(label);
+      return check;
+    }
+    const enabled = checkbox(content, "启用按班次提醒", config.reminderEnabled);
     const weekdays = document.createElement("div");
     weekdays.className = "badge-row";
-    const days = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"].map(function (day, i) {
-      const label = document.createElement("label");
-      const check = document.createElement("input");
-      check.type = "checkbox";
-      check.checked = config.weekdays.includes(i);
-      label.appendChild(check);
-      label.appendChild(document.createTextNode(day));
-      weekdays.appendChild(label);
-      return check;
-    });
-    content.appendChild(App.UI.createFormGroup("巡查日", weekdays));
+    const days = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"].map((day, i) =>
+      checkbox(weekdays, day, config.weekdays.includes(i))
+    );
+    content.appendChild(App.UI.createFormGroup("提醒星期", weekdays));
     const shifts = document.createElement("div");
     shifts.className = "vms-wrap";
-    const shiftOptions = [["morning", "早班"], ["middle", "中班"], ["night", "夜班"]];
-    const shiftChecks = shiftOptions.map(function ([key, name]) {
-      const label = document.createElement("label");
-      const check = document.createElement("input");
-      check.type = "checkbox";
-      check.checked = !config.shifts.length || config.shifts.includes(key);
-      label.appendChild(check);
-      label.appendChild(document.createTextNode(name));
-      shifts.appendChild(label);
-      return check;
-    });
-    content.appendChild(App.UI.createFormGroup("巡查班次", shifts));
+    const schedule = project?.activeSquad?.shiftSchedule || project?.config?.shiftSchedule || [];
+    const shiftOptions = new Map(schedule.map(({ id, label }) => [db.normalizeVmsShift(id), label || id]));
+    config.shifts.forEach(key => { if (!shiftOptions.has(key)) shiftOptions.set(key, key); });
+    const allShifts = checkbox(shifts, "全天（所有班次）", !config.shifts.length);
+    const shiftChecks = Array.from(shiftOptions, ([key, label]) => [key, checkbox(shifts, label, config.shifts.includes(key))]);
+    function updateShiftChecks() {
+      shiftChecks.forEach(([, check]) => { check.disabled = allShifts.checked; });
+    }
+    allShifts.addEventListener("change", updateShiftChecks);
+    updateShiftChecks();
+    content.appendChild(App.UI.createFormGroup("提醒班次", shifts));
+    if (!shiftOptions.size) {
+      const hint = document.createElement("small");
+      hint.className = "text-muted";
+      hint.textContent = "当前项目未配置班次选项，可选择全天。";
+      content.appendChild(hint);
+    }
     const phrases = document.createElement("textarea");
     phrases.className = "form-control";
     phrases.rows = 4;
     phrases.value = config.phrases.join("\n");
     content.appendChild(App.UI.createFormGroup("常用标语（每行一条）", phrases));
-    button(content, "保存编号、巡查日、班次和标语", function () {
+    button(content, "保存提醒、编号与标语", function () {
+      const selectedDays = days.flatMap((check, i) => check.checked ? [i] : []);
+      const selectedShifts = shiftChecks.flatMap(([key, check]) => check.checked ? [key] : []);
+      if (enabled.checked && (!selectedDays.length || (!allShifts.checked && !selectedShifts.length))) {
+        App.UI.showToast("请选择提醒星期和班次，或关闭按班次提醒", "warning");
+        return;
+      }
       save(db.saveVmsConfig({
-        formCode: formCode.value,
-        weekdays: days.flatMap((check, i) => check.checked ? [i] : []),
-        shifts: shiftChecks.flatMap((check, i) => check.checked ? [shiftOptions[i][0]] : []),
-        phrases: phrases.value.split(/\r?\n/)
+        reminderEnabled: enabled.checked, formCode: formCode.value, weekdays: selectedDays,
+        shifts: allShifts.checked ? [] : selectedShifts, phrases: phrases.value.split(/\r?\n/)
       }));
     });
 
@@ -1598,9 +1612,12 @@
         el.value = value;
         return el;
       }
-      const direction = select(["广西方向", "广州方向", "双向"].map(value => [value, value]), board.direction || "双向");
+      const format = project?.activeSquad?.stakeFormat || project?.config?.stakeFormat || {};
+      const both = format.bothDir?.label || "双向";
+      const labels = new Set([format.ascendingDir?.label, format.descendingDir?.label, both, board.direction].filter(Boolean));
+      const direction = select(Array.from(labels, label => [label, label]), board.direction || both);
       const stake = input(board.stake);
-      stake.placeholder = "如 K2666+450、2666+450 或 2666.45";
+      stake.placeholder = "如 K100+450、100+450 或 100.45";
       if (App.NumericInputs) App.NumericInputs.bindStakeField(stake, { inputMode: "decimal", autoFormat: false });
       const parsedStake = document.createElement("small");
       parsedStake.setAttribute("aria-live", "polite");
@@ -1635,6 +1652,8 @@
       stationFields.appendChild(displayGroup);
       editor.appendChild(main);
       editor.appendChild(stationFields);
+      const remark = input(board.remark);
+      editor.appendChild(App.UI.createFormGroup("默认登记备注（选填）", remark));
       const preview = document.createElement("small");
       preview.setAttribute("aria-live", "polite");
       editor.appendChild(preview);
@@ -1678,7 +1697,7 @@
           App.UI.showToast(mode === "stake" ? "请填写有效的主线桩号" : "请选择所属站点", "warning");
           return;
         }
-        if (save(db.saveVmsBoard(Object.assign({}, board, fields)))) {
+        if (save(db.saveVmsBoard(Object.assign({}, board, fields, { remark: remark.value })))) {
           editor.textContent = "";
           renderBoards();
         }

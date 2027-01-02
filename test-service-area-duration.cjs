@@ -6,7 +6,7 @@ const vm = require("node:vm");
 const sources = [
   "js/utils.js", "js/ui.js", "js/storage.js", "js/config/project-config.js",
   "js/data/custom-db.js", "js/modules/numeric-inputs.js",
-  "js/modules/patrol-route-planner.js", "js/modules/patrol-route-ui.js"
+  "js/modules/patrol-route-planner.js", "js/patrol-engine.js", "js/modules/patrol-route-ui.js"
 ];
 const date = "2026-12-31";
 const start = date + "T23:45:00+08:00";
@@ -14,7 +14,7 @@ const nextDate = "2027-01-01";
 const shift = { shiftId: "shift-a", shiftDate: date, shiftType: "night" };
 const otherProject = {
   orgId: "org-b", projectId: "project-b", projectName: "示例项目B",
-  squads: [{ squadId: "squad-b", squadName: "示例班组B", segments: [{ startM: 8000, endM: 16000 }] }],
+  squads: [{ squadId: "squad-b", squadName: "示例班组B", defaultCheckDurationMinutes: 25, segments: [{ startM: 8000, endM: 16000 }] }],
   directionLabels: { up: "东向", down: "西向" },
   shifts: [{ key: "day" }, { key: "night" }]
 };
@@ -149,84 +149,52 @@ function createFixture(project, stationType = "service_area", mode = "pass", leg
   };
 }
 
-for (const project of [undefined, otherProject]) {
+for (const [project, defaultEnd] of [[undefined, "00:15"], [otherProject, "00:10"]]) {
   const fixture = createFixture(project);
   const { db, name, scope, select, button, type } = fixture;
-  const duration = select("检查时长（分钟）");
   const startField = select("开始");
   const endField = select("检查结束");
-  assert.equal(duration.value, "30");
+  assert.ok(fixture.host.querySelector(".is-service-area"));
+  assert.equal(select("检查时长（分钟）"), undefined);
+  for (const label of ["15m", "30m", "45m", "设为默认", "报到"]) assert.equal(button(label), undefined, label);
   assert.equal(startField.value, "23:45");
-  assert.equal(endField.value, "00:15");
+  assert.equal(endField.value, defaultEnd);
   assert.equal(fixture.current().serviceAreaDurationMinutes, undefined);
   assert.equal(fixture.current().leftAt, "");
 
-  button("15m").dispatch("click");
-  assert.equal(fixture.current().leftAt, nextDate + "T00:00:00+08:00");
-  assert.equal(fixture.current().serviceAreaDurationMinutes, 15);
-  assert.equal(button("15m").attrs["aria-pressed"], "true");
-  assert.match(fixture.preview(), /00时00分/);
-
-  const beforeTyping = fixture.writes();
-  type(duration, "47", false);
-  assert.equal(endField.value, "00:32", "有效输入立即更新结束时间预览");
-  assert.equal(fixture.writes(), beforeTyping, "输入过程中静默延迟写盘");
+  const before = fixture.writes();
+  const beforeMutation = fixture.mutations.length;
+  type(startField, "2347", false);
+  assert.equal(fixture.writes(), before, "开始时间输入中不写盘");
   assert.ok(fixture.pendingDelays().includes(800));
-  fixture.doc.visibilityState = "hidden";
-  fixture.doc.dispatch("visibilitychange");
   fixture.doc.activeElement = null;
-  duration.dispatch("focusout");
-  assert.equal(fixture.writes(), beforeTyping + 1);
-  assert.equal(fixture.current().leftAt, nextDate + "T00:32:00+08:00");
+  startField.dispatch("focusout");
+  assert.equal(fixture.mutations.length, beforeMutation + 1, "焦点离开只提交一次开始时间");
+  assert.deepEqual(fixture.pendingDelays(), [], "手动保存后无残留时长或时间写盘计时器");
 
-  for (const invalid of ["", "0", "-5", "241", "1.5", "2e1", "abc"]) {
-    const before = fixture.writes();
-    type(duration, invalid);
-    assert.equal(duration.attrs["aria-invalid"], "true");
-    assert.equal(fixture.writes(), before);
-    assert.equal(endField.value, "00:32");
-    assert.equal(fixture.current().serviceAreaDurationMinutes, 47);
-  }
-
-  button("30m").dispatch("click");
-  assert.equal(fixture.current().leftAt, nextDate + "T00:15:00+08:00");
-  type(startField, "2347");
-  button("+5m").dispatch("click");
-  assert.equal(fixture.current().leftAt, nextDate + "T00:22:00+08:00");
   type(endField, "0040");
   assert.equal(fixture.current().lockedTimeSlots.t2, true);
   type(startField, "2358");
   button("+5m").dispatch("click");
   assert.equal(fixture.current().times.t1, nextDate + "T00:03:00+08:00");
   assert.equal(fixture.current().leftAt, nextDate + "T00:40:00+08:00");
-  button("此刻").dispatch("click");
-  assert.equal(fixture.current().leftAt, nextDate + "T00:40:00+08:00");
-  button("45m").dispatch("click");
-  assert.equal(fixture.current().lockedTimeSlots.t2, undefined);
-  assert.equal(fixture.current().leftAt, nextDate + "T00:30:00+08:00");
-  assert.match(fixture.preview(), /00时30分/);
+  assert.match(fixture.preview(), /00时40分/);
 
   const beforeDefault = fixture.mutations.length;
-  button("设为默认").dispatch("click");
-  assert.equal(db.getStationRule(name, "service_area", scope).defaultCheckDurationMinutes, 45);
+  assert.ok(db.saveServiceAreaDefaultDuration(name, 45, scope));
+  assert.equal(db.getServiceAreaDefaultDuration(name, scope), 45);
   assert.equal(fixture.mutations.length, beforeDefault + 1);
   assert.equal(fixture.mutations.at(-1), "custom-db");
   assert.equal(db.getStationRule(name, "service_area", { ...scope, squadId: "squad-other" }).defaultCheckDurationMinutes, undefined);
   assert.equal(db.getStationRule(name, "service_area", { ...scope, projectId: "project-other" }).defaultCheckDurationMinutes, undefined);
   assert.equal(db.saveServiceAreaDefaultDuration(name, 241, scope), null);
-  for (const [minutes, expected] of [["1", "23:46"], ["240", "03:45"]]) {
-    type(duration, minutes);
-    assert.equal(endField.value, expected);
-    assert.equal(fixture.current().serviceAreaDurationMinutes, Number(minutes));
-  }
 
   const run = db.getPatrolRouteRuns()[0];
-  Object.assign(run.entries[0], { serviceAreaDurationMinutes: undefined, times: {}, lockedTimeSlots: {}, leftAt: "", pinnedArrivedHHMM: "" });
+  Object.assign(run.entries[0], { serviceAreaDurationMinutes: 15, times: {}, lockedTimeSlots: {}, leftAt: "", pinnedArrivedHHMM: "" });
   assert.ok(db.savePatrolRouteRun(run));
   const beforeRender = fixture.writes();
   fixture.render();
-  assert.equal(select("检查时长（分钟）").value, "45");
-  assert.equal(select("检查结束").value, "00:30");
+  assert.equal(select("检查结束").value, "00:30", "站点配置优先于中队配置和旧卡片时长");
   assert.equal(fixture.writes(), beforeRender);
 }
 
@@ -235,7 +203,7 @@ const legacyPending = createFixture(otherProject, "service_area", "pass", {
   lockedTimeSlots: { t1: true }
 });
 assert.equal(legacyPending.select("开始").value, "10:20");
-assert.equal(legacyPending.select("检查结束").value, "10:50");
+assert.equal(legacyPending.select("检查结束").value, "10:45");
 assert.equal(legacyPending.writes(), 0);
 
 const legacy = createFixture(otherProject, "service_area", "pass", { arrivedAt: start, leftAt: nextDate + "T00:05:00+08:00" });
@@ -244,7 +212,7 @@ legacy.flush();
 legacy.button("修改").dispatch("click");
 legacy.flush();
 assert.equal(legacy.select("检查结束").value, "00:05", "渲染时保留旧记录已保存的结束时间");
-assert.equal(legacy.select("检查时长（分钟）").value, "30");
+assert.equal(legacy.select("检查时长（分钟）"), undefined);
 assert.equal(legacy.writes(), 0);
 
 const settings = createFixture(otherProject);
@@ -252,7 +220,7 @@ settings.db.openManagerModal({ initialGroup: "patrol" });
 const settingsBody = settings.modal().bodyEl;
 const settingsField = settings.find(settingsBody, node => node.attrs["aria-label"] === "默认检查时长（分钟）");
 const settingsSave = settings.find(settingsBody, node => node.tag === "button" && node.textContent === "保存默认时长");
-assert.equal(Number(settingsField.value), 30);
+assert.equal(Number(settingsField.value), 25);
 assert.equal(settings.writes(), 0, "配置弹窗打开时不得写盘");
 settingsField.value = "1.5";
 settingsSave.dispatch("click");
@@ -284,5 +252,5 @@ for (const file of [...sources, "css/styles.css"]) {
   const source = fs.readFileSync(path.join(__dirname, file), "utf8");
   for (const suffix of ["?<=", "?<!"]) assert.equal(source.includes("(" + suffix), false, file);
 }
-console.log("PASS: 服务区双项目默认时长、跨午夜、快捷档位、输入校验、时间锁、同步持久化与渲染零写盘");
+console.log("PASS: 服务区无时长和报到行，双项目站点/中队配置、跨午夜、时间锁、显式保存与零残留写盘");
 console.log("PASS: 收费站、多时间槽、掉头位及中心站行为保持原有");
