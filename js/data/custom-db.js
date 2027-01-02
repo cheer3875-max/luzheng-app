@@ -2654,7 +2654,7 @@
           durationInput.type = "text";
           durationInput.inputMode = "numeric";
           durationInput.className = "form-control";
-          durationInput.value = rule.defaultCheckDurationMinutes ?? SERVICE_AREA_DEFAULT_DURATION_MINUTES;
+          durationInput.value = getServiceAreaDefaultDuration(rule.name);
           durationInput.setAttribute("aria-label", "默认检查时长（分钟）");
           durationInput.addEventListener("wheel", function (event) { event.preventDefault(); }, { passive: false });
           var saveDuration = document.createElement("button");
@@ -3152,6 +3152,9 @@
       startedAt: String(raw.startedAt || "").trim(),
       finishedAt: String(raw.finishedAt || "").trim(),
       entries: entries,
+      waivedSkipKeys: cleanStringArray(raw.waivedSkipKeys),
+      earlyReturnAuthorized: raw.earlyReturnAuthorized === true,
+      earlyReturnAt: String(raw.earlyReturnAt || "").trim(),
       collapsedConstructionIds: Array.isArray(raw.collapsedConstructionIds) ? raw.collapsedConstructionIds.map(String) : [],
       handoverItems: handoverItems,
       equipment: eq,
@@ -3575,6 +3578,15 @@
     return saveRawStore(s, { requireWrite: true }) ? norm : null;
   }
 
+  function getServiceAreaDefaultDuration(name, scopeArg) {
+    var scope = getStationRuleScope(scopeArg);
+    var context = App.ProjectConfig?.getActiveProjectContext?.(undefined, scope.squadId);
+    return getStationRule(name, "service_area", scope).defaultCheckDurationMinutes ??
+      parseServiceAreaDuration(context?.activeSquad?.defaultCheckDurationMinutes) ??
+      parseServiceAreaDuration(context?.config?.defaultCheckDurationMinutes) ??
+      SERVICE_AREA_DEFAULT_DURATION_MINUTES;
+  }
+
   /** 保存当前作用域的服务区默认时长，保留已有站点规则。 */
   function saveServiceAreaDefaultDuration(name, value, scopeArg) {
     var minutes = parseServiceAreaDuration(value);
@@ -3648,6 +3660,7 @@
     getStationActionIds: getStationActionIds,
     saveTollGateRule: saveTollGateRule,
     parseServiceAreaDuration: parseServiceAreaDuration,
+    getServiceAreaDefaultDuration: getServiceAreaDefaultDuration,
     saveServiceAreaDefaultDuration: saveServiceAreaDefaultDuration,
     SERVICE_AREA_DURATION_HINT: SERVICE_AREA_DURATION_HINT,
     SERVICE_AREA_DEFAULT_DURATION_MINUTES: SERVICE_AREA_DEFAULT_DURATION_MINUTES,

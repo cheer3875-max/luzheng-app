@@ -97,6 +97,7 @@ async function tests() {
     id: "fixture-vms-route", squadId: "squad-a", name: "占位路线",
     nodes: [
       { nodeId: "a", name: "站点A" + "A".repeat(80), nodeType: "toll_gate", stake: "K100", stakeM: 100000, outDirection: "方向A" },
+      { nodeId: "skip", name: "站点跳过", nodeType: "toll_gate", stake: "K101", stakeM: 101000, outDirection: "方向A" },
       { nodeId: "b", name: "站点C", nodeType: "toll_gate", stake: "K102", stakeM: 102000, outDirection: "方向A" },
       { nodeId: "c", name: "站点D", nodeType: "toll_gate", stake: "K104", stakeM: 104000, outDirection: "方向A" }
     ]
@@ -104,6 +105,8 @@ async function tests() {
   check(db.savePatrolRouteTemplate(template), "保存占位路线配置");
   const run = ui.createRunFromTemplate(template, shift);
   run.entries[0].arrivedAt = ui.formatIsoWithOffset(Date.now() - 30 * 60000);
+  run.entries[1].skipped = true;
+  run.waivedSkipKeys = ["|站点跳过|"];
   check(db.savePatrolRouteRun(run), "开始占位路线");
   check(db.saveVmsConfig({ ...model, weekdays: [weekday] }) && stats.loadDutyStatus(draft) === "active", "配置 A 进入当班");
   const host = document.getElementById("route-fixture");
@@ -147,16 +150,23 @@ async function tests() {
   const inline = mainCard.querySelector(".vms-inline");
   check(inline && !inline.hidden, "当前路线展开卡出现顺路登记");
   inline.querySelector("details").open = true;
+  check(inline.querySelector(".vms-point-count").textContent === "1/2", "本段顶部显示两个点位的序号");
+  button(inline, "下一处").click();
+  check(inline.querySelector(".vms-point-count").textContent === "2/2" && inline.querySelector("summary").textContent.includes("情报板C"), "上一处下一处按本段切换");
+  button(inline, "上一处").click();
+  check(!inline.querySelector(".vms-shortcuts").open && getComputedStyle(inline.querySelector(".vms-phrase-grid")).display === "grid", "快捷词默认折叠且展开使用网格");
+  const beforeInlineSave = writes;
   inline.querySelector("textarea").value = "占位内容";
   button(inline, "保存登记").click();
   check(mainTime.isConnected && host.querySelector(".pr-acc-expanded").querySelector("input") === mainTime, "保存仅更新 VMS，不替换主线输入框");
   check(inline.querySelector("summary").textContent.includes("情报板C"), "保存后自动切到同段剩余点位");
   check(capsule().textContent.endsWith("情报板 1/3"), "顺路保存即时刷新班次胶囊");
-  button(mainCard, "跳过").click();
-  check(ui.getActiveRun().entries.find(e => e.name === "站点C").skipped, "未填写时可直接跳过主线节点");
+  same(writes - beforeInlineSave, 1, "本段仍有待录，第一处只保存 VMS");
+  check(inline.querySelector(".vms-point-count").textContent === "2/2" &&
+    !ui.getActiveRun().entries.find(e => e.name === "站点C").arrivedAt, "连续登记自动切换且不提前打卡站点");
   check(!db.getVmsDay(today).items.t, "站点未填保留待补录");
   capsule().click();
-  const drawer = document.querySelector(".vms-drawer");
+  let drawer = document.querySelector(".vms-drawer");
   check(drawer && button(drawer, "情报板C · 未登记"), "抽屉列出漏填站点");
   const badge = capsule();
   const panel = drawer.closest(".modal-panel");
@@ -166,10 +176,23 @@ async function tests() {
     check(panel.scrollWidth <= panel.clientWidth + 1 && drawer.scrollWidth <= drawer.clientWidth + 1 &&
       badge.getBoundingClientRect().right <= window.innerWidth, "移动抽屉与工具条无横向溢出 " + theme);
   }
-  button(drawer, "情报板C · 未登记").click();
+  check(drawer.querySelector(".vms-point-count").textContent === "2/2" &&
+    drawer.querySelector(".vms-drawer-editor strong").textContent === "情报板C", "抽屉优先打开本段剩余点位");
   drawer.querySelector("textarea").value = "占位补录";
   button(drawer, "保存登记").click();
   check(db.getVmsDay(today).items.t.content === "占位补录" && capsule().textContent.endsWith("情报板 2/3"), "补录同步顶部");
+  await new Promise(resolve => setTimeout(resolve, 350));
+  const advancedRun = ui.getActiveRun();
+  check(!drawer.isConnected && advancedRun.entries.find(entry => entry.name === "站点C").arrivedAt &&
+    advancedRun.entries.find(entry => !entry.skipped && !entry.arrivedAt)?.name === "站点D" &&
+    host.querySelector(".pr-acc-expanded .pr-inline-title").textContent.includes("站点D"), "本段清零后经既有门禁确认并打开下一站");
+  check(advancedRun.entries.find(entry => entry.name === "站点跳过").skipped &&
+    advancedRun.waivedSkipKeys.includes("|站点跳过|") && !db.getVmsDay(today).items.b, "跳过和豁免保留，反向点位仍待登记");
+  const settledWrites = writes;
+  await new Promise(resolve => setTimeout(resolve, 850));
+  same(writes, settledWrites, "自动推进稳定后无残留写盘");
+  capsule().click();
+  drawer = document.querySelector(".vms-drawer");
   check(document.querySelector(".vms-export-actions").querySelectorAll("button").length === 3, "抽屉三联操作");
   document.querySelector(".vms-drawer-footer input").value = "占位表尾记录员";
   button(document.querySelector(".vms-drawer-footer"), "复制文本汇总").click();
@@ -188,6 +211,32 @@ async function tests() {
   await new Promise(resolve => setTimeout(resolve, 0));
   check(!db.getVmsDay(today).items.b && capsule().textContent.endsWith("情报板 2/3"), "撤销恢复待补录进度");
   drawer.closest(".modal-panel").querySelector(".modal-close-btn").click();
+  check(db.saveVmsBoard({ id: "guard-point", name: "情报板时序", stationName: "站点D", direction: "方向A" }), "配置时序门禁点位");
+  const guardRun = ui.getActiveRun();
+  const guardEntry = guardRun.entries.find(entry => entry.name === "站点D");
+  check(guardEntry, "时序验证使用已持久化的下一站");
+  guardEntry.times = { t1: ui.formatIsoWithOffset(Date.now() - 60 * 60000) };
+  guardEntry.lockedTimeSlots = { t1: true };
+  check(db.savePatrolRouteRun(guardRun), "装载倒置的巡查时间");
+  host.replaceChildren();
+  ui.renderInlineTimeline(host, shift);
+  const guarded = host.querySelector(".vms-inline");
+  guarded.querySelector("textarea").value = "通过情报板登记触发时序检查";
+  button(guarded, "保存登记").click();
+  const timeDialog = document.querySelector(".modal-panel");
+  check(timeDialog?.textContent.includes("行程时序提醒"), "清零后沿用既有时序确认");
+  button(timeDialog, "取消").click();
+  await Promise.resolve();
+  check(db.getVmsDay(today).items["guard-point"] && !ui.getActiveRun().entries.find(entry => entry.name === "站点D").arrivedAt,
+    "取消门禁后已保存的情报板登记保留，站点未打卡");
+  check(db.deleteVmsBoard("guard-point"), "清理时序门禁夹具");
+  const restoredRun = ui.getActiveRun();
+  const restoredEntry = restoredRun.entries.find(entry => entry.name === "站点D");
+  restoredEntry.times = { t1: ui.formatIsoWithOffset(Date.now() + 10 * 60000) };
+  restoredEntry.lockedTimeSlots = { t1: true };
+  check(db.savePatrolRouteRun(restoredRun), "恢复正常的巡查时间");
+  host.replaceChildren();
+  ui.renderInlineTimeline(host, shift);
   const beforeConfirm = ui.getActiveRun().entries.filter(entry => entry.arrivedAt).length;
   button(host, "确认到达并复制").click();
   await new Promise(resolve => setTimeout(resolve, 350));
@@ -300,5 +349,5 @@ runBrowserTest({
   viewport: { width: 390, height: 844 },
   extraHead: '<link rel="stylesheet" href="/css/styles.css">',
   body: '<div id="shift-fixture"></div><main id="route-fixture"></main><div id="modal-root" class="modal-root"></div>'
-}).then(() => console.log("PASS: 双项目配置 CRUD、班次提醒与进度、跨班隔离、零写盘、抽屉补录、390×844 双主题及缩放菜单定位"))
+}).then(() => console.log("PASS: 双项目配置、跨班隔离、情报板切换与连录、时序和跳过门禁、零残留写盘、390×844 双主题及缩放"))
   .catch(error => { console.error(error); process.exitCode = 1; });
