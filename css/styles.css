@@ -12651,3 +12651,59 @@ body::before,
   background: var(--lz-surface-subtle);
   color: var(--lz-text-secondary);
 }
+
+/* ==================== U2「联系人」页去 AI 味精修（方案 H） ==================== */
+
+.team-group-card,
+[data-theme="dark"] .team-group-card {
+  border-radius: 12px;
+  border: 1px solid var(--lz-border);
+  background: var(--lz-surface);
+  box-shadow: none;
+}
+
+.team-group-name,
+[data-theme="dark"] .team-group-name {
+  color: var(--lz-text);
+}
+
+.team-group-meta,
+[data-theme="dark"] .team-group-meta {
+  color: var(--lz-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.team-member-chip,
+.contact-tag-pill,
+[data-theme="dark"] .team-member-chip,
+[data-theme="dark"] .contact-tag-pill {
+  border-radius: 8px;
+  border: 1px solid var(--lz-border);
+  background: var(--lz-surface-subtle);
+  color: var(--lz-text);
+  box-shadow: none;
+}
+
+.team-member-chip.is-leader,
+[data-theme="dark"] .team-member-chip.is-leader {
+  border-color: var(--lz-primary-border);
+  background: var(--lz-primary-soft);
+  color: var(--lz-primary);
+  font-weight: 600;
+}
+
+.company-section-title,
+[data-theme="dark"] .company-section-title {
+  color: var(--lz-text);
+}
+
+.btn-call,
+[data-theme="dark"] .btn-call {
+  border-radius: 8px;
+  background: var(--lz-success-bg);
+  background-image: none;
+  border: 1px solid var(--lz-success-border);
+  color: var(--lz-success);
+  box-shadow: none;
+  font-variant-numeric: tabular-nums;
+}
