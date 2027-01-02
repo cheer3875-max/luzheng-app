@@ -12817,13 +12817,100 @@ body::before,
   border-radius: 12px;
   border: 1px solid var(--lz-border);
   background: var(--lz-surface);
+  color: var(--lz-text);
   box-shadow: none;
+}
+
+.issue-hero-main,
+[data-theme="dark"] .issue-hero-main {
+  color: var(--lz-text);
+}
+
+.issue-hero-main-label,
+[data-theme="dark"] .issue-hero-main-label {
+  color: var(--lz-text-secondary);
+}
+
+.issue-hero-main-num,
+[data-theme="dark"] .issue-hero-main-num {
+  color: var(--lz-text);
+}
+
+.issue-hero-pills {
+  display: flex;
+  align-items: center;
+  gap: 0;
+}
+
+.issue-hero-pill,
+[data-theme="dark"] .issue-hero-pill {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px 12px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--lz-text);
+  box-shadow: none;
+}
+
+.issue-hero-pill + .issue-hero-pill::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 20%;
+  bottom: 20%;
+  width: 1px;
+  background: var(--lz-border);
+}
+
+.issue-hero-pill.is-active,
+[data-theme="dark"] .issue-hero-pill.is-active {
+  background: transparent;
+  border-bottom-color: var(--lz-primary);
+  color: var(--lz-primary);
+  box-shadow: none;
+}
+
+.issue-hero-pill-num,
+[data-theme="dark"] .issue-hero-pill-num {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--lz-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.issue-hero-pill-label,
+[data-theme="dark"] .issue-hero-pill-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--lz-text-secondary);
 }
 
 .study-status-seg-btn.is-active,
 [data-theme="dark"] .study-status-seg-btn.is-active {
   border: none;
   box-shadow: none;
+}
+
+/* 彻底清除文件通知与事件跟踪筛选区外层细线框 */
+.card.study-filter-card,
+[data-theme="dark"] .card.study-filter-card,
+.issues-page .card:has(.issue-search-input),
+[data-theme="dark"] .issues-page .card:has(.issue-search-input),
+.issues-page .card:has(.chip-scroll-x),
+[data-theme="dark"] .issues-page .card:has(.chip-scroll-x) {
+  background: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  box-shadow: none !important;
 }
 
 /* 3. 建控区 / 桥下空间 / 联系人筛选卡去套娃外框（保留内容列表卡） */
