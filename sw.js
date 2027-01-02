@@ -36,6 +36,7 @@ const CORE_ASSETS = [
   "./js/fileStore.js",
   "./lib/pizzip.min.js",
   "./js/docx-photo-injector.js",
+  "./js/case-doc-builder.js",
   "./lib/docxtemplater.min.js",
   "./assets/templates/vms-template.docx",
   "./js/pdfParser.js",

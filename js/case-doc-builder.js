@@ -89,30 +89,201 @@
     return d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日';
   }
 
-  function cleanNumberText(num) {
-    var n = Number(num);
-    if (isNaN(n)) return '0';
-    // 消除浮点尾差，最多保留 3 位小数（兼容 0.024 等算量）
-    var fixed = Math.round(n * 1000) / 1000;
-    return String(fixed);
+  function parseDecimalParts(val) {
+    var s = String(val == null ? '0' : val).trim();
+    if (!s) return { neg: false, digits: '0', scale: 0 };
+    var neg = false;
+    if (s.charAt(0) === '-') {
+      neg = true;
+      s = s.slice(1).trim();
+    } else if (s.charAt(0) === '+') {
+      s = s.slice(1).trim();
+    }
+    // 兼容科学计数法
+    if (/^\d+(?:\.\d+)?[eE][+-]?\d+$/.test(s)) {
+      var expParts = s.split(/[eE]/);
+      var base = expParts[0];
+      var exp = parseInt(expParts[1], 10);
+      var baseDot = base.indexOf('.');
+      var baseDigits = baseDot === -1 ? base : base.slice(0, baseDot) + base.slice(baseDot + 1);
+      var baseScale = baseDot === -1 ? 0 : base.length - baseDot - 1;
+      var targetScale = baseScale - exp;
+      if (targetScale < 0) {
+        baseDigits += '0'.repeat(-targetScale);
+        targetScale = 0;
+      }
+      baseDigits = baseDigits.replace(/^0+/, '') || '0';
+      return { neg: neg && baseDigits !== '0', digits: baseDigits, scale: targetScale };
+    }
+    if (!/^\d+(?:\.\d+)?$/.test(s)) {
+      return { neg: false, digits: '0', scale: 0 };
+    }
+    var dot = s.indexOf('.');
+    if (dot === -1) {
+      var intDigits = s.replace(/^0+/, '') || '0';
+      return { neg: neg && intDigits !== '0', digits: intDigits, scale: 0 };
+    }
+    var intStr = s.slice(0, dot);
+    var fracStr = s.slice(dot + 1).replace(/0+$/, '');
+    var rawDigits = (intStr + fracStr).replace(/^0+/, '') || '0';
+    return { neg: neg && rawDigits !== '0', digits: rawDigits, scale: fracStr.length };
   }
 
-  function roundMoney(num) {
-    var n = Number(num);
-    if (isNaN(n)) return 0;
-    return Math.round(n * 100) / 100;
+  function decimalStrFromBigInt(valBigInt, scale) {
+    var neg = valBigInt < 0n;
+    var absStr = (neg ? -valBigInt : valBigInt).toString();
+    if (scale <= 0) return (neg ? '-' : '') + absStr;
+    if (absStr.length <= scale) {
+      absStr = '0'.repeat(scale - absStr.length + 1) + absStr;
+    }
+    var intPart = absStr.slice(0, absStr.length - scale);
+    var fracPart = absStr.slice(absStr.length - scale).replace(/0+$/, '');
+    return (neg ? '-' : '') + (fracPart ? (intPart + '.' + fracPart) : intPart);
+  }
+
+  /**
+   * 精确十进制乘法（BigInt 整数移位，消除 IEEE 754 浮点误差，不进位）。
+   */
+  function exactMulStr(a, b) {
+    var pa = parseDecimalParts(a);
+    var pb = parseDecimalParts(b);
+    if (pa.digits === '0' || pb.digits === '0') return '0';
+    var prod = BigInt(pa.digits) * BigInt(pb.digits);
+    if (pa.neg !== pb.neg) prod = -prod;
+    return decimalStrFromBigInt(prod, pa.scale + pb.scale);
+  }
+
+  function exactMul(a, b) {
+    return Number(exactMulStr(a, b));
+  }
+
+  /**
+   * 精确十进制求和（BigInt 对齐最大小数位整数累加，不进位）。
+   */
+  function exactAddStr(nums) {
+    var list = Array.isArray(nums) ? nums : [];
+    if (list.length === 0) return '0';
+    var parts = list.map(parseDecimalParts);
+    var maxScale = parts.reduce(function (m, p) { return Math.max(m, p.scale); }, 0);
+    var sum = 0n;
+    parts.forEach(function (p) {
+      var scaled = BigInt(p.digits + '0'.repeat(maxScale - p.scale));
+      sum += p.neg ? -scaled : scaled;
+    });
+    return decimalStrFromBigInt(sum, maxScale);
+  }
+
+  function exactAdd(nums) {
+    return Number(exactAddStr(nums));
+  }
+
+  /**
+   * 保留未取整精确小数（如 0.478125、0.024），仅去除末尾无效 0，严禁截断或进位。
+   */
+  function cleanNumberText(num) {
+    var s = String(num == null ? '0' : num).trim();
+    if (!s) return '0';
+    var p = parseDecimalParts(s);
+    if (p.digits === '0') return '0';
+    if (p.scale === 0) return (p.neg ? '-' : '') + p.digits;
+    var absStr = p.digits;
+    if (absStr.length <= p.scale) {
+      absStr = '0'.repeat(p.scale - absStr.length + 1) + absStr;
+    }
+    var intPart = absStr.slice(0, absStr.length - p.scale);
+    var fracPart = absStr.slice(absStr.length - p.scale).replace(/0+$/, '');
+    return (p.neg ? '-' : '') + (fracPart ? (intPart + '.' + fracPart) : intPart);
   }
 
   function formatMoney(num) {
-    return roundMoney(num).toFixed(2);
+    return cleanNumberText(num);
   }
 
   function formatMoneyCompact(num) {
-    var r = roundMoney(num);
-    if (Math.abs(r - Math.round(r)) < 1e-6) {
-      return String(Math.round(r)) + '元整';
+    var exactStr = cleanNumberText(num);
+    if (exactStr.indexOf('.') === -1) {
+      return exactStr + '元整';
     }
-    return String(r) + '元';
+    return exactStr + '元';
+  }
+
+  /**
+   * 拆分兼容主车牌与挂车牌（支持 "粤A12345（粤A1234挂）" / "粤A12345(粤A1234挂)" / "粤A12345/粤A1234挂"）
+   */
+  function splitPlateNumbers(rawPlate, rawTrailer) {
+    var main = String(rawPlate || '').trim().toUpperCase();
+    var trailer = String(rawTrailer || '').trim().toUpperCase();
+    if (!trailer && main) {
+      var parenMatch = main.match(/^([^（(]+)[（(]([^）)]+)[)）]$/);
+      if (parenMatch) {
+        main = parenMatch[1].trim();
+        trailer = parenMatch[2].trim();
+      } else if (main.indexOf('/') !== -1) {
+        var slashParts = main.split('/');
+        main = slashParts[0].trim();
+        trailer = slashParts.slice(1).join('/').trim();
+      }
+    }
+    return { plateNo: main, trailerPlateNo: trailer };
+  }
+
+  /**
+   * 适配器：将 compensation.js 案件记录映射为 buildCaseDocData() 的标准 input 结构。
+   */
+  function adaptCompensationRecordToDocInput(record, overrides) {
+    var r = record || {};
+    var o = overrides || {};
+    var plates = splitPlateNumbers(
+      o.plateNo !== undefined ? o.plateNo : r.plateNo,
+      o.trailerPlateNo !== undefined ? o.trailerPlateNo : r.trailerPlateNo
+    );
+    var isOffSite = (o.vehicleSceneStatus !== undefined ? o.vehicleSceneStatus : r.vehicleSceneStatus) === 'offSite';
+    var scenePos = String(o.vehicleScenePos !== undefined ? o.vehicleScenePos : (r.vehicleScenePos || '')).trim();
+    var stationName = String(
+      o.movedToStationName !== undefined
+        ? o.movedToStationName
+        : (isOffSite ? (r.movedToStationName || r.stationName || scenePos) : '')
+    ).trim();
+    var stationFull = String(
+      o.stationLocationFull !== undefined
+        ? o.stationLocationFull
+        : (isOffSite ? (r.stationLocationFull || stationName) : '')
+    ).trim();
+    var postPosition = String(
+      o.postPosition !== undefined
+        ? o.postPosition
+        : (isOffSite ? (scenePos || ('事故发生后车辆已驶离至' + (stationName || '指定地点'))) : (scenePos || '事故发生后车辆停在紧急停车带'))
+    ).trim();
+
+    var rawItems = Array.isArray(o.damages)
+      ? o.damages
+      : (Array.isArray(r.items) ? r.items : []);
+    var damages = rawItems.map(function (it) {
+      var qtyVal = it.qty != null ? it.qty : (it.quantity != null ? it.quantity : 0);
+      var priceVal = it.price != null ? it.price : (it.unitPrice != null ? it.unitPrice : 0);
+      return {
+        name: it.name || it.itemName || '',
+        unit: it.unit || '',
+        qty: qtyVal,
+        price: priceVal,
+        amount: it.amount != null ? it.amount : (it.subtotal != null ? it.subtotal : undefined),
+        standard: it.standard || '1998',
+        remark: it.remark || it.spec || ''
+      };
+    });
+
+    return Object.assign({}, o, {
+      plateNo: plates.plateNo,
+      trailerPlateNo: plates.trailerPlateNo,
+      vehicleType: o.vehicleType !== undefined ? o.vehicleType : (r.vehicleType || ''),
+      accidentLocation: o.accidentLocation !== undefined
+        ? o.accidentLocation
+        : [r.direction || '', r.stake || ''].filter(Boolean).join(' '),
+      movedToStationName: stationName,
+      stationLocationFull: stationFull,
+      postPosition: postPosition,
+      damages: damages
+    });
   }
 
   /**
@@ -264,7 +435,8 @@
     var caseYear = String(input.caseYear || (parseLocalDate(input.accidentTime) ? parseLocalDate(input.accidentTime).getFullYear() : '')).trim();
     var caseSeq = String(input.caseSeq || '').trim();
 
-    var fullPlate = formatFullPlate(input.plateNo, input.trailerPlateNo);
+    var splitPlates = splitPlateNumbers(input.plateNo, input.trailerPlateNo);
+    var fullPlate = formatFullPlate(splitPlates.plateNo, splitPlates.trailerPlateNo);
     var vehicleType = String(input.vehicleType || '').trim();
     var caseCause = fullPlate + vehicleType + '损坏公路路产案';
 
@@ -299,31 +471,33 @@
     var recorderName = recorderIdx === 1 ? officer1Name : officer2Name;
     var recorderTitle = recorderIdx === 1 ? officer1Title : officer2Title;
 
-    // 损毁路产明细计算（单数据源）
+    // 损毁路产明细计算（单数据源，BigInt 精确乘加，严禁中间截断或 .toFixed(2)）
     var damages = Array.isArray(input.damages) ? input.damages : [];
-    var totalAmount = 0;
+    var subtotalStrs = [];
     var inspectDamageParts = [];
     var closeDamageParts = [];
 
     for (var i = 0; i < damages.length; i++) {
       var item = damages[i];
-      var qty = Number(item.qty) || 0;
-      var price = Number(item.price) || 0;
-      var amount = item.amount != null ? roundMoney(item.amount) : roundMoney(qty * price);
-      totalAmount = roundMoney(totalAmount + amount);
+      var qtyRaw = item.qty != null ? item.qty : 0;
+      var priceRaw = item.price != null ? item.price : 0;
+      var amountStr = item.amount != null ? cleanNumberText(item.amount) : exactMulStr(qtyRaw, priceRaw);
+      subtotalStrs.push(amountStr);
 
-      var qtyStr = cleanNumberText(qty);
+      var qtyStr = cleanNumberText(qtyRaw);
       var unitStr = String(item.unit || '').trim();
       var nameStr = String(item.name || '').trim();
       var specNote = item.remark ? '（' + String(item.remark).trim() + '）' : '';
 
       inspectDamageParts.push(nameStr + qtyStr + unitStr + specNote);
-      closeDamageParts.push(nameStr + qtyStr + unitStr + specNote + '（' + cleanNumberText(price) + '元/' + unitStr + '）');
+      closeDamageParts.push(nameStr + qtyStr + unitStr + specNote + '（' + cleanNumberText(priceRaw) + '元/' + unitStr + '）');
     }
 
+    var totalAmountStr = exactAddStr(subtotalStrs);
+    var totalAmount = Number(totalAmountStr);
     var inspectDamageText = inspectDamageParts.join('、');
     var closeDamageText = closeDamageParts.join('、');
-    var totalAmountNum = formatMoney(totalAmount);
+    var totalAmountNum = totalAmountStr;
 
     // 事故事实句
     var causeReason = String(input.causeReason || '因驾驶不当撞向右侧防护栏发生交通事故').trim();
@@ -442,6 +616,11 @@
 
   return {
     buildCaseDocData: buildCaseDocData,
+    adaptCompensationRecordToDocInput: adaptCompensationRecordToDocInput,
+    splitPlateNumbers: splitPlateNumbers,
+    exactMul: exactMul,
+    exactAdd: exactAdd,
+    cleanNumberText: cleanNumberText,
     validateTimeChain: validateTimeChain,
     inferVehicleRegion: inferVehicleRegion,
     formatFullPlate: formatFullPlate,
