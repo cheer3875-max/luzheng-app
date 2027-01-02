@@ -1125,6 +1125,8 @@
       squadLiveStatus: liveSt,
       squadLiveStatuses: liveMap,
       tollGateRules: tgRules,
+      patrolStationParams: normalizeStationParamsList(base.patrolStationParams),
+      segmentTasks: normalizeSegmentTasksList(base.segmentTasks),
       mobileSquadConfig: normalizeMobileSquadConfigs(base.mobileSquadConfig),
       vmsConfig: normalizeVmsConfigs(base.vmsConfig),
       vmsLogsByDate: normalizeVmsLogs(base.vmsLogsByDate)
@@ -1161,6 +1163,8 @@
       squadLiveStatus: normalizeSquadLiveStatus(store && store.squadLiveStatus),
       squadLiveStatuses: normalizeSquadLiveStatusesMap(store && store.squadLiveStatuses, store && store.squadLiveStatus),
       tollGateRules: ensureBuiltinTollGateRules(store && store.tollGateRules),
+      patrolStationParams: normalizeStationParamsList(store && store.patrolStationParams),
+      segmentTasks: normalizeSegmentTasksList(store && store.segmentTasks),
       mobileSquadConfig: normalizeMobileSquadConfigs(store && store.mobileSquadConfig),
       vmsConfig: normalizeVmsConfigs(store && store.vmsConfig),
       vmsLogsByDate: normalizeVmsLogs(store && store.vmsLogsByDate)
@@ -1392,6 +1396,8 @@
       squadLiveStatus: store.squadLiveStatus || null,
       squadLiveStatuses: store.squadLiveStatuses || {},
       tollGateRules: store.tollGateRules || [],
+      patrolStationParams: store.patrolStationParams,
+      segmentTasks: store.segmentTasks,
       mobileSquadConfig: store.mobileSquadConfig,
       vmsConfig: store.vmsConfig,
       vmsLogsByDate: store.vmsLogsByDate
@@ -1415,6 +1421,8 @@
         squadLiveStatus: incoming.squadLiveStatus || null,
         squadLiveStatuses: incoming.squadLiveStatuses || {},
         tollGateRules: incoming.tollGateRules || [],
+        patrolStationParams: incoming.patrolStationParams ?? readStoreSection("patrolStationParams", null, normalizeStationParamsList),
+        segmentTasks: incoming.segmentTasks ?? readStoreSection("segmentTasks", null, normalizeSegmentTasksList),
         mobileSquadConfig: incoming.mobileSquadConfig ?? readStoreSection("mobileSquadConfig", null, normalizeMobileSquadConfigs),
         vmsConfig: incoming.vmsConfig ?? readStoreSection("vmsConfig", null, normalizeVmsConfigs),
         vmsLogsByDate: incoming.vmsLogsByDate ?? readStoreSection("vmsLogsByDate", null, normalizeVmsLogs)
@@ -1422,6 +1430,8 @@
     }
     var local = loadRawStore();
     mergeVms(local, incoming);
+    local.patrolStationParams = mergePatrolLibrary(local.patrolStationParams, normalizeStationParamsList(incoming.patrolStationParams));
+    local.segmentTasks = mergePatrolLibrary(local.segmentTasks, normalizeSegmentTasksList(incoming.segmentTasks));
     Object.entries(normalizeMobileSquadConfigs(incoming.mobileSquadConfig)).forEach(function ([key, config]) {
       var existing = local.mobileSquadConfig[key];
       if (!existing || config.updatedAt > existing.updatedAt) {
@@ -1587,9 +1597,11 @@
             if (!incR[key]) incR[key] = exR[key];
             if (!exR[key]) exR[key] = incR[key];
           });
+          var segmentTaskProgress = mergeSegmentTaskProgress(exR.segmentTaskProgress, incR.segmentTaskProgress);
           if ((Number(incR.updatedAt) || 0) > (Number(exR.updatedAt) || 0)) {
             prrMap[incR.id] = Object.assign(exR, incR);
           }
+          exR.segmentTaskProgress = segmentTaskProgress;
         }
       });
     }
@@ -3062,6 +3074,8 @@
       ? raw.nodes.filter(function (n) { return n && typeof n === "object"; }).map(function (n, idx) {
           return {
             nodeId: String(n.nodeId || ("n_" + idx)).trim(),
+            ...(n.stationId ? { stationId: String(n.stationId).trim() } : {}),
+            ...(n.lineCode ? { lineCode: String(n.lineCode).trim() } : {}),
             name: String(n.name || "").trim(),
             nodeType: String(n.nodeType || "toll_gate").trim(),
             allowUturn: Boolean(n.allowUturn),
@@ -3078,6 +3092,8 @@
     return {
       id: id,
       squadId: String(raw.squadId || "squad_3").trim(),
+      ...(raw.orgId ? { orgId: String(raw.orgId).trim() } : {}),
+      ...(raw.projectId ? { projectId: String(raw.projectId).trim() } : {}),
       name: String(raw.name || "未命名路线").trim(),
       headerRouteLines: headerLines,
       nodes: nodes,
@@ -3100,6 +3116,8 @@
           return {
             entryId: String(e.entryId || ("e_" + idx)).trim(),
             nodeId: String(e.nodeId || "").trim(),
+            ...(e.stationId ? { stationId: String(e.stationId).trim() } : {}),
+            ...(e.lineCode ? { lineCode: String(e.lineCode).trim() } : {}),
             origOrder: isFinite(Number(e.origOrder)) ? Number(e.origOrder) : idx,
             isTempStop: Boolean(e.isTempStop),
             uturnStake: normalizeStoredTurnStake(e) || undefined,
@@ -3168,6 +3186,7 @@
       startedAt: String(raw.startedAt || "").trim(),
       finishedAt: String(raw.finishedAt || "").trim(),
       entries: entries,
+      segmentTaskProgress: mergeSegmentTaskProgress([], raw.segmentTaskProgress),
       waivedSkipKeys: cleanStringArray(raw.waivedSkipKeys),
       earlyReturnAuthorized: raw.earlyReturnAuthorized === true,
       earlyReturnAt: String(raw.earlyReturnAt || "").trim(),
@@ -3323,8 +3342,10 @@
     var s = loadRawStore();
     var list = Array.isArray(s.patrolRouteRuns) ? s.patrolRouteRuns.slice() : [];
     var idx = list.findIndex(function (x) { return x && x.id === norm.id; });
-    if (idx >= 0) list[idx] = norm;
-    else list.unshift(norm);
+    if (idx >= 0) {
+      norm.segmentTaskProgress = mergeSegmentTaskProgress(list[idx].segmentTaskProgress, norm.segmentTaskProgress);
+      list[idx] = norm;
+    } else list.unshift(norm);
     s.patrolRouteRuns = list;
     return saveRawStore(s, { requireWrite: true }) ? norm : null;
   }
@@ -3518,6 +3539,163 @@
     return list;
   }
 
+  // 巡查设置单独按站点 ID 存放，旧收费站动作和服务区规则仍可作为默认值。
+  function normalizePatrolStationParams(raw) {
+    var id = vmsText(raw.id);
+    if (!id) return null;
+    var toll = vmsObject(raw.tollActions);
+    return {
+      id: id,
+      defaultDesc: vmsText(raw.defaultDesc),
+      serviceAreaDurationMin: parseServiceAreaDuration(raw.serviceAreaDurationMin),
+      overloadDurationMin: parseServiceAreaDuration(raw.overloadDurationMin),
+      tollActions: {
+        enabled: typeof toll.enabled === "boolean" ? toll.enabled : null,
+        order: Array.isArray(toll.order) ? cleanStringArray(toll.order).filter(function (id) {
+          return actionTemplates.some(function (tpl) { return tpl.id === id && id !== "service_area_check"; });
+        }) : null
+      }
+    };
+  }
+
+  function normalizeSegmentTask(raw) {
+    var id = vmsText(raw.id);
+    var from = vmsText(raw.fromStationId);
+    var to = vmsText(raw.toStationId);
+    var title = vmsText(raw.title);
+    if (!id || (!raw.deleted && (!from || !to || from === to || !title))) return null;
+    return {
+      id: id,
+      fromStationId: from,
+      toStationId: to,
+      bidirectional: raw.bidirectional !== false,
+      title: title,
+      defaultDesc: vmsText(raw.defaultDesc),
+      enabled: raw.enabled !== false
+    };
+  }
+
+  function patrolLibraryRecordKey(record) {
+    return JSON.stringify([record.orgId, record.projectId, record.squadId, record.id]);
+  }
+
+  /** 按作用域与业务 ID 合并，保留删除记录防止旧备份复活条目。 */
+  function mergePatrolLibrary(local, incoming) {
+    var records = new Map(local.map(function (record) { return [patrolLibraryRecordKey(record), record]; }));
+    incoming.forEach(function (row) {
+      var key = patrolLibraryRecordKey(row);
+      var previous = records.get(key);
+      if (!previous || row.updatedAt > previous.updatedAt ||
+          (row.updatedAt === previous.updatedAt && row.deleted && !previous.deleted)) records.set(key, row);
+    });
+    return Array.from(records.values());
+  }
+
+  function normalizePatrolLibrary(raw, normalize) {
+    var active = getStationRuleScope();
+    var records = (Array.isArray(raw) ? raw : []).map(function (value) {
+      var row = vmsObject(value);
+      var record = normalize(row);
+      if (!record) return null;
+      return Object.assign(record, {
+        orgId: vmsText(row.orgId) || vmsText(active.orgId),
+        projectId: vmsText(row.projectId) || vmsText(active.projectId),
+        squadId: vmsText(row.squadId) || vmsText(active.squadId),
+        updatedAt: vmsStamp(row.updatedAt),
+        deleted: row.deleted === true
+      });
+    }).filter(Boolean);
+    return mergePatrolLibrary([], records);
+  }
+
+  function normalizeStationParamsList(raw) {
+    return normalizePatrolLibrary(raw, normalizePatrolStationParams);
+  }
+
+  function normalizeSegmentTasksList(raw) {
+    return normalizePatrolLibrary(raw, normalizeSegmentTask);
+  }
+
+  function getPatrolStationParams(stationId, scope) {
+    var active = getStationRuleScope(scope);
+    var rows = readStoreSection("patrolStationParams", scopedConfigKey(), normalizeStationParamsList);
+    return rows.find(function (row) {
+      return !row.deleted && row.id === stationId && isExactStationRuleScope(row, active);
+    }) || normalizePatrolStationParams({ id: stationId });
+  }
+
+  function getSegmentTasks(scope) {
+    var active = getStationRuleScope(scope);
+    return readStoreSection("segmentTasks", scopedConfigKey(), normalizeSegmentTasksList).filter(function (row) {
+      return !row.deleted && isExactStationRuleScope(row, active);
+    });
+  }
+
+  function savePatrolLibraryRecord(section, record, scopeArg, deleted) {
+    if (!record || App.PiiGuard?.blockSensitiveWrite(record)) return null;
+    var scope = getStationRuleScope(scopeArg);
+    var store = loadRawStore();
+    var rows = store[section];
+    var index = rows.findIndex(function (row) {
+      return row.id === record.id && isExactStationRuleScope(row, scope);
+    });
+    if (deleted && (index < 0 || rows[index].deleted)) return null;
+    var updatedAt = Math.max(Date.now(), (rows[index]?.updatedAt || 0) + 1);
+    var result = Object.assign({}, record, scope, { updatedAt: updatedAt, deleted: Boolean(deleted) });
+    if (index < 0) rows.push(result);
+    else rows[index] = result;
+    return saveRawStore(store, { requireWrite: true }) ? result : null;
+  }
+
+  function savePatrolStationParams(stationId, fields, scope) {
+    return savePatrolLibraryRecord("patrolStationParams",
+      normalizePatrolStationParams(Object.assign({}, fields, { id: stationId })), scope);
+  }
+
+  function resetPatrolStationParams(stationId, scope) {
+    var current = getPatrolStationParams(stationId, scope);
+    return current && (!current.updatedAt || Boolean(savePatrolLibraryRecord("patrolStationParams",
+      normalizePatrolStationParams({ id: stationId }), scope, true)));
+  }
+
+  function saveSegmentTask(fields, scope) {
+    var id = vmsText(fields?.id) || ("pst_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2));
+    return savePatrolLibraryRecord("segmentTasks", normalizeSegmentTask(Object.assign({}, fields, { id: id })), scope);
+  }
+
+  function deleteSegmentTask(id, scope) {
+    return Boolean(savePatrolLibraryRecord("segmentTasks", normalizeSegmentTask({ id: id, deleted: true }), scope, true));
+  }
+
+  /** 每项专项分别合并，避免旧端或其他专项的更新覆盖本项记录。 */
+  function mergeSegmentTaskProgress(local, incoming) {
+    var progress = new Map();
+    [local, incoming].forEach(function (list) {
+      (Array.isArray(list) ? list : []).forEach(function (value) {
+        var row = vmsObject(value);
+        var task = normalizeSegmentTask(Object.assign({}, row, { deleted: false }));
+        if (!task) return;
+        var current = progress.get(task.id);
+        var updatedAt = vmsStamp(row.updatedAt);
+        if (current && current.updatedAt >= updatedAt) return;
+        progress.set(task.id, {
+          id: task.id,
+          title: task.title,
+          defaultDesc: task.defaultDesc,
+          fromStationId: task.fromStationId,
+          toStationId: task.toStationId,
+          fromName: vmsText(row.fromName),
+          toName: vmsText(row.toName),
+          arrivalEntryId: vmsText(row.arrivalEntryId),
+          completed: row.completed === true,
+          note: vmsText(row.note).slice(0, 240),
+          updatedAt: updatedAt
+        });
+      });
+    });
+    return Array.from(progress.values());
+  }
+
   function getStationRuleScope(scope) {
     var project = App.ProjectConfig;
     var active = project && project.getScopeFilter ? project.getScopeFilter() : {};
@@ -3687,6 +3865,12 @@
     getRoadFeatureZones: getRoadFeatureZones,
     getStakeAnchors: getStakeAnchors,
     getDriverClaims: getDriverClaims,
+    getPatrolStationParams: getPatrolStationParams,
+    savePatrolStationParams: savePatrolStationParams,
+    resetPatrolStationParams: resetPatrolStationParams,
+    getSegmentTasks: getSegmentTasks,
+    saveSegmentTask: saveSegmentTask,
+    deleteSegmentTask: deleteSegmentTask,
     getPatrolRouteTemplates: getPatrolRouteTemplates,
     getPatrolRouteRuns: getPatrolRouteRuns,
     getSquadLiveStatus: getSquadLiveStatus,
