@@ -11025,3 +11025,595 @@ button.qr-lane-choice:disabled {
   flex: 1 1 95px;
   min-width: 0;
 }
+
+/* ==================== 事件跟踪页视觉重构（DESIGN.md 方案 B · --lz-*） ==================== */
+body:has(.issues-page) {
+  background-color: var(--lz-bg);
+  font-family: var(--lz-font-sans);
+}
+
+.issues-page {
+  min-width: 0;
+  gap: var(--lz-space-3);
+  padding-bottom: calc(var(--bottom-nav-height, 66px) + 88px + env(safe-area-inset-bottom, 0px));
+}
+
+.issues-page > *,
+.issues-page .section-stack,
+.issues-page .section-stack > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* 顶部二级分段切换（道路事件 / 司机索赔） */
+.issues-page .dc-issues-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--lz-space-1);
+  padding: var(--lz-space-1);
+  border-radius: var(--lz-radius-md);
+  background: var(--lz-subtle);
+  border: 1px solid var(--lz-border);
+  box-shadow: none;
+}
+
+.issues-page .dc-issues-switch .comp-mode-btn {
+  min-height: var(--lz-touch-min);
+  height: auto;
+  padding: 6px 10px;
+  border-radius: var(--lz-radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--lz-text-sub);
+  font-size: var(--lz-text-label-md);
+  line-height: var(--lz-lh-label-md);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.issues-page .dc-issues-switch .comp-mode-btn.is-active {
+  background: var(--lz-surface);
+  border-color: var(--lz-primary-border);
+  color: var(--lz-primary);
+  box-shadow: var(--lz-shadow-card);
+}
+
+[data-theme="dark"] .issues-page .dc-issues-switch .comp-mode-btn.is-active {
+  background: var(--lz-primary-soft);
+  border-color: var(--lz-primary-border);
+  color: var(--lz-primary);
+  box-shadow: none;
+}
+
+/* 顶部仪表盘主卡片 */
+.issues-page .issue-hero-dashboard {
+  border-radius: var(--lz-radius-lg);
+  background-color: var(--lz-primary-dark);
+  background-image: linear-gradient(135deg, var(--lz-primary-dark) 0%, var(--lz-primary) 100%);
+  border: 1px solid var(--lz-primary-border);
+  box-shadow: var(--lz-shadow-card);
+  color: #FFFFFF;
+  padding: var(--lz-space-3-5) var(--lz-space-3-5) 0;
+}
+
+[data-theme="dark"] .issues-page .issue-hero-dashboard {
+  background-color: var(--lz-surface);
+  background-image: none;
+  border-color: var(--lz-border);
+  color: var(--lz-text-main);
+}
+
+.issues-page .issue-hero-main {
+  min-height: var(--lz-touch-min);
+  color: inherit;
+}
+
+.issues-page .issue-hero-main-label {
+  font-size: var(--lz-text-label-md);
+  line-height: var(--lz-lh-label-md);
+  color: rgba(255, 255, 255, 0.92);
+}
+
+[data-theme="dark"] .issues-page .issue-hero-main-label {
+  color: var(--lz-text-sub);
+}
+
+.issues-page .issue-hero-main-num,
+.issues-page .issue-hero-pill-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.issues-page .issue-hero-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.issues-page .issue-hero-pill {
+  min-height: var(--lz-touch-min);
+  height: auto;
+  padding: 6px 12px;
+  border-radius: var(--lz-radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  background: rgba(15, 23, 42, 0.18);
+  color: #FFFFFF;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.issues-page .issue-hero-pill-label {
+  font-size: var(--lz-text-body-sm);
+  line-height: var(--lz-lh-body-sm);
+  color: #FFFFFF;
+}
+
+.issues-page .issue-hero-pill.is-active {
+  background: var(--lz-surface);
+  border-color: var(--lz-surface);
+  color: var(--lz-primary-dark);
+}
+
+.issues-page .issue-hero-pill.is-active .issue-hero-pill-label {
+  color: var(--lz-primary-dark);
+}
+
+.issues-page .issue-hero-pill.is-overdue {
+  background: var(--lz-danger);
+  border-color: var(--lz-danger-border);
+  color: #FFFFFF;
+}
+
+.issues-page .issue-hero-pill.is-overdue.is-active {
+  background: var(--lz-danger-bg);
+  border-color: var(--lz-danger-border);
+  color: var(--lz-danger);
+}
+
+.issues-page .issue-hero-pill.is-overdue.is-active .issue-hero-pill-label {
+  color: var(--lz-danger);
+}
+
+[data-theme="dark"] .issues-page .issue-hero-pill {
+  background: var(--lz-subtle);
+  border-color: var(--lz-border-strong);
+  color: var(--lz-text-main);
+}
+
+[data-theme="dark"] .issues-page .issue-hero-pill-label {
+  color: var(--lz-text-sub);
+}
+
+[data-theme="dark"] .issues-page .issue-hero-pill.is-active {
+  background: var(--lz-primary);
+  border-color: var(--lz-primary);
+  color: var(--lz-on-primary);
+}
+
+[data-theme="dark"] .issues-page .issue-hero-pill.is-active .issue-hero-pill-label {
+  color: var(--lz-on-primary);
+}
+
+[data-theme="dark"] .issues-page .issue-hero-pill.is-overdue {
+  background: var(--lz-danger-bg);
+  border-color: var(--lz-danger-border);
+  color: var(--lz-danger);
+}
+
+[data-theme="dark"] .issues-page .issue-hero-pill.is-overdue .issue-hero-pill-label {
+  color: var(--lz-danger);
+}
+
+[data-theme="dark"] .issues-page .issue-hero-pill.is-overdue.is-active {
+  background: var(--lz-danger);
+  border-color: var(--lz-danger);
+  color: var(--lz-on-primary);
+}
+
+[data-theme="dark"] .issues-page .issue-hero-pill.is-overdue.is-active .issue-hero-pill-label {
+  color: var(--lz-on-primary);
+}
+
+.issues-page .issue-hero-actions {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin: 0 calc(var(--lz-space-3-5) * -1);
+  border-top: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(15, 23, 42, 0.16);
+}
+
+[data-theme="dark"] .issues-page .issue-hero-actions {
+  border-top-color: var(--lz-border);
+  background: var(--lz-subtle);
+}
+
+.issues-page .issue-hero-divider {
+  display: none;
+}
+
+.issues-page .issue-hero-action-btn {
+  min-height: var(--lz-touch-min);
+  height: auto;
+  padding: 6px 2px;
+  font-size: var(--lz-text-body-sm);
+  line-height: var(--lz-lh-body-sm);
+  font-weight: 600;
+  color: #FFFFFF;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.issues-page .issue-hero-action-btn + .issue-hero-divider + .issue-hero-action-btn {
+  border-left: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+[data-theme="dark"] .issues-page .issue-hero-action-btn {
+  color: var(--lz-primary);
+}
+
+[data-theme="dark"] .issues-page .issue-hero-action-btn + .issue-hero-divider + .issue-hero-action-btn {
+  border-left-color: var(--lz-border);
+}
+
+/* 卡片层级统一：surface + 1px border + 16px radius + 14px padding */
+.issues-page .card,
+.issues-page .issue-card,
+.issues-page .issue-filter-card,
+.issues-page .empty-state {
+  background: var(--lz-surface);
+  border: 1px solid var(--lz-border);
+  border-radius: var(--lz-radius-lg);
+  padding: var(--lz-space-3-5);
+  box-shadow: var(--lz-shadow-card);
+  color: var(--lz-text-main);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* 搜索与筛选区 */
+.issues-page .issue-search-input {
+  min-height: var(--lz-touch-min);
+  height: auto;
+  padding: 8px 12px;
+  border-radius: var(--lz-radius-md);
+  border: 1px solid var(--lz-border-strong);
+  background: var(--lz-subtle);
+  color: var(--lz-text-main);
+  font-size: var(--lz-text-body-md);
+  line-height: var(--lz-lh-body-md);
+}
+
+.issues-page .issue-search-input::placeholder {
+  color: var(--lz-text-muted);
+}
+
+.issues-page .chip-scroll-x {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding: 2px 0;
+}
+
+.issues-page .chip-scroll-x::-webkit-scrollbar {
+  display: none;
+}
+
+.issues-page .chip-btn {
+  min-height: var(--lz-touch-min);
+  height: auto;
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border-radius: var(--lz-radius-pill);
+  border: 1px solid var(--lz-border-strong);
+  background: var(--lz-subtle);
+  color: var(--lz-text-sub);
+  font-size: var(--lz-text-label-md);
+  line-height: var(--lz-lh-label-md);
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.issues-page .chip-btn.is-active {
+  background: var(--lz-primary);
+  border-color: var(--lz-primary);
+  color: var(--lz-on-primary);
+  box-shadow: none;
+}
+
+.issues-page .chip-btn-danger {
+  background: var(--lz-danger-bg);
+  border-color: var(--lz-danger-border);
+  color: var(--lz-danger);
+}
+
+.issues-page .chip-btn-danger.is-active {
+  background: var(--lz-danger);
+  border-color: var(--lz-danger);
+  color: var(--lz-on-primary);
+}
+
+.issues-page .chip-btn-warning {
+  background: var(--lz-warning-bg);
+  border-color: var(--lz-warning-border);
+  color: var(--lz-warning);
+}
+
+.issues-page .chip-btn-warning.is-active {
+  background: var(--lz-warning);
+  border-color: var(--lz-warning);
+  color: var(--lz-on-primary);
+}
+
+.issues-page .issue-collapse-filter {
+  margin-top: var(--lz-space-2);
+  padding: 0 10px;
+  border-radius: var(--lz-radius-sm);
+  border: 1px solid var(--lz-border);
+  background: var(--lz-subtle);
+}
+
+.issues-page .issue-collapse-filter[open] {
+  padding-bottom: 10px;
+}
+
+.issues-page .issue-collapse-filter > summary {
+  min-height: var(--lz-touch-min);
+  display: flex;
+  align-items: center;
+  font-size: var(--lz-text-label-md);
+  line-height: var(--lz-lh-label-md);
+  font-weight: 600;
+  color: var(--lz-text-sub);
+  cursor: pointer;
+}
+
+.issues-page select.form-control {
+  height: auto !important;
+  min-height: var(--lz-touch-min);
+  border-radius: var(--lz-radius-md);
+  border: 1px solid var(--lz-border-strong);
+  background: var(--lz-surface);
+  color: var(--lz-text-main);
+  font-size: var(--lz-text-body-md);
+  line-height: var(--lz-lh-body-md);
+}
+
+/* 事件卡片标题、状态胶囊、元数据与正文层级 */
+.issues-page .issue-card .card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--lz-space-2);
+  min-width: 0;
+}
+
+.issues-page .issue-card .card-title {
+  margin: 0;
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: var(--lz-text-title-md);
+  line-height: var(--lz-lh-title-md);
+  font-weight: 600;
+  color: var(--lz-text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.issues-page .badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: var(--lz-radius-pill);
+  border: 1px solid transparent;
+  font-size: var(--lz-text-label-sm);
+  line-height: var(--lz-lh-label-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.issues-page .badge-primary {
+  color: var(--lz-risk-p3-text);
+  background: var(--lz-primary-soft);
+  border-color: var(--lz-primary-border);
+}
+
+.issues-page .badge-danger {
+  color: var(--lz-danger);
+  background: var(--lz-danger-bg);
+  border-color: var(--lz-danger-border);
+}
+
+.issues-page .badge-warning {
+  color: var(--lz-warning);
+  background: var(--lz-warning-bg);
+  border-color: var(--lz-warning-border);
+}
+
+.issues-page .badge-success {
+  color: var(--lz-success);
+  background: var(--lz-success-bg);
+  border-color: var(--lz-success-border);
+}
+
+.issues-page .badge-neutral {
+  color: var(--lz-text-sub);
+  background: var(--lz-subtle);
+  border-color: var(--lz-border-strong);
+}
+
+.issues-page .card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 6px;
+  font-size: var(--lz-text-body-sm);
+  line-height: var(--lz-lh-body-sm);
+  color: var(--lz-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.issues-page .card-note {
+  margin-top: var(--lz-space-2);
+  padding: 8px 10px;
+  border-radius: var(--lz-radius-sm);
+  border: 1px solid var(--lz-border);
+  background: var(--lz-subtle);
+  color: var(--lz-text-sub);
+  font-size: var(--lz-text-body-md);
+  line-height: var(--lz-lh-body-md);
+}
+
+.issues-page .progress-timeline {
+  border-radius: var(--lz-radius-sm);
+  border: 1px solid var(--lz-primary-border);
+  background: var(--lz-primary-soft);
+}
+
+.issues-page .progress-timeline-title,
+.issues-page .progress-timeline-time {
+  color: var(--lz-risk-p3-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.issues-page .progress-op-btn {
+  min-height: var(--lz-touch-min);
+  height: auto;
+  padding: 6px 10px;
+  border-radius: var(--lz-radius-sm);
+  border: 1px solid var(--lz-border-strong);
+  background: var(--lz-surface);
+  color: var(--lz-text-sub);
+  font-size: var(--lz-text-body-sm);
+  font-weight: 600;
+}
+
+.issues-page .progress-op-btn.is-danger {
+  border-color: var(--lz-danger-border);
+  background: var(--lz-danger-bg);
+  color: var(--lz-danger);
+}
+
+/* 卡片底部操作按钮与深色实心主按钮规则 */
+.issues-page .card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--lz-space-2);
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--lz-border);
+}
+
+.issues-page .btn,
+.issues-page .btn-sm {
+  min-height: var(--lz-touch-min);
+  height: auto;
+  padding: 8px 12px;
+  border-radius: var(--lz-radius-md);
+  font-size: var(--lz-text-label-md);
+  line-height: var(--lz-lh-label-md);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.issues-page .btn-primary,
+body:has(.issues-page) .modal-panel .btn-primary {
+  background: var(--lz-primary);
+  border-color: var(--lz-primary);
+  color: var(--lz-on-primary);
+  box-shadow: none;
+}
+
+.issues-page .btn-secondary,
+body:has(.issues-page) .modal-panel .btn-secondary {
+  background: var(--lz-primary-soft);
+  border-color: var(--lz-primary-border);
+  color: var(--lz-risk-p3-text);
+  box-shadow: none;
+}
+
+.issues-page .btn-outline,
+body:has(.issues-page) .modal-panel .btn-outline {
+  background: var(--lz-subtle);
+  border-color: var(--lz-border-strong);
+  color: var(--lz-text-main);
+  box-shadow: none;
+}
+
+.issues-page .btn-danger-outline,
+body:has(.issues-page) .modal-panel .btn-danger-outline {
+  background: var(--lz-danger-bg);
+  border-color: var(--lz-danger-border);
+  color: var(--lz-danger);
+}
+
+body:has(.issues-page) .fab-btn {
+  background-color: var(--lz-primary);
+  background-image: none;
+  border-color: var(--lz-primary);
+  color: var(--lz-on-primary);
+}
+
+.issues-page .empty-state-title {
+  font-size: var(--lz-text-title-md);
+  line-height: var(--lz-lh-title-md);
+  color: var(--lz-text-main);
+}
+
+.issues-page .empty-state-hint,
+.issues-page .text-muted {
+  font-size: var(--lz-text-body-sm);
+  line-height: var(--lz-lh-body-sm);
+  color: var(--lz-text-muted);
+}
+
+/* 事件跟踪页关联弹窗：双主题表面、触控热区与底部安全区 */
+body:has(.issues-page) .modal-panel {
+  background: var(--lz-surface);
+  border: 1px solid var(--lz-border);
+  border-radius: var(--lz-radius-lg);
+  box-shadow: var(--lz-shadow-modal);
+  color: var(--lz-text-main);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+body:has(.issues-page) .modal-header,
+body:has(.issues-page) .modal-footer {
+  background: var(--lz-surface);
+  border-color: var(--lz-border);
+}
+
+body:has(.issues-page) .modal-footer {
+  padding-bottom: max(16px, env(safe-area-inset-bottom, 0px));
+}
+
+body:has(.issues-page) .modal-close-btn {
+  min-width: var(--lz-touch-min);
+  min-height: var(--lz-touch-min);
+  width: var(--lz-touch-min);
+  height: var(--lz-touch-min);
+  border-radius: var(--lz-radius-md);
+  border: 1px solid var(--lz-border);
+  background: var(--lz-subtle);
+  color: var(--lz-text-sub);
+}
+
+body:has(.issues-page) .modal-panel .btn,
+body:has(.issues-page) .modal-panel .quick-tag-btn,
+body:has(.issues-page) .modal-panel .chip-btn {
+  min-height: var(--lz-touch-min);
+  height: auto;
+}
