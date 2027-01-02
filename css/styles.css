@@ -12381,3 +12381,113 @@ body::before,
   color: var(--lz-text-muted);
   opacity: 0.65;
 }
+
+/* ==================== U2「建控区 / 桥下空间」子视图同步精修（方案 H） ==================== */
+
+/* 1. 建控区分类与方向按钮：去除旧蓝渐变与重阴影，统一双模变量与 8px 克制圆角 */
+.cz-cat-btn,
+.cz-dir-btn,
+[data-theme="dark"] .cz-cat-btn,
+[data-theme="dark"] .cz-dir-btn {
+  min-height: 36px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--lz-border);
+  background: var(--lz-surface);
+  color: var(--lz-text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.cz-cat-btn.is-active,
+.cz-dir-btn.is-active,
+[data-theme="dark"] .cz-cat-btn.is-active,
+[data-theme="dark"] .cz-dir-btn.is-active {
+  background: var(--lz-primary);
+  background-image: none;
+  border-color: var(--lz-primary);
+  color: var(--lz-on-primary);
+  box-shadow: none;
+}
+
+/* 2. 子视图卡片与底部留白：与外业清单保持统一圆角、细边框、零厚阴影 */
+#main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .card,
+#main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .section-stack .card,
+[data-theme="dark"] #main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .card,
+[data-theme="dark"] #main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .section-stack .card {
+  border-radius: 12px;
+  border: 1px solid var(--lz-border);
+  background: var(--lz-surface);
+  box-shadow: none;
+}
+
+#main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .section-stack {
+  padding-bottom: 24px;
+}
+
+/* 3. 子视图次级筛选条：改为纯文字 + 底部 2px 强调线，消除胶囊堆叠 */
+#main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .card .chip-scroll-x {
+  gap: 14px;
+  padding-bottom: 0;
+  border-bottom: 1px solid var(--lz-border);
+}
+
+#main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .card .chip-btn,
+[data-theme="dark"] #main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .card .chip-btn {
+  min-height: 36px;
+  height: 36px;
+  padding: 0 2px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--lz-text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: none;
+  margin-bottom: -1px;
+}
+
+#main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .card .chip-btn.is-active,
+[data-theme="dark"] #main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .card .chip-btn.is-active {
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid var(--lz-primary);
+  color: var(--lz-primary);
+  font-weight: 700;
+  box-shadow: none;
+}
+
+/* 4. 子视图状态标签：改为 6px 实心圆点 + 文字，去除彩底彩框胶囊 */
+#main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .section-stack .badge,
+#main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .card .badge,
+[data-theme="dark"] #main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .section-stack .badge,
+[data-theme="dark"] #main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .card .badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  padding: 1px 0;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+#main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .section-stack .badge::before,
+#main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .card .badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+/* 5. 子视图操作按钮圆角克制 */
+#main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .section-stack .card-actions .btn,
+#main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .card .card-header .btn {
+  border-radius: 8px;
+}
