@@ -2421,9 +2421,23 @@
         var lastEng = nodes.find(function (x) {
           return x.id === lastId;
         });
-        var depDir = dirToLabel((startBaseNode && startBaseNode.outDirection) || (firstNb && firstNb.outDirection) || effAsc);
+        var startEntry = runEntries[0]?.entryType === "base" && runEntries[0].baseRole !== "end" ? runEntries[0] : null;
+        var depDir = engineDirection(startEntry?.direction || startBaseNode?.outDirection || firstNb?.outDirection || effAsc);
         var depStep = stepForLabel(depDir);
-        if (firstEng) {
+        function matchesDepartureService(node) {
+          return node?.type === "service_area" && node.directions?.includes(depDir) &&
+            Number.isFinite(metaById[node.id]?.stakeM);
+        }
+        // 居中驻地的去程侧服务区可能排在模板末尾。仅在两侧同线路同桩号时采用该锚点，避免把远端服务区误作驻地。
+        var departureService = startBaseNode && matchesDepartureService(firstEng) ? firstEng : null;
+        if (!departureService && startBaseNode && matchesDepartureService(lastEng) && nodes.some(function (node) {
+          return node.type === "service_area" && node.lineId === lastEng.lineId &&
+            metaById[node.id]?.stakeM === lastEng.order &&
+            node.directions?.includes(getOppositePatrolDirection(run, depDir));
+        })) departureService = lastEng;
+        if (departureService) {
+          baseOrder = departureService.order;
+        } else if (firstEng) {
           if (depStep > 0) {
             var lastDir = lastNb
               ? lastNb.defaultUturn

@@ -639,3 +639,44 @@ for (const custom of [false, true]) {
   assert.equal(run.entries.at(-1).direction, asc);
 }
 console.log("PASS: 双场景南区保留、顺路补查掉头、归队方向和渲染零写盘");
+
+for (const [kind, side] of [["gz_first", "南区"], ["gx_first", "北区"]]) {
+  const fixture = createFixture();
+  const template = fixture.ui.buildExampleTemplate(kind);
+  const prior = fixture.current();
+  assert.ok(fixture.app.CustomDB.savePatrolRouteTemplate(template));
+  const run = fixture.ui.createRunFromTemplate(template, prior);
+  run.id = prior.id;
+  const base = run.entries[0];
+  assert.equal(base.stakeM, undefined, "内置中心站缺少桩号");
+  base.arrivedAt = "2026-12-31T19:00:00+08:00";
+  run.entries = [base];
+  assert.ok(fixture.app.CustomDB.savePatrolRouteRun(run));
+  const { routeConfig, state } = fixture.ui.deriveRunPatrolEngineState(fixture.current());
+  assert.equal(routeConfig.nodes.find(node => node.type === "base").order, 2677794);
+  assert.equal(state.nextStop.name, "龙甫服务区" + side);
+  const before = fixture.writes();
+  fixture.render();
+  fixture.flush();
+  assert.match(fixture.find(fixture.host, el => el.classList.contains("pr-inline-title")).textContent, new RegExp("龙甫服务区" + side));
+  fixture.ui.openPatrolRouteModal();
+  fixture.flush();
+  assert.equal(fixture.writes(), before, "同桩号待办只在内存投影");
+}
+
+{
+  const fixture = createFixture();
+  const prior = fixture.current();
+  const template = { id: "no-service-anchor", squadId: prior.squadId, name: "虚构无服务区路线", nodes: [
+    { nodeId: "base", nodeType: "base", name: "驻地A", outDirection: "up" },
+    { nodeId: "gate", nodeType: "toll_gate", name: "站点A", stakeM: 100000, outDirection: "up" }
+  ] };
+  const run = fixture.ui.createRunFromTemplate(template, prior);
+  run.entries[0].arrivedAt = "2026-12-31T19:00:00+08:00";
+  const before = fixture.writes();
+  const { routeConfig, state } = fixture.ui.deriveRunPatrolEngineState(run, [template]);
+  assert.equal(routeConfig.nodes.find(node => node.type === "base").order, 99999.5);
+  assert.equal(state.nextStop.name, "站点A");
+  assert.equal(fixture.writes(), before);
+}
+console.log("PASS: 内置双向同桩号服务区、异构路线兜底及渲染零写盘");
