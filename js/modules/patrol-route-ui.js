@@ -1027,6 +1027,7 @@
         return;
       }
       var parsed = parseMonitorAlertText(rawTxt);
+      if (App.PiiGuard?.blockSensitiveWrite(parsed)) return;
       var list = loadPendingAlerts();
       list.unshift({
         id: "pa_" + Date.now().toString(36),
@@ -4568,14 +4569,16 @@
       var constructionChecks = App.Modules?.["patrol-checks"];
       var project = App.ProjectConfig;
       var constructionScope = project?.getScopeFilter?.();
-      var allSites = (Array.isArray(dAll.constructionSites) ? dAll.constructionSites : []).filter(function (s) {
+      var visibleSites = App.PiiGuard?.filterVisibleRecords(dAll.constructionSites) || dAll.constructionSites || [];
+      var allSites = visibleSites.filter(function (s) {
         if (!s || s.deleted || (constructionScope && project.matchesScope && !project.matchesScope(s, constructionScope))) return false;
         if (constructionChecks?.isConstructionArchived) return !constructionChecks.isConstructionArchived(s);
         return s.status !== "已结束" && s.exitStatus !== "已撤场" && s.entryStatus !== "不进场";
       });
       var nowScopeMs = Date.now();
       var curShiftDate = (currentRun && currentRun.shiftDate) || formatIsoWithOffset(nowScopeMs).slice(0, 10);
-      var rawIssuesAll = (Array.isArray(dAll.issues) ? dAll.issues : []).filter(function (ev) { return ev && !ev.deleted; });
+      var visibleIssues = App.PiiGuard?.filterVisibleRecords(dAll.issues) || dAll.issues || [];
+      var rawIssuesAll = visibleIssues.filter(function (ev) { return ev && !ev.deleted; });
       var scopedIssues = currentRun
         ? rawIssuesAll.filter(function (ev) { return isIssueInRunScope(ev, currentRun, nowScopeMs); })
         : rawIssuesAll.filter(function (ev) {
@@ -4828,6 +4831,7 @@
 
       // 置顶监控接报提醒条（故障车 / 事故 / 障碍物，到场或清理后自动移除并记录数据）
       var pendingAlerts = loadPendingAlerts();
+      if (App.PiiGuard) pendingAlerts = App.PiiGuard.filterVisibleRecords(pendingAlerts);
       if (pendingAlerts.length > 0) {
         pendingAlerts.forEach(function (al) {
           var bar = document.createElement("div");
@@ -6199,6 +6203,7 @@
           autoSizeTextarea(ta);
         });
         ta.addEventListener("change", function () {
+          if (App.PiiGuard?.blockSensitiveWrite(ta.value)) return;
           e.note = ta.value;
           previewTextEl.textContent = ta.value || "点击编辑打卡话术…";
           currentRun.updatedAt = Date.now();

@@ -703,6 +703,7 @@
   function commitDutyQuickEntry(issue, action, shift) {
     const data = App.getData();
     if (!data || !Array.isArray(data.issues) || !issue) return false;
+    if (App.PiiGuard?.blockSensitiveWrite([issue, action])) return false;
     const storage = App.Storage;
     const obstacle = action && action.category === "obstacle";
     const repair = action && action.category === "repair";
@@ -5309,6 +5310,7 @@
           return;
         }
 
+        if (App.PiiGuard?.blockSensitiveWrite({ plateNo: chosenVeh })) return;
         if (!Array.isArray(current.vehicles) || current.vehicles.length === 0) {
           current.vehicles = [createVehicleEntry(chosenVeh, "patrol")];
         }

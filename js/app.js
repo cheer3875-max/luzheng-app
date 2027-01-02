@@ -325,6 +325,11 @@
   App.getVehicles = function () {
     return Array.isArray(state.vehicles) ? state.vehicles : [];
   };
+  App.getPiiWhitelistPlates = function () {
+    const scope = App.ProjectConfig?.getScopeFilter?.();
+    return App.getVehicles().filter(vehicle => vehicle && (!scope || !App.ProjectConfig?.matchesScope ||
+      App.ProjectConfig.matchesScope(vehicle, scope))).map(vehicle => vehicle.plateNo || vehicle.plate || vehicle.name).filter(Boolean);
+  };
 
   /**
    * 更新并持久化常用车辆列表。

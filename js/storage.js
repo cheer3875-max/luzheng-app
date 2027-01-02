@@ -809,35 +809,106 @@
     };
   }
 
-  /**
-   * 持久化主业务数据到 localStorage。
-   * 静默沙箱态下仅定向保护 issues / compensations / lastCompensationPlate 不被覆写，
-   * 日常巡查、施工、服务区、通讯录等内部数据照常落盘。
-   * @param {object} data - 完整业务数据对象
-   * @returns {boolean} 是否写入成功
-   */
+  const SENSITIVE_FIELDS = /^(?:party(?:Name|Phone|IdNo|IdCard|Gender|Age|Address)|driver(?:Name|Phone|IdNo)|owner(?:Name|Address|Phone)|legalRep|phone|mobile|mobilePhone|contactPhone|idNo|idCard|idNumber|idDocIds|licenseDocIds|(?:incident|partyId|plate|idCard|license|driverLicense|vehicleLicense)(?:Photo|Image)(?:s|Id|Ids)?)$/i;
+  const PLATE_FIELDS = /^(?:plate|plateNo|trailerPlateNo|vehiclePlate|vehiclePlateNo|licensePlate|rescuePlate|rescuePlates|plates|lastCompensationPlate)$/i;
+
+  function normalizePiiPlate(value) {
+    return String(value ?? "").normalize("NFKC").replace(/[\s·•-]/g, "").toUpperCase();
+  }
+
+  /** 检测录入内容，命中项仅返回类别，不回传原始敏感值。 */
+  function detectSensitivePii(payload, whitelistPlates = []) {
+    const allowed = new Set(whitelistPlates.map(normalizePiiPlate).filter(Boolean));
+    const hits = new Set();
+    const seen = new WeakSet();
+    function scan(value, key) {
+      if (value == null || value === false || (typeof value === "string" && !value.trim()) ||
+          (Array.isArray(value) && !value.length)) return;
+      if (SENSITIVE_FIELDS.test(key)) {
+        hits.add(key);
+        return;
+      }
+      if (PLATE_FIELDS.test(key)) {
+        const plates = Array.isArray(value) ? value : String(value).split(/[,、，;；]/);
+        if (plates.map(normalizePiiPlate).filter(Boolean).some(plate => !allowed.has(plate))) hits.add("plate");
+        return;
+      }
+      if (typeof value === "object") {
+        if (seen.has(value)) return;
+        seen.add(value);
+        Object.entries(value).forEach(([field, item]) => scan(item, field));
+        return;
+      }
+      if (typeof value !== "string" && typeof value !== "number") return;
+      const text = String(value).normalize("NFKC");
+      if (/(?:^|[^0-9])1[3-9]\d{9}(?!\d)/.test(text)) hits.add("phone");
+      if (/(?:^|[^0-9])\d{17}[\dXx](?![0-9Xx])/.test(text)) hits.add("idNumber");
+      const plates = /[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][\s·•-]*[A-HJ-NP-Z](?:[\s·•-]*[DF][\s·•-]*[A-HJ-NP-Z0-9](?:[\s·•-]*\d){4}|(?:[\s·•-]*\d){5}[\s·•-]*[DF]|(?:[\s·•-]*[A-HJ-NP-Z0-9]){5})(?![A-Z0-9])/gi;
+      if (Array.from(text.matchAll(plates)).some(([plate]) => !allowed.has(normalizePiiPlate(plate)))) hits.add("plate");
+    }
+    scan(payload, "");
+    return { hasPii: hits.size > 0, hits: Array.from(hits) };
+  }
+
+  function isSandboxPii(payload) {
+    return Boolean(App.isSilentSandbox?.() && detectSensitivePii(payload, App.getPiiWhitelistPlates?.() || []).hasPii);
+  }
+
+  function blockSensitiveWrite(payload) {
+    if (!isSandboxPii(payload)) return false;
+    App.UI?.showToast?.("当前模式不支持保存含车牌、电话或证件等敏感信息的记录", "warning");
+    return true;
+  }
+
+  function filterVisibleRecords(records) {
+    const list = Array.isArray(records) ? records : [];
+    return App.isSilentSandbox?.() ? list.filter(record => !isSandboxPii(record)) : list;
+  }
+
+  App.PiiGuard = { detectSensitivePii, isSandboxPii, blockSensitiveWrite, filterVisibleRecords };
+  if (typeof module === "object" && module.exports) module.exports = App.PiiGuard;
+
+  /** 保存主数据。静默模式下保留磁盘上的隐藏记录，并阻止写入新增敏感信息。 */
   function saveData(data) {
     if (isMainDataProtected()) {
       reportError("当前处于只读恢复保护，主业务数据未写入。");
       return false;
     }
-    var toWrite = data;
-    if (App && typeof App.isSilentSandbox === "function" && App.isSilentSandbox()) {
-      try {
-        var rawPersisted = global.localStorage.getItem(DATA_KEY);
-        var persisted = rawPersisted ? JSON.parse(rawPersisted) : createEmptyData();
-        toWrite = Object.assign({}, data, {
-          issues: Array.isArray(persisted.issues) ? persisted.issues : [],
-          compensations: Array.isArray(persisted.compensations) ? persisted.compensations : [],
-          lastCompensationPlate: persisted.lastCompensationPlate || ""
-        });
-      } catch (_) {
-        toWrite = Object.assign({}, data, {
-          issues: [],
-          compensations: [],
-          lastCompensationPlate: ""
-        });
+    if (!App.isSilentSandbox?.()) return writeMainData(data);
+    let persisted;
+    try {
+      persisted = JSON.parse(global.localStorage.getItem(DATA_KEY) || "null") || createEmptyData();
+      if (typeof persisted !== "object" || Array.isArray(persisted)) throw new Error("主业务数据格式无效");
+    } catch (error) {
+      reportError("无法读取原有记录，本次修改未保存。", error);
+      return false;
+    }
+    let normalizedPersisted;
+    const toWrite = Object.assign({}, data, { lastCompensationPlate: persisted.lastCompensationPlate || "" });
+    for (const key of ["issues", "compensations", "constructionSites", "shiftLogs"]) {
+      if (!Array.isArray(data[key]) && !Array.isArray(persisted[key])) continue;
+      const previous = Array.isArray(persisted[key]) ? persisted[key] : [];
+      const proposed = Array.isArray(data[key]) ? data[key] : previous;
+      const hidden = previous.filter(isSandboxPii);
+      const hiddenById = new Map(hidden.filter(record => record.id != null).map(record => [record.id, record]));
+      const hiddenJson = new Set(hidden.map(record => JSON.stringify(record)));
+      const visible = [];
+      for (const record of proposed) {
+        const original = hiddenById.get(record?.id);
+        if (original) {
+          const serialized = JSON.stringify(record);
+          if (serialized !== JSON.stringify(original)) {
+            normalizedPersisted ??= normalizeData(persisted);
+            const normalized = normalizedPersisted[key]?.find(item => item.id === original.id);
+            if (serialized !== JSON.stringify(normalized) && blockSensitiveWrite(record)) return false;
+          }
+          continue;
+        }
+        if (hiddenJson.has(JSON.stringify(record))) continue;
+        if (blockSensitiveWrite(record)) return false;
+        visible.push(record);
       }
+      toWrite[key] = visible.concat(hidden);
     }
     return writeMainData(toWrite);
   }
@@ -1792,6 +1863,7 @@
    * @returns {boolean} 是否保存成功
    */
   function saveShiftDraft(draftObj) {
+    if (blockSensitiveWrite(draftObj)) return false;
     try {
       if (!draftObj || typeof draftObj !== "object") {
         return false;
@@ -2210,4 +2282,4 @@
     parseBackupPayload: parseBackupPayload,
     mergeBackupPayload: mergeBackupPayload
   };
-})(window);
+})(typeof window === "undefined" ? globalThis : window);

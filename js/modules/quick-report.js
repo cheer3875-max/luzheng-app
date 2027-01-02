@@ -1351,14 +1351,16 @@
   }
 
   function pushMonitorSendHistory(entry) {
-    if (!entry || !entry.text) return;
+    if (!entry || !entry.text || App.PiiGuard?.blockSensitiveWrite(entry)) return;
     try {
-      const list = loadMonitorSendHistory().filter(function (x) {
-        return x && (x.text !== entry.text || ["orgId", "projectId", "squadId"].some(key => x[key] !== entry[key]));
+      const previous = loadMonitorSendHistory();
+      const hidden = previous.filter(x => App.PiiGuard?.isSandboxPii(x));
+      const list = previous.filter(function (x) {
+        return x && !hidden.includes(x) && (x.text !== entry.text || ["orgId", "projectId", "squadId"].some(key => x[key] !== entry[key]));
       });
       list.unshift(Object.assign({ id: "msh_" + Date.now(), sentAt: nowHHMM() }, entry));
       if (global.localStorage) {
-        global.localStorage.setItem(MONITOR_SEND_HISTORY_KEY, JSON.stringify(list.slice(0, 15)));
+        global.localStorage.setItem(MONITOR_SEND_HISTORY_KEY, JSON.stringify(list.slice(0, 15).concat(hidden)));
       }
       if (entry.rescuePlate) {
         global.localStorage.setItem(LAST_RESCUE_PLATE_KEY, String(entry.rescuePlate).trim().toUpperCase());
@@ -1473,6 +1475,7 @@
   function persistMonitorDraft(key, data) {
     try {
       if (App.Storage.isMainDataProtected && App.Storage.isMainDataProtected()) return;
+      if (data && App.PiiGuard?.isSandboxPii(data)) return;
       if (data) global.localStorage.setItem(key, JSON.stringify(data));
       else global.localStorage.removeItem(key);
     } catch (_) {}
@@ -2411,7 +2414,7 @@
     function renderSendHistory() {
       const project = App.ProjectConfig;
       const scope = project && project.getScopeFilter ? project.getScopeFilter() : null;
-      const list = loadMonitorSendHistory().filter(item => item && (!scope || !project.matchesScope || project.matchesScope(item, scope)));
+      const list = loadMonitorSendHistory().filter(item => item && !App.PiiGuard?.isSandboxPii(item) && (!scope || !project.matchesScope || project.matchesScope(item, scope)));
       histSummary.textContent = "最近发群历史（" + list.length + " 条 · 支持重发/转终报）";
       histDetails.style.display = list.length > 0 ? "" : "none";
       histListWrap.textContent = "";
@@ -3542,8 +3545,10 @@
           const timing = readResponse();
           const ss = App.Modules && App.Modules["shift-stats"];
           const data = App.getData();
+          if (App.PiiGuard?.blockSensitiveWrite([txt, payload])) return;
           const linkedId = payload.eventId || (existingIssue && existingIssue.id);
           const original = linkedId && data.issues.find(issue => issue && issue.id === linkedId && !issue.deleted);
+          if (App.PiiGuard?.blockSensitiveWrite(original)) return;
           const shouldLink = original || Boolean(timing.reportedAt || timing.arrivedAt || timing.reopenedAt || timing.departedAt) ||
             /^(obstacle|diseaseRepair|brokenVehicle|accident|pedestrian|fire|overload|wrongWay|illegalPark|bridgeCheck)/.test(payload.sendType) ||
             /清障|障碍|抛洒|散落|报修|缺陷|事故|故障|行人|火情|拒超|超限|违停/.test(payload.label);
@@ -3648,6 +3653,7 @@
       if (reportMode === "monitor") {
         const txt = monitorCtrl.getText();
         const payload = monitorCtrl.getActionPayload();
+        if (App.PiiGuard?.blockSensitiveWrite([txt, payload])) return;
         pushMonitorSendHistory(monitorRecord(payload, txt, readResponse(), payload.eventId));
         if (typeof monitorCtrl.refreshHistory === "function") monitorCtrl.refreshHistory();
         App.Utils.copyText(txt).then(function (ok) {
@@ -3687,6 +3693,7 @@
         ? [draftObj.damageNote, draftObj.closedLane ? "封闭：" + draftObj.closedLane : ""].filter(Boolean).join("；")
         : actionIn.value.trim();
 
+      if (App.PiiGuard?.blockSensitiveWrite([text, draftObj, desc, noteText, isUpdatingExisting ? existingIssue : null])) return;
       const data = App.getData();
       const now = Date.now();
       if (isUpdatingExisting) {
@@ -4292,6 +4299,7 @@
         issue.reportedAt = repTime.iso();
         action = { scope: scope, category: "repair" };
       }
+      if (App.PiiGuard?.blockSensitiveWrite([issue, action])) return;
       const shiftStats = App.Modules && App.Modules["shift-stats"];
       if (!shiftStats || !shiftStats.commitDutyQuickEntry || !shiftStats.commitDutyQuickEntry(issue, action, shift)) {
         App.UI.showToast("保存记录失败，表单和发群信息已保留", "error");
@@ -4341,7 +4349,7 @@
     getShiftMonitorReports: function (date, shiftKey, scope, acceptedAt) {
       const project = App.ProjectConfig;
       const started = Date.parse(acceptedAt || "");
-      return loadMonitorSendHistory().filter(function (item) {
+      return loadMonitorSendHistory().filter(item => !App.PiiGuard?.isSandboxPii(item)).filter(function (item) {
         if (!item || (scope && project && project.matchesScope && !project.matchesScope(item, scope))) return false;
         if (item.shiftDate && item.shiftKey) return item.shiftDate === date && item.shiftKey === shiftKey;
         const sent = Number(String(item.id || "").replace(/^msh_/, ""));

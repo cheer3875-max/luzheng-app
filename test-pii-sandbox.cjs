@@ -12,15 +12,19 @@ const vm = require("node:vm");
 // 轻量 mock 浏览器环境加载 js/storage.js
 const store = new Map();
 let sandboxFlag = false;
+let writes = 0;
+const notices = [];
 const mockWindow = {
   LuzhengApp: {
+    UI: { showToast: message => notices.push(message) },
+    getPiiWhitelistPlates: () => ["粤H·D7966"],
     isSilentSandbox: function () {
       return sandboxFlag;
     }
   },
   localStorage: {
     getItem: function (k) { return store.has(k) ? store.get(k) : null; },
-    setItem: function (k, v) { store.set(k, String(v)); },
+    setItem: function (k, v) { writes++; store.set(k, String(v)); },
     removeItem: function (k) { store.delete(k); }
   },
   console: console
@@ -187,30 +191,65 @@ assert.equal(res2.changed, false);
 assert.deepEqual(Array.from(res2.purgedCompIds), []);
 assert.deepEqual(Array.from(res2.purgedIssueIds), []);
 
-// 3. 沙箱态 saveData 定向字段级拦截断言
-sandboxFlag = false;
-Storage.saveData({
-  version: 1,
-  issues: [{ id: "real_i1", description: "真实事故" }],
-  compensations: [{ id: "real_c1", totalAmount: 9999 }],
-  lastCompensationPlate: "粤A88888",
-  priceMemory: [{ name: "护栏" }]
-});
-
+// 3. 静默模式下拦截敏感录入，普通记录与原有隐藏记录合并保存。
+const guard = mockWindow.LuzhengApp.PiiGuard;
+const { detectSensitivePii } = require("./js/storage.js");
+const historyIssue = { id: "history-i", description: "占位联系电话 13800000000", updatedAt: 123 };
+const historyComp = { id: "history-c", partyName: "人员A", plateNo: "粤A00001", totalAmount: 9999 };
+assert.equal(Storage.saveData({ issues: [historyIssue], compensations: [historyComp], lastCompensationPlate: "粤A00001" }), true);
+const rawKey = "luzheng_workbench_data_v1";
+const historyBytes = store.get(rawKey);
 sandboxFlag = true;
-Storage.saveData({
-  version: 1,
-  issues: [{ id: "fake_i1", description: "沙箱假事件" }],
-  compensations: [{ id: "fake_c1", totalAmount: 1 }],
-  lastCompensationPlate: "粤A00001",
-  priceMemory: [{ name: "护栏" }, { name: "防眩板" }]
-});
-
-const persistedAfter = JSON.parse(store.get("luzheng_workbench_data_v1"));
-assert.equal(persistedAfter.issues[0].id, "real_i1", "沙箱态不得覆盖真实 issues");
-assert.equal(persistedAfter.compensations[0].id, "real_c1", "沙箱态不得覆盖真实 compensations");
-assert.equal(persistedAfter.lastCompensationPlate, "粤A88888", "沙箱态不得覆盖真实 lastCompensationPlate");
-assert.equal(persistedAfter.priceMemory.length, 2, "沙箱态允许内部非涉事数据正常落盘");
+for (const payload of [
+  { description: "涉事车辆 粤A00001" }, { note: "外部车辆 粤AD12345" },
+  { content: "联系 13800000000" }, { title: "证件 11000020000101001x" },
+  { partyName: "人员B" }, { plateNo: "待核实车牌" }, { idDocIds: ["demo-photo"] },
+  { details: [{ platePhotoId: "demo-photo" }] }
+]) {
+  const before = writes;
+  assert.equal(detectSensitivePii(payload).hasPii, true, JSON.stringify(payload));
+  assert.equal(Storage.saveData({ issues: [{ id: "new", ...payload }] }), false);
+  assert.equal(writes, before, "敏感录入不得调用 setItem");
+  assert.equal(store.get(rawKey), historyBytes);
+}
+assert.ok(notices.length && notices.every(message => !message.includes("沙箱")));
+const event = { id: "event", description: "路面散落物已清理" };
+const repair = { id: "repair", description: "报修，护栏松动", repairHandler: "人员C" };
+const construction = { id: "site", title: "施工占道复核" };
+const comp = { id: "ordinary-comp", note: "护栏恢复", totalAmount: 200 };
+assert.equal(Storage.saveData({ issues: [event, repair], compensations: [comp], constructionSites: [construction] }), true);
+const persisted = JSON.parse(store.get(rawKey));
+assert.deepEqual(Array.from(guard.filterVisibleRecords(persisted.issues)), [event, repair]);
+assert.deepEqual(Array.from(guard.filterVisibleRecords(persisted.constructionSites)), [construction]);
+assert.deepEqual(Array.from(guard.filterVisibleRecords(persisted.compensations)), [comp]);
+assert.equal(persisted.lastCompensationPlate, "粤A00001");
+assert.deepEqual(persisted.issues.find(item => item.id === historyIssue.id), historyIssue);
+assert.deepEqual(persisted.compensations.find(item => item.id === historyComp.id), historyComp);
+const normalized = Storage.loadData();
+assert.equal(Storage.saveData(normalized), true, "渲染数据归一化后仍可保存普通记录");
+for (const plateNo of ["粤H·D7966", "粤HD7966", "粤 h•d79-66"]) {
+  assert.equal(detectSensitivePii({ plateNo, note: "巡查车辆 " + plateNo }, ["粤 h-d7966"]).hasPii, false);
+  assert.equal(Storage.saveShiftDraft({ vehicles: [{ plateNo }], note: "巡查车辆 " + plateNo }), true);
+}
+const blockedDraftWrites = writes;
+assert.equal(Storage.saveShiftDraft({ note: "联系 13800000000" }), false);
+assert.equal(writes, blockedDraftWrites);
+const customDbSrc = fs.readFileSync(path.join(__dirname, "js", "data", "custom-db.js"), "utf8");
+vm.runInNewContext(customDbSrc, mockWindow, { filename: "js/data/custom-db.js" });
+const db = mockWindow.LuzhengApp.CustomDB;
+const patrol = { id: "test-run", plateNo: "粤h • d7966", entries: [{ entryId: "e-a", name: "站点A", note: "巡查正常" }] };
+assert.ok(db.savePatrolRouteRun(patrol), "白名单车辆可用于巡查记录");
+const beforeBlockedPatrol = writes;
+assert.equal(db.savePatrolRouteRun({ ...patrol, entries: [{ ...patrol.entries[0], note: "联系 13800000000" }] }), null);
+assert.equal(writes, beforeBlockedPatrol);
+assert.equal(db.getPatrolRouteRuns().find(run => run.id === patrol.id).entries[0].note, "巡查正常");
+sandboxFlag = false;
+const afterFullMode = JSON.parse(store.get(rawKey));
+assert.deepEqual(guard.filterVisibleRecords(afterFullMode.issues).find(item => item.id === historyIssue.id), historyIssue);
+assert.deepEqual(guard.filterVisibleRecords(afterFullMode.compensations).find(item => item.id === historyComp.id), historyComp);
+const fullModeIssue = { id: "full-mode", description: "占位车辆粤A00001，联系13800000000" };
+assert.equal(Storage.saveData({ ...afterFullMode, issues: [...afterFullMode.issues, fullModeIssue] }), true);
+assert.deepEqual(guard.filterVisibleRecords(JSON.parse(store.get(rawKey)).issues).at(-1), fullModeIssue);
 
 // 4. 校验 js/app.js 解锁键已改为 localStorage 持久保持
 const appSrc = fs.readFileSync(path.join(__dirname, "js", "app.js"), "utf8");
@@ -219,4 +258,4 @@ assert.ok(appSrc.includes("localStorage.getItem(FULL_MODE_SESSION_KEY)"), "应�
 assert.ok(appSrc.includes("localStorage.setItem(FULL_MODE_SESSION_KEY, \"1\")"), "应使用 localStorage 写入解锁键");
 assert.ok(appSrc.includes("localStorage.removeItem(FULL_MODE_SESSION_KEY)"), "应使用 localStorage 移除解锁键");
 
-console.log("PASS test-pii-sandbox.cjs: 73h超期、1h已结案、12h未结案、幂等、报修豁免与沙箱字段级拦截全部通过");
+console.log("PASS test-pii-sandbox.cjs: 73h超期、1h已结案、12h未结案、幂等、报修放行、敏感信息拦截、历史零丢失、白名单归一化和完整模式放行均通过");

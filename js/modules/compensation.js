@@ -1250,7 +1250,6 @@
 
     caseRow2.appendChild(App.UI.createFormGroup("方向", dirSelect));
     const noteGroupEl = App.UI.createFormGroup("案件备注（选填）", noteInput);
-    noteGroupEl.setAttribute("data-sensitive-accident", "true");
     caseRow2.appendChild(noteGroupEl);
     caseInfoBox.appendChild(caseRow2);
 
@@ -1962,6 +1961,7 @@
         if (!files.length || !App.ImageStore) {
           return;
         }
+        if (App.PiiGuard?.blockSensitiveWrite({ idDocIds: files })) return;
         const cid = ensureDraftCaseId();
         Promise.all(
           files.map(function (file) {
@@ -2016,6 +2016,7 @@
         if (!files.length || !App.ImageStore) {
           return;
         }
+        if (App.PiiGuard?.blockSensitiveWrite({ idDocIds: files })) return;
         const cid = ensureDraftCaseId();
         Promise.all(
           files.map(function (file) {
@@ -2827,6 +2828,7 @@
         createdAt: now,
         updatedAt: now
       };
+      if (App.PiiGuard?.blockSensitiveWrite([record, wasEditing ? data.compensations.find(c => c.id === draft.editingId) : null])) return;
       if (wasEditing) {
         data.compensations = data.compensations.map(function (c) {
           if (c.id === draft.editingId) {

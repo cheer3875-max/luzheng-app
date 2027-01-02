@@ -1680,6 +1680,7 @@
       const nextImageIds = imagePicker.getImageIds();
       const noteText = noteInput.value.trim();
       const autoTags = getMergedTags();
+      if (App.PiiGuard?.blockSensitiveWrite([isEdit ? existingIssue : null, { description, note: noteText, autoTags }])) return;
       const eventTypes = Array.from(selectedTypes);
       const wantDefectReport = Boolean(defectReportCb && defectReportCb.checked);
       const repairDateVal = String(repairDateInput && repairDateInput.value || "").trim();
@@ -1994,6 +1995,7 @@
         App.UI.showToast("请选择有效的修复截止时间", "warning");
         return;
       }
+      if (App.PiiGuard?.blockSensitiveWrite([item, replyInput.value])) return;
       const now = Date.now();
       item.archivedInRoute = true;
       item.repairPlanDate = iso;
@@ -2063,6 +2065,7 @@
       App.runSilentCasePiiPurge();
     }
     const data = App.getData();
+    const visibleIssues = App.PiiGuard?.filterVisibleRecords(data.issues) || data.issues || [];
     const wrap = document.createElement("div");
     wrap.className = "section-stack issues-page";
 
@@ -2137,8 +2140,8 @@
     const curTeam = getCurrentShiftTeam();
     const curTeamFilter = getActiveTeamFilter();
     const teamScopedIssues = curTeamFilter === "ALL"
-      ? (data.issues || [])
-      : (data.issues || []).filter(function (it) {
+      ? visibleIssues
+      : visibleIssues.filter(function (it) {
           return it && String(it.shiftTeam || "").trim() === curTeam;
         });
 
@@ -2165,7 +2168,7 @@
     mainStatBtn.title = "点击查看未闭环事件占比图";
     mainStatBtn.addEventListener("click", function () {
       const scopeDesc = curTeamFilter === "ALL" ? "全部班组" : "本班：" + curTeam;
-      openOpenIssuesRatioModal(teamScopedIssues, data.issues || [], scopeDesc);
+      openOpenIssuesRatioModal(teamScopedIssues, visibleIssues, scopeDesc);
     });
 
     const subPills = document.createElement("div");
@@ -2243,7 +2246,7 @@
       className: "issue-hero-action-btn",
       title: "导出报修表 CSV",
       onclick: function () {
-        exportRepairTableCsv(data.issues);
+        exportRepairTableCsv(visibleIssues);
       }
     }, "导出报修");
     heroActions.appendChild(heroSep2);
@@ -2274,7 +2277,7 @@
       type: "button",
       className: "issue-hero-action-btn",
       onclick: function () {
-        openDamageStatsModal(data.issues);
+        openDamageStatsModal(visibleIssues);
       }
     }, "路产汇总");
     heroActions.appendChild(heroSep3);
@@ -2337,7 +2340,7 @@
     filterCard.appendChild(statusChips);
 
     const tagSet = new Set();
-    (data.issues || []).forEach(function (it) {
+    visibleIssues.forEach(function (it) {
       getIssueAutoTags(it).forEach(function (t) {
         tagSet.add(t);
       });
@@ -2380,7 +2383,7 @@
       });
       teamInMoreRow.appendChild(tBtn);
     });
-    const unassignedIssues = (data.issues || []).filter(function (it) {
+    const unassignedIssues = visibleIssues.filter(function (it) {
       return it && !String(it.shiftTeam || "").trim();
     });
     if (unassignedIssues.length > 0) {
@@ -2450,7 +2453,7 @@
 
     // 路段特征标签交叉筛选（按事件自身的 autoTagIds ∪ manualTagIds 快照集合筛选）
     const rfFilterMap = buildRoadTagMap();
-    const hasAnyTaggedIssue = data.issues.some(function (it) { return getEventRoadTagIds(it).length > 0; });
+    const hasAnyTaggedIssue = visibleIssues.some(function (it) { return getEventRoadTagIds(it).length > 0; });
     const rfFilterOptions = Object.keys(rfFilterMap).map(function (k) { return rfFilterMap[k]; }).filter(function (t) {
       return t && !t.deleted && (t.enabled || filterRoadTagId === t.id);
     });
@@ -2492,7 +2495,7 @@
     function renderIssueList() {
       listBox.textContent = "";
       const filtered = sortIssues(
-        filterIssues(data.issues, {
+        filterIssues(visibleIssues, {
           status: filterStatus,
           source: filterSource,
           tag: filterTag,
@@ -2505,7 +2508,7 @@
       );
 
       if (filtered.length === 0) {
-        const hasAny = data.issues.length > 0;
+        const hasAny = visibleIssues.length > 0;
         listBox.appendChild(
           App.UI.createEmptyState(
             !hasAny ? "暂无事件跟踪记录" : filterStatus === "未闭环" ? "当前已全部闭环" : "当前筛选条件下暂无记录",

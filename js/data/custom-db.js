@@ -3310,6 +3310,7 @@
     return true;
   }
   function savePatrolRouteRun(run) {
+    if (App.PiiGuard?.blockSensitiveWrite(run)) return null;
     var staged = run;
     var routeUI = App.PatrolRouteUI;
     if (run && typeof run === "object" && routeUI && typeof routeUI.repairPatrolRunEntries === "function") {

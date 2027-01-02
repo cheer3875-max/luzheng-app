@@ -28,32 +28,7 @@
         App.runSilentCasePiiPurge();
       }
       const data = App.getData();
-      const rawList = isSandbox
-        ? [
-            {
-              id: "sandbox_demo_comp_1",
-              shiftDate: "2027-01-02",
-              shiftKey: "morning",
-              plateNo: "粤A00001",
-              vehicleType: "小型轿车",
-              direction: "往甲方向",
-              stake: "K100+100",
-              partyName: "张三",
-              partyPhone: "13800138000",
-              partyIdNo: "440000199001010000",
-              partyAddress: "某某省某某市某某路1号",
-              postcode: "510000",
-              companyName: "某某运输有限公司",
-              items: [{ name: "波形护栏板", unit: "米", pricingType: "unit", unitPrice: 1000, quantity: 2, subtotal: 2000 }],
-              rawTotal: 2000,
-              adjustAmount: 0,
-              totalAmount: 2000,
-              claimStatus: "待索赔",
-              createdAt: Date.now(),
-              updatedAt: Date.now()
-            }
-          ]
-        : (data.compensations || []);
+      const rawList = App.PiiGuard?.filterVisibleRecords(data.compensations) || (data.compensations || []);
       const sorted = rawList.slice().sort(function (a, b) {
         return (b.createdAt || 0) - (a.createdAt || 0);
       });

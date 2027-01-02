@@ -398,7 +398,8 @@
     // 自动纠偏：
     // 1）未来日期（如明日）且无用户手动确认进场标记 → 强制恢复为「未进场」
     // 2）已过期日期（严格早于今天）且从未进场 → 自动归档为「不进场（已过期自动归档）」，不干扰今日施工与巡查路线
-    data.constructionSites.forEach(function (s) {
+    const visibleSites = App.PiiGuard?.filterVisibleRecords(data.constructionSites) || data.constructionSites;
+    visibleSites.forEach(function (s) {
       if (!s || typeof s !== "object") return;
       if (getConstructionArchiveState(s)) return;
       const state = getConstructionState(s);
@@ -1330,6 +1331,8 @@
         return;
       }
 
+      if (App.PiiGuard?.blockSensitiveWrite([existing, { title, schedule: scheduleInput.value,
+        contractor: contractorInput.value, lanes: lanesInput.value }])) return;
       const sites = getConstructionSites();
       const now = Date.now();
       const selectedTerm = termSelect.value || "短期";
@@ -1547,6 +1550,7 @@
         return;
       }
 
+      if (App.PiiGuard?.blockSensitiveWrite([site, noteInput.value])) return;
       if (!Array.isArray(site.relocationHistory)) {
         site.relocationHistory = [];
       }
@@ -1894,6 +1898,7 @@
       }
 
       const action = actionInput.value.trim();
+      if (App.PiiGuard?.blockSensitiveWrite([site, problem, action])) return;
       const resolvedNow = Boolean(fixedNowCb.checked);
       const ctx = getShiftCtx();
       const nowTimeStr = shortNow();
@@ -2815,7 +2820,8 @@
     if (siteFilter !== "ended") siteFilter = "active";
     const project = App.ProjectConfig;
     const scope = project?.getScopeFilter?.();
-    const rawAllSites = getConstructionSites().filter(function (site) {
+    const sites = getConstructionSites();
+    const rawAllSites = (App.PiiGuard?.filterVisibleRecords(sites) || sites).filter(function (site) {
       return site && !site.deleted && (!scope || !project.matchesScope ||
         project.matchesScope(site, scope, { includeAllSquads: !onlyMySquad }));
     });

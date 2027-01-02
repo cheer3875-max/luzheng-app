@@ -217,6 +217,7 @@
         progressInput.focus();
         return;
       }
+      if (App.PiiGuard?.blockSensitiveWrite([item, text])) return;
       const logs = normalizeProgressLogs(item.progressLogs);
       logs.push({
         id: App.Utils.generateId("prg"),
@@ -289,6 +290,7 @@
         textInput.focus();
         return;
       }
+      if (App.PiiGuard?.blockSensitiveWrite([item, nextText])) return;
       const logs = normalizeProgressLogs(item.progressLogs);
       item.progressLogs = logs.map(function (entry) {
         if (entry.id === targetEntry.id) {
