@@ -338,7 +338,7 @@ async function tests() {
 
 const scriptPaths = [
   "js/utils.js", "js/storage.js", "js/ui.js", "js/config/project-config.js", "js/data/custom-db.js", "js/modules/numeric-inputs.js",
-  "js/modules/patrol-route-planner.js", "js/modules/patrol-route-ui.js", "js/modules/vms-inspection.js", "js/modules/squad-settings.js",
+  "js/modules/patrol-route-planner.js", "js/patrol-engine.js", "js/modules/patrol-route-ui.js", "js/modules/vms-inspection.js", "js/modules/squad-settings.js",
   "js/modules/shift-vehicles.js", "js/modules/shift-stats.js"
 ];
 const changed = ["js/data/custom-db.js", "js/modules/squad-settings.js", "js/ui.js", "js/modules/patrol-route-ui.js", "js/modules/vms-inspection.js", "css/styles.css", "sw.js"];

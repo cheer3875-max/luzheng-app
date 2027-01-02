@@ -6,7 +6,7 @@ const vm = require("node:vm");
 const sources = [
   "js/utils.js", "js/ui.js", "js/storage.js", "js/config/project-config.js",
   "js/data/custom-db.js", "js/modules/numeric-inputs.js",
-  "js/modules/patrol-route-planner.js", "js/modules/patrol-route-ui.js"
+  "js/modules/patrol-route-planner.js", "js/patrol-engine.js", "js/modules/patrol-route-ui.js"
 ];
 const date = "2026-12-31";
 const start = date + "T23:45:00+08:00";
