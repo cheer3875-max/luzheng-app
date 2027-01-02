@@ -5,6 +5,8 @@ const { runBrowserTest } = require("./test-vms-export.cjs");
 async function verifyModal() {
   const app = window.LuzhengApp;
   const modal = app.Modules["quick-report"];
+  const patrol = app.PatrolRouteUI;
+  delete app.PatrolRouteUI;
   const state = { issues: [] };
   let copied;
   let commits = 0;
@@ -55,6 +57,22 @@ async function verifyModal() {
     return match;
   }
   function field(label) { return root().querySelector('[aria-label="' + label + '"]'); }
+  function contrast(foreground, background) {
+    function luminance(color) {
+      return color.match(/[\d.]+/g).slice(0, 3).map(Number).map(value => value / 255)
+        .map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4)
+        .reduce((sum, value, index) => sum + value * [.2126, .7152, .0722][index], 0);
+    }
+    const a = luminance(foreground);
+    const b = luminance(background);
+    return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+  }
+  function checkContrast(node, pseudo) {
+    const style = getComputedStyle(node);
+    const color = pseudo ? getComputedStyle(node, pseudo).color : style.color;
+    check(contrast(color, style.backgroundColor) >= 4.5,
+      "文本达到 AA 对比度：" + (node.getAttribute("aria-label") || node.textContent) + " " + color + " / " + style.backgroundColor);
+  }
   function setField(label, value) {
     const input = field(label);
     check(input, "缺少字段 " + label);
@@ -79,11 +97,46 @@ async function verifyModal() {
       check(content.scrollWidth <= content.clientWidth, theme + "弹窗无横向溢出");
       check(getComputedStyle(chipRow).flexWrap === "wrap", "车辆胶囊允许换行");
       check(button("测试车F").getBoundingClientRect().right <= chipRow.getBoundingClientRect().right + 1, "最右车辆胶囊完整");
+      const positionInput = field("自定义位置").getBoundingClientRect();
+      const savePosition = button("存为常用").getBoundingClientRect();
+      check(positionInput.top === savePosition.top && savePosition.height >= 44 &&
+        savePosition.right <= content.getBoundingClientRect().right, "自定义位置同行无溢出");
+      checkContrast(field("自定义位置"));
+      checkContrast(field("自定义位置"), "::placeholder");
+      checkContrast(button("存为常用"));
     }
   }
 
   open();
   check(button("4车道").getAttribute("aria-pressed") === "true", "项目配置默认四车道");
+  const positionGroup = () => group("车道 / 位置");
+  const positionLabels = () => [...positionGroup().querySelectorAll(".qr-lane-choice")].map(node => node.textContent);
+  equal(positionLabels().slice(0, 3), ["公路左侧", "公路右侧", "第一车道"], "默认位置先于车道");
+  const beforePosition = writes;
+  button("公路左侧", positionGroup()).click();
+  check(field("快发正文").value.includes("公路左侧处"), "单选左侧参与正文");
+  button("公路右侧", positionGroup()).click();
+  check(!field("快发正文").value.includes("公路左侧") && field("快发正文").value.includes("公路右侧处"), "左右侧互斥");
+  button("第一车道", positionGroup()).click();
+  setField("自定义位置", " 路肩边坡 ");
+  check(field("快发正文").value.includes("公路右侧、路肩边坡、第一车道处"), "位置、临时词和车道依序拼接");
+  setField("自定义位置", " 公路右侧、 ");
+  check(field("快发正文").value.includes("公路右侧、第一车道处"), "重复词和尾部分隔符去除");
+  await new Promise(resolve => setTimeout(resolve, 850));
+  equal(writes, beforePosition, "勾选及输入零写盘");
+  const positionMutations = [];
+  app.Sync = { notifyLocalMutation: key => positionMutations.push(key) };
+  setField("自定义位置", " 路肩边坡 ");
+  button("存为常用").click();
+  equal(positionMutations, ["custom-db"], "显式存词通知同步");
+  check(field("自定义位置").value === "" && button("路肩边坡", positionGroup()).getAttribute("aria-pressed") === "true", "存词后清空输入并选中");
+  const afterAdd = writes;
+  setField("自定义位置", "路肩边坡");
+  button("存为常用").click();
+  equal(writes, afterAdd, "重复存词零写盘");
+  button("关闭").click();
+  open();
+  equal(positionLabels().slice(0, 4), ["公路左侧", "公路右侧", "路肩边坡", "第一车道"], "重开后恢复位置库顺序");
   button("事故").click();
   equal([...group("伤亡与路产情况").querySelectorAll("button")].map(node => node.textContent),
     ["无人员伤亡，无路产损坏", "无人员伤亡，有路产损坏", "有人员受伤，已通知120"], "伤亡和路产选项互斥且无重复");
@@ -206,12 +259,109 @@ async function verifyModal() {
   equal(options(), ["第一车道", "应急车道"], "管理面板保存排序后刷新已打开的快发弹窗");
   check(app.CustomDB.saveDutyQuickSetting("lanes", [{ label: "第二车道", enabled: false }], scope), "保存全停用车道库");
   check(options().includes("第三车道"), "全停用回退默认");
+  button("关闭").click();
+  open();
+  equal(positionLabels().slice(0, 3), ["公路左侧", "公路右侧", "第一车道"], "旧车道词库在读取时补齐左右侧");
+
+  const range = "K100+500 至 K100+000";
+  const picked = patrol.validateStakeAgainstLeg(range, "up", null).suggestedDirection;
+  check(picked, "占位桩号区间触发方向核对");
+  const draftInput = setField("自定义位置", "待补录位置");
+  const baseText = field("快发正文").value;
+  function top() { return [...document.querySelectorAll(".modal-panel")].pop(); }
+  for (const choice of ["keep", "switch", "cancel", "escape"]) {
+    let currentDirection = "方向A";
+    let submitCount = 0;
+    const before = writes;
+    const result = patrol.confirmStakeLegGuard(range, "up", null, next => { currentDirection = next; })
+      .then(value => { if (value !== "cancel") submitCount++; return value; });
+    const reminder = top();
+    equal(reminder.querySelector(".modal-title").textContent, "桩号与方向核对", "提示标题");
+    reminder.parentElement.click();
+    check(top() === reminder, "遮罩不可关闭");
+    for (const theme of ["light", "dark"]) {
+      document.documentElement.dataset.theme = theme;
+      const left = button("仍按原方向", reminder).getBoundingClientRect();
+      const right = button("改用" + picked, reminder).getBoundingClientRect();
+      check(left.top === right.top && Math.abs(left.width - right.width) < 1 &&
+        left.height >= 44 && right.right <= innerWidth, "核对按钮单行等宽且至少 44px");
+      checkContrast(button("仍按原方向", reminder));
+      checkContrast(button("改用" + picked, reminder));
+    }
+    if (choice === "keep") button("仍按原方向", reminder).click();
+    if (choice === "switch") button("改用" + picked, reminder).click();
+    if (choice === "cancel") reminder.querySelector(".modal-close-btn").click();
+    if (choice === "escape") document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    equal(await result, choice === "escape" ? "cancel" : choice, "返回明确处理结果");
+    equal(currentDirection, choice === "switch" ? picked : "方向A", "只有主动切换才更新方向");
+    equal(submitCount, choice === "keep" || choice === "switch" ? 1 : 0, "仅允许放行选项继续提交");
+    equal(writes, before, "弹出和关闭核对提示零写盘");
+    equal(draftInput.value, "待补录位置", "原表单输入保留");
+    equal(field("快发正文").value, baseText, "原正文保留");
+  }
+  button("关闭").click();
+
+  squad = "位置兼容测试";
+  const legacyScope = app.ProjectConfig.getScopeFilter();
+  const raw = JSON.parse(localStorage.getItem(app.CustomDB.STORAGE_KEY));
+  raw.dutyQuickSettings.push({ ...legacyScope, kind: "positions", value: ["边坡A"], updatedAt: Date.now() });
+  localStorage.setItem(app.CustomDB.STORAGE_KEY, JSON.stringify(raw));
+  open();
+  equal(positionLabels().slice(0, 4), ["边坡A", "公路左侧", "公路右侧", "第一车道"], "旧位置库保序补齐左右侧");
+  button("管理位置词库").click();
+  const locationManager = top();
+  const locationRows = () => locationManager.querySelectorAll(".duty-lane-editor-row");
+  const renamed = locationRows()[0].querySelector("input");
+  renamed.value = "路肩A";
+  renamed.dispatchEvent(new Event("input", { bubbles: true }));
+  button("删除", locationRows()[1]).click();
+  button("↑", locationRows()[1]).click();
+  button("添加位置", locationManager).click();
+  const added = locationRows()[2].querySelector("input");
+  added.value = "边坡B";
+  added.dispatchEvent(new Event("input", { bubbles: true }));
+  button("保存词库", locationManager).click();
+  equal(positionLabels().slice(0, 4), ["公路右侧", "路肩A", "边坡B", "第一车道"], "新增、编辑、删除和排序即时更新");
+  button("关闭").click();
+  open();
+  equal(positionLabels().slice(0, 4), ["公路右侧", "路肩A", "边坡B", "第一车道"], "显式删除的默认词重开后不恢复");
+  button("关闭").click();
+
+  direction = ["方向A", picked];
+  app.PatrolRouteUI = {
+    confirmStakeLegGuard: (_stake, _direction, _context, apply) => patrol.confirmStakeLegGuard(range, "up", null, apply)
+  };
+  for (const choice of ["cancel", "keep", "switch"]) {
+    open();
+    setField("自定义位置", "待补录位置");
+    const before = commits;
+    const beforeReminder = writes;
+    button("复制并记入本班").click();
+    check(top() !== root(), "真实快报提交进入二次提醒");
+    if (choice === "cancel") {
+      top().querySelector(".modal-close-btn").click();
+      await Promise.resolve();
+      await Promise.resolve();
+      equal(commits, before, "关闭提醒不提交快报");
+      equal(writes, beforeReminder, "真实提交入口取消不写盘");
+      equal(field("自定义位置").value, "待补录位置", "取消保留自定义位置");
+      button("关闭").click();
+    } else {
+      button(choice === "keep" ? "仍按原方向" : "改用" + picked, top()).click();
+      for (let tick = 0; tick < 8; tick++) await Promise.resolve();
+      equal(commits, before + 1, "真实快报入口完成提交");
+      check(!root(), "提交成功后关闭");
+      const entry = JSON.parse(localStorage.getItem(historyKey))[0];
+      equal(entry.direction, choice === "keep" ? "方向A" : picked, "真实提交仅在选择切换时调整方向");
+      equal(entry.position, "待补录位置", "快报提交保存自定义位置");
+    }
+  }
 }
 
 async function main() {
   const scripts = ["js/utils.js", "js/storage.js", "js/ui.js", "js/data/custom-db.js",
-    "js/modules/numeric-inputs.js", "js/modules/quick-report.js"];
-  for (const file of ["js/modules/quick-report.js", "js/data/custom-db.js", "sw.js", __filename]) {
+    "js/modules/numeric-inputs.js", "js/modules/patrol-route-ui.js", "js/modules/quick-report.js"];
+  for (const file of ["js/modules/quick-report.js", "js/modules/patrol-route-ui.js", "js/modules/issues.js", "js/data/custom-db.js", "css/styles.css", "sw.js", __filename]) {
     const source = fs.readFileSync(file, "utf8");
     assert.ok(!source.includes("(?<" + "!") && !source.includes("(?<" + "="), file + " 含后行断言");
   }
@@ -220,7 +370,7 @@ async function main() {
     viewport: { width: 390, height: 844 }, extraHead: '<link rel="stylesheet" href="/css/styles.css">',
     body: '<div id="modal-root"></div>'
   });
-  console.log("PASS: 监控群快发多车、封控、单位与我方时效、人工正文、草稿、重发与终报、390×844 双主题");
+  console.log("PASS: 监控群快发位置词库、零写盘、方向核对三态、多车与封控、草稿及 390×844 双主题");
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -309,7 +309,8 @@
   }
 
   var DUTY_LANE_DEFAULTS = ["第一车道", "第二车道", "第三车道", "第四车道", "紧急停车带", "应急车道"];
-  var DUTY_SETTING_KINDS = ["lanes", "obstacle", "accident", "repair"];
+  var DUTY_ROADSIDE_POSITIONS = Object.freeze(["公路左侧", "公路右侧"]);
+  var DUTY_SETTING_KINDS = ["lanes", "positions", "obstacle", "accident", "repair"];
 
   function dutySettingKey(scope, kind) {
     if (!scope || DUTY_SETTING_KINDS.indexOf(kind) < 0 ||
@@ -327,8 +328,9 @@
       if (!key || !Number.isFinite(src.updatedAt) || src.updatedAt <= 0) return;
       var value = src.value;
       if (value !== null) {
-        if (src.kind === "lanes" && Array.isArray(value)) value = normalizeDutyLaneEntries(value).slice(0, 80);
-        else if (src.kind !== "lanes" && typeof value === "string" && value.trim()) value = value.slice(0, 4000);
+        var wordList = src.kind === "lanes" || src.kind === "positions";
+        if (wordList && Array.isArray(value)) value = normalizeDutyLaneEntries(value).slice(0, 80);
+        else if (!wordList && typeof value === "string" && value.trim()) value = value.slice(0, 4000);
         else return;
       }
       var current = map.get(key);
@@ -336,7 +338,8 @@
           (src.updatedAt === current.updatedAt && JSON.stringify(value) > JSON.stringify(current.value))) {
         map.set(key, {
           orgId: src.orgId, projectId: src.projectId, squadId: src.squadId,
-          kind: src.kind, value: value, updatedAt: src.updatedAt
+          kind: src.kind, value: value, updatedAt: src.updatedAt,
+          ...(src.kind === "positions" && src.positionDefaultsReviewed === true ? { positionDefaultsReviewed: true } : {})
         });
       }
     });
@@ -360,18 +363,32 @@
     }).find(function (row) { return dutySettingKey(row, row.kind) === key; });
   }
 
-  function getDutyLaneEntries(scope) {
-    var item = readDutyQuickSetting("lanes", scope);
-    var entries = item && item.value !== null ? item.value : DUTY_LANE_DEFAULTS;
-    return entries.map(function (row) {
+  function getDutyWordEntries(kind, scope) {
+    var item = readDutyQuickSetting(kind, scope);
+    var entries = item && item.value !== null ? item.value : (kind === "positions" ? DUTY_ROADSIDE_POSITIONS : DUTY_LANE_DEFAULTS);
+    var rows = entries.map(function (row) {
       return typeof row === "string" ? { label: row, enabled: true } : row;
     });
+    if (kind === "positions" && !item?.positionDefaultsReviewed) {
+      // 旧配置只补齐显示。显式保存后，以用户管理过的列表为准。
+      DUTY_ROADSIDE_POSITIONS.forEach(function (label) {
+        if (!rows.some(function (row) { return row.label === label; })) rows.push({ label: label, enabled: true });
+      });
+    }
+    return rows;
+  }
+
+  function getDutyLaneEntries(scope) {
+    return getDutyWordEntries("lanes", scope);
   }
 
   function getDutyQuickSetting(kind, scope) {
     if (kind === "lanes") {
       var enabled = getDutyLaneEntries(scope).filter(function (row) { return row.enabled; }).map(function (row) { return row.label; });
       return enabled.length ? enabled : DUTY_LANE_DEFAULTS.slice();
+    }
+    if (kind === "positions") {
+      return getDutyWordEntries(kind, scope).filter(function (row) { return row.enabled; }).map(function (row) { return row.label; });
     }
     var item = readDutyQuickSetting(kind, scope);
     return item ? item.value : null;
@@ -393,17 +410,34 @@
     var record = Object.assign({}, scope, {
       kind: kind, value: value, updatedAt: Math.max(Date.now(), previous ? previous.updatedAt + 1 : 1)
     });
+    if (kind === "positions") record.positionDefaultsReviewed = true;
     if (!mergeDutyQuickSettings([], [record]).length) return false;
     store.dutyQuickSettings = mergeDutyQuickSettings(store.dutyQuickSettings, [record]);
     var saved = Boolean(saveRawStore(store, { requireWrite: true, skipLegacyLists: true }));
-    if (saved && kind === "lanes") refreshOpenLanePanels();
+    if (saved && (kind === "lanes" || kind === "positions")) refreshOpenLanePanels();
     return saved;
   }
 
-  function openDutyLaneManager(scope, onSaved) {
+  /** 将常用位置添加到当前作用域，重复的启用词条直接复用。 */
+  function addDutyPosition(value, scope) {
+    var label = String(value || "").trim();
+    if (!label || label.length > 60) return false;
+    var rows = getDutyWordEntries("positions", scope);
+    var existing = rows.find(function (row) { return row.label === label; });
+    if (existing && existing.enabled) return true;
+    if (existing) existing.enabled = true;
+    else {
+      if (rows.length >= 80) return false;
+      rows.push({ label: label, enabled: true });
+    }
+    return saveDutyQuickSetting("positions", rows, scope);
+  }
+
+  function openDutyWordManager(kind, scope, onSaved) {
     var body = document.createElement("div");
     body.className = "section-stack";
-    var rows = getDutyLaneEntries(scope);
+    var rows = getDutyWordEntries(kind, scope);
+    var label = kind === "positions" ? "位置" : "车道";
     var list = document.createElement("div");
     list.className = "section-stack duty-lane-editor";
     body.appendChild(list);
@@ -423,7 +457,7 @@
         var name = document.createElement("input");
         name.className = "form-control";
         name.value = entry.label;
-        name.setAttribute("aria-label", "车道名称 " + (index + 1));
+        name.setAttribute("aria-label", label + "名称 " + (index + 1));
         name.addEventListener("input", function () { entry.label = name.value; });
         var toggle = document.createElement("label");
         var check = document.createElement("input");
@@ -444,26 +478,30 @@
         list.appendChild(row);
       });
     }
-    body.appendChild(action("添加车道", function () { rows.push({ label: "", enabled: true }); paint(); }));
+    body.appendChild(action("添加" + label, function () { rows.push({ label: "", enabled: true }); paint(); }));
     paint();
     var footer = document.createDocumentFragment();
     function addButton(label, style, getValue) {
       var btn = document.createElement("button");
       btn.type = "button"; btn.className = style; btn.textContent = label;
       btn.addEventListener("click", function () {
-        if (!saveDutyQuickSetting("lanes", getValue(), scope)) {
-          App.UI.showToast("车道词库保存失败，请检查存储或当前中队", "error");
+        if (!saveDutyQuickSetting(kind, getValue(), scope)) {
+          App.UI.showToast(label + "词库保存失败，请检查存储或当前中队", "error");
           return;
         }
         close();
         if (onSaved) onSaved();
-        App.UI.showToast("已保存车道词库", "info");
+        App.UI.showToast("已保存" + label + "词库", "info");
       });
       footer.appendChild(btn);
     }
     addButton("恢复默认", "btn btn-outline", function () { return null; });
     addButton("保存词库", "btn btn-primary", function () { return rows; });
-    var close = App.UI.openModal({ title: "管理车道词库", bodyEl: body, footerEl: footer });
+    var close = App.UI.openModal({ title: "管理" + label + "词库", bodyEl: body, footerEl: footer });
+  }
+
+  function openDutyLaneManager(scope, onSaved) {
+    openDutyWordManager("lanes", scope, onSaved);
   }
 
   function normalizeUserTables(rawTables) {
@@ -1566,6 +1604,14 @@
       openDutyLaneManager(App.ProjectConfig && App.ProjectConfig.getScopeFilter(), markMutated);
     });
     body.appendChild(laneManagerBtn);
+    var positionManagerBtn = document.createElement("button");
+    positionManagerBtn.type = "button";
+    positionManagerBtn.className = "btn btn-sm btn-outline";
+    positionManagerBtn.textContent = "管理位置词库";
+    positionManagerBtn.addEventListener("click", function () {
+      openDutyWordManager("positions", App.ProjectConfig && App.ProjectConfig.getScopeFilter(), markMutated);
+    });
+    body.appendChild(positionManagerBtn);
 
     // 搜索 + 导出/导入工具行
     var topBar = document.createElement("div");
@@ -3500,6 +3546,9 @@
     getDutyLaneEntries: getDutyLaneEntries,
     saveDutyQuickSetting: saveDutyQuickSetting,
     openDutyLaneManager: openDutyLaneManager,
+    openDutyPositionManager: function (scope) { openDutyWordManager("positions", scope); },
+    addDutyPosition: addDutyPosition,
+    DUTY_ROADSIDE_POSITIONS: DUTY_ROADSIDE_POSITIONS,
     deleteReportTemplate: deleteReportTemplate,
     restoreBuiltinTemplate: restoreBuiltinTemplate,
     moveReportTemplate: moveReportTemplate,

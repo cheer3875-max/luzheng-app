@@ -9,8 +9,15 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.169";
+  const APP_VERSION = "v2.6.171";
   const CHANGELOG = [
+    {
+      version: "v2.6.171",
+      date: "2027-01-02",
+      type: "patch",
+      major: false,
+      items: ["监控群快发支持公路左右侧和自定义位置，补录时可保留原方向继续提交。"]
+    },
     {
       version: "v2.6.169",
       date: "2027-01-02",

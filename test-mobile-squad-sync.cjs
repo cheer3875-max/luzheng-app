@@ -334,7 +334,7 @@ async function tests() {
   const order = ["应急车道", "第三车道", "第二车道", "第一车道"];
   check(db.saveDutyQuickSetting("lanes", order, scope), "保存非默认车道库");
   const namesOf = label => [...laneGroup(label).querySelectorAll(".qr-lane-choice")].map(node => node.textContent);
-  same(namesOf("车道 / 位置"), order, "打开中的基础车道即时换序");
+  same(namesOf("车道 / 位置"), ["公路左侧", "公路右侧", ...order], "位置在前，打开中的基础车道即时换序");
   same(namesOf("封闭 / 占用车道"), [...order, "主线全封闭"], "封闭组保持顺序并在末尾补全封闭");
   same(namesOf("可通行车道"), order, "可通行组保持顺序");
   lane("第一车道", "封闭 / 占用车道").click();

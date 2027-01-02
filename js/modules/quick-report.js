@@ -1770,7 +1770,9 @@
     let dirVal = (pre && pre.direction && dirs.indexOf(pre.direction) !== -1)
       ? pre.direction
       : (inheritedDir || dirs[0] || "广州方向");
-    let posVal = "中分带";
+    let defaultPosition = "";
+    const selectedPositions = new Set();
+    let customPosition = "";
     let sendType = (pre && pre.sendType) || "obstacle"; // "obstacle" | "brokenVehicle" | "accidentInit" | "accidentEnd" | "pedestrian" | "parking" | "bridge"
     let qtyVal = 1;
     let manualEdited = false;
@@ -1962,7 +1964,36 @@
     // 4. 车道 / 位置胶囊
     const posChipRow = document.createElement("div");
     posChipRow.className = "qr-lane-options";
-    host.appendChild(App.UI.createFormGroup("车道 / 位置", posChipRow));
+    const positionGroup = App.UI.createFormGroup("车道 / 位置", posChipRow);
+    positionGroup.setAttribute("data-monitor-position", "");
+    const positionRow = document.createElement("div");
+    positionRow.className = "qr-custom-position";
+    const positionInput = document.createElement("input");
+    positionInput.type = "text";
+    positionInput.className = "form-control";
+    positionInput.maxLength = 60;
+    positionInput.placeholder = "自定义位置（如中分带、路肩边坡）";
+    positionInput.setAttribute("aria-label", "自定义位置");
+    const savePosition = makeMonitorButton("存为常用", function () {
+      const word = customPosition.trim();
+      if (!word || !App.CustomDB?.addDutyPosition?.(word, laneScope)) {
+        App.UI.showToast("位置保存失败，请检查词库或当前配置", "error");
+        return;
+      }
+      selectPosition(word);
+      customPosition = "";
+      positionInput.value = "";
+      savePosition.disabled = true;
+      paintPositions();
+      refreshMonitorText();
+    });
+    savePosition.disabled = true;
+    positionRow.append(positionInput, savePosition);
+    positionGroup.appendChild(positionRow);
+    if (typeof App.CustomDB?.openDutyPositionManager === "function") {
+      positionGroup.appendChild(makeMonitorButton("管理位置词库", () => App.CustomDB.openDutyPositionManager(laneScope)));
+    }
+    host.appendChild(positionGroup);
 
     // 5A. 清障 / 行人 / 违停 / 桥涵 专属区（物品名称 + 对应类型胶囊 + 数量）
     const simpleWrap = document.createElement("div");
@@ -2285,7 +2316,11 @@
 
     function refreshLaneLibrary() {
       const next = readLaneOrder();
-      if (JSON.stringify(next) === JSON.stringify(laneOrder)) return;
+      if (JSON.stringify(next) === JSON.stringify(laneOrder)) {
+        paintPositions();
+        refreshMonitorText();
+        return;
+      }
       laneOrder = next;
       setLanes({}, false);
     }
@@ -2449,7 +2484,7 @@
         时间: tCn,
         方向: dirVal,
         桩号: normStake || "相关路段",
-        车道: posVal || "紧急停车带",
+        车道: positionText() || "紧急停车带",
         车牌: cleanPlate,
         车型: vehicleTypeVal,
         物品: itemIn.value.trim() || "障碍物",
@@ -2478,7 +2513,8 @@
       const unitPhrase = v.联动 ? (v.联动 + "在场") : "";
 
       if (sendType === "obstacle") {
-        const posStr = posVal ? (posVal + "处") : "路面";
+        const position = positionText();
+        const posStr = position ? (position.endsWith("处") ? position : position + "处") : "路面";
         if (disposalVal === "通知养护清理") {
           return v.时间 + "巡查至" + loc + "发现" + posStr + v.物品 + v.数量 + "处，已做好安全警示并" + (v.联动 ? "通知" + v.联动 : "通知养护单位") + "前往清理。";
         }
@@ -2516,11 +2552,11 @@
       }
 
       if (sendType === "pedestrian") {
-        return v.时间 + "巡查至" + loc + (posVal || "") + "发现并安全劝离行人" + v.数量 + "名，现场交通正常。";
+        return v.时间 + "巡查至" + loc + positionText() + "发现并安全劝离行人" + v.数量 + "名，现场交通正常。";
       }
 
       if (sendType === "parking") {
-        return v.时间 + "巡查至" + loc + (posVal || "") + "劝离违停车辆" + v.数量 + "辆，现场交通正常。";
+        return v.时间 + "巡查至" + loc + positionText() + "劝离违停车辆" + v.数量 + "辆，现场交通正常。";
       }
 
       if (sendType.indexOf("diseaseRepair") === 0) {
@@ -2541,7 +2577,11 @@
       const st = SEND_TYPES.find(function (x) { return x.key === typeKey; }) || SEND_TYPES[0];
       sendType = st.key;
       activeTplId = "";
-      posVal = st.defaultPos;
+      defaultPosition = st.defaultPos;
+      selectedPositions.clear();
+      customPosition = "";
+      positionInput.value = "";
+      savePosition.disabled = true;
       if (st.key === "obstacle" || st.key === "pedestrian" || st.key === "parking" || st.key === "bridge" || st.key.indexOf("diseaseRepair") === 0 || st.key.indexOf("custom_") === 0) {
         itemIn.value = st.defaultItem;
       }
@@ -2551,7 +2591,8 @@
 
     function snapshot() {
       return {
-        mode: "monitor", sendType, direction: dirVal, position: posVal, stake: stakeIn.value,
+        mode: "monitor", sendType, direction: dirVal, position: positionText(), stake: stakeIn.value,
+        positionSelections: Array.from(selectedPositions), customPosition, defaultPosition,
         time: timeIn.value, qty: qtyVal, activeTplId, item: itemIn.value, plate: plateIn.value,
         vehicleType: vehicleTypeVal, faultReason: faultReasonVal, peopleCount: peopleCountIn.value,
         peopleStatus: peopleStatusVal, accidentImpact: accidentImpactVal, disposal: disposalVal, bridgeStatus: bridgeStatusVal,
@@ -2579,7 +2620,16 @@
       if (targetType && !SEND_TYPES.some(t => t.key === targetType) && PRESET_TYPE_MAP[targetType]) SEND_TYPES.push(PRESET_TYPE_MAP[targetType]);
       applyTypeDefaults(targetType);
       if (dirs.includes(state.direction)) dirVal = state.direction;
-      if (typeof state.position === "string") posVal = state.position;
+      if (Array.isArray(state.positionSelections)) {
+        state.positionSelections.forEach(selectPosition);
+        defaultPosition = state.defaultPosition || "";
+        customPosition = typeof state.customPosition === "string" ? state.customPosition : "";
+        positionInput.value = customPosition;
+        savePosition.disabled = !customPosition;
+      } else if (typeof state.position === "string") {
+        defaultPosition = "";
+        splitPosition(state.position).forEach(selectPosition);
+      }
       stakeIn.value = state.stake || "";
       timeIn.value = terminal ? nowHHMM() : normalizeMonitorTime(state.time) || nowHHMM();
       qtyVal = Number(state.qty) || 1;
@@ -2624,7 +2674,7 @@
       const lane = vars.车道管控;
       const units = timelineSnapshot();
       const delta = {
-        key: JSON.stringify([sendType, activeTplId, posVal, dirVal, vars.桩号, vars.时间, vars.车牌, vars.车型,
+        key: JSON.stringify([sendType, activeTplId, positionText(), dirVal, vars.桩号, vars.时间, vars.车牌, vars.车型,
           vars.物品, vars.数量, vars.原因, vars.人员, vars.处置, accidentImpactVal, bridgeStatusVal]),
         base: base, lane: lane, units: units,
         timings: responseActions.read()
@@ -2669,16 +2719,52 @@
       statHintBar.textContent = "点「复制并记入本班」将同步：" + meta.statDesc.replace("+N", "+" + Math.max(1, Number(qtyVal) || 1));
     }
 
+    function splitPosition(value) {
+      return value.split(/[、，,；;。]+/).map(word => word.trim()).filter(Boolean);
+    }
+
+    function locationWords() {
+      return App.CustomDB?.getDutyQuickSetting?.("positions", laneScope) || [];
+    }
+
+    function positionLaneWords() {
+      return availableLaneOptions(laneOrder, laneControl.laneCount).map(option => option.label);
+    }
+
+    function selectPosition(word) {
+      defaultPosition = "";
+      const sides = App.CustomDB?.DUTY_ROADSIDE_POSITIONS || [];
+      if (sides.includes(word)) sides.forEach(side => selectedPositions.delete(side));
+      selectedPositions.add(word);
+    }
+
+    /** 词库顺序优先，同名位置只拼接一次，临时文字排在车道前。 */
+    function positionText() {
+      const typed = splitPosition(customPosition);
+      const selected = Array.from(selectedPositions).flatMap(splitPosition);
+      const words = new Set(selected.concat(typed));
+      const lanes = positionLaneWords();
+      const sides = App.CustomDB?.DUTY_ROADSIDE_POSITIONS || [];
+      const side = selected.find(word => sides.includes(word)) || typed.find(word => sides.includes(word));
+      if (side) sides.forEach(word => { if (word !== side) words.delete(word); });
+      const extra = typed.concat(selected).filter(word => !lanes.includes(word));
+      return Array.from(new Set(locationWords().flatMap(splitPosition).concat(extra, lanes)))
+        .filter(word => words.has(word)).join("、") || defaultPosition || "";
+    }
+
     function paintPositions() {
       posChipRow.textContent = "";
-      availableLaneOptions(laneOrder, laneControl.laneCount).forEach(option => {
-        const value = option.label;
-        const button = makeMonitorButton(option.label, () => {
-          posVal = posVal === value ? "" : value;
+      const values = new Set(locationWords().concat(positionLaneWords()));
+      values.forEach(value => {
+        const button = makeMonitorButton(value, () => {
+          if (selectedPositions.has(value) || defaultPosition === value) {
+            selectedPositions.delete(value);
+            defaultPosition = "";
+          } else selectPosition(value);
           paintPositions();
           refreshMonitorText();
         });
-        paintLaneButton(button, posVal === value);
+        paintLaneButton(button, selectedPositions.has(value) || defaultPosition === value);
         posChipRow.appendChild(button);
       });
     }
@@ -2969,6 +3055,11 @@
     [stakeIn, timeIn, itemIn, peopleCountIn].forEach(function (el) {
       bindImeSafePlateInputEvent(el, refreshMonitorText);
     });
+    bindImeSafePlateInputEvent(positionInput, function () {
+      customPosition = positionInput.value.trim();
+      savePosition.disabled = splitPosition(customPosition).length === 0;
+      refreshMonitorText();
+    });
 
     function bindImeSafePlateInputEvent(el, update) {
       let composing = false;
@@ -3004,7 +3095,7 @@
           isTrack: meta.isTrack,
           direction: dirVal,
           stake: normStake,
-          position: posVal,
+          position: positionText(),
           plate: cleanPlate,
           vehicleType: vehicleTypeVal,
           rescuePlate: rescuePlates.join("、"),
@@ -3341,9 +3432,10 @@
     let draftSignature = JSON.stringify(captureDraft());
     let pendingDraft = null;
     let draftTimer;
+    let checkingStake = false;
     function flushDraft() {
       clearTimeout(draftTimer);
-      if (!pendingDraft) return;
+      if (checkingStake || !pendingDraft) return;
       persistMonitorDraft(draftKey, pendingDraft);
       pendingDraft = null;
     }
@@ -3360,16 +3452,17 @@
     }));
     let composingInput = false;
     body.addEventListener("compositionstart", () => { composingInput = true; });
-    body.addEventListener("compositionend", () => { composingInput = false; saveDraftOnInteraction(); });
+    body.addEventListener("compositionend", event => { composingInput = false; saveDraftOnInteraction(event); });
     function saveDraftOnInteraction(event) {
-      if (composingInput || (event && event.isComposing)) return;
+      if (checkingStake || composingInput || event?.isComposing ||
+          event?.composedPath?.().some(node => node.hasAttribute?.("data-monitor-position"))) return;
       const draft = captureDraft();
       const signature = JSON.stringify(draft);
       if (signature === draftSignature) return;
       draftSignature = signature;
       pendingDraft = draft;
       clearTimeout(draftTimer);
-      if (!event || event.type === "input") draftTimer = setTimeout(flushDraft, 800);
+      if (!event || event.type === "input" || event.type === "compositionend") draftTimer = setTimeout(flushDraft, 800);
       else flushDraft();
     }
     ["input", "change", "click"].forEach(type => body.addEventListener(type, saveDraftOnInteraction));
@@ -3529,12 +3622,17 @@
           });
         };
         if (App.PatrolRouteUI && typeof App.PatrolRouteUI.confirmStakeLegGuard === "function") {
+          if (checkingStake) return;
+          checkingStake = true;
           App.PatrolRouteUI.confirmStakeLegGuard(
             payloadPreview.stake,
             payloadPreview.direction,
             undefined,
             function (nextDir) { monitorCtrl.setDirection(nextDir); }
-          ).then(function (ok) { if (ok) proceedMonitorSubmit(); });
+          ).then(function (choice) {
+            checkingStake = false;
+            if (choice === "keep" || choice === "switch") proceedMonitorSubmit();
+          });
           return;
         }
         proceedMonitorSubmit();

@@ -1388,30 +1388,51 @@
     return refresh;
   }
 
+  /** 返回本次提交的处理结果，只有主动切换时才同步建议方向。 */
   function confirmStakeLegGuard(stakeInput, selectedDir, patrolCtx, onApplyDirection, options) {
     var ctx = patrolCtx !== undefined ? patrolCtx : deriveCurrentPatrolContext();
     var res = validateStakeAgainstLeg(stakeInput, selectedDir, ctx, options);
-    if (res.ok || !App.UI || typeof App.UI.confirmDialog !== "function") {
-      return Promise.resolve(true);
+    if (res.ok || !App.UI) {
+      return Promise.resolve("keep");
     }
     if ((res.code === "behind_prev" || res.code === "direction_conflict") && res.suggestedDirection) {
-      return App.UI.confirmDialog(
-        "桩号与方向核对",
-        res.message,
-        { confirmText: "改用" + res.suggestedDirection, cancelText: "返回修改" }
-      ).then(function (switchDir) {
-        if (switchDir) {
-          if (typeof onApplyDirection === "function") onApplyDirection(res.suggestedDirection);
-          return true;
-        }
-        return false;
+      return new Promise(function (resolve) {
+        var choice = "cancel";
+        var body = document.createElement("div");
+        body.className = "section-stack stake-direction-note";
+        var message = document.createElement("div");
+        message.textContent = res.message;
+        var hint = document.createElement("div");
+        hint.textContent = "若为补录此前经过路段的记录，可选择「仍按原方向」继续。";
+        body.append(message, hint);
+        var actions = document.createElement("div");
+        actions.className = "stake-direction-actions";
+        [["仍按原方向", "btn-outline", "keep"], ["改用" + res.suggestedDirection, "btn-primary", "switch"]].forEach(function (item) {
+          var button = document.createElement("button");
+          button.type = "button";
+          button.className = "btn " + item[1];
+          button.textContent = item[0];
+          button.addEventListener("click", function () {
+            choice = item[2];
+            close();
+          });
+          actions.appendChild(button);
+        });
+        var close = App.UI.openModal({
+          title: "桩号与方向核对", bodyEl: body, footerEl: actions, closeOnBackdrop: false,
+          onClose: function () { resolve(choice); }
+        });
+      }).then(function (choice) {
+        if (choice === "switch" && typeof onApplyDirection === "function") onApplyDirection(res.suggestedDirection);
+        return choice;
       });
     }
+    if (typeof App.UI.confirmDialog !== "function") return Promise.resolve("keep");
     return App.UI.confirmDialog(
       "桩号边界提醒",
       res.message,
       { confirmText: "确认无误继续保存", cancelText: "返回修改" }
-    );
+    ).then(function (confirmed) { return confirmed ? "keep" : "cancel"; });
   }
 
   function getStationRuleSafe(name, nodeType, run) {

@@ -10891,6 +10891,55 @@ button.qr-lane-choice:disabled {
   gap: 6px;
 }
 
+.qr-custom-position,
+.stake-direction-actions {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.qr-custom-position {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.stake-direction-actions {
+  flex: 1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.qr-custom-position > input,
+.qr-custom-position > button,
+.stake-direction-actions > button {
+  min-width: 0;
+  min-height: 44px;
+}
+.qr-custom-position > input {
+  width: 100%;
+  font-size: 16px;
+}
+.qr-custom-position > input::placeholder {
+  color: var(--text-sub);
+  opacity: 1;
+}
+.qr-custom-position > button,
+.stake-direction-actions > button {
+  padding-inline: 4px;
+  white-space: nowrap;
+}
+.qr-custom-position > .form-control,
+.qr-custom-position > .btn,
+.stake-direction-actions > .btn {
+  transition-property: border-color, box-shadow, transform;
+}
+.stake-direction-note,
+.stake-direction-actions > .btn-outline,
+.qr-custom-position > .form-control,
+.qr-custom-position > .btn {
+  color: var(--text-main);
+  background: var(--bg-card);
+}
+.stake-direction-actions > .btn-primary {
+  background: #1d4ed8;
+  color: #fff;
+}
+
 .ms-workspace .ms-incidents-summary {
   display: list-item;
   cursor: pointer;

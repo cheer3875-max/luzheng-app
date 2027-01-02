@@ -1826,7 +1826,9 @@
                 descInput.value = nextDir + " " + curTxt;
               }
             }
-          ).then(function (ok) { if (ok) proceedSaveIssue(); });
+          ).then(function (choice) {
+            if (choice === "keep" || choice === "switch") proceedSaveIssue();
+          });
           return;
         }
       }
