@@ -12093,3 +12093,291 @@ body::before,
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
+
+/* ==================== U2「固定工作」页去 AI 味精修（方案 H 液态玻璃） ==================== */
+
+/* 1. 顶层（外业清单 / 建控区 / 桥下空间）保留液态玻璃分段轨 */
+#main-content > .section-stack > .sub-tabs.sub-tabs-3,
+[data-theme="dark"] #main-content > .section-stack > .sub-tabs.sub-tabs-3 {
+  background-color: var(--lz-glass-bg);
+  -webkit-backdrop-filter: var(--lz-glass-blur);
+  backdrop-filter: var(--lz-glass-blur);
+  border: 1px solid var(--lz-glass-border);
+  border-radius: var(--lz-radius-pill);
+  padding: 3px;
+  box-shadow: inset 0 1px 0 var(--lz-glass-highlight), var(--lz-shadow-glass);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  #main-content > .section-stack > .sub-tabs.sub-tabs-3,
+  [data-theme="dark"] #main-content > .section-stack > .sub-tabs.sub-tabs-3 {
+    background-color: var(--lz-glass-bg-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* 次层（必盯 / 交办 / 周期 / 参考）改为无外框纯文字 Tab + 选中底部 2px 强调线 */
+.routine-view-tabs-4,
+[data-theme="dark"] .routine-view-tabs-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+  padding: 0;
+  margin-bottom: 8px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--lz-border);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.routine-view-tab-btn,
+[data-theme="dark"] .routine-view-tab-btn {
+  min-height: 36px;
+  height: 36px;
+  padding: 0 4px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--lz-text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: none;
+  margin-bottom: -1px;
+}
+
+.routine-view-tab-btn.is-active,
+[data-theme="dark"] .routine-view-tab-btn.is-active {
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid var(--lz-primary);
+  color: var(--lz-primary);
+  font-weight: 700;
+  box-shadow: none;
+}
+
+/* 2. 去掉顶部统计外框与彩底胶囊，改为无框小圆点状态 + 右侧简洁按钮 */
+.routine-radar-bar.routine-radar-compact,
+[data-theme="dark"] .routine-radar-bar.routine-radar-compact {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 2px 0 4px;
+  margin-bottom: 4px;
+  box-shadow: none;
+  gap: 8px;
+}
+
+.routine-radar-bar.routine-radar-compact .routine-radar-pills {
+  gap: 10px;
+  align-items: center;
+}
+
+.routine-radar-bar.routine-radar-compact .routine-radar-pill,
+[data-theme="dark"] .routine-radar-bar.routine-radar-compact .routine-radar-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 2px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--lz-text-secondary);
+}
+
+.routine-radar-bar.routine-radar-compact .routine-radar-pill::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.routine-radar-bar.routine-radar-compact .routine-radar-pill.is-red,
+[data-theme="dark"] .routine-radar-bar.routine-radar-compact .routine-radar-pill.is-red {
+  color: var(--lz-danger);
+  background: transparent;
+  border-color: transparent;
+}
+
+.routine-radar-bar.routine-radar-compact .routine-radar-pill.is-orange,
+[data-theme="dark"] .routine-radar-bar.routine-radar-compact .routine-radar-pill.is-orange {
+  color: var(--lz-warning);
+  background: transparent;
+  border-color: transparent;
+}
+
+.routine-radar-bar.routine-radar-compact .routine-radar-pill.is-active,
+[data-theme="dark"] .routine-radar-bar.routine-radar-compact .routine-radar-pill.is-active {
+  background: transparent;
+  box-shadow: none;
+  border-bottom-color: currentColor;
+}
+
+.routine-radar-bar.routine-radar-compact .routine-radar-pill.is-zero,
+[data-theme="dark"] .routine-radar-bar.routine-radar-compact .routine-radar-pill.is-zero {
+  opacity: 0.55;
+}
+
+.routine-compact-op-btn {
+  border-radius: 8px !important;
+}
+
+/* 3. 收紧快查入口与班组筛选按钮高度、圆角克制 */
+.routine-quick-grid {
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.routine-quick-entry-btn,
+[data-theme="dark"] .routine-quick-entry-btn {
+  height: 34px;
+  min-height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--lz-border);
+  background: var(--lz-surface);
+  color: var(--lz-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.routine-team-bar {
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.routine-team-btn,
+[data-theme="dark"] .routine-team-btn {
+  height: 32px;
+  min-height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--lz-border);
+  background: transparent;
+  color: var(--lz-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.routine-team-btn.is-active,
+[data-theme="dark"] .routine-team-btn.is-active {
+  border-color: var(--lz-primary);
+  background: var(--lz-primary);
+  color: var(--lz-on-primary);
+}
+
+/* 4. 列表卡片去彩框胶囊（序号、副文本、6px 圆点状态、底部留白） */
+.routine-item,
+[data-theme="dark"] .routine-item {
+  border-radius: 12px;
+  border: 1px solid var(--lz-border);
+  background: var(--lz-surface);
+  box-shadow: none;
+}
+
+.routine-item:last-child {
+  margin-bottom: 24px;
+}
+
+.routine-order-num,
+[data-theme="dark"] .routine-order-num {
+  background: transparent;
+  border: none;
+  padding: 0;
+  min-width: auto;
+  color: var(--lz-text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.routine-note-tag,
+[data-theme="dark"] .routine-note-tag {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  color: var(--lz-text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.routine-item .badge,
+[data-theme="dark"] .routine-item .badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  padding: 1px 0;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.routine-item .badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.routine-ms-row {
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.routine-ms-pill,
+[data-theme="dark"] .routine-ms-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--lz-border);
+  background: transparent;
+  color: var(--lz-text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.routine-ms-pill::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.routine-ms-pill.is-overdue,
+[data-theme="dark"] .routine-ms-pill.is-overdue {
+  border-color: var(--lz-border);
+  background: transparent;
+  color: var(--lz-danger);
+}
+
+.routine-ms-pill.is-soon,
+[data-theme="dark"] .routine-ms-pill.is-soon {
+  border-color: var(--lz-border);
+  background: transparent;
+  color: var(--lz-warning);
+}
+
+.routine-ms-pill.is-done,
+[data-theme="dark"] .routine-ms-pill.is-done {
+  color: var(--lz-text-muted);
+  opacity: 0.65;
+}
