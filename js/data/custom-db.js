@@ -2973,6 +2973,8 @@
       ? raw.nodes.filter(function (n) { return n && typeof n === "object"; }).map(function (n, idx) {
           return {
             nodeId: String(n.nodeId || ("n_" + idx)).trim(),
+            lineCode: String(n.lineCode || "").trim(),
+            stopKey: String(n.stopKey || "").trim(),
             name: String(n.name || "").trim(),
             nodeType: String(n.nodeType || "toll_gate").trim(),
             allowUturn: Boolean(n.allowUturn),
@@ -3011,6 +3013,8 @@
           return {
             entryId: String(e.entryId || ("e_" + idx)).trim(),
             nodeId: String(e.nodeId || "").trim(),
+            lineCode: String(e.lineCode || "").trim(),
+            stopKey: String(e.stopKey || "").trim(),
             origOrder: isFinite(Number(e.origOrder)) ? Number(e.origOrder) : idx,
             isTempStop: Boolean(e.isTempStop),
             uturnStake: normalizeStoredTurnStake(e) || undefined,
@@ -3019,6 +3023,7 @@
             relocatedFromSkip: Boolean(e.relocatedFromSkip),
             recheckBadge: typeof e.recheckBadge === "string" ? e.recheckBadge : "",
             entryType: entryType,
+            baseRole: entryType === "base" ? String(e.baseRole || "").trim() : "",
             name: String(e.name || "").trim(),
             arrivedAt: String(e.arrivedAt || "").trim(),
             leftAt: String(e.leftAt || "").trim(),
@@ -3078,6 +3083,7 @@
       status: raw.status === "finished" ? "finished" : "active",
       startedAt: String(raw.startedAt || "").trim(),
       finishedAt: String(raw.finishedAt || "").trim(),
+      requiredStopKeys: Array.isArray(raw.requiredStopKeys) ? raw.requiredStopKeys.filter(Boolean).map(String) : [],
       entries: entries,
       collapsedConstructionIds: Array.isArray(raw.collapsedConstructionIds) ? raw.collapsedConstructionIds.map(String) : [],
       handoverItems: handoverItems,

@@ -1668,7 +1668,11 @@
         });
       });
     }
-    const current = stops.find(function (node) { return node && node.name === last.name; });
+    const stopKey = o.stopKey || function (node) { return node.nodeType + "|" + node.name; };
+    const currentKey = stopKey(last);
+    const current = stops.find(function (node) {
+      return node && (stopKey(node) === currentKey || (!o.stopKey && node.name === last.name));
+    });
     const direction = resolveDirection(last.outgoingDirection || last.direction);
     const anchored = Number.isFinite(o.anchorStakeM);
     const currentStake = anchored ? o.anchorStakeM : (o.resolveStake(last) ?? (current ? o.resolveStake(current) : null));
@@ -1678,12 +1682,32 @@
     const seen = new Set();
     const candidates = stops.filter(function (node) {
       if (!node || !node.name || !["toll_gate", "service_area"].includes(node.nodeType)) return false;
-      const key = node.nodeType + "|" + node.name;
+      const key = stopKey(node);
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     }).map(function (node) { return { node, stake: o.resolveStake(node) }; })
       .filter(function (item) { return Number.isFinite(item.stake); });
+    const segments = Array.isArray(o.segments) ? o.segments : [];
+    function locate(stake, lineCode) {
+      let position = null;
+      for (const [index, segment] of segments.entries()) {
+        if (segment && Number.isFinite(segment.startM) && Number.isFinite(segment.endM) &&
+          (!lineCode || !segment.lineCode || segment.lineCode === lineCode) &&
+          stake >= Math.min(segment.startM, segment.endM) && stake <= Math.max(segment.startM, segment.endM)) {
+          if (position && segments[position.index].lineCode !== segment.lineCode) return null;
+          if (!position) position = { index, offset: Math.abs(stake - segment.startM) };
+        }
+      }
+      return position;
+    }
+    const currentPosition = locate(currentStake, last.lineCode || (current && current.lineCode));
+    candidates.forEach(function (item) { item.position = locate(item.stake, item.node.lineCode); });
+    if (!currentPosition && candidates.some(function (item) { return item.position; })) return null;
+    // 有分段坐标时沿 segments[] 推进。旧模板缺少分段坐标时按模板桩号排序。
+    function comparePositions(a, b) {
+      return a.index - b.index || a.offset - b.offset;
+    }
     const ordered = Array.isArray(o.orderedNodes) ? o.orderedNodes : stops;
     const deltas = new Map(directions.map(function (dir) { return [dir, 0]; }));
     let previous = null;
@@ -1717,13 +1741,16 @@
     if (!anchored && !missing.length) return null;
 
     function ahead(dir, includeBaseNeighbor) {
-      const step = stakeDirection(dir);
+      const step = currentPosition ? (dir === directions[0] ? 1 : -1) : stakeDirection(dir);
       if (!step) return [];
       return candidates.filter(function (item) {
-        if (item.node.name === last.name ||
+        if (item.node === current || (currentPosition && !item.position) ||
             (item.node.nodeType === "service_area" && resolveDirection(item.node.outDirection || item.node.direction) !== dir)) return false;
-        return (item.stake - currentStake) * step > 0 || (includeBaseNeighbor && item.stake === currentStake);
-      }).sort(function (a, b) { return (a.stake - b.stake) * step; });
+        const delta = currentPosition ? comparePositions(item.position, currentPosition) : item.stake - currentStake;
+        return delta * step > 0 || (includeBaseNeighbor && delta === 0);
+      }).sort(function (a, b) {
+        return (currentPosition ? comparePositions(a.position, b.position) : a.stake - b.stake) * step;
+      });
     }
 
     function buildQueue(list, dir, turnedBack) {
@@ -1731,31 +1758,30 @@
       const remaining = new Set(missing);
       const queue = [];
       for (const item of list) {
-        remaining.delete(item);
-        const didUturn = canTurn(item.node) && item === list[list.length - 1];
-        queue.push({
-          node: item.node, direction: (didUturn ? other : dir).label,
-          didUturn: Boolean(didUturn), turnedBack: Boolean(turnedBack && queue.length === 0)
-        });
+        const needed = remaining.delete(item);
+        const terminal = canTurn(item.node);
+        const didUturn = terminal && (o.forwardOnly || item === list[list.length - 1]);
+        if (needed || didUturn || anchored || !o.forwardOnly || o.includeVisited) {
+          queue.push({
+            node: item.node, direction: (didUturn ? other : dir).label,
+            didUturn: Boolean(didUturn), turnedBack: Boolean(turnedBack && queue.length === 0)
+          });
+        }
         if (didUturn || (!anchored && remaining.size === 0)) break;
       }
       return queue;
     }
 
-    const forward = ahead(direction, !anchored && last.entryType === "base");
-    if (anchored) {
-      return { queue: buildQueue(forward, direction, false), reverseStops: [], reverseDirection: opposite.label, stakeDir: stakeDirection(direction) };
-    }
-    // 已经掉头的打卡以离站方向排序。未掉头的端点没有前向站时，改排反向站。
-    if (!forward.length && current && canTurn(current)) {
+    const forward = ahead(direction, last.entryType === "base");
+    // 仅显式续巡允许在端点折返，自动推进始终使用当前离站方向。
+    if (!o.forwardOnly && !anchored && !forward.length && current && canTurn(current)) {
       return { queue: buildQueue(ahead(opposite, false), opposite, true), reverseStops: [], reverseDirection: opposite.label };
     }
     const queue = buildQueue(forward, direction, false);
     const hasForwardMissing = forward.some(function (item) { return o.isRequired(item.node); });
+    const reverse = new Set(ahead(opposite, false));
     const reverseStops = hasForwardMissing ? [] : missing.filter(function (item) {
-      return item.node.nodeType === "service_area"
-        ? resolveDirection(item.node.outDirection || item.node.direction) === opposite
-        : (item.stake - currentStake) * stakeDirection(direction) < 0;
+      return reverse.has(item);
     }).map(function (item) { return item.node.name; });
     return { queue, reverseStops, reverseDirection: opposite.label };
   }

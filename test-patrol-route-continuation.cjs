@@ -7,7 +7,7 @@ const continueText = "继续巡查下一站（允许重复过站）";
 
 const exitText = "直接归队 / 结束本趟（跳过未遍历）";
 
-function createFixture(lastName = "黄田站", visits = null, setup = false, preparedEntries = null) {
+function createFixture(lastName = "黄田站", visits = null, setup = false, preparedEntries = null, model = null) {
   const storage = new Map();
   const scheduled = [];
   const toasts = [];
@@ -85,6 +85,12 @@ function createFixture(lastName = "黄田站", visits = null, setup = false, pre
   }
   const app = context.LuzhengApp;
   const ui = app.PatrolRouteUI;
+  if (model) {
+    const project = app.ProjectConfig;
+    const { getActiveProjectContext, getScopeFilter } = project;
+    project.getActiveProjectContext = (_, squadId) => getActiveProjectContext(model.config, squadId);
+    project.getScopeFilter = () => getScopeFilter(model.config);
+  }
   app.getData = () => ({ issues: [], constructionSites: [] });
   app.Utils.copyText = async () => true;
   app.UI.showToast = text => toasts.push(text);
@@ -121,7 +127,7 @@ function createFixture(lastName = "黄田站", visits = null, setup = false, pre
   }
   const shift = { shiftId: "shift-evening", shiftDate: "2026-12-31", shiftType: "middle" };
   app.Modules["shift-stats"] = { getActivePatrolShiftContext: () => shift };
-  const template = ui.buildExampleTemplate("gz_first");
+  const template = model ? model.template : ui.buildExampleTemplate("gz_first");
   app.CustomDB.savePatrolRouteTemplate(template);
   const previousRun = ui.createRunFromTemplate(template, shift);
   previousRun.id = "first-trip";
@@ -131,7 +137,7 @@ function createFixture(lastName = "黄田站", visits = null, setup = false, pre
   run.id = "second-trip";
   run.startedAt = "2026-12-31T18:00:00+08:00";
   const last = run.entries.find(entry => entry.name === lastName);
-  const checked = visits ? visits.map(([name, direction, didUturn]) => {
+  const checked = model ? [] : visits ? visits.map(([name, direction, didUturn]) => {
     const station = run.entries.find(entry => entry.name === name);
     assert.ok(station, "模板缺少 " + name);
     return { ...station, direction, didUturn: Boolean(didUturn), actionMode: didUturn ? "uturn" : station.actionMode };
@@ -141,6 +147,10 @@ function createFixture(lastName = "黄田站", visits = null, setup = false, pre
     ...entry, arrivedAt: "2026-12-31T19:" + String(index).padStart(2, "0") + ":00+08:00"
   }));
   if (preparedEntries) run.entries = preparedEntries;
+  if (model) {
+    run.entries = ui.createRunFromTemplate(template, shift).entries;
+    run.mileageStart = "1000";
+  }
   const store = JSON.parse(storage.get(app.CustomDB.STORAGE_KEY));
   store.patrolRouteRuns = [run, previousRun];
   storage.set(app.CustomDB.STORAGE_KEY, JSON.stringify(store));
@@ -165,6 +175,7 @@ function createFixture(lastName = "黄田站", visits = null, setup = false, pre
   return {
     app, ui, host, button, current, pending, directionPill, flush, toasts, find,
     modal: () => modal, writes: () => writes, focused: () => focused,
+    advanceMinutes(minutes) { now += minutes * 60000; },
     render() { host.replaceChildren(); ui.renderInlineTimeline(host, shift); }
   };
 }
@@ -627,3 +638,163 @@ assert.equal(fs.readFileSync(path.join(__dirname, "css/styles.css"), "utf8").inc
 console.log("PASS: 递增与递减模板均排除上游站B、规则桩号与手改桩号全链透传、异常格式阻止保存、已识别桩号回显、零写盘渲染");
 
 console.log("PASS: 双项目规划、第 2 趟方向徽章、多站续巡、打卡保留队列、跳过队尾、掉头重排、提前归队与结束、纯渲染零写盘");
+
+function makeTopologyModel(suffix, segments, nodes, labels, hasServiceArea) {
+  const squadId = "fixture-squad-" + suffix;
+  const names = { start: "虚构集结点", skip: "虚构枢纽站", near: "虚构前序站", shared: "虚构枢纽站", turn: "虚构端点站", service: "虚构服务区" };
+  const [out, back] = labels;
+  const template = {
+    id: "fixture-route-" + suffix,
+    squadId,
+    name: "虚构巡查路线" + suffix,
+    nodes: nodes.map(([id, line, stakeM]) => ({
+      nodeId: id, name: names[id], lineCode: segments[line].lineCode, stakeM,
+      stopKey: segments[line].lineCode + "|" + names[id] + "|",
+      nodeType: id === "service" ? "service_area" : (id === "start" && hasServiceArea ? "base" : "toll_gate"),
+      outDirection: id === "service" || id === "turn" ? "return-" + suffix : "out-" + suffix,
+      allowUturn: id === "turn",
+      defaultUturn: id === "turn",
+      defaultAction: id === "turn" ? "uturn" : (id === "service" ? "service_area" : (id === "start" && hasServiceArea ? "depart" : "pass"))
+    }))
+  };
+  const turn = template.nodes.find(node => node.nodeId === "turn");
+  return {
+    template, labels, hasServiceArea,
+    config: {
+      orgId: "fixture-org", projectId: "fixture-project-" + suffix,
+      featureFlags: { hasServiceArea },
+      stakeFormat: {
+        ascendingDir: { code: "out-" + suffix, label: out },
+        descendingDir: { code: "return-" + suffix, label: back }
+      },
+      squads: [{
+        squadId, segments,
+        turnaroundEndpoints: [{ stopKey: turn.stopKey, name: turn.name, stakeM: turn.stakeM, turnToDirCode: turn.outDirection }]
+      }]
+    }
+  };
+}
+
+for (const model of [
+  makeTopologyModel("A", [
+    { lineCode: "A1", startM: 100000, endM: 160000 },
+    { lineCode: "A2", startM: 100000, endM: 160000 }
+  ], [["start", 0, 112000], ["turn", 1, 155000], ["shared", 1, 125000], ["near", 0, 150000],
+    ["service", 0, 140000], ["skip", 0, 125000]], ["方向A", "方向B"], true),
+  makeTopologyModel("B", [
+    { lineCode: "B1", startM: 216000, endM: 200000 }
+  ], [["start", 0, 215000], ["turn", 0, 201000], ["near", 0, 207000], ["skip", 0, 211000]],
+  ["方向C", "方向D"], false)
+]) {
+  const fixture = createFixture(undefined, null, false, null, model);
+  const [out, back] = model.labels;
+  const keys = fixture.ui.buildRequiredStopKeys(model.template.nodes, model.config);
+  const skipKey = model.template.nodes.find(node => node.nodeId === "skip").stopKey;
+  const next = () => fixture.pending()[0];
+  const gate = () => fixture.ui.evaluateReturnToBaseGate(fixture.current(), keys, {});
+  const checkIn = (id, direction) => {
+    const entry = next();
+    assert.equal(entry.nodeId, id);
+    assert.equal(entry.direction, direction);
+    fixture.advanceMinutes(45);
+    fixture.render();
+    fixture.button("确认到达并复制").events.click();
+    fixture.flush();
+    const saved = fixture.current().entries.find(item => item.entryId === entry.entryId);
+    assert.equal(saved.direction, direction);
+    assert.ok(saved.arrivedAt);
+    return saved;
+  };
+
+  checkIn("start", out);
+  assert.equal(next().nodeId, "skip", "从当前坐标出发，先到最近站");
+  const firstSkip = next().entryId;
+  fixture.button("跳过").events.click();
+  assert.deepEqual(Array.from(gate().skippedStopKeys), [skipKey]);
+  assert.equal(gate().returnUnlocked, false);
+  checkIn("near", out);
+  if (model.hasServiceArea) {
+    assert.equal(next().nodeId, "shared", "跨路段之后才经过相同桩号的另一站");
+    checkIn("shared", out);
+    assert.deepEqual(Array.from(gate().skippedStopKeys), [skipKey], "同名、同桩号的另一线路站点独立计数");
+  }
+
+  assert.equal(next().nodeId, "turn");
+  fixture.button("直行").events.click();
+  assert.equal(fixture.directionPill.textContent, out + " ↑");
+  fixture.button("掉头").events.click();
+  assert.equal(fixture.directionPill.textContent, back + " ↓");
+  assert.equal(next().direction, back);
+  const returnLeg = model.hasServiceArea ? ["shared", "near", "service"] : ["near"];
+  assert.deepEqual(fixture.pending().slice(1).map(entry => [entry.nodeId, entry.direction]),
+    returnLeg.concat("skip").map(id => [id, back]));
+  const turn = checkIn("turn", back);
+  const readRuns = fixture.app.CustomDB.getPatrolRouteRuns;
+  const beforeOldRoute = fixture.writes();
+  fixture.app.CustomDB.getPatrolRouteRuns = () => readRuns().map(run => {
+    if (run.status === "active") run.entries.find(entry => !entry.arrivedAt && !entry.skipped).direction = out;
+    return run;
+  });
+  fixture.render();
+  fixture.flush();
+  const oldRouteCard = fixture.find(fixture.host, el => el.classList.contains("pr-inline-title"));
+  assert.ok(oldRouteCard.textContent.includes(back), "存量冲突方向应在内存中校正");
+  assert.equal(fixture.writes(), beforeOldRoute);
+  fixture.app.CustomDB.getPatrolRouteRuns = readRuns;
+  fixture.render();
+  returnLeg.forEach(id => checkIn(id, back));
+  assert.equal(next().nodeId, "skip");
+  assert.equal(next().direction, back);
+  assert.notEqual(next().entryId, firstSkip);
+  const secondSkip = next().entryId;
+  fixture.button("跳过").events.click();
+  assert.equal(gate().returnUnlocked, true);
+  assert.equal(gate().pendingStopKeys.length + gate().skippedStopKeys.length, 0);
+  assert.deepEqual(Array.from(gate().twiceSkippedStopKeys), [skipKey]);
+  assert.equal(next().actionMode, "return_standby");
+  assert.equal(next().direction, back);
+  assert.match(fixture.toasts.at(-1), /本趟二次跳过已豁免/);
+  assert.doesNotMatch(fixture.host.textContent, /跳过未查|当前方向待办已清空/);
+  assert.ok(fixture.button("确认归队并复制"));
+
+  const beforeOpen = fixture.writes();
+  fixture.render();
+  fixture.flush();
+  fixture.ui.openPatrolRouteModal();
+  fixture.flush();
+  const modal = fixture.modal().bodyEl;
+  const dots = fixture.find(modal, el => el.classList.contains("patrol-dot-track"));
+  const dotIds = dots.children.filter(el => el.classList.contains("patrol-dot-btn")).map(el => el.attrs["data-entry-id"]);
+  assert.deepEqual(dotIds, Array.from(fixture.current().entries, entry => entry.entryId));
+  for (const id of [firstSkip, turn.entryId, secondSkip]) {
+    const dot = fixture.find(modal, el => el.classList.contains("patrol-dot-btn") && el.attrs["data-entry-id"] === id);
+    const isTurn = id === turn.entryId;
+    assert.equal(dot.classList.contains("is-uturn"), isTurn);
+    assert.equal(dot.classList.contains("is-skipped"), !isTurn);
+    dot.events.click();
+    fixture.flush();
+    const detail = fixture.find(modal, el => el.classList.contains("patrol-dot-detail"));
+    assert.equal(detail.attrs["data-entry-id"], id);
+    assert.ok(detail.textContent.includes(id === firstSkip ? out : back));
+    if (isTurn) assert.ok(detail.textContent.includes(dot.attrs["aria-label"].match(/^（[0-9]+）/)[0]));
+  }
+  assert.equal(fixture.writes(), beforeOpen, "重绘、打开完整时间轴与展开历史节点全程零写盘");
+  fixture.app.CustomDB.getPatrolRouteRuns = () => readRuns().map(run => {
+    if (run.status === "active") run.entries = run.entries.filter(entry => entry.actionMode !== "return_standby");
+    return run;
+  });
+  fixture.render();
+  fixture.flush();
+  assert.ok(fixture.button("确认归队并复制"), "存量已遍历趟次应补齐归队卡");
+  assert.equal(fixture.writes(), beforeOpen, "存量归队卡只在内存补齐");
+  fixture.app.CustomDB.getPatrolRouteRuns = readRuns;
+  fixture.advanceMinutes(90);
+  fixture.render();
+  fixture.button("确认归队并复制").events.click();
+  fixture.flush();
+  assert.equal(fixture.current().status, "finished");
+  assert.equal(fixture.current().mileageStart, "1000");
+  assert.equal(fixture.current().entries.at(-1).actionMode, "return_standby");
+}
+
+console.log("PASS: 两套虚构拓扑顺序、掉头方向、跳过豁免、归队打卡、历史节点逐笔对齐与零写盘");
