@@ -129,5 +129,7 @@ assert.ok(docXml.includes("&amp;") && docXml.includes("&lt;") && docXml.includes
 
 const mediaFiles = Object.keys(outDocxZip.files).filter((n) => n.startsWith("word/media/"));
 assert.equal(mediaFiles.length, 4, "docx 应注入 4 张现场照片");
+assert.ok(docXml.includes('cx="3420000"'), "docx 照片宽度必须锁定为 3420000 EMU (9.50 cm)");
+assert.ok(docXml.includes('cy="5259600"'), "docx 照片高度必须锁定为 5259600 EMU (14.61 cm)");
 
 console.log("PASS test-case-doc-export-e2e.cjs: 7 份文书整包导出、XML 转义、0.478125 精度、2 份静态目录无损保留与 4 图注入全部通过");

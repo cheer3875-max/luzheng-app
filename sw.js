@@ -38,6 +38,7 @@ const CORE_ASSETS = [
   "./js/docx-photo-injector.js",
   "./js/case-doc-builder.js",
   "./js/case-doc-exporter.js",
+  "./js/modules/case-doc-export-modal.js",
   "./lib/docxtemplater.min.js",
   "./assets/templates/vms-template.docx",
   "./assets/templates/" + encodeURI("副卷卷内目录.xlsx"),

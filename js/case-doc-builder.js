@@ -278,10 +278,17 @@
       vehicleType: o.vehicleType !== undefined ? o.vehicleType : (r.vehicleType || ''),
       accidentLocation: o.accidentLocation !== undefined
         ? o.accidentLocation
-        : [r.direction || '', r.stake || ''].filter(Boolean).join(' '),
+        : [r.direction || '', r.stake || ''].filter(Boolean).join(''),
       movedToStationName: stationName,
       stationLocationFull: stationFull,
       postPosition: postPosition,
+      customInspectResultText: o.customInspectResultText !== undefined
+        ? String(o.customInspectResultText || '').trim()
+        : String(r.customInspectResultText || '').trim(),
+      adjustAmount: o.adjustAmount !== undefined ? o.adjustAmount : r.adjustAmount,
+      totalAmount: o.totalAmount !== undefined ? o.totalAmount : r.totalAmount,
+      rawTotal: o.rawTotal !== undefined ? o.rawTotal : r.rawTotal,
+      adjustNote: o.adjustNote !== undefined ? o.adjustNote : r.adjustNote,
       damages: damages
     });
   }
@@ -386,6 +393,21 @@
       if (backtrack > cursor + 4) {
         end = backtrack;
       }
+      // 避免把高频双字词从中间劈开
+      var protectedWords = ['路产', '公路', '车辆', '事故', '损坏', '高速', '方向', '车道', '人员', '一般', '发生', '驾驶', '防护'];
+      for (var wIdx = 0; wIdx < protectedWords.length; wIdx++) {
+        var word = protectedWords[wIdx];
+        if (end > cursor && end < src.length && src.slice(end - 1, end + 1) === word) {
+          end -= 1;
+          break;
+        }
+      }
+      // 避免下一行行首出现孤立标点（若当前切点后紧跟标点，将标点留在本行或回退 1 字）
+      if (end < src.length && /[，。；、：！？）)]/.test(src.charAt(end))) {
+        if (end + 1 <= src.length) {
+          end += 1;
+        }
+      }
       lines.push(src.slice(cursor, end));
       cursor = end;
     }
@@ -429,7 +451,12 @@
    */
   function buildCaseDocData(input, squadConfig) {
     var cfg = squadConfig || {};
-    var squadFullName = cfg.squadFullName || '';
+    var squadFullName = (
+      (input.squadFullName && String(input.squadFullName).trim()) ||
+      (cfg.squadFullName && String(cfg.squadFullName).trim()) ||
+      (cfg.name && String(cfg.name).trim()) ||
+      ''
+    );
     var defaultTitlePrefix = squadFullName;
 
     var caseYear = String(input.caseYear || (parseLocalDate(input.accidentTime) ? parseLocalDate(input.accidentTime).getFullYear() : '')).trim();
@@ -453,17 +480,37 @@
       : accidentLocation;
 
     var driverName = String(input.driverName || '').trim();
-    var isCompany = Boolean(input.companyName && String(input.companyName).trim() && String(input.companyName).trim() !== '无');
-    var companyName = isCompany ? String(input.companyName).trim() : '无';
+    var rawCompany = String(input.companyName || '').trim();
+    var isCompany = Boolean(
+      rawCompany &&
+      rawCompany !== '无' &&
+      (!driverName || rawCompany !== driverName)
+    );
+    var companyName = isCompany ? rawCompany : '无';
     var legalRep = isCompany ? (String(input.legalRep || '').trim() || '无') : '无';
-    var driverUnitTitle = isCompany ? (companyName + '司机') : '个体司机';
+    var driverUnitTitle = input.driverUnitTitle && String(input.driverUnitTitle).trim()
+      ? String(input.driverUnitTitle).trim()
+      : (isCompany ? (companyName + '司机') : '司机');
 
     var officer1 = input.officer1 || {};
     var officer2 = input.officer2 || {};
     var officer1Name = String(officer1.name || '').trim();
-    var officer1Title = officer1.title || (defaultTitlePrefix + (officer1.role || '路政员'));
     var officer2Name = String(officer2.name || '').trim();
-    var officer2Title = officer2.title || (defaultTitlePrefix + (officer2.role || '路政员'));
+
+    function formatOfficerTitle(officerObj) {
+      var rawTitle = String(officerObj.title || officerObj.role || '路政员').trim() || '路政员';
+      if (
+        defaultTitlePrefix &&
+        rawTitle.indexOf(defaultTitlePrefix) === -1 &&
+        !/(?:公司|大队|中队)/.test(rawTitle)
+      ) {
+        return defaultTitlePrefix + rawTitle;
+      }
+      return rawTitle;
+    }
+
+    var officer1Title = formatOfficerTitle(officer1);
+    var officer2Title = formatOfficerTitle(officer2);
 
     var inquirerIdx = input.inquirerIndex === 2 ? 2 : 1;
     var recorderIdx = input.recorderIndex === 1 ? 1 : 2;
@@ -472,6 +519,12 @@
     var recorderTitle = recorderIdx === 1 ? officer1Title : officer2Title;
 
     // 损毁路产明细计算（单数据源，BigInt 精确乘加，严禁中间截断或 .toFixed(2)）
+    var dimAllowed = ['×', 'X', 'x', '*'];
+    var dimMulSym = (input.dimensionMultiplySymbol && dimAllowed.indexOf(input.dimensionMultiplySymbol) !== -1)
+      ? input.dimensionMultiplySymbol
+      : ((cfg.dimensionMultiplySymbol && dimAllowed.indexOf(cfg.dimensionMultiplySymbol) !== -1)
+        ? cfg.dimensionMultiplySymbol
+        : '×');
     var damages = Array.isArray(input.damages) ? input.damages : [];
     var subtotalStrs = [];
     var inspectDamageParts = [];
@@ -487,13 +540,33 @@
       var qtyStr = cleanNumberText(qtyRaw);
       var unitStr = String(item.unit || '').trim();
       var nameStr = String(item.name || '').trim();
-      var specNote = item.remark ? '（' + String(item.remark).trim() + '）' : '';
+      var specText = '';
+      if (item.remark) {
+        specText = String(item.remark).trim().replace(/(\d)\s*[×Xx*]\s*(\d)/g, '$1' + dimMulSym + '$2');
+      } else {
+        var dimParts = [];
+        if (Number(item.length) > 0) dimParts.push('长' + cleanNumberText(item.length) + '米');
+        if (Number(item.width) > 0) dimParts.push('宽' + cleanNumberText(item.width) + '米');
+        if (Number(item.height) > 0) dimParts.push('高' + cleanNumberText(item.height) + '米');
+        if (dimParts.length > 0) specText = dimParts.join(dimMulSym);
+      }
+      var specNote = specText ? '（' + specText + '）' : '';
 
       inspectDamageParts.push(nameStr + qtyStr + unitStr + specNote);
       closeDamageParts.push(nameStr + qtyStr + unitStr + specNote + '（' + cleanNumberText(priceRaw) + '元/' + unitStr + '）');
     }
 
-    var totalAmountStr = exactAddStr(subtotalStrs);
+    var rawTotalStr = exactAddStr(subtotalStrs);
+    var hasAdjDelta = input.adjustAmount !== undefined && input.adjustAmount !== null &&
+      String(input.adjustAmount).trim() !== '' && cleanNumberText(input.adjustAmount) !== '0';
+    var hasFinalOverride = input.totalAmount !== undefined && input.totalAmount !== null &&
+      String(input.totalAmount).trim() !== '';
+    var totalAmountStr = rawTotalStr;
+    if (hasFinalOverride && (hasAdjDelta || cleanNumberText(input.totalAmount) !== rawTotalStr)) {
+      totalAmountStr = cleanNumberText(input.totalAmount);
+    } else if (hasAdjDelta) {
+      totalAmountStr = exactAddStr([rawTotalStr, input.adjustAmount]);
+    }
     var totalAmount = Number(totalAmountStr);
     var inspectDamageText = inspectDamageParts.join('、');
     var closeDamageText = closeDamageParts.join('、');
@@ -501,16 +574,32 @@
 
     // 事故事实句
     var causeReason = String(input.causeReason || '因驾驶不当撞向右侧防护栏发生交通事故').trim();
-    var postPosition = String(input.postPosition || '事故发生后车辆停在紧急停车带').trim();
+    var rawPostPos = String(input.postPosition || '停在紧急停车带').trim();
+    var postPosition = rawPostPos;
+    if (/^事故发生后/.test(rawPostPos)) {
+      postPosition = rawPostPos;
+    } else if (/^车辆/.test(rawPostPos)) {
+      postPosition = '事故发生后' + rawPostPos;
+    } else {
+      postPosition = '事故发生后车辆' + rawPostPos;
+    }
     var casualtyText = String(input.casualtyText || '无人员伤亡').trim();
     var vehicleDamageText = String(input.vehicleDamageText || '车辆一般损坏').trim();
 
+    var highwayPrefix = String(input.highwayPrefix || cfg.highwayPrefix || cfg.highwayName || '').trim();
+    var inquiryAccidentLoc = accidentLocation;
+    if (highwayPrefix && inquiryAccidentLoc && inquiryAccidentLoc.indexOf(highwayPrefix) === -1) {
+      inquiryAccidentLoc = highwayPrefix + inquiryAccidentLoc;
+    }
+
     var coreFact = '于' + accidentTimeCN + '驾驶' + fullPlate + vehicleType +
-      '行至' + accidentLocation + '，' + causeReason + '导致损坏公路路产，' +
+      '行至' + inquiryAccidentLoc + '，' + causeReason + '导致损坏公路路产，' +
       postPosition;
 
-    var inspectResultText = '当事人' + driverName + coreFact + '，现场' + casualtyText +
+    var autoInspectResultText = '当事人' + driverName + coreFact + '，现场' + casualtyText +
       '，' + vehicleDamageText + '，经与当事人现场勘查，损坏路产如下：' + inspectDamageText + '。';
+    var customInspect = String(input.customInspectResultText || '').trim();
+    var inspectResultText = customInspect || autoInspectResultText;
 
     var legal = buildLegalBasis(damages, cfg.maintenanceContractName || input.maintenanceContractName);
 
@@ -518,10 +607,12 @@
       '，当事人应当依法承担民事责任，拟责令其赔偿路产损失费共计' + totalAmountNum + '元。';
 
     var closeDecisionText = '当事人' + driverName + '赔（补）偿损坏' + closeDamageText +
-      '，合计金额' + formatMoneyCompact(totalAmount) + '。';
+      '，合计金额' + formatMoneyCompact(totalAmountStr) + '。';
 
-    // 询问笔录第1答（第一人称，拆为3行）
-    var inquiryA1Full = '明白，我' + coreFact + '。';
+    // 询问笔录第1答（第一人称，含车损描述，拆为3行）
+    var inquiryA1Full = '明白，我' + coreFact +
+      (vehicleDamageText && coreFact.indexOf(vehicleDamageText) === -1 ? '，' + vehicleDamageText : '') +
+      '。';
     var inquiryA1Lines = splitTextByLines(inquiryA1Full, [32, 35, 999]);
 
     var timeCheck = validateTimeChain({
@@ -603,6 +694,7 @@
         totalAmount: totalAmount,
         damageCount: damages.length,
         legalStandard: legal.standardText,
+        dimensionMultiplySymbol: dimMulSym,
         // 兼容模板中的 {&photo01} 与 {%photo01}
         photoTagAliases: {
           photo01: ['{&photo01}', '{&amp;photo01}', '{%photo01}'],

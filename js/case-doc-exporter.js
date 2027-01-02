@@ -16,6 +16,8 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
+  var CASE_PHOTO_SIZE = { cx: 3420000, cy: 5259600 }; // 宽 9.50 cm × 高 14.61 cm (OOXML EMU)
+
   var TEMPLATE_FILES = [
     { name: "副卷卷内目录.xlsx", kind: "xlsx", isStatic: true },
     { name: "正卷卷内目录.xlsx", kind: "xlsx", isStatic: true },
@@ -79,7 +81,10 @@
   function fillDocxPhotoTemplate(templateBytes, placeholders, photos, deps) {
     var opts = deps || {};
     var PizZip = opts.PizZip || (typeof window !== "undefined" && window.PizZip) || null;
-    var Docxtemplater = opts.Docxtemplater || (typeof window !== "undefined" && window.Docxtemplater) || null;
+    var Docxtemplater =
+      opts.Docxtemplater ||
+      (typeof window !== "undefined" && (window.Docxtemplater || window.docxtemplater)) ||
+      null;
     var photoInjector =
       opts.DocxPhotoInjector ||
       (typeof window !== "undefined" && window.LuzhengApp && window.LuzhengApp.DocxPhotoInjector) ||
@@ -123,7 +128,7 @@
     var photoList = Array.isArray(photos) ? photos.slice(0, 6) : [];
     var hasPhotoBytes = photoList.some(function (p) { return p && p.bytes; });
     if (hasPhotoBytes && photoInjector && typeof photoInjector.injectPhotos === "function") {
-      return photoInjector.injectPhotos(preparedBytes, photoList);
+      return photoInjector.injectPhotos(preparedBytes, photoList, { photoSize: CASE_PHOTO_SIZE });
     }
     return preparedBytes;
   }
@@ -197,6 +202,7 @@
   }
 
   return {
+    CASE_PHOTO_SIZE: CASE_PHOTO_SIZE,
     TEMPLATE_FILES: TEMPLATE_FILES,
     escapeXml: escapeXml,
     fillXlsxTemplate: fillXlsxTemplate,

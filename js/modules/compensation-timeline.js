@@ -315,7 +315,8 @@
   function openSummaryExportModal(record) {
     const sysText = _comp().buildSystemEntryText(record);
     const detailText = buildReportText(record);
-    const inspText = buildInspectionRecordText(record);
+    const customInsp = record && record.customInspectResultText ? String(record.customInspectResultText).trim() : "";
+    const inspText = customInsp || buildInspectionRecordText(record);
 
     const body = document.createElement("div");
     body.className = "section-stack";
@@ -394,12 +395,26 @@
       openCaseTimelineModal(record && (record.incidentTime || record.accidentTime || ""));
     });
 
+    const exportDocBtn = document.createElement("button");
+    exportDocBtn.type = "button";
+    exportDocBtn.className = "btn btn-outline";
+    exportDocBtn.textContent = "导出 7 份文书 (.zip)";
+    exportDocBtn.addEventListener("click", function () {
+      const mod = App.Modules && App.Modules["case-doc-export-modal"];
+      if (mod && typeof mod.openCaseDocExportModal === "function") {
+        mod.openCaseDocExportModal(record);
+      } else {
+        App.UI.showToast("文书导出弹窗尚未加载", "error");
+      }
+    });
+
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "btn btn-outline";
     closeBtn.textContent = "关闭";
 
     footer.appendChild(timelineBtn);
+    footer.appendChild(exportDocBtn);
     footer.appendChild(copyAllBtn);
     footer.appendChild(closeBtn);
 

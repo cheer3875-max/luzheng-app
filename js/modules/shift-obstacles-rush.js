@@ -491,7 +491,7 @@
     const plateInput = document.createElement("input");
     plateInput.type = "text";
     plateInput.className = "form-control";
-    plateInput.placeholder = "如：粤EA16770";
+    plateInput.placeholder = "如：粤A00001";
     plateInput.value = isEdit ? existingHit.plate || "" : "";
 
     const vehicleTypeInput = document.createElement("input");

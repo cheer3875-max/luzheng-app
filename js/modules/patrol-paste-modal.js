@@ -28,7 +28,7 @@
     const textarea = document.createElement("textarea");
     textarea.className = "form-control";
     textarea.rows = 5;
-    textarea.placeholder = "直接粘贴 WPS 表格多行或 WPS 文档报备文字…\n示例：K2659+600-K2659+050\t北行\t2026/12/26 7:00-17:30\t中交瑞通路桥养护科技有限公司\t刘耀芳 13925117332\t抢修慢车道桥面伸缩缝";
+    textarea.placeholder = "直接粘贴 WPS 表格多行或 WPS 文档报备文字…\n示例：K100+100-K100+500\t北行\t2027/01/02 07:00-17:30\t某某运输有限公司\t张三 13800138000\t抢修慢车道桥面伸缩缝";
     body.appendChild(App.UI.createFormGroup("粘贴 WPS 报备内容", textarea, { required: true }));
 
     const previewBox = document.createElement("div");

@@ -111,7 +111,135 @@ assert.equal(built.meta.totalAmount, 490.125);
 assert.match(built.placeholders.inspectResultText, /0\.478125m³/);
 assert.match(built.placeholders.inspectResultText, /0\.024块/);
 assert.match(built.meta.legalStandard, /1998.*2020/);
-assert.match(built.placeholders.inquiryLocation, /往甲方向 K100\+100/);
+assert.equal(built.placeholders.accidentLocation, "往甲方向K100+100");
+assert.equal(built.placeholders.driverUnitTitle, "司机");
+assert.equal(built.placeholders.driverUnitTitle.includes("当事人甲"), false, "未填单位时 driverUnitTitle 不得拼接当事人姓名");
+assert.match(built.placeholders.inquiryLocation, /往甲方向K100\+100/);
+
+// 校验填写 companyName 时拼接 `${companyName}司机`
+const withCompany = builder.buildCaseDocData(
+  Object.assign({}, onSiteInput, { companyName: "示例物流有限公司" }),
+  { squadFullName: "示例高速路政中队" }
+);
+assert.equal(withCompany.placeholders.driverUnitTitle, "示例物流有限公司司机");
+
+// 校验 squadFullName 优先级：input.squadFullName > squadConfig.squadFullName > squadConfig.name
+const sqOverride = builder.buildCaseDocData(
+  Object.assign({}, onSiteInput, { squadFullName: "示例高速路政大队第三中队" }),
+  { name: "三中队", squadFullName: "旧配置全称" }
+);
+assert.equal(sqOverride.placeholders.squadFullName, "示例高速路政大队第三中队");
+
+// 校验 companyName 等于 driverName（个人车主）时仍只输出「司机」，禁止拼入姓名
+const sameOwner = builder.buildCaseDocData(
+  Object.assign({}, onSiteInput, { driverName: "示例姓名", companyName: "示例姓名" }),
+  { squadFullName: "示例高速路政中队" }
+);
+assert.equal(sameOwner.placeholders.driverUnitTitle, "司机");
+
+// 校验尺寸乘号可配置（默认 '×' 与自定义 'X'）
+const dimDefaultBuilt = builder.buildCaseDocData(
+  Object.assign({}, onSiteInput, {
+    damages: [{ name: "波形护栏板", unit: "m³", qty: "0.478125", price: "1000", length: 2.5, width: 0.3, height: 0.6375, standard: "1998" }]
+  }),
+  { squadFullName: "示例高速路政中队" }
+);
+assert.equal(dimDefaultBuilt.meta.dimensionMultiplySymbol, "×");
+assert.ok(dimDefaultBuilt.placeholders.inspectResultText.includes("长2.5米×宽0.3米×高0.6375米"));
+
+const dimXBuilt = builder.buildCaseDocData(
+  Object.assign({}, onSiteInput, {
+    damages: [{ name: "波形护栏板", unit: "m³", qty: "0.478125", price: "1000", length: 2.5, width: 0.3, height: 0.6375, standard: "1998" }]
+  }),
+  { squadFullName: "示例高速路政中队", dimensionMultiplySymbol: "X" }
+);
+assert.equal(dimXBuilt.meta.dimensionMultiplySymbol, "X");
+assert.ok(dimXBuilt.placeholders.inspectResultText.includes("长2.5米X宽0.3米X高0.6375米"));
+
+// 校验手动微调金额优先级：totalAmountNum / reportBodyText / closeDecisionText 均精确等于微调后最终金额
+const adjustedRecord = {
+  plateNo: "粤A00001",
+  vehicleType: "小型轿车",
+  direction: "往甲方向",
+  stake: "K100+100",
+  items: [
+    { name: "波形护栏板", unit: "m³", qty: "0.478125", price: "1000", standard: "1998" },
+    { name: "防眩板", unit: "块", qty: "0.024", price: "500", standard: "2020" }
+  ],
+  rawTotal: 490.125,
+  adjustAmount: -10.12,
+  totalAmount: 480.005,
+  adjustNote: "协商微调"
+};
+const adjustedBuilt = builder.buildCaseDocData(
+  builder.adaptCompensationRecordToDocInput(adjustedRecord, { driverName: "当事人甲" }),
+  { squadFullName: "示例高速路政中队" }
+);
+assert.equal(adjustedBuilt.placeholders.totalAmountNum, "480.005");
+assert.ok(adjustedBuilt.placeholders.reportBodyText.includes("480.005元。"), "reportBodyText 应使用微调后最终金额");
+assert.ok(adjustedBuilt.placeholders.closeDecisionText.includes("480.005元。"), "closeDecisionText 应使用微调后最终金额");
+
+// 仅传入 adjustAmount 时也应使用 BigInt 精确计算最终金额
+const adjDeltaOnlyBuilt = builder.buildCaseDocData(
+  builder.adaptCompensationRecordToDocInput(
+    {
+      plateNo: "粤A00001",
+      vehicleType: "小型轿车",
+      items: [{ name: "波形护栏板", unit: "m³", qty: "0.478125", price: "1000", standard: "1998" }],
+      adjustAmount: -0.025
+    },
+    { driverName: "当事人甲" }
+  ),
+  { squadFullName: "示例高速路政中队" }
+);
+assert.equal(adjDeltaOnlyBuilt.placeholders.totalAmountNum, "478.1");
+assert.ok(adjDeltaOnlyBuilt.placeholders.reportBodyText.includes("478.1元。"));
+assert.ok(adjDeltaOnlyBuilt.placeholders.closeDecisionText.includes("478.1元。"));
+
+// 校验 customInspectResultText 优先覆盖默认拼接
+const customInsp = builder.buildCaseDocData(
+  builder.adaptCompensationRecordToDocInput(
+    { plateNo: "粤A00001", vehicleType: "小型轿车", customInspectResultText: "手动修订后的勘验情况及结果。", items: [] },
+    {}
+  ),
+  { squadFullName: "示例高速路政中队" }
+);
+assert.equal(customInsp.placeholders.inspectResultText, "手动修订后的勘验情况及结果。");
+
+// 校验执法员单位及职务自动拼接（不重复拼接）
+const officerTitleCheck = builder.buildCaseDocData(
+  Object.assign({}, onSiteInput, {
+    squadFullName: "示例高速路政大队第三中队",
+    officer1: { name: "执法员甲", title: "路政员" },
+    officer2: { name: "执法员乙", title: "示例高速路政大队第三中队中队长" }
+  }),
+  { name: "三中队" }
+);
+assert.equal(officerTitleCheck.placeholders.officer1Title, "示例高速路政大队第三中队路政员");
+assert.equal(officerTitleCheck.placeholders.officer2Title, "示例高速路政大队第三中队中队长");
+assert.equal(officerTitleCheck.placeholders.recorderTitle, "示例高速路政大队第三中队中队长");
+
+// 校验 inquiryA1 高速路名前缀、事故发生后车辆衔接去重、车损描述及跨行不断词「路产」
+const inquiryCheck = builder.buildCaseDocData(
+  Object.assign({}, onSiteInput, {
+    accidentLocation: "方向AK2665+800",
+    postPosition: "停在第三车道",
+    vehicleDamageText: "车辆一般损坏"
+  }),
+  { squadFullName: "示例高速路政大队第三中队", highwayPrefix: "示例高速公路(G99)" }
+);
+const inquiryA1Combined =
+  inquiryCheck.placeholders.inquiryA1_1 +
+  inquiryCheck.placeholders.inquiryA1_2 +
+  inquiryCheck.placeholders.inquiryA1_3;
+assert.ok(inquiryA1Combined.includes("示例高速公路(G99)方向AK2665+800"), "inquiryA1 应自动补齐高速路名前缀");
+assert.ok(inquiryA1Combined.includes("事故发生后车辆停在第三车道，车辆一般损坏。"), "inquiryA1 应补全衔接语与车损描述");
+assert.equal(
+  inquiryCheck.placeholders.inquiryA1_2.endsWith("路") && inquiryCheck.placeholders.inquiryA1_3.startsWith("产"),
+  false,
+  "inquiryA1_2 / inquiryA1_3 交界处不得劈开「路产」"
+);
+assert.equal(/^[，。；、：！？]/.test(inquiryCheck.placeholders.inquiryA1_3), false, "行首不得出现孤立标点");
 
 // 验证 offSite 询问地点切换到站场
 const offBuilt = builder.buildCaseDocData(

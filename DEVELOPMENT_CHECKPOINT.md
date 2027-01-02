@@ -210,8 +210,8 @@
 3. 修复后在 `D:\Projects\luzheng-workbench` 启动测试服务：
    `npx.cmd --yes http-server -p 4173 -a 127.0.0.1`
    打开 `http://127.0.0.1:4173/`（`F12` 设 `390×844`）复测南区展示、回程补查与补查掉头首选项。
-
-
+   
+   
 
 # DEVELOPMENT_CHECKPOINT（更新补丁）
 
@@ -266,4 +266,31 @@
 2. 若尚未提交，在 `D:\Projects\luzheng-workbench` 执行：
    `git status` → 复跑 4 组单测 → `git add -A && git commit -m "feat(patrol-engine-v2): 修复巡查实测3项缺陷并收口"`。
 
+## 检查点记录（基线收口与远端推送）
 
+- **仓库路径**：`D:\Projects\luzheng-workbench`
+- **归属辖区与队伍**：广东交通集团广贺分公司 / 路政三中队（四会路段、龙甫服务区）
+- **当前状态**：`main` 分支已合入 `feat/patrol-engine-v2`（本地 `ahead 7`，合并提交 `2e04ff9`），已执行远端推送
+- **检查项核对**：
+  - [x] 巡查缺陷修复落地：`f0577f6`、`c90f350`、`3c41e0d`（龙甫服务区南区补齐、跳过后回程顺路补查、补查首选项与归队方向修正）
+  - [x] 规范提交与合并：`d8643d2`（`DEVELOPMENT_CHECKPOINT.md`、`js/case-doc-builder.js`）合入 `main` 为 `2e04ff9`
+  - [x] 仓内 worktree 清理：移除 `.compact-worktree`、`.patrol-direction-worktree` 并撤销误提交 `397d664`
+  - [x] 根目录杂项处理：`DESIGN.md` 迁往 `D:\Projects\luzheng-workbench-ui`；`AGENTS.txt` 与 `新建 RTF 文件.rtf` 已核对清理
+  - [x] 远端同步：已推送至云端（建议复核 `origin/main` 与 `origin/feat/patrol-engine-v2` 一致性及 `sw.js` 版本号）
+  - [ ] 语法与联调：执行 `node --check js/case-doc-builder.js`，推进路产赔（补）偿案件文书导出联调
+  - [ ] 接班页 UI 改造：在独立分支（如 `feat/ui-handover-page`）按方案 H 推进纯 CSS 液态玻璃改造，不改动 `js/patrol-engine.js`
+
+## 接班页 UI 改造检查清单
+
+- [ ] 只读确认接班页 HTML/渲染/CSS 文件清单
+- [ ] 保持业务逻辑、事件绑定、数据结构与 `js/patrol-engine.js` 不变
+- [ ] 去除多层外框、增强半透明玻璃质感与留白，统一底栏与加号按钮
+- [ ] 全文展示施工单位、桩号、内容、时段、检查问题、新增报修、案件详情（无截断/折叠漏看）
+- [ ] 胶囊化突出高危施工（占第一/二车道、隧道、长期/过夜施工）与关键状态
+- [ ] 完成深色/浅色双模式对比度与移动端滚动遮挡自检
+
+- **接班页 UI 改造（方案 A 封板）**：
+  - 仓库与分支：`D:\Projects\luzheng-workbench-ui`（`feat/ui-design-tokens`），单文件纯 CSS 改动 `css/styles.css`，未触碰 HTML/JS 及主仓。
+  - 已完成：浅色/深色液态玻璃质感、班组/班次胶囊对齐、Toast 遮挡主标题修复、深色底栏激活态统一、390×844 安全区与全文无截断核对（`localStorage.setItem === 0`）。
+  - 暂缓项：主副标题双行拆分与顶部独立玻璃主卡（受限于现有 DOM 结构，留待后续需要重构模板时再处理）。
+- **下一步**：回到主仓 `D:\Projects\luzheng-workbench`，执行 `node --check js/case-doc-builder.js`，正式推进路产赔（补）偿案件文书导出联调。

@@ -270,6 +270,9 @@
       selectedLanes: [],
       vehicleScenePos: "",
       damageDesc: "",
+      customInspectResultText: "",
+      inspectTemplateId: "",
+      inspectResultDirty: false,
       items: []
     };
   }
@@ -362,12 +365,28 @@
     return fracPart ? (intPart + "." + fracPart) : intPart;
   }
 
+  var DIMENSION_MUL_KEY = "luzheng_dimension_multiply_symbol_v1";
+  var DIMENSION_MUL_ALLOWED = ["×", "X", "x", "*"];
+
+  function getDimensionMultiplySymbol(squadCfg) {
+    try {
+      var saved = localStorage.getItem(DIMENSION_MUL_KEY);
+      if (saved && DIMENSION_MUL_ALLOWED.indexOf(saved) !== -1) return saved;
+    } catch (_) {}
+    var cfgSym = squadCfg && squadCfg.dimensionMultiplySymbol;
+    if (cfgSym && DIMENSION_MUL_ALLOWED.indexOf(cfgSym) !== -1) return cfgSym;
+    return "×";
+  }
+
   /**
-   * 全链路统一赔补偿单项导出格式化（强制使用标准乘号 × U+00D7，绝不省略单位与长宽高，严禁进位）。
+   * 全链路统一赔补偿单项导出格式化（支持可配置尺寸乘号，绝不省略单位与长宽高，严禁进位）。
    */
   function formatCompensationItemExport(item, options) {
     var it = item || {};
     var opts = options || {};
+    var mulSym = (opts.dimensionMultiplySymbol && DIMENSION_MUL_ALLOWED.indexOf(opts.dimensionMultiplySymbol) !== -1)
+      ? opts.dimensionMultiplySymbol
+      : getDimensionMultiplySymbol();
     var name = String(it.name || "未命名项目").trim();
     var L = Number(it.length) > 0 ? Number(it.length) : 0;
     var W = Number(it.width) > 0 ? Number(it.width) : 0;
@@ -393,7 +412,7 @@
       defaultUnit = it.pricingType === "area" ? "㎡" : (it.pricingType === "volume" ? "m³" : "项");
     }
 
-    var dimStr = dimParts.length > 0 ? ("（" + dimParts.join("\u00D7") + geomSuffix + "）") : "";
+    var dimStr = dimParts.length > 0 ? ("（" + dimParts.join(mulSym) + geomSuffix + "）") : "";
     if (opts.damageListOnly) {
       return dimParts.length >= 2
         ? (name + dimStr)
@@ -1176,7 +1195,7 @@
     const plateInput = document.createElement("input");
     plateInput.type = "text";
     plateInput.className = "form-control";
-    plateInput.placeholder = "车牌号（选填，如粤EA12345）";
+    plateInput.placeholder = "车牌号（选填，如粤A00001）";
     plateInput.value = draft.plateNo || "";
     plateInput.addEventListener("input", function () {
       draft.plateNo = plateInput.value.trim();
@@ -1626,7 +1645,7 @@
           const kwInput = document.createElement("input");
           kwInput.type = "search";
           kwInput.className = "form-control";
-          kwInput.placeholder = "关键词搜省/市/区县或邮编（如：四会、高明、526200）";
+          kwInput.placeholder = "关键词搜省/市/区县或邮编（如：510000）";
           mBody.appendChild(kwInput);
 
           const selRow = document.createElement("div");
@@ -2101,6 +2120,9 @@
         draft.incidentTimeHHmm,
         ""
       );
+      if (typeof applySelectedInspectTpl === "function" && !draft.inspectResultDirty) {
+        applySelectedInspectTpl(false);
+      }
     }
     incTimeInput.addEventListener("input", syncIncidentTime);
     incTimeInput.addEventListener("change", syncIncidentTime);
@@ -2235,6 +2257,263 @@
     scenePosWrap.hidden = draft.vehicleSceneStatus === "offSite";
     partyStack.appendChild(scenePosWrap);
 
+    // 勘验情况及结果（内置 2 套模板 + 自定义模板管理 + 手改保护）
+    const INSPECT_TPL_KEY = "luzheng_inspect_templates_v1";
+    const BUILTIN_INSPECT_TPLS = [
+      {
+        id: "builtin_onsite",
+        name: "车辆在现场（默认）",
+        content: "当事人{当事人}于{事发时间}驾驶{车牌}{车型}行至{地点}，{事故原因}导致损坏公路路产，{现场位置}。经现场勘查，损坏路产如下：{路产明细}，路产损失费共计{总金额}元。"
+      },
+      {
+        id: "builtin_offsite",
+        name: "车辆不在现场（默认）",
+        content: "当事人{当事人}于{事发时间}驾驶{车牌}{车型}行至{地点}，{事故原因}导致损坏公路路产，车辆已驶离现场。经核查，损坏路产如下：{路产明细}，路产损失费共计{总金额}元。"
+      }
+    ];
+    function loadInspectTpls() {
+      try {
+        const raw = localStorage.getItem(INSPECT_TPL_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (_) {
+        return [];
+      }
+    }
+    function saveInspectTpls(list) {
+      try {
+        localStorage.setItem(INSPECT_TPL_KEY, JSON.stringify(list));
+      } catch (_) {}
+    }
+    function renderInspectDraft(tplContent) {
+      const calc = calculateTotals(draft.items);
+      const totalExact = formatExactDecimal(computeAdjustedTotal(calc.total), 6);
+      const damageList = buildDamageListText(draft.items);
+      const loc = [draft.direction || "", draft.stake || ""].filter(Boolean).join("");
+      const timeStr = formatIncidentTimeCN(
+        draft.incidentDate || getTargetShiftContext().date,
+        draft.incidentTimeHHmm,
+        draft.incidentTime
+      );
+      return String(tplContent || "")
+        .replace(/\{事发时间\}/g, timeStr || "___")
+        .replace(/\{当事人\}/g, String(draft.partyName || "").trim() || "___")
+        .replace(/\{车牌\}/g, String(draft.plateNo || "").trim() || "___")
+        .replace(/\{车型\}/g, String(draft.vehicleType || "").trim())
+        .replace(/\{地点\}/g, loc || "___")
+        .replace(/\{事故原因\}/g, String(draft.accidentCause || "").trim() || "因驾驶不当撞向防护栏")
+        .replace(/\{现场位置\}/g, String(draft.vehicleScenePos || "").trim() || "停在应急车道")
+        .replace(/\{路产明细\}/g, damageList || "无")
+        .replace(/\{总金额\}/g, totalExact);
+    }
+
+    const inspectBox = document.createElement("div");
+    inspectBox.className = "section-stack";
+    inspectBox.style.cssText = "margin-top:8px;padding-top:8px;border-top:1px solid var(--border);gap:6px;";
+    const inspectHead = document.createElement("div");
+    inspectHead.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
+    const inspectSel = document.createElement("select");
+    inspectSel.className = "form-control";
+    inspectSel.style.flex = "1";
+    const regenBtn = document.createElement("button");
+    regenBtn.type = "button";
+    regenBtn.className = "btn btn-sm btn-secondary";
+    regenBtn.textContent = "重新生成初稿";
+    const manageTplBtn = document.createElement("button");
+    manageTplBtn.type = "button";
+    manageTplBtn.className = "btn btn-sm btn-outline";
+    manageTplBtn.textContent = "管理模板";
+    const inspectTa = document.createElement("textarea");
+    inspectTa.className = "form-control";
+    inspectTa.rows = 3;
+    inspectTa.placeholder = "可自由编辑勘验情况及结果；手动修改后不会自动覆盖。";
+
+    function getAllInspectTpls() {
+      return BUILTIN_INSPECT_TPLS.concat(loadInspectTpls());
+    }
+    function refreshInspectSel() {
+      const all = getAllInspectTpls();
+      inspectSel.innerHTML = "";
+      all.forEach(function (t) {
+        const opt = document.createElement("option");
+        opt.value = t.id;
+        opt.textContent = t.name;
+        inspectSel.appendChild(opt);
+      });
+      const wanted = draft.inspectTemplateId || (draft.vehicleSceneStatus === "offSite" ? "builtin_offsite" : "builtin_onsite");
+      if (all.some(function (t) { return t.id === wanted; })) {
+        inspectSel.value = wanted;
+      }
+      draft.inspectTemplateId = inspectSel.value;
+    }
+    function applySelectedInspectTpl(force) {
+      if (!force && draft.inspectResultDirty) return;
+      const all = getAllInspectTpls();
+      const tpl = all.find(function (t) { return t.id === inspectSel.value; }) || BUILTIN_INSPECT_TPLS[0];
+      const text = renderInspectDraft(tpl.content);
+      inspectTa.value = text;
+      draft.customInspectResultText = text;
+      if (force) draft.inspectResultDirty = false;
+    }
+
+    refreshInspectSel();
+    if (draft.customInspectResultText) {
+      inspectTa.value = draft.customInspectResultText;
+    } else {
+      applySelectedInspectTpl(false);
+    }
+
+    inspectSel.addEventListener("change", function () {
+      draft.inspectTemplateId = inspectSel.value;
+      if (!draft.inspectResultDirty) applySelectedInspectTpl(false);
+    });
+    inspectTa.addEventListener("input", function () {
+      draft.customInspectResultText = inspectTa.value;
+      draft.inspectResultDirty = true;
+    });
+    regenBtn.addEventListener("click", function () {
+      applySelectedInspectTpl(true);
+      App.UI.showToast("已按所选模板重新生成初稿", "success");
+    });
+    manageTplBtn.addEventListener("click", function () {
+      const mBody = document.createElement("div");
+      mBody.className = "section-stack";
+      const mulRow = document.createElement("div");
+      mulRow.style.cssText = "display:flex;align-items:center;gap:8px;";
+      const mulLabel = document.createElement("label");
+      mulLabel.style.cssText = "font-size:13px;font-weight:600;white-space:nowrap;";
+      mulLabel.textContent = "尺寸乘号格式";
+      const mulSel = document.createElement("select");
+      mulSel.className = "form-control";
+      mulSel.style.cssText = "flex:1;";
+      [
+        { value: "×", label: "×（默认）" },
+        { value: "X", label: "X" },
+        { value: "x", label: "x" },
+        { value: "*", label: "*" }
+      ].forEach(function (optItem) {
+        const opt = document.createElement("option");
+        opt.value = optItem.value;
+        opt.textContent = optItem.label;
+        mulSel.appendChild(opt);
+      });
+      mulSel.value = getDimensionMultiplySymbol();
+      mulSel.addEventListener("change", function () {
+        try {
+          localStorage.setItem(DIMENSION_MUL_KEY, mulSel.value);
+        } catch (_) {}
+        if (!draft.inspectResultDirty) {
+          applySelectedInspectTpl(false);
+        }
+        App.UI.showToast("尺寸乘号格式已更新为 " + mulSel.value, "success");
+      });
+      mulRow.appendChild(mulLabel);
+      mulRow.appendChild(mulSel);
+      mBody.appendChild(mulRow);
+      const listWrap = document.createElement("div");
+      listWrap.className = "section-stack";
+      const nameIn = document.createElement("input");
+      nameIn.type = "text";
+      nameIn.className = "form-control";
+      nameIn.placeholder = "自定义模板名称";
+      const contentIn = document.createElement("textarea");
+      contentIn.className = "form-control";
+      contentIn.rows = 3;
+      contentIn.placeholder = "支持占位符：{事发时间} {当事人} {车牌} {车型} {地点} {事故原因} {现场位置} {路产明细} {总金额}";
+      const addTplBtn = document.createElement("button");
+      addTplBtn.type = "button";
+      addTplBtn.className = "btn btn-sm btn-primary";
+      addTplBtn.textContent = "保存为自定义模板";
+      let editingId = "";
+
+      function drawCustomList() {
+        listWrap.innerHTML = "";
+        const custom = loadInspectTpls();
+        if (!custom.length) {
+          const empty = document.createElement("div");
+          empty.className = "text-muted";
+          empty.style.fontSize = "12px";
+          empty.textContent = "暂无自定义模板";
+          listWrap.appendChild(empty);
+          return;
+        }
+        custom.forEach(function (tpl) {
+          const row = document.createElement("div");
+          row.className = "card";
+          row.style.cssText = "padding:8px 10px;display:flex;flex-direction:column;gap:4px;";
+          const title = document.createElement("strong");
+          title.textContent = tpl.name;
+          const preview = document.createElement("div");
+          preview.className = "text-muted";
+          preview.style.fontSize = "12px";
+          preview.textContent = tpl.content;
+          const ops = document.createElement("div");
+          ops.style.cssText = "display:flex;gap:6px;";
+          const editB = document.createElement("button");
+          editB.type = "button";
+          editB.className = "btn btn-sm btn-outline";
+          editB.textContent = "编辑";
+          editB.addEventListener("click", function () {
+            editingId = tpl.id;
+            nameIn.value = tpl.name;
+            contentIn.value = tpl.content;
+            addTplBtn.textContent = "更新模板";
+          });
+          const delB = document.createElement("button");
+          delB.type = "button";
+          delB.className = "btn btn-sm btn-danger-outline";
+          delB.textContent = "删除";
+          delB.addEventListener("click", function () {
+            saveInspectTpls(loadInspectTpls().filter(function (x) { return x.id !== tpl.id; }));
+            drawCustomList();
+            refreshInspectSel();
+          });
+          ops.appendChild(editB);
+          ops.appendChild(delB);
+          row.appendChild(title);
+          row.appendChild(preview);
+          row.appendChild(ops);
+          listWrap.appendChild(row);
+        });
+      }
+      addTplBtn.addEventListener("click", function () {
+        const nm = nameIn.value.trim();
+        const ct = contentIn.value.trim();
+        if (!nm || !ct) {
+          App.UI.showToast("请填写模板名称和内容", "warning");
+          return;
+        }
+        const custom = loadInspectTpls();
+        if (editingId) {
+          const hit = custom.find(function (x) { return x.id === editingId; });
+          if (hit) { hit.name = nm; hit.content = ct; }
+          editingId = "";
+          addTplBtn.textContent = "保存为自定义模板";
+        } else {
+          custom.push({ id: "custom_" + Date.now().toString(36), name: nm, content: ct });
+        }
+        saveInspectTpls(custom);
+        nameIn.value = "";
+        contentIn.value = "";
+        drawCustomList();
+        refreshInspectSel();
+        App.UI.showToast("模板已保存", "success");
+      });
+      drawCustomList();
+      mBody.appendChild(listWrap);
+      mBody.appendChild(App.UI.createFormGroup("模板名称", nameIn));
+      mBody.appendChild(App.UI.createFormGroup("模板内容", contentIn));
+      mBody.appendChild(addTplBtn);
+      App.UI.openModal({ title: "管理勘验笔录模板", bodyEl: mBody });
+    });
+
+    inspectHead.appendChild(inspectSel);
+    inspectHead.appendChild(regenBtn);
+    inspectHead.appendChild(manageTplBtn);
+    inspectBox.appendChild(App.UI.createFormGroup("勘验情况及结果（初稿生成 / 手改保护）", inspectHead));
+    inspectBox.appendChild(inspectTa);
+    partyStack.appendChild(inspectBox);
+
     partyDetails.appendChild(partyStack);
     caseInfoBox.appendChild(partyDetails);
     calcCard.appendChild(caseInfoBox);
@@ -2268,6 +2547,54 @@
     const adjBody = document.createElement("div");
     adjBody.className = "comp-adjust-body";
 
+    const finalInputRow = document.createElement("div");
+    finalInputRow.className = "comp-adjust-input-row";
+    const finalTotalInput = document.createElement("input");
+    finalTotalInput.type = "text";
+    finalTotalInput.setAttribute("inputmode", "decimal");
+    finalTotalInput.className = "form-control";
+    finalTotalInput.style.flex = "1";
+    finalTotalInput.placeholder = "直接输入最终金额（如 1200 或 850.5）";
+
+    function syncFinalFromAdjust() {
+      const rawT = calculateTotals(draft.items).total;
+      const adj = Number(draft.adjustAmount) || 0;
+      if (adj === 0 && draft.items.length === 0) {
+        finalTotalInput.value = "";
+        return;
+      }
+      finalTotalInput.value = formatExactDecimal(exactAdd([rawT, adj]), 6);
+    }
+
+    if (Number(draft.adjustAmount)) {
+      syncFinalFromAdjust();
+    }
+
+    finalTotalInput.addEventListener("input", function () {
+      const raw = finalTotalInput.value.replace(/[^\d.]/g, "");
+      if (!raw || raw === ".") {
+        draft.adjustAmount = 0;
+        adjInput.value = "";
+        updateTotalDisplay();
+        return;
+      }
+      const dotIdx = raw.indexOf(".");
+      const safeStr = dotIdx === -1 ? raw : raw.slice(0, dotIdx + 1) + raw.slice(dotIdx + 1).replace(/\./g, "");
+      if (/^\d+\.$/.test(safeStr)) {
+        // 保留用户输入小数点的中间态，不强制回写 value
+        return;
+      }
+      const targetVal = Number(safeStr);
+      if (!Number.isFinite(targetVal)) return;
+      const rawT = calculateTotals(draft.items).total;
+      const diff = exactAdd([targetVal, -rawT]);
+      draft.adjustAmount = diff;
+      adjInput.value = diff === 0 ? "" : formatExactDecimal(diff, 6);
+      updateTotalDisplay();
+    });
+    finalInputRow.appendChild(finalTotalInput);
+    adjBody.appendChild(finalInputRow);
+
     const adjInputRow = document.createElement("div");
     adjInputRow.className = "comp-adjust-input-row";
     const adjInput = document.createElement("input");
@@ -2275,12 +2602,13 @@
     adjInput.setAttribute("inputmode", "decimal");
     adjInput.className = "form-control";
     adjInput.style.flex = "1";
-    adjInput.placeholder = "输入微调金额（如 -50 或 +20.5）";
+    adjInput.placeholder = "微调差额（如 -50 或 +20.5）";
     adjInput.value = Number(draft.adjustAmount) ? String(draft.adjustAmount) : "";
     adjInput.addEventListener("input", function () {
       const cleaned = adjInput.value.replace(/[^\d.+\-]/g, "");
       const num = parseFloat(cleaned);
       draft.adjustAmount = Number.isFinite(num) ? num : 0;
+      syncFinalFromAdjust();
       updateTotalDisplay();
     });
 
@@ -2314,6 +2642,7 @@
       sb.addEventListener("click", function () {
         draft.adjustAmount = exactAdd([Number(draft.adjustAmount) || 0, step.delta]);
         adjInput.value = draft.adjustAmount === 0 ? "" : formatExactDecimal(draft.adjustAmount, 6);
+        syncFinalFromAdjust();
         updateTotalDisplay();
       });
       adjBtnRow.appendChild(sb);
@@ -2333,6 +2662,7 @@
         draft.adjustNote = "抹去零头";
         adjNoteInput.value = draft.adjustNote;
       }
+      syncFinalFromAdjust();
       updateTotalDisplay();
     });
     adjBtnRow.appendChild(dropFracBtn);
@@ -2345,6 +2675,7 @@
       draft.adjustAmount = 0;
       draft.adjustNote = "";
       adjInput.value = "";
+      finalTotalInput.value = "";
       adjNoteInput.value = "";
       updateTotalDisplay();
     });
@@ -2399,6 +2730,7 @@
         selectedLanes: draft.selectedLanes,
         vehicleScenePos: draft.vehicleScenePos,
         damageDesc: draft.damageDesc,
+        customInspectResultText: String(inspectTa ? inspectTa.value : (draft.customInspectResultText || "")).trim(),
         items: validItems,
         rawTotal: calc.total,
         adjustAmount: Number(draft.adjustAmount) || 0,
@@ -2478,6 +2810,7 @@
         selectedLanes: Array.isArray(draft.selectedLanes) ? draft.selectedLanes.slice() : [],
         vehicleScenePos: String(draft.vehicleScenePos || "").trim(),
         damageDesc: String(draft.damageDesc || "").trim(),
+        customInspectResultText: String(inspectTa ? inspectTa.value : (draft.customInspectResultText || "")).trim(),
         items: validItems,
         rawTotal: calc.total,
         adjustAmount: Number(draft.adjustAmount) || 0,
@@ -3219,6 +3552,11 @@
       postcode: rec.postcode || "",
       idDocIds: Array.isArray(rec.idDocIds) ? rec.idDocIds.slice() : [],
       licenseDocIds: Array.isArray(rec.licenseDocIds) ? rec.licenseDocIds.slice() : [],
+      isInsurance: Boolean(rec.isInsurance),
+      insuranceSettled: Boolean(rec.insuranceSettled),
+      claimStatus: rec.claimStatus === "已赔付结案" ? "已赔付结案" : "待索赔",
+      adjustAmount: Number(rec.adjustAmount) || 0,
+      adjustNote: String(rec.adjustNote || ""),
       vehicleSceneStatus: rec.vehicleSceneStatus === "offSite" ? "offSite" : "onSite",
       incidentDate: rec.incidentDate || "",
       incidentTimeHHmm: rec.incidentTimeHHmm || "",
@@ -3228,6 +3566,9 @@
       selectedLanes: Array.isArray(rec.selectedLanes) ? rec.selectedLanes.slice() : [],
       vehicleScenePos: rec.vehicleScenePos || "",
       damageDesc: rec.damageDesc || "",
+      customInspectResultText: rec.customInspectResultText || "",
+      inspectTemplateId: "",
+      inspectResultDirty: Boolean(rec.customInspectResultText),
       items: (rec.items || []).map(function (it) {
         const mode =
           it.pricingType === "area" ? "area" : it.pricingType === "volume" ? "volume" : "unit";
