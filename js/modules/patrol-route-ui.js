@@ -5582,7 +5582,7 @@
               pcMod.appendConstructionContact(meta, cs);
               if (meta.childNodes.length) cardEl.appendChild(meta);
             }
-            var csTimeTxt = cs.timeRange || cs.workTime || cs.period || (cs.startTime && cs.endTime ? (cs.startTime + "-" + cs.endTime) : "");
+            var csTimeTxt = String(cs.timeRange || cs.workTime || cs.period || (cs.startTime && cs.endTime ? (cs.startTime + "-" + cs.endTime) : "")).replace(/[—–]/g, "-");
             if (csTimeTxt) {
               var timeR = document.createElement("div");
               timeR.className = "pr-leg-cons-meta";
@@ -6681,7 +6681,7 @@
           else if (dTxt === "广西方向") addPill("往广西 ↓", "is-gx");
           pcModPend?.appendConstructionLanePills?.(pillBar, cs);
           var timeVal = String(cs.schedule || cs.timeRange || cs.workTime || "").trim();
-          if (timeVal) addPill(timeVal.replace(curShiftDate, "今日").replace(/-/g, "—").replace("今日—", "今日 "));
+          if (timeVal) addPill(timeVal.replace(curShiftDate, "今日").replace(/[—–]/g, "-").replace("今日-", "今日 "));
           pcModPend?.appendConstructionContact?.(pillBar, cs);
           if (crossMid) addPill("跨段", "is-warn");
           var oor = detectOutOfRangeStakeTag(cs.stake, bounds.minM, bounds.maxM, parsedStakes.get(cs));

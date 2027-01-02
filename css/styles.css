@@ -11236,16 +11236,62 @@ body.dark-mode .modal-panel.is-custom-db-modal .custom-db-group-tabs .chip-btn.i
   border-color: var(--primary, #2563eb);
 }
 
-/* 施工卡片第二行元数据标签与第三行操作栏紧凑统一 */
+/* 施工卡片第二行元数据标签与第三行操作栏紧凑统一（覆盖 .pr-site-pills / .pc-cap-row 旧样式） */
+.pr-site-pills,
+.pc-cap-row,
+.construction-meta-row {
+  display: flex !important;
+  align-items: center !important;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+}
+.pr-site-pills .pr-site-pill,
+.pr-site-pills .construction-lane-pill,
+.pr-site-pills > .badge,
+.pc-cap-row .pc-cap-pill,
+.pc-cap-row > .badge,
+.pc-cap-row > .construction-lane-pill,
 .construction-lane-pill,
 .construction-meta-pill {
-  height: 25px;
-  font-size: 12px;
-  border-radius: 6px;
-  padding: 0 8px;
-  display: inline-flex;
-  align-items: center;
-  line-height: 1;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  height: 26px !important;
+  min-height: 26px !important;
+  max-height: 26px !important;
+  padding: 0 8px !important;
+  font-size: 12px !important;
+  line-height: 1 !important;
+  border-radius: 6px !important;
+  box-sizing: border-box !important;
+  margin: 0 !important;
+  white-space: nowrap !important;
+}
+.pr-site-pills .construction-contact,
+.pc-cap-row .construction-contact {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 5px !important;
+  height: 26px !important;
+  line-height: 1 !important;
+  font-size: 12.5px !important;
+}
+.pr-site-pills a.construction-phone,
+.pr-site-pills a[href^="tel:"],
+.pc-cap-row a.construction-phone,
+.pc-cap-row a[href^="tel:"],
+.construction-meta-row a[href^="tel:"] {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 26px !important;
+  height: 26px !important;
+  min-width: 26px !important;
+  min-height: 26px !important;
+  padding: 0 !important;
+  border-radius: 50% !important;
+  box-sizing: border-box !important;
+  line-height: 1 !important;
 }
 .construction-actions {
   display: flex;

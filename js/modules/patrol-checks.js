@@ -3238,7 +3238,8 @@
       const row3 = document.createElement("div");
       row3.className = "pc-cap-row";
       if (site.schedule) {
-        const tB = App.UI.createBadge(site.schedule, "neutral");
+        const cleanSched = String(site.schedule).replace(/[—–]/g, "-");
+        const tB = App.UI.createBadge(cleanSched, "neutral");
         tB.classList.add("pc-cap-pill", "pc-cap-soft");
         row3.appendChild(tB);
       }
