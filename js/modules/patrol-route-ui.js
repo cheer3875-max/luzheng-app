@@ -1687,7 +1687,9 @@
     var stationMinutes = serviceCheck ? station?.serviceAreaDurationMin : station?.overloadDurationMin;
     var context = getPatrolDirectionConfig(run).ctx;
     var parse = App.CustomDB?.parseServiceAreaDuration;
-    var minutes = stationMinutes ?? (serviceCheck
+    var defaults = App.CustomDB?.getPatrolDurationDefaults?.(run);
+    var configuredMinutes = serviceCheck ? defaults?.serviceAreaDurationMin : defaults?.overloadDurationMin;
+    var minutes = configuredMinutes ?? stationMinutes ?? (serviceCheck
       ? (App.CustomDB?.getServiceAreaDefaultDuration?.(e.name, run) ?? getStationRuleSafe(e.name, "service_area", run).defaultCheckDurationMinutes)
       : (parse?.(context?.activeSquad?.defaultOverloadDurationMin) ?? parse?.(context?.config?.defaultOverloadDurationMin)));
     if (minutes == null) return action;
@@ -3460,6 +3462,20 @@
     return "（" + seqNum + "）" + txt;
   }
 
+  function appendCompletedSegmentTasks(lines, run) {
+    var tasks = (run.segmentTaskProgress || []).filter(function (task) { return task.completed; });
+    if (!tasks.length) return;
+    lines.push("已完成区间专项工作：");
+    tasks.forEach(function (task) {
+      var times = (task.enableTimeRange || task.timeRangeOpened) && task.times;
+      var arrival = times?.t1 && formatCNTime(times.t1);
+      var end = times?.t2 && formatCNTime(times.t2);
+      var time = arrival && end ? arrival + "–" + (slotDate(times.t1) !== slotDate(times.t2) ? slotDate(times.t2) + " " : "") + end :
+        (arrival ? "到达 " + arrival : end ? "结束 " + end : "");
+      lines.push("· " + [segmentTaskLabel(task), time, task.defaultDesc, task.note].filter(Boolean).join("｜"));
+    });
+  }
+
   function exportPatrolRunText(run) {
     if (!run) return "";
     var lines = ["《广东省公路路政巡查记录表》"];
@@ -3474,6 +3490,7 @@
     if (hLines.length > 0) lines.push("巡查线路：" + hLines.join("\n"));
     var activeEntries = (Array.isArray(run.entries) ? run.entries : []).filter(function (e) { return e && !e.skipped; });
     activeEntries.forEach(function (e, idx) { lines.push(formatEntryLineText(e, idx + 1, run)); });
+    appendCompletedSegmentTasks(lines, run);
     var ho = Array.isArray(run.handoverItems) ? run.handoverItems.filter(function (x) { return x && String(x.text || "").trim(); }) : [];
     if (ho.length > 0) {
       lines.push("移交跟进及其他事项：");
@@ -3507,6 +3524,7 @@
         lines.push(formatEntryLineText(e, seq, r));
         seq += 1;
       });
+      appendCompletedSegmentTasks(lines, r);
       (Array.isArray(r.handoverItems) ? r.handoverItems : []).forEach(function (h) {
         if (h && String(h.text || "").trim()) hoAll.push(h);
       });
@@ -3903,6 +3921,9 @@
         result.set(hit.id, Object.assign({}, byId.get(hit.id), hit, {
           runId: run.id, reached: reached,
           note: previous?.note || "",
+          timeRangeOpened: previous?.timeRangeOpened === true,
+          times: previous?.times,
+          lockedTimeSlots: previous?.lockedTimeSlots,
           completed: previous?.completed === true,
           updatedAt: previous?.updatedAt || 0
         }));
@@ -3932,8 +3953,12 @@
     if (progress.size) run.segmentTaskProgress = Array.from(progress.values());
   }
 
+  function segmentTaskTitle(task) {
+    return task.title + (task.stake ? " · " + task.stake : "");
+  }
+
   function segmentTaskLabel(task) {
-    return task.title + "（" + task.fromName + " → " + task.toName + "）";
+    return segmentTaskTitle(task) + "（" + task.fromName + " → " + task.toName + "）";
   }
 
   function segmentTaskButton(text, className, action) {
@@ -3945,10 +3970,90 @@
     return button;
   }
 
+  /** 专项时间与趟次一起保存，沿用站点时间槽的跨日计算和手动锁。 */
+  function appendSegmentTaskTimes(card, task, save, signal) {
+    var panel = document.createElement("div");
+    panel.className = "pr-slot-panel";
+    var grid = document.createElement("div");
+    grid.className = "pr-slot-grid";
+    var tools = document.createElement("div");
+    tools.className = "pr-slot-tools";
+    var hint = document.createElement("span");
+    hint.className = "pr-slot-warning";
+    hint.setAttribute("aria-live", "polite");
+    var slots = [{ key: "t1", label: "到达时间", offsetFromPrev: 0 },
+      { key: "t2", label: "结束时间", offsetFromPrev: task.defaultDurationMin }];
+    var tpl = { timeSlots: slots };
+    var model = { times: Object.assign({}, task.times), lockedTimeSlots: Object.assign({}, task.lockedTimeSlots) };
+    var fields = {};
+    var active = "t1";
+
+    function commit(key, iso) {
+      if ((model.times[key] || "") === iso) return;
+      var action = key === "t1" && !task.defaultDurationMin ? { timeSlots: slots.slice(0, 1) } : tpl;
+      var next = applySlotTimeWithCascade(model, action, key, iso, true);
+      var saved = save({ timeRangeOpened: true, times: next.times, lockedTimeSlots: next.lockedTimeSlots });
+      if (!saved) return;
+      model = next;
+      slots.forEach(function (slot) {
+        var field = fields[slot.key];
+        if (document.activeElement !== field.input) field.input.value = slotHHMM(model.times[slot.key]);
+        field.lock.hidden = !model.lockedTimeSlots[slot.key];
+        field.date.textContent = slotDate(model.times[slot.key]);
+      });
+      hint.textContent = hasReversedTimeSlots(model, tpl) ? "时间顺序有倒置，请核对。" : "";
+    }
+
+    slots.forEach(function (slot) {
+      var box = document.createElement("label");
+      box.className = "pr-slot-chip";
+      var label = document.createElement("span");
+      label.className = "pr-slot-label";
+      label.textContent = slot.label;
+      var input = document.createElement("input");
+      input.className = "pr-slot-value";
+      input.value = slotHHMM(model.times[slot.key]);
+      input.placeholder = "HH:mm";
+      input.setAttribute("aria-label", slot.label);
+      var lock = document.createElement("span");
+      lock.className = "pr-slot-lock";
+      lock.textContent = "锁";
+      lock.hidden = !model.lockedTimeSlots[slot.key];
+      var date = document.createElement("small");
+      date.textContent = slotDate(model.times[slot.key]);
+      var field = { input: input, lock: lock, date: date };
+      fields[slot.key] = field;
+      function baseDate() { return slotDate(model.times[slot.key]) || slotDate(model.times.t1) || slotDate(formatIsoWithOffset(Date.now())); }
+      field.binding = App.NumericInputs.bindTimeField(input, {
+        signal: signal, getBaseDate: baseDate, hintEl: hint,
+        onChange: function (iso) { commit(slot.key, iso); },
+        onCommit: function () {
+          var text = input.value.trim();
+          var value = App.NumericInputs.parseCompactTime(text);
+          if (!text) commit(slot.key, "");
+          else if (value && value !== slotHHMM(model.times[slot.key])) commit(slot.key, shiftSlotValue(value, 0, baseDate()));
+        }
+      });
+      input.addEventListener("focus", function () { active = slot.key; });
+      box.append(label, lock, input, date);
+      grid.appendChild(box);
+    });
+    [["-5m", -5], ["-1m", -1], ["+1m", 1], ["+5m", 5], ["此刻", 0]].forEach(function (item) {
+      tools.appendChild(segmentTaskButton(item[0], "btn btn-sm btn-outline pr-time-nudge-btn", function () {
+        var binding = fields[active].binding;
+        if (item[1]) binding.nudgeMinutes(item[1]);
+        else binding.setNow();
+      }));
+    });
+    panel.append(grid, tools, hint);
+    card.appendChild(panel);
+  }
+
   function openSegmentTaskEditor(tasks, onChanged) {
     var body = document.createElement("div");
     body.className = "section-stack";
     var flushers = [];
+    var lifecycle = new AbortController();
     var changed = false;
     function flushAll() { flushers.forEach(function (flush) { flush(); }); }
     function flushWhenHidden() { if (document.visibilityState === "hidden") flushAll(); }
@@ -3998,6 +4103,17 @@
       note.addEventListener("input", function (event) { if (!composing && !event.isComposing) schedule(); });
       note.addEventListener("focusout", flush);
       flushers.push(flush);
+      if (App.NumericInputs?.bindTimeField) {
+        if (task.enableTimeRange || task.timeRangeOpened) appendSegmentTaskTimes(card, task, save, lifecycle.signal);
+        else {
+          var addTimes = segmentTaskButton("录入时间", "btn btn-sm btn-outline", function () {
+            if (!save({ timeRangeOpened: true })) return;
+            addTimes.remove();
+            appendSegmentTaskTimes(card, task, save, lifecycle.signal);
+          });
+          card.appendChild(addTimes);
+        }
+      }
       var completed = task.completed;
       var done = segmentTaskButton(completed ? "已完成" : "标记已完成", "btn btn-sm btn-outline", function () {
         if (composing) return;
@@ -4022,6 +4138,7 @@
         document.removeEventListener("visibilitychange", flushWhenHidden);
         global.removeEventListener("pagehide", flushAll);
         flushAll();
+        lifecycle.abort();
         if (changed) onChanged?.();
       }
     });
@@ -5743,7 +5860,7 @@
             (tasksByArrivalId.get(ce.entryId) || []).forEach(function (task) {
               var chip = document.createElement("span");
               chip.className = "pr-segment-task-chip";
-              var pill = segmentTaskButton((task.completed ? "✓ " : "") + task.title,
+              var pill = segmentTaskButton((task.completed ? "✓ " : "") + segmentTaskTitle(task),
                 "patrol-dot-cons-pill pr-segment-task-pill", function () { openSegmentTaskEditor([task], rerender); });
               pill.setAttribute("aria-label", "区间专项工作：" + segmentTaskLabel(task) + (task.completed ? "，已完成" : ""));
               chip.appendChild(pill);

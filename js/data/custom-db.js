@@ -1126,6 +1126,7 @@
       squadLiveStatuses: liveMap,
       tollGateRules: tgRules,
       patrolStationParams: normalizeStationParamsList(base.patrolStationParams),
+      patrolDurationDefaults: normalizePatrolDurationDefaults(base.patrolDurationDefaults),
       segmentTasks: normalizeSegmentTasksList(base.segmentTasks),
       mobileSquadConfig: normalizeMobileSquadConfigs(base.mobileSquadConfig),
       vmsConfig: normalizeVmsConfigs(base.vmsConfig),
@@ -1164,6 +1165,7 @@
       squadLiveStatuses: normalizeSquadLiveStatusesMap(store && store.squadLiveStatuses, store && store.squadLiveStatus),
       tollGateRules: ensureBuiltinTollGateRules(store && store.tollGateRules),
       patrolStationParams: normalizeStationParamsList(store && store.patrolStationParams),
+      patrolDurationDefaults: normalizePatrolDurationDefaults(store && store.patrolDurationDefaults),
       segmentTasks: normalizeSegmentTasksList(store && store.segmentTasks),
       mobileSquadConfig: normalizeMobileSquadConfigs(store && store.mobileSquadConfig),
       vmsConfig: normalizeVmsConfigs(store && store.vmsConfig),
@@ -1397,6 +1399,7 @@
       squadLiveStatuses: store.squadLiveStatuses || {},
       tollGateRules: store.tollGateRules || [],
       patrolStationParams: store.patrolStationParams,
+      patrolDurationDefaults: store.patrolDurationDefaults,
       segmentTasks: store.segmentTasks,
       mobileSquadConfig: store.mobileSquadConfig,
       vmsConfig: store.vmsConfig,
@@ -1422,6 +1425,7 @@
         squadLiveStatuses: incoming.squadLiveStatuses || {},
         tollGateRules: incoming.tollGateRules || [],
         patrolStationParams: incoming.patrolStationParams ?? readStoreSection("patrolStationParams", null, normalizeStationParamsList),
+        patrolDurationDefaults: incoming.patrolDurationDefaults ?? readStoreSection("patrolDurationDefaults", null, normalizePatrolDurationDefaults),
         segmentTasks: incoming.segmentTasks ?? readStoreSection("segmentTasks", null, normalizeSegmentTasksList),
         mobileSquadConfig: incoming.mobileSquadConfig ?? readStoreSection("mobileSquadConfig", null, normalizeMobileSquadConfigs),
         vmsConfig: incoming.vmsConfig ?? readStoreSection("vmsConfig", null, normalizeVmsConfigs),
@@ -1431,6 +1435,7 @@
     var local = loadRawStore();
     mergeVms(local, incoming);
     local.patrolStationParams = mergePatrolLibrary(local.patrolStationParams, normalizeStationParamsList(incoming.patrolStationParams));
+    local.patrolDurationDefaults = mergePatrolLibrary(local.patrolDurationDefaults, normalizePatrolDurationDefaults(incoming.patrolDurationDefaults));
     local.segmentTasks = mergePatrolLibrary(local.segmentTasks, normalizeSegmentTasksList(incoming.segmentTasks));
     Object.entries(normalizeMobileSquadConfigs(incoming.mobileSquadConfig)).forEach(function ([key, config]) {
       var existing = local.mobileSquadConfig[key];
@@ -3364,6 +3369,9 @@
     var next = Object.assign({}, task, {
       completed: fields.completed ?? current?.completed ?? task.completed,
       note: fields.note ?? current?.note ?? task.note,
+      timeRangeOpened: fields.timeRangeOpened ?? current?.timeRangeOpened ?? task.timeRangeOpened,
+      times: fields.times ?? current?.times ?? task.times,
+      lockedTimeSlots: fields.lockedTimeSlots ?? current?.lockedTimeSlots ?? task.lockedTimeSlots,
       arrivalEntryId: current?.arrivalEntryId || (task.reached ? task.arrivalEntryId : ""),
       updatedAt: Math.max(Date.now(), (current?.updatedAt || 0) + 1)
     });
@@ -3581,6 +3589,26 @@
     };
   }
 
+  function normalizePatrolDurationRecord(raw) {
+    return { id: "default", overloadDurationMin: parseServiceAreaDuration(raw.overloadDurationMin),
+      serviceAreaDurationMin: parseServiceAreaDuration(raw.serviceAreaDurationMin) };
+  }
+
+  function normalizePatrolDurationDefaults(raw) {
+    return normalizePatrolLibrary(raw, normalizePatrolDurationRecord);
+  }
+
+  function getPatrolDurationDefaults(scope) {
+    var active = getStationRuleScope(scope);
+    return readStoreSection("patrolDurationDefaults", scopedConfigKey(), normalizePatrolDurationDefaults).find(function (row) {
+      return !row.deleted && isExactStationRuleScope(row, active);
+    }) || normalizePatrolDurationRecord({});
+  }
+
+  function savePatrolDurationDefaults(fields, scope) {
+    return savePatrolLibraryRecord("patrolDurationDefaults", normalizePatrolDurationRecord(fields), scope);
+  }
+
   function normalizeSegmentTask(raw) {
     var id = vmsText(raw.id);
     var from = vmsText(raw.fromStationId);
@@ -3594,6 +3622,9 @@
       bidirectional: raw.bidirectional !== false,
       title: title,
       defaultDesc: vmsText(raw.defaultDesc),
+      stake: vmsText(raw.stake),
+      enableTimeRange: raw.enableTimeRange === true,
+      defaultDurationMin: raw.enableTimeRange === true ? parseServiceAreaDuration(raw.defaultDurationMin) : null,
       enabled: raw.enabled !== false
     };
   }
@@ -3705,6 +3736,12 @@
           id: task.id,
           title: task.title,
           defaultDesc: task.defaultDesc,
+          stake: task.stake,
+          enableTimeRange: task.enableTimeRange,
+          defaultDurationMin: task.defaultDurationMin,
+          timeRangeOpened: row.timeRangeOpened === true,
+          times: normalizePatrolTimeSlots(row.times, false),
+          lockedTimeSlots: normalizePatrolTimeSlots(row.lockedTimeSlots, true),
           fromStationId: task.fromStationId,
           toStationId: task.toStationId,
           fromName: vmsText(row.fromName),
@@ -3806,17 +3843,6 @@
       var desc = field(parent, "默认描述", control("textarea", settings.defaultDesc));
       desc.rows = 2;
       desc.placeholder = "留空时沿用系统原有文案";
-      function minutes(label, value) {
-        var input = control("input", value);
-        input.type = "text";
-        input.inputMode = "numeric";
-        input.placeholder = "留空时沿用原默认时长";
-        input.addEventListener("wheel", function (event) { event.preventDefault(); }, { passive: false });
-        return field(parent, label, input);
-      }
-      var service = station.nodeType === "service_area"
-        ? minutes("服务区默认时长（分钟）", settings.serviceAreaDurationMin) : null;
-      var overload = minutes("拒超默认时长（分钟）", settings.overloadDurationMin);
       var enabled = control("select");
       addOption(enabled, "", "沿用站点类型");
       addOption(enabled, "on", "启用");
@@ -3867,19 +3893,10 @@
 
       var actions = actionRow(parent);
       actions.appendChild(button("保存站点", "btn btn-sm btn-primary", function () {
-        var serviceValue = service?.value.trim() || "";
-        var overloadValue = overload.value.trim();
-        var serviceMin = parseServiceAreaDuration(serviceValue);
-        var overloadMin = parseServiceAreaDuration(overloadValue);
-        if ((serviceValue && serviceMin === null) || (overloadValue && overloadMin === null)) {
-          App.UI.showToast(SERVICE_AREA_DURATION_HINT, "warning");
-          (serviceValue && serviceMin === null ? service : overload).focus();
-          return;
-        }
         onSaved("站点参数已保存", savePatrolStationParams(station.id, {
           defaultDesc: desc.value,
-          serviceAreaDurationMin: serviceMin,
-          overloadDurationMin: overloadMin,
+          serviceAreaDurationMin: settings.serviceAreaDurationMin,
+          overloadDurationMin: settings.overloadDurationMin,
           tollActions: { enabled: enabled.value ? enabled.value === "on" : null, order: order }
         }, scope), renderStations);
       }));
@@ -3888,8 +3905,37 @@
       }));
     }
 
+    function durationField(parent, label, value) {
+      var input = control("input", value);
+      input.type = "text";
+      input.inputMode = "numeric";
+      input.placeholder = "留空时沿用原默认时长";
+      App.NumericInputs?.bindIntegerField(input, {});
+      return field(parent, label, input);
+    }
+
     function renderStations() {
       stationPanel.textContent = "";
+      var card = document.createElement("div");
+      card.className = "card section-stack";
+      var heading = document.createElement("strong");
+      heading.textContent = "默认时长设置";
+      card.appendChild(heading);
+      var defaults = getPatrolDurationDefaults(scope);
+      var toll = durationField(card, "收费站默认时长（分钟）", defaults.overloadDurationMin);
+      var service = durationField(card, "服务区默认时长（分钟）", defaults.serviceAreaDurationMin);
+      card.appendChild(button("保存默认时长", "btn btn-sm btn-primary", function () {
+        var overloadMinutes = parseServiceAreaDuration(toll.value);
+        var serviceMinutes = parseServiceAreaDuration(service.value);
+        if ((toll.value.trim() && overloadMinutes === null) || (service.value.trim() && serviceMinutes === null)) {
+          App.UI.showToast(SERVICE_AREA_DURATION_HINT, "warning");
+          return;
+        }
+        onSaved("默认时长已保存", savePatrolDurationDefaults({
+          overloadDurationMin: overloadMinutes, serviceAreaDurationMin: serviceMinutes
+        }, scope), renderStations);
+      }));
+      stationPanel.appendChild(card);
       if (!stations.length) {
         stationPanel.appendChild(App.UI.createEmptyState("当前中队暂无巡查站点", "请先配置巡查路线或站点。"));
         return;
@@ -3927,17 +3973,33 @@
       var to = stationSelect(parent, "结束站点", task.toStationId);
       var twoWay = checkbox("双向生效", task.bidirectional !== false, parent);
       var title = field(parent, "专项名称", control("input", task.title));
+      var stake = field(parent, "桩号", control("input", task.stake));
+      stake.placeholder = "如 K2689+250";
+      App.NumericInputs?.bindStakeField(stake, { inputMode: "text" });
+      var timeRange = checkbox("记录到达与结束时间（可选）", task.enableTimeRange, parent);
+      var durationBox = document.createElement("div");
+      parent.appendChild(durationBox);
+      var duration = durationField(durationBox, "默认时长（分钟）", task.defaultDurationMin);
+      durationBox.hidden = !timeRange.checked;
+      timeRange.addEventListener("change", function () { durationBox.hidden = !timeRange.checked; });
       var desc = field(parent, "默认说明", control("textarea", task.defaultDesc));
-      desc.rows = 2;
+      desc.classList.add("pr-segment-task-description");
       var actions = actionRow(parent);
       actions.appendChild(button("保存专项", "btn btn-sm btn-primary", function () {
         if (!from.value || !to.value || from.value === to.value || !title.value.trim()) {
           App.UI.showToast("请选择两个不同的站点并填写专项名称", "warning");
           return;
         }
+        var minutes = timeRange.checked ? parseServiceAreaDuration(duration.value) : null;
+        if (timeRange.checked && duration.value.trim() && minutes === null) {
+          App.UI.showToast(SERVICE_AREA_DURATION_HINT, "warning");
+          duration.focus();
+          return;
+        }
         onSaved("专项工作已保存", saveSegmentTask({
           id: task.id, fromStationId: from.value, toStationId: to.value,
-          bidirectional: twoWay.checked, title: title.value, defaultDesc: desc.value, enabled: task.enabled !== false
+          bidirectional: twoWay.checked, title: title.value, defaultDesc: desc.value, enabled: task.enabled !== false,
+          stake: stake.value, enableTimeRange: timeRange.checked, defaultDurationMin: minutes
         }, scope), function () { editingTask = null; renderTasks(); });
       }));
       actions.appendChild(button("取消", "btn btn-sm btn-outline", function () { editingTask = null; renderTasks(); }));
@@ -3963,7 +4025,7 @@
         var card = document.createElement("div");
         card.className = "card section-stack";
         var title = document.createElement("strong");
-        title.textContent = task.title;
+        title.textContent = task.title + (task.stake ? " · " + task.stake : "");
         var path = document.createElement("small");
         path.className = "text-muted";
         path.textContent = (stationById.get(task.fromStationId)?.name || "未配置站点") +
@@ -4182,6 +4244,8 @@
     getStakeAnchors: getStakeAnchors,
     getDriverClaims: getDriverClaims,
     openPatrolStationLibrary: openPatrolStationLibrary,
+    getPatrolDurationDefaults: getPatrolDurationDefaults,
+    savePatrolDurationDefaults: savePatrolDurationDefaults,
     getPatrolStationParams: getPatrolStationParams,
     savePatrolStationParams: savePatrolStationParams,
     resetPatrolStationParams: resetPatrolStationParams,

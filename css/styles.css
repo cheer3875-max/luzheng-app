@@ -9336,6 +9336,10 @@ body.sat-body-lock {
   cursor: pointer;
   white-space: nowrap;
 }
+.pr-segment-task-description {
+  min-height: 112px;
+}
+
 .pr-segment-task-chip {
   display: inline-flex;
   align-items: center;

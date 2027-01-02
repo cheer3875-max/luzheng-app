@@ -1212,7 +1212,7 @@
     }
 
     if (App.CustomDB?.openPatrolStationLibrary && App.PatrolRouteUI?.getPatrolStations) {
-      tabBiz.appendChild(makeCompactSettingsRow("巡查站点与专项库", "站点描述、收费站动作、检查时长与区间专项", function () {
+      tabBiz.appendChild(makeCompactSettingsRow("巡查站点与专项库", "统一检查时长、站点动作与区间专项打卡", function () {
         App.CustomDB.openPatrolStationLibrary();
       }));
     }

@@ -98,18 +98,21 @@ async function testLibraryModal() {
   check(service && initial.some(station => station.nodeType === "toll_gate"), "二广默认路线站点");
   check(new Set(initial.map(station => station.name)).size === initial.length, "正反向模板去重");
   db.openPatrolStationLibrary();
+  field("服务区默认时长（分钟）").value = "20";
+  field("收费站默认时长（分钟）").value = "8";
+  click("保存默认时长");
+  check(db.getPatrolDurationDefaults().serviceAreaDurationMin === 20 &&
+    db.exportPayload().patrolDurationDefaults[0].overloadDurationMin === 8, "统一默认时长保存与备份");
   click(service.name);
   field("默认描述").value = "前往停车区检查";
-  field("服务区默认时长（分钟）").value = "20";
-  field("拒超默认时长（分钟）").value = "8";
   const toggle = field("收费站功能");
   toggle.value = "on";
   toggle.dispatchEvent(new Event("change"));
   click("上移");
   click("保存站点");
   const saved = db.getPatrolStationParams(service.id);
-  check(saved.defaultDesc === "前往停车区检查" && saved.serviceAreaDurationMin === 20 &&
-    saved.overloadDurationMin === 8 && saved.tollActions.enabled && saved.tollActions.order[0] === "refuse_overload", "站点表单和动作排序保存");
+  check(saved.defaultDesc === "前往停车区检查" && saved.serviceAreaDurationMin === null &&
+    saved.overloadDurationMin === null && saved.tollActions.enabled && saved.tollActions.order[0] === "refuse_overload", "站点表单和动作排序保存");
   click("恢复默认");
   check(!db.getPatrolStationParams(service.id).defaultDesc, "恢复默认");
 
@@ -119,9 +122,14 @@ async function testLibraryModal() {
   field("结束站点").value = initial[1].id;
   field("专项名称").value = "重点复查";
   field("默认说明").value = "记录检查结果";
+  field("桩号").value = "K2689+250";
+  const timeRange = [...document.querySelectorAll("label")].find(label => label.textContent.includes("记录到达与结束时间"));
+  timeRange.querySelector("input").click();
+  field("默认时长（分钟）").value = "12";
   click("保存专项");
   const [task] = db.getSegmentTasks();
-  check(task.title === "重点复查" && task.defaultDesc === "记录检查结果" && task.bidirectional, "新增专项");
+  check(task.title === "重点复查" && task.defaultDesc === "记录检查结果" && task.bidirectional &&
+    task.stake === "K2689+250" && task.enableTimeRange && task.defaultDurationMin === 12, "新增专项及时间设置");
   click("停用");
   check(!db.getSegmentTasks()[0].enabled, "停用专项");
   click("编辑");
@@ -266,8 +274,11 @@ async function testPatrolLinkage() {
   function addTask(id, from, to, title, bidirectional = true) {
     check(db.saveSegmentTask({ id, fromStationId: from, toStationId: to, title, defaultDesc: "核实现场", bidirectional }), "新增专项 " + title);
   }
-  addTask("ab", "a", "b", "边坡检查");
+  check(db.saveSegmentTask({ id: "ab", fromStationId: "a", toStationId: "b", title: "边坡检查",
+    defaultDesc: "核实现场", stake: "K1+700", enableTimeRange: true, defaultDurationMin: 10 }), "新增带时间专项");
   addTask("bc", "b", "c", "桥梁检查", false);
+  same(route.resolveActionTemplate(trip.entries[2], null, current()).timeSlots[1].offsetFromPrev, 6, "未配置统一时长时回退站点旧值");
+  check(db.savePatrolDurationDefaults({ overloadDurationMin: 9, serviceAreaDurationMin: 21 }), "配置中队统一时长");
   function render() {
     host.textContent = "";
     route.renderInlineTimeline(host, shift);
@@ -275,14 +286,14 @@ async function testPatrolLinkage() {
   render();
   let b = current().entries.find(entry => entry.stationId === "b");
   const range = route.resolveActionTemplate(b, null, current());
-  same(range.timeSlots[1].offsetFromPrev, 6, "拒超时长优先读取站点");
+  same(range.timeSlots[1].offsetFromPrev, 9, "拒超时长优先读取统一配置");
   const locked = route.applySlotTimeWithCascade(b, range, "t1", iso(-50), true);
   same(locked.times.t2, b.times.t2, "调整到达时间不覆盖锁定拒超槽");
   same(route.applySlotTimeWithCascade(b, range, "t1", iso(-49), false).times.t1, b.times.t1, "自动推算不覆盖手动到达时间");
   same(field("拒超结束").value, b.times.t2.slice(11, 16), "卡片保留拒超锁");
   const options = Array.from(host.querySelectorAll(".pr-acc-expanded .chip-scroll-x .chip-btn")).map(node => node.textContent);
   same(options.join(","), "入口拒超,直行", "收费站动作及顺序");
-  check(host.querySelector(".pr-segment-task-pill")?.textContent === "边坡检查", "到站前显示站间胶囊");
+  check(host.querySelector(".pr-segment-task-pill")?.textContent === "边坡检查 · K1+700", "到站前显示站间胶囊");
   check(!host.querySelector(".pr-segment-task-warning"), "尚未到站时没有途中提醒");
   click("确认到达并复制");
   await pause(380);
@@ -291,6 +302,18 @@ async function testPatrolLinkage() {
   const progress = () => current().segmentTaskProgress;
   same(progress().find(task => task.id === "ab").arrivalEntryId, b.entryId, "到站落盘专项");
   click("上一段尚有 1 项专项工作未完成");
+  const inputTime = (label, value) => {
+    const input = modal.querySelector('input[aria-label="' + label + '"]');
+    input.focus();
+    input.value = value;
+    input.dispatchEvent(new Event("input"));
+    input.blur();
+  };
+  inputTime("到达时间", "2355");
+  same(progress().find(task => task.id === "ab").times.t2.slice(11, 16), "00:05", "专项跨日自动推算");
+  inputTime("结束时间", "0015");
+  inputTime("到达时间", "2357");
+  same(progress().find(task => task.id === "ab").times.t2.slice(11, 16), "00:15", "专项结束时间锁定");
   const note = modal.querySelector("textarea");
   note.dispatchEvent(new CompositionEvent("compositionstart"));
   note.value = "已检查排水沟";
@@ -304,8 +327,11 @@ async function testPatrolLinkage() {
   check(!host.querySelector(".pr-segment-task-warning"), "一键完成后清除途中提醒");
   check(host.querySelector(".pr-segment-task-pill").textContent.includes("✓"), "已完成状态可见");
 
+  const exportText = route.exportPatrolRunText(current());
+  check(exportText.includes("K1+700") && exportText.includes("核实现场") && exportText.includes("23时57分") &&
+    exportText.includes("00时15分"), "巡查记录包含专项桩号、说明和时间");
   const c = current().entries.find(entry => entry.stationId === "c");
-  same(field("检查结束").value, iso(-12).slice(11, 16), "服务区按站点默认时长预填");
+  same(field("检查结束").value, iso(-11).slice(11, 16), "服务区按统一默认时长预填");
   const service = route.resolveActionTemplate(c, null, current());
   const end = route.applySlotTimeWithCascade(c, service, "t2", iso(-7), true);
   const shifted = route.applySlotTimeWithCascade(end, service, "t1", iso(-30), true);
@@ -325,6 +351,9 @@ async function testPatrolLinkage() {
   check(report && modal.textContent.includes("桥梁检查"), "交班报告前列出未完成项");
   click("去补勾", modal);
   same(await report, false, "交班补勾时中止报告流程");
+  check(!modal.querySelector('input[aria-label="到达时间"]'), "旧专项保持轻量模式");
+  click("录入时间", modal);
+  check(modal.querySelector('input[aria-label="结束时间"]'), "可主动展开时间槽");
   click("标记已完成", modal);
   click("返回", modal);
   same(route.confirmShiftSegmentTasks(shift), null, "全部完成后交班无需确认");

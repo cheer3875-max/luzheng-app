@@ -9,8 +9,18 @@
   const App = (global.LuzhengApp = global.LuzhengApp || {});
   App.Data = App.Data || {};
 
-  const APP_VERSION = "v2.6.185";
+  const APP_VERSION = "v2.6.186";
   const CHANGELOG = [
+    {
+      version: "v2.6.186",
+      date: "2027-01-03",
+      type: "patch",
+      major: false,
+      items: [
+        "巡查站点库统一设置收费站与服务区默认时长，自动推算保留手动锁定时间。",
+        "区间专项支持桩号和可选到达、结束时间，已完成专项随巡查记录导出。"
+      ]
+    },
     {
       version: "v2.6.185",
       date: "2027-01-03",
