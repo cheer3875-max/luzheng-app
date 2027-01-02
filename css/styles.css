@@ -12569,13 +12569,25 @@ body::before,
   box-shadow: none;
 }
 
-/* 状态分段条：克制 10px 圆角，无重阴影 */
-.study-status-seg,
-[data-theme="dark"] .study-status-seg {
+/* 状态分段条：半透明液态玻璃 + 1px 高光边（同屏 backdrop-filter <= 3） */
+#main-content .study-status-seg,
+[data-theme="dark"] #main-content .study-status-seg {
   border-radius: 10px;
-  background: var(--lz-surface-subtle);
-  border: 1px solid var(--lz-border);
+  background-color: var(--lz-glass-bg);
+  -webkit-backdrop-filter: var(--lz-glass-blur);
+  backdrop-filter: var(--lz-glass-blur);
+  border: 1px solid var(--lz-glass-border);
+  box-shadow: inset 0 1px 0 var(--lz-glass-highlight), var(--lz-shadow-glass);
   padding: 3px;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  #main-content .study-status-seg,
+  [data-theme="dark"] #main-content .study-status-seg {
+    background-color: var(--lz-glass-bg-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 .study-status-seg-btn,
@@ -12594,7 +12606,13 @@ body::before,
   box-shadow: none;
 }
 
-/* 3. 文件卡片：实底克制圆角 + 6px 圆点状态 + 底部留白 */
+.study-storage-line,
+.study-storage-text {
+  color: var(--lz-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 3. 文件卡片：实底克制圆角 + 6px 圆点状态 + 等宽文号/时间 + 底部留白 */
 .study-doc-card,
 [data-theme="dark"] .study-doc-card {
   border-radius: 12px;
@@ -12604,7 +12622,17 @@ body::before,
 }
 
 .study-doc-card:last-child {
-  margin-bottom: 24px;
+  margin-bottom: 28px;
+}
+
+.study-doc-card .card-meta,
+[data-theme="dark"] .study-doc-card .card-meta {
+  color: var(--lz-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.study-doc-card .card-actions .btn {
+  border-radius: 8px;
 }
 
 .study-doc-card .badge,
