@@ -12939,13 +12939,129 @@ body::before,
   outline: none;
 }
 
-/* 4. 接班页去多余外层套娃框与虚线分隔 */
+/* 4. 接班页方案 H（深/浅色液态玻璃调度台 · 去多层嵌套外框） */
 .duty-idle-stage,
 [data-theme="dark"] .duty-idle-stage {
-  border-radius: 12px;
+  background: transparent;
+  border: none;
+  outline: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 6px 0 max(108px, calc(92px + env(safe-area-inset-bottom, 0px)));
+  gap: 14px;
+}
+
+.duty-idle-status,
+[data-theme="dark"] .duty-idle-status {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  color: var(--lz-text);
+}
+
+.duty-idle-date,
+.duty-idle-stage .text-muted,
+[data-theme="dark"] .duty-idle-date,
+[data-theme="dark"] .duty-idle-stage .text-muted {
+  color: var(--lz-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.duty-idle-handover-pill,
+[data-theme="dark"] .duty-idle-handover-pill {
+  align-self: flex-end;
+  border-radius: var(--lz-radius-pill);
   border: 1px solid var(--lz-border);
   background: var(--lz-surface);
+  color: var(--lz-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--lz-shadow-card);
+}
+
+.duty-idle-crew-chips:not(.duty-idle-shift-chips) .duty-idle-crew-chip.is-active {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 14px;
+  padding-right: 14px;
+}
+
+.duty-idle-crew-chips:not(.duty-idle-shift-chips) .duty-idle-crew-chip.is-active::after {
+  content: "✓";
+  font-size: 13px;
+  font-weight: 700;
+  color: currentColor;
+  flex-shrink: 0;
+}
+
+.duty-idle-start-btn:hover,
+.duty-idle-start-btn:active,
+[data-theme="dark"] .duty-idle-start-btn:hover,
+[data-theme="dark"] .duty-idle-start-btn:active {
+  background: var(--lz-primary-dark);
+  background-image: none;
   box-shadow: none;
+  filter: none;
+}
+
+/* 底栏居中「当班巡查」收口为内嵌胶囊激活态（去除实心圆球与外发光，双主题统一） */
+.bottom-nav .nav-hero-ring,
+.bottom-nav .nav-tab.is-center-hero .nav-hero-ring,
+.bottom-nav .nav-tab.is-center-hero.is-active .nav-hero-ring,
+[data-theme="dark"] .bottom-nav .nav-hero-ring,
+[data-theme="dark"] .bottom-nav .nav-tab.is-center-hero .nav-hero-ring,
+[data-theme="dark"] .bottom-nav .nav-tab.is-center-hero.is-active .nav-hero-ring {
+  width: 24px;
+  height: 24px;
+  margin-top: 0;
+  transform: none;
+  border-radius: 0;
+  border: none;
+  background: transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: inherit;
+}
+
+.bottom-nav .nav-tab.is-center-hero.is-active,
+[data-theme="dark"] .bottom-nav .nav-tab.is-center-hero.is-active {
+  background: var(--lz-primary-soft);
+  color: var(--lz-primary);
+  border-radius: var(--lz-radius-pill);
+}
+
+/* Toast 轻提示避开顶部 .duty-idle-stage 标题区，锚定于悬浮底栏上方安全区 */
+.toast-root,
+[data-theme="dark"] .toast-root {
+  top: auto;
+  bottom: calc(88px + max(10px, env(safe-area-inset-bottom, 0px)));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(calc(100vw - 32px), 358px);
+  z-index: var(--lz-z-toast);
+  pointer-events: none;
+}
+
+.toast-item,
+[data-theme="dark"] .toast-item {
+  border-radius: var(--lz-radius-pill);
+  background: var(--lz-surface);
+  color: var(--lz-text);
+  border: 1px solid var(--lz-border-strong);
+  box-shadow: var(--lz-shadow-modal);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+}
+
+[data-theme="dark"] .toast-item {
+  background: var(--lz-surface-subtle);
+  color: var(--lz-text);
+  border-color: var(--lz-border-strong);
 }
 
 .duty-idle-crew-wrap,
@@ -12954,13 +13070,190 @@ body::before,
   border: none;
   padding: 0;
   box-shadow: none;
+  gap: 8px;
+}
+
+.duty-idle-crew-label,
+[data-theme="dark"] .duty-idle-crew-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lz-text-secondary);
+}
+
+.duty-idle-crew-chips {
+  gap: 10px;
 }
 
 .duty-idle-crew-chip,
 [data-theme="dark"] .duty-idle-crew-chip {
-  border-radius: 10px;
+  min-height: var(--lz-touch-min);
+  border-radius: var(--lz-radius-inner);
   border: 1px solid var(--lz-border);
+  background: var(--lz-surface);
+  color: var(--lz-text);
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--lz-shadow-card);
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.duty-idle-crew-chip.is-active,
+[data-theme="dark"] .duty-idle-crew-chip.is-active {
+  background: var(--lz-primary);
+  background-image: none;
+  border-color: var(--lz-primary);
+  color: var(--lz-on-primary);
   box-shadow: none;
+}
+
+.duty-idle-start-btn,
+[data-theme="dark"] .duty-idle-start-btn {
+  width: 100%;
+  max-width: 100%;
+  min-height: 48px;
+  height: 48px;
+  border-radius: var(--lz-radius-pill);
+  background: var(--lz-primary);
+  background-image: none;
+  border: 1px solid var(--lz-primary);
+  color: var(--lz-on-primary);
+  font-size: 15px;
+  font-weight: 700;
+  box-shadow: none;
+  box-sizing: border-box;
+}
+
+.duty-idle-stage .duty-idle-mobile-btn,
+[data-theme="dark"] .duty-idle-stage .duty-idle-mobile-btn {
+  width: 100%;
+  max-width: 100%;
+  min-height: 48px;
+  height: 48px;
+  border-radius: var(--lz-radius-pill);
+  border: 1px solid var(--lz-border);
+  background: var(--lz-surface);
+  color: var(--lz-text);
+  font-size: 15px;
+  font-weight: 600;
+  box-shadow: var(--lz-shadow-card);
+  box-sizing: border-box;
+}
+
+/* 覆盖第 9093 行旧 !important 规则，确保悬浮 + 按钮在液态玻璃底栏正上方不被裁切 */
+.fab-btn,
+#global-fab,
+[data-theme="dark"] .fab-btn,
+[data-theme="dark"] #global-fab {
+  right: 16px !important;
+  bottom: calc(74px + max(10px, env(safe-area-inset-bottom, 0px)) + 12px) !important;
+  z-index: 45 !important;
+}
+
+.duty-idle-links,
+[data-theme="dark"] .duty-idle-links {
+  background: transparent;
+  border: none;
+  outline: none;
+  box-shadow: none;
+  padding: 6px 0 0;
+}
+
+.duty-idle-link-btn,
+[data-theme="dark"] .duty-idle-link-btn {
+  color: var(--lz-text-secondary);
+  font-size: 12.5px;
+}
+
+.duty-idle-link-sep,
+[data-theme="dark"] .duty-idle-link-sep {
+  color: var(--lz-border-strong);
+}
+
+/* 移交卡片与内嵌明细：全文可见（禁截断/省略号/max-height 折叠）+ 语义化胶囊 */
+.pr-handover-card,
+[data-theme="dark"] .pr-handover-card {
+  border-radius: var(--lz-radius-card);
+  border: 1px solid var(--lz-border);
+  background: var(--lz-surface);
+  color: var(--lz-text);
+  box-shadow: var(--lz-shadow-card);
+  overflow: visible;
+  max-height: none;
+}
+
+.pr-handover-head,
+.shift-handover-head {
+  color: var(--lz-text);
+  border-bottom: 1px solid var(--lz-border);
+}
+
+.pr-handover-incoming,
+.pr-handover-item,
+[data-theme="dark"] .pr-handover-incoming,
+[data-theme="dark"] .pr-handover-item,
+[data-theme="light"] .pr-handover-item {
+  border-radius: var(--lz-radius-inner);
+  border: 1px solid var(--lz-border);
+  background: var(--lz-surface-subtle);
+  color: var(--lz-text);
+  white-space: normal;
+  word-break: break-word;
+  overflow: visible;
+  text-overflow: clip;
+  max-height: none;
+  -webkit-line-clamp: unset;
+}
+
+.duty-idle-stage .card,
+.duty-idle-stage .pr-handover-item *,
+.pr-handover-card .pr-handover-item *,
+.pr-handover-card .card-note,
+.pr-handover-card .card-meta {
+  white-space: normal;
+  word-break: break-word;
+  overflow: visible;
+  text-overflow: clip;
+  max-height: none;
+  -webkit-line-clamp: unset;
+}
+
+.pr-handover-card .badge,
+.duty-idle-stage .badge,
+[data-theme="dark"] .pr-handover-card .badge,
+[data-theme="dark"] .duty-idle-stage .badge {
+  border-radius: var(--lz-radius-pill);
+  border: 1px solid transparent;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pr-handover-card .badge-danger,
+.duty-idle-stage .badge-danger {
+  color: var(--lz-danger);
+  background: var(--lz-danger-bg);
+  border-color: var(--lz-danger-border);
+}
+
+.pr-handover-card .badge-warning,
+.duty-idle-stage .badge-warning {
+  color: var(--lz-warning);
+  background: var(--lz-warning-bg);
+  border-color: var(--lz-warning-border);
+}
+
+.pr-handover-card .badge-primary,
+.duty-idle-stage .badge-primary {
+  color: var(--lz-info);
+  background: var(--lz-info-bg);
+  border-color: var(--lz-info-border);
+}
+
+.pr-handover-card .badge-success,
+.duty-idle-stage .badge-success {
+  color: var(--lz-success);
+  background: var(--lz-success-bg);
+  border-color: var(--lz-success-border);
 }
 
 /* 5. 设置页弹窗去双层卡片套娃（改为 1px 细线分组） */
