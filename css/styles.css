@@ -13617,3 +13617,80 @@ body.dark-mode .construction-more-menu .construction-action.is-menu-item.is-dang
 .modal-overlay {
   z-index: 1200 !important;
 }
+
+/* ==================== 全局 Liquid Glass 半透明毛玻璃层级 ==================== */
+:root {
+  --glass-modal-bg: rgba(255, 255, 255, 0.78);
+  --glass-card-bg: rgba(255, 255, 255, 0.84);
+  --glass-backdrop: rgba(15, 23, 42, 0.28);
+  --glass-border: rgba(255, 255, 255, 0.65);
+  --glass-card-border: rgba(15, 23, 42, 0.08);
+}
+
+[data-theme="dark"],
+body.dark-mode {
+  --glass-modal-bg: rgba(18, 25, 38, 0.76);
+  --glass-card-bg: rgba(24, 33, 49, 0.78);
+  --glass-backdrop: rgba(0, 0, 0, 0.45);
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --glass-card-border: rgba(255, 255, 255, 0.09);
+}
+
+body {
+  background: linear-gradient(160deg, #eef2f7 0%, #f5f7fb 52%, #e8eef6 100%);
+  background-attachment: fixed;
+}
+
+[data-theme="dark"] body,
+body.dark-mode {
+  background: linear-gradient(160deg, #090e1a 0%, #0d1526 52%, #0a101d 100%);
+  background-attachment: fixed;
+}
+
+.modal-backdrop,
+.modal-overlay {
+  background: var(--glass-backdrop);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.modal-panel,
+.app-header,
+.bottom-nav,
+.bottom-dock {
+  background: var(--glass-modal-bg);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border-color: var(--glass-border);
+}
+
+.modal-panel {
+  border: 1px solid var(--glass-border);
+}
+
+.card,
+.pr-leg-cons-card {
+  background: var(--glass-card-bg);
+  border-color: var(--glass-card-border);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .modal-panel,
+  .app-header,
+  .bottom-nav,
+  .bottom-dock {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--surface, #ffffff);
+  }
+  [data-theme="dark"] .modal-panel,
+  [data-theme="dark"] .app-header,
+  [data-theme="dark"] .bottom-nav,
+  [data-theme="dark"] .bottom-dock,
+  body.dark-mode .modal-panel,
+  body.dark-mode .app-header,
+  body.dark-mode .bottom-nav,
+  body.dark-mode .bottom-dock {
+    background: var(--surface, #16181d);
+  }
+}
