@@ -11948,12 +11948,10 @@ body::before,
   box-shadow: none;
 }
 
-/* 顶层更多下拉浮层：挂在 document.body，层级 --lz-z-portal: 1200 */
+/* 顶层更多下拉浮层：挂在 document.body（仅保留面板容器，严禁给 .pr-more-menu 触发按钮设高层级） */
 .construction-more-menu,
-.pr-more-menu,
-[data-theme="dark"] .construction-more-menu,
-[data-theme="dark"] .pr-more-menu {
-  z-index: var(--lz-z-portal);
+[data-theme="dark"] .construction-more-menu {
+  z-index: 80;
   background-color: var(--lz-glass-bg);
   -webkit-backdrop-filter: var(--lz-glass-blur);
   backdrop-filter: var(--lz-glass-blur);
@@ -13615,18 +13613,26 @@ body.dark-mode .construction-more-menu .construction-action.is-menu-item.is-dang
 }
 .modal-backdrop,
 .modal-overlay {
-  z-index: 1200 !important;
+  z-index: 2000 !important;
 }
 .modal-root {
-  z-index: 1200 !important;
+  z-index: 2000 !important;
 }
 .pr-more-menu,
 [data-theme="dark"] .pr-more-menu {
   z-index: auto !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 .pr-more-panel,
 .pr-more-panel.is-portal {
   z-index: 80 !important;
+}
+body:has(.modal-root > *) .pr-more-menu,
+body:has(.modal-root > *) .pr-more-panel,
+body:has(.modal-root > *) .construction-more-menu {
+  z-index: 0 !important;
+  pointer-events: none !important;
 }
 
 /* ==================== 全局 Liquid Glass 半透明毛玻璃层级 ==================== */
