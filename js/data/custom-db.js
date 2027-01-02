@@ -2582,13 +2582,17 @@
           durationInput.inputMode = "numeric";
           durationInput.className = "form-control";
           durationInput.value = rule.defaultCheckDurationMinutes ?? SERVICE_AREA_DEFAULT_DURATION_MINUTES;
-          durationInput.setAttribute("aria-label", "默认检查时长（分钟）");
+          durationInput.setAttribute("aria-label", "服务区默认检查时长（分钟）");
           durationInput.addEventListener("wheel", function (event) { event.preventDefault(); }, { passive: false });
           var saveDuration = document.createElement("button");
           saveDuration.type = "button";
           saveDuration.className = "btn btn-outline";
           saveDuration.textContent = "保存默认时长";
+          var composingDuration = false;
+          durationInput.addEventListener("compositionstart", function () { composingDuration = true; });
+          durationInput.addEventListener("compositionend", function () { composingDuration = false; });
           saveDuration.addEventListener("click", function () {
+            if (composingDuration) return;
             var minutes = parseServiceAreaDuration(durationInput.value);
             durationInput.setAttribute("aria-invalid", String(minutes === null));
             if (minutes === null) {
@@ -2602,7 +2606,7 @@
             markMutated();
             renderContent();
           });
-          var durationGroup = App.UI.createFormGroup("默认检查时长（分钟）", durationInput);
+          var durationGroup = App.UI.createFormGroup("服务区默认检查时长（分钟）", durationInput);
           durationGroup.classList.add("pr-duration-config");
           durationGroup.appendChild(saveDuration);
           row.appendChild(durationGroup);

@@ -1051,7 +1051,6 @@
 
   var sharedSelectedRunId = "";
   var sharedExpandedEntryId = "";
-  var durationController = null;
   var sharedEditingCheckedId = ""; // 显式编辑某个已打卡节点时锁定，防重渲染被自动收起或跳走
   var sharedDotDetailKey = ""; // "entry:<id>" | "cons:<idx>" | ""（互斥，仅展开 1 块）
   var TRACK_ISSUES_KEY = "luzheng_pr_track_issues_v1";
@@ -1643,7 +1642,7 @@
       refuse_overload: [["拒超结束", 10]],
       plaza_and_refuse: [["外广场结束", 5], ["拒超结束", 10]],
       assist_refuse_uturn: [["拒超结束", 10]],
-      service_area_check: [["检查结束", db?.SERVICE_AREA_DEFAULT_DURATION_MINUTES ?? 10]]
+      service_area_check: [["检查结束", db?.SERVICE_AREA_DEFAULT_DURATION_MINUTES ?? 30]]
     };
     return TOLL_GATE_MODES.concat({ key: "service_area_check", label: "服务区检查", tpl: SERVICE_AREA_TPL }).map(function (mode) {
       var tpl = mode.tpl.replace(/\{开始时间\}/g, "{{t1}}")
@@ -1676,10 +1675,6 @@
     return Object.assign({}, action, { timeSlots: [
       action.timeSlots[0], Object.assign({}, action.timeSlots[1], { offsetFromPrev: minutes })
     ] });
-  }
-
-  function getServiceAreaDuration(entry, tpl) {
-    return (App.CustomDB?.parseServiceAreaDuration?.(entry.serviceAreaDurationMinutes) ?? tpl.timeSlots[1].offsetFromPrev);
   }
 
   /** 优先读取新字段，旧记录按动作槽数映射到达、子项结束与结束。 */
@@ -1745,20 +1740,11 @@
     for (var i = index + 1; (changed || serviceStart) && i < slots.length; i += 1) {
       var key = slots[i].key;
       if (locks[key]) break;
-      var minutes = serviceStart ? getServiceAreaDuration(entry, tpl) : slots[i].offsetFromPrev;
-      var next = shiftSlotValue(times[slots[i - 1].key], minutes, date);
+      var next = shiftSlotValue(times[slots[i - 1].key], slots[i].offsetFromPrev, date);
       changed = times[key] !== next;
       times[key] = next;
     }
     return syncLegacyTimeFields(Object.assign({}, entry, { times: times, lockedTimeSlots: locks }), tpl);
-  }
-
-  /** 主动修改时长时，用开始时间重算结束槽并解除旧锁。 */
-  function applyServiceAreaDuration(entry, tpl, minutes) {
-    var locks = Object.assign({}, entry.lockedTimeSlots);
-    delete locks[tpl.timeSlots[1].key];
-    var model = Object.assign({}, entry, { serviceAreaDurationMinutes: minutes, lockedTimeSlots: locks });
-    return applySlotTimeWithCascade(model, tpl, "t1", model.times.t1, false);
   }
 
   function setPatrolEntryTime(entry, key, value, run) {
@@ -3864,8 +3850,6 @@
 
     function rerender(moveSkipFocus) {
       var skipFocusTarget = null;
-      durationController?.abort();
-      durationController = null;
       var token = ++renderToken;
       var details = [];
       var cursor = 0;
@@ -5104,8 +5088,6 @@
           timeModel = applySlotTimeWithCascade(timeModel, actionTpl, "t1", timeModel.times.t1, false);
         }
 
-        var durationDraft = null;
-        var flushDuration = function () { return true; };
         var taRef = null;
         var previewTextRef = null;
         var noteEdited = false;
@@ -5114,7 +5096,7 @@
             ? actionTpl.template : (e.note || actionTpl.template);
           if (e.entryType === "service_area" && e.didUturn) tpl = tpl.replace(/。$/, "") + "，掉头往{{newDirection}}继续巡查。";
           var activeDir = dirToLabel(e.direction || dir);
-          return sanitizeNoteForDisplay(renderNodeNoteTemplate(tpl, Object.assign({}, e, durationDraft || timeModel, {
+          return sanitizeNoteForDisplay(renderNodeNoteTemplate(tpl, Object.assign({}, e, timeModel, {
             direction: activeDir, newDirection: activeDir
           })));
         }
@@ -5140,21 +5122,19 @@
         var timeTimer = null;
 
         function paintSlots() {
-          var displayed = durationDraft || timeModel;
           actionTpl.timeSlots.forEach(function (slot) {
             var field = fields[slot.key];
             field.box.classList.toggle("is-active", activeSlot === slot.key);
-            field.lock.hidden = !displayed.lockedTimeSlots[slot.key];
-            if (!field.composing && document.activeElement !== field.input) field.input.value = slotHHMM(displayed.times[slot.key]);
+            field.lock.hidden = !timeModel.lockedTimeSlots[slot.key];
+            if (!field.composing && document.activeElement !== field.input) field.input.value = slotHHMM(timeModel.times[slot.key]);
           });
-          warning.textContent = hasReversedTimeSlots(displayed, actionTpl) ? "时间顺序有倒置，请核对。" : "";
+          warning.textContent = hasReversedTimeSlots(timeModel, actionTpl) ? "时间顺序有倒置，请核对。" : "";
         }
         function saveTimeModel(next, key) {
           var before = Object.assign({}, e);
           var updatedAt = currentRun.updatedAt;
           e.times = next.times;
           e.lockedTimeSlots = next.lockedTimeSlots;
-          if (next.serviceAreaDurationMinutes != null) e.serviceAreaDurationMinutes = next.serviceAreaDurationMinutes;
           if (e.arrivedAt) e.arrivedAt = next.arrivedAt;
           if (actionTpl.timeSlots.length >= 2) e.leftAt = next.leftAt;
           if (actionTpl.timeSlots.length >= 3) e.subLeftAt = next.subLeftAt;
@@ -5175,7 +5155,8 @@
           return true;
         }
         function saveSlotTime(key, value) {
-          return saveTimeModel(applySlotTimeWithCascade(timeModel, actionTpl, key, value, true), key);
+          var template = isServiceCheck && key === "t1" ? resolveActionTemplate(e, null, currentRun) : actionTpl;
+          return saveTimeModel(applySlotTimeWithCascade(timeModel, template, key, value, true), key);
         }
         function flushSlotEdit() {
           global.clearTimeout(timeTimer);
@@ -5258,103 +5239,11 @@
         panel.appendChild(grid);
         panel.appendChild(toolbar);
         panel.appendChild(warning);
-        if (isServiceCheck && typeof App.NumericInputs.bindIntegerField === "function") {
-          var durationPanel = document.createElement("div");
-          durationPanel.className = "pr-duration";
-          var durationLabel = document.createElement("label");
-          durationLabel.className = "pr-duration-label";
-          durationLabel.appendChild(document.createTextNode("检查时长"));
-          var durationInput = document.createElement("input");
-          durationInput.className = "pr-duration-input";
-          durationInput.setAttribute("aria-label", "检查时长（分钟）");
-          durationLabel.appendChild(durationInput);
-          durationLabel.appendChild(document.createTextNode("分钟"));
-          var durationMessage = document.createElement("span");
-          durationMessage.className = "pr-duration-message";
-          durationMessage.setAttribute("role", "status");
-          var pendingDuration = false;
-          var db = App.CustomDB;
-          var presets = [15, db.SERVICE_AREA_DEFAULT_DURATION_MINUTES, 45].map(function (minutes) {
-            var button = document.createElement("button");
-            button.type = "button";
-            button.textContent = minutes + "m";
-            button.setAttribute("aria-label", minutes + " 分钟");
-            button.addEventListener("click", function () {
-              if (!flushSlotEdit() || binding.isComposing()) return;
-              pendingDuration = false;
-              durationDraft = null;
-              durationInput.setAttribute("aria-invalid", "false");
-              var saved = saveTimeModel(applyServiceAreaDuration(timeModel, actionTpl, minutes));
-              if (!saved) {
-                paintSlots();
-                syncTextareaFromTime();
-              }
-              paintDuration();
-              durationMessage.textContent = saved ? "" : "检查时长保存失败，请重试。";
-            });
-            return { minutes: minutes, button: button };
-          });
-          function paintDuration() {
-            var minutes = getServiceAreaDuration(durationDraft || timeModel, actionTpl);
-            if (!pendingDuration && document.activeElement !== durationInput) durationInput.value = String(minutes);
-            presets.forEach(function (preset) {
-              preset.button.setAttribute("aria-pressed", String(preset.minutes === minutes));
-            });
-          }
-          durationController = typeof global.AbortController === "function" ? new global.AbortController() : null;
-          var binding = App.NumericInputs.bindIntegerField(durationInput, {
-            signal: durationController?.signal,
-            onInput: function () {
-              pendingDuration = true;
-              var minutes = db.parseServiceAreaDuration(durationInput.value);
-              durationInput.setAttribute("aria-invalid", String(minutes === null));
-              durationMessage.textContent = minutes === null ? db.SERVICE_AREA_DURATION_HINT : "";
-              durationDraft = minutes === null ? null : applyServiceAreaDuration(timeModel, actionTpl, minutes);
-              paintDuration();
-              paintSlots();
-              syncTextareaFromTime();
-            },
-            onCommit: function () {
-              if (!pendingDuration || !card.isConnected) return;
-              var minutes = db.parseServiceAreaDuration(durationInput.value);
-              if (minutes === null) return;
-              durationDraft = null;
-              pendingDuration = !saveTimeModel(applyServiceAreaDuration(timeModel, actionTpl, minutes));
-              if (pendingDuration) paintSlots();
-              paintDuration();
-              syncTextareaFromTime();
-              durationMessage.textContent = pendingDuration ? "检查时长保存失败，请重试。" : "";
-            }
-          });
-          flushDuration = function () {
-            if (binding.isComposing()) return false;
-            binding.flush();
-            return !pendingDuration;
-          };
-          var defaultButton = document.createElement("button");
-          defaultButton.type = "button";
-          defaultButton.textContent = "设为默认";
-          defaultButton.addEventListener("click", function () {
-            if (!canChangeCard()) return;
-            var minutes = getServiceAreaDuration(timeModel, actionTpl);
-            durationMessage.textContent = db.saveServiceAreaDefaultDuration(e.name, minutes, currentRun)
-              ? "已更新本站默认检查时长。" : "默认时长保存失败，请重试。";
-          });
-          var durationActions = document.createElement("div");
-          durationActions.className = "pr-duration-actions";
-          presets.forEach(function (preset) { durationActions.appendChild(preset.button); });
-          durationActions.appendChild(defaultButton);
-          durationPanel.appendChild(durationLabel);
-          durationPanel.appendChild(durationActions);
-          durationPanel.appendChild(durationMessage);
-          panel.appendChild(durationPanel);
-          paintDuration();
-        }
         card.appendChild(panel);
         paintSlots();
 
         function canChangeCard() {
-          return !Object.keys(fields).some(function (key) { return fields[key].composing; }) && flushSlotEdit() && flushDuration();
+          return !Object.keys(fields).some(function (key) { return fields[key].composing; }) && flushSlotEdit();
         }
         function resolveCardCheckinIso() {
           if (!canChangeCard()) return "";
