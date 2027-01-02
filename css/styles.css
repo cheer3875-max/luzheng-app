@@ -12798,3 +12798,93 @@ body::before,
   background: currentColor;
   flex-shrink: 0;
 }
+
+/* ==================== U2 全站去套娃外框与虚线描边统一精修（方案 H） ==================== */
+
+/* 1. 全局空态去虚线框（文件通知 / 事件跟踪 / 固定工作 / 联系人通用） */
+.empty-state,
+[data-theme="dark"] .empty-state {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 28px 16px;
+}
+
+/* 2. 文件通知 / 事件跟踪顶部 Hero 区去多余重外框与内嵌分段外框 */
+.issue-hero-dashboard,
+[data-theme="dark"] .issue-hero-dashboard {
+  border-radius: 12px;
+  border: 1px solid var(--lz-border);
+  background: var(--lz-surface);
+  box-shadow: none;
+}
+
+.study-status-seg-btn.is-active,
+[data-theme="dark"] .study-status-seg-btn.is-active {
+  border: none;
+  box-shadow: none;
+}
+
+/* 3. 建控区 / 桥下空间 / 联系人筛选卡去套娃外框（保留内容列表卡） */
+#main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .card:has(.chip-scroll-x),
+#main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .card:has(.cz-cat-grid),
+#main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .card:has(.search-row),
+[data-theme="dark"] #main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .card:has(.chip-scroll-x),
+[data-theme="dark"] #main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .card:has(.cz-cat-grid),
+[data-theme="dark"] #main-content > .section-stack > .sub-tabs.sub-tabs-3 ~ .card:has(.search-row) {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  box-shadow: none;
+}
+
+/* 4. 接班页去多余外层套娃框与虚线分隔 */
+.duty-idle-stage,
+[data-theme="dark"] .duty-idle-stage {
+  border-radius: 12px;
+  border: 1px solid var(--lz-border);
+  background: var(--lz-surface);
+  box-shadow: none;
+}
+
+.duty-idle-crew-wrap,
+[data-theme="dark"] .duty-idle-crew-wrap {
+  background: transparent;
+  border: none;
+  padding: 0;
+  box-shadow: none;
+}
+
+.duty-idle-crew-chip,
+[data-theme="dark"] .duty-idle-crew-chip {
+  border-radius: 10px;
+  border: 1px solid var(--lz-border);
+  box-shadow: none;
+}
+
+/* 5. 设置页弹窗去双层卡片套娃（改为 1px 细线分组） */
+.modal-body .card,
+[data-theme="dark"] .modal-body .card {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--lz-border);
+  border-radius: 0;
+  padding: 12px 0;
+  box-shadow: none;
+}
+
+.modal-body .card:last-child {
+  border-bottom: none;
+}
+
+.modal-body .issue-collapse-filter,
+[data-theme="dark"] .modal-body .issue-collapse-filter {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--lz-border);
+  border-radius: 0;
+  padding: 8px 0;
+  box-shadow: none;
+}
