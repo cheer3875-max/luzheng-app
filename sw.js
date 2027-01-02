@@ -1,5 +1,5 @@
 // 每次更新静态文件或标准数据时递增版本号，触发客户端平滑清理旧缓存
-const CACHE_NAME = "luzheng-workbench-cache-v2.6.182";
+const CACHE_NAME = "luzheng-workbench-cache-v2.6.184";
 const LAYOUT_IMG_CACHE = "luzheng-layout-images-v1";
 const OWN_CACHE_PREFIXES = ["luzheng-workbench-cache-v", "luzheng-layout-images-v"];
 const NAV_TIMEOUT_MS = 2000;
@@ -109,6 +109,7 @@ const CORE_ASSETS = [
   "./js/modules/satellite-map-ui.js",
   "./js/modules/driver-claims-ui.js",
   "./js/modules/numeric-inputs.js",
+  "./js/patrol-engine.js",
   "./js/modules/patrol-route-ui.js",
   "./js/config/project-config.js",
   "./js/modules/construction-excel-import.js",
@@ -236,14 +237,21 @@ async function serveCurrentAssets(request, url) {
       return new URL(path, self.registration.scope).href === url.href;
     });
     if (core) {
-      // 核心资源按整套发布重拉，避免把单个网络文件混入已有版本。
+      // 缓存为空时尝试整套重拉；若为部分缺失（keys > 0），允许按单文件回退联网补齐并回写缓存，避免永久 503。
       if ((await cache.keys()).length === 0 && !coreRepair) {
         coreRepair = precacheCoreAssets().finally(function () { coreRepair = null; });
       }
-      if (!coreRepair) throw new Error("当前版本缓存缺少核心资源");
-      await coreRepair;
-      const refreshed = await cache.match(request);
-      if (isUsableStaticResponse(refreshed, url, navigation)) return refreshed;
+      if (coreRepair) {
+        await coreRepair;
+        const refreshed = await cache.match(request);
+        if (isUsableStaticResponse(refreshed, url, navigation)) return refreshed;
+      }
+      const response = await fetchWithTimeout(new Request(request.url, { cache: "no-cache" }),
+        navigation ? NAV_TIMEOUT_MS : INSTALL_FETCH_TIMEOUT_MS);
+      if (isUsableStaticResponse(response, url, navigation)) {
+        try { await cache.put(request, response.clone()); } catch (_) {}
+        return response;
+      }
     } else {
       const response = await fetchWithTimeout(new Request(request.url, { cache: "no-cache" }),
         navigation ? NAV_TIMEOUT_MS : INSTALL_FETCH_TIMEOUT_MS);
