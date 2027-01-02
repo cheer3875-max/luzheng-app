@@ -233,11 +233,166 @@ async function browserTests(encoded) {
   await until(() => !buttons("导入 / 替换 .docx 母版").disabled, "读取异构中队");
   check(ui().textContent.includes("未导入母版") && !ui().querySelector(".cpd-slot img"), "异构作用域隔离");
   check(databaseWrites === before && localWrites === 0, "只读换队零写盘");
+  close();
+  const checks = app.Modules["patrol-checks"];
+  const route = app.PatrolRouteUI;
+  const date = app.Utils.formatDateOnly(new Date());
+  const scope = app.ProjectConfig.getScopeFilter();
+  const shift = { shiftId: "fixture-shift", shiftDate: date, shiftType: "morning" };
+  let duty = shift;
+  app.Modules["shift-stats"] = {
+    getCurrentShiftContext: () => ({ date, shiftKey: "morning" }),
+    getActivePatrolShiftContext: () => duty
+  };
+  app.ProjectConfig.matchesScope = (item, current) =>
+    Object.keys(current).every(key => !item[key] || current[key] === item[key]);
+  const site = { ...scope, id: "fixture-work", entryStatus: "已进场", status: "在施", title: "示例施工作业",
+    safetyOfficer: "联系人甲", ownerPhone: "000 0000-0000", lanes: "第一车道、第三车道、应急车道" };
+  const overdue = { ...scope, id: "fixture-overdue", entryStatus: "未进场", status: "待查", date: "2001-01-01" };
+  const data = { constructionSites: [site, overdue], constructionActionLogs: [] };
+  const makeRun = (id, context, status = "active") => ({
+    ...scope, ...context, id, status, templateName: "示例路线", headerRouteLines: [], entries: [],
+    startedAt: date + "T08:00:00+08:00", updatedAt: Date.now(), collapsedConstructionIds: []
+  });
+  let runs = [makeRun("fixture-trip", shift)];
+  let writes = 0, routeWrites = 0;
+  app.getData = () => data;
+  app.commitData = () => { writes++; return true; };
+  app.Storage = { saveData: () => localStorage.setItem("fixture-render", "unexpected") };
+  app.CustomDB = {
+    getPatrolRouteRuns: () => structuredClone(runs),
+    getPatrolRouteTemplates: () => [],
+    getVmsConfig: () => ({ boards: [] }),
+    savePatrolRouteRun: run => {
+      routeWrites++;
+      runs = [...runs.filter(item => item.id !== run.id), structuredClone(run)];
+      return run;
+    }
+  };
+  app.UI.showToast = () => {};
+
+  const management = document.body.appendChild(document.createElement("div"));
+  const patrol = document.body.appendChild(document.createElement("div"));
+  function renderManagement() {
+    management.replaceChildren();
+    checks.render(management, { hideServiceArea: true, onRerender: renderManagement });
+  }
+  renderManagement();
+  route.renderInlineTimeline(patrol, shift);
+  await until(() => patrol.querySelector(".pr-site-card-v2 .construction-actions"), "巡查页批次渲染共享操作栏");
+  const managementCard = () => management.querySelector(".pc-site-card");
+  const patrolCard = () => patrol.querySelector(".pr-site-card-v2");
+  const toolbarLabels = card => [...card.querySelector(".construction-actions").children].map(el => el.textContent);
+  for (const getCard of [managementCard, patrolCard]) {
+    const card = getCard();
+    check(toolbarLabels(card).join("|") === "检查|整改|导表|发群|更多 ▾" && !/正常已查|问题整改/.test(toolbarLabels(card).join("|")), "两页五颗胶囊与顺序");
+    check(!/0000|①超|①超 2 3/.test(card.textContent) && card.textContent.includes("联系人甲"), "两页联系人脱敏且移除迷你车道");
+    const dial = card.querySelector(".construction-phone");
+    check(dial.getAttribute("href") === "tel:00000000000" && dial.getAttribute("aria-label") === "拨打联系人电话", "拨号号码清洗和无障碍标签");
+    check(dial.offsetWidth >= 44 && dial.offsetHeight >= 44, "拨号热区至少 44×44");
+    check([...card.querySelectorAll(".construction-lane-danger")].map(el => el.textContent).join(",") === "第一车道,第三车道,应急车道", "语义车道与高风险颜色");
+    buttons("导表", card).click();
+    await until(() => ui() && !buttons("导入 / 替换 .docx 母版").disabled, "两页直接打开六图导表");
+    check(ui().querySelectorAll(".cpd-slot").length === 6, "导表提供六图位置");
+    close();
+  }
+
+  const menu = () => document.querySelector(".construction-more-menu");
+  const more = card => buttons("更多 ▾", card);
+  more(managementCard()).click();
+  check(menu()?.parentNode === document.body && !/插入巡查/.test(menu().textContent), "管理菜单挂到顶层且移除手动插入");
+  document.body.click();
+  check(!menu(), "外部点击关闭菜单");
+  more(patrolCard()).click();
+  check(menu()?.parentNode === document.body && !/插入巡查/.test(menu().textContent), "巡查菜单挂到顶层且移除手动插入");
+  window.dispatchEvent(new Event("resize"));
+  check(!menu(), "调整窗口关闭菜单");
+  more(patrolCard()).click();
+  document.dispatchEvent(new Event("scroll"));
+  check(!menu(), "滚动关闭菜单");
+
+  const fixtureClip = document.createElement("div");
+  fixtureClip.style.cssText = "position:fixed;bottom:8px;right:16px;height:38px;overflow:hidden;z-index:1";
+  const overlay = document.createElement("div");
+  overlay.style.cssText = "position:fixed;bottom:52px;right:0;height:260px;width:220px;z-index:9";
+  const fixtureToolbar = document.createElement("div");
+  checks.appendConstructionActionButtons(fixtureToolbar, site);
+  fixtureClip.appendChild(fixtureToolbar);
+  const modalBody = document.createElement("div");
+  modalBody.append(fixtureClip, overlay);
+  const closeFixture = app.UI.openModal({ title: "浮层测试", bodyEl: modalBody });
+  more(fixtureToolbar).click();
+  const popup = menu().getBoundingClientRect();
+  const trigger = more(fixtureToolbar).getBoundingClientRect();
+  check(popup.bottom <= trigger.top && popup.top >= 0 && popup.right <= innerWidth, "390×844 底部向上翻转且没有越界");
+  check(menu().contains(document.elementFromPoint(popup.left + 12, popup.top + 12)), "菜单越过裁剪容器与遮挡层可点击");
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  check(!menu() && fixtureClip.isConnected && document.activeElement === more(fixtureToolbar), "Escape 仅收起菜单并归还焦点");
+  more(fixtureToolbar).click();
+  closeFixture();
+  await until(() => !menu(), "关闭所属弹窗自动清理浮层");
+
+  const luminance = color => color.match(/\d+/g).slice(0, 3).map(value => {
+    const srgb = Number(value) / 255;
+    return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+  }).reduce((sum, value, i) => sum + value * [0.2126, 0.7152, 0.0722][i], 0);
+  for (const theme of ["light", "dark"]) {
+    document.documentElement.dataset.theme = theme;
+    for (const card of [managementCard(), patrolCard()]) {
+      const bar = card.querySelector(".construction-actions");
+      check(bar.scrollWidth <= bar.clientWidth && bar.lastElementChild.offsetTop === bar.firstElementChild.offsetTop, theme + "五颗胶囊单行无溢出");
+      for (const el of card.querySelectorAll(".construction-action, .construction-lane-pill")) {
+        const style = getComputedStyle(el);
+        const levels = [luminance(style.color), luminance(style.backgroundColor)].sort((a, b) => b - a);
+        check((levels[0] + 0.05) / (levels[1] + 0.05) >= 4.5, theme + "胶囊达到 AA");
+      }
+    }
+  }
+  check(!writes && !routeWrites && databaseWrites === before && localWrites === 0 && !site.lastCheckedAt, "两页渲染、浮层和导表零写盘");
+
+  function submitCheck(card, text = "检查") {
+    buttons(text, card).click();
+    const dialog = document.querySelector(".modal-panel");
+    check(!ui() && dialog.querySelector(".modal-title").textContent === "施工检查", "检查打开独立确认弹窗");
+    check(dialog.scrollWidth <= dialog.clientWidth, "检查弹窗在 390px 无横向溢出");
+    dialog.querySelector('input[inputmode="numeric"]').value = "905";
+    buttons("确认检查", dialog).click();
+  }
+  submitCheck(managementCard());
+  const record = runs[0].entries[0];
+  check(writes === 1 && routeWrites === 1 && site.lastCheckResult === "正常"
+    && buttons("已查 ✓", managementCard()), "施工管理页确认保存并自动插入");
+  check(record?.linkedConstructionIds[0] === site.id && record.entryType === "construction_check"
+    && record.arrivedAt.endsWith("09:05:00+08:00") && record.leftAt.endsWith("09:20:00+08:00")
+    && record.note.includes("许可证件真实有效"), "巡查记录沿用模板、检查时间及关联 ID");
+  runs = [...runs.map(run => ({ ...run, status: "finished" })), makeRun("fixture-second-trip", shift)];
+  submitCheck(patrolCard());
+  check(writes === 2 && routeWrites === 1 && runs.flatMap(run => run.entries).length === 1, "同一班次跨页、跨趟复查不新增");
+  duty = { ...shift, shiftId: "fixture-next-shift", shiftType: "late" };
+  runs.push(makeRun("fixture-next-trip", duty));
+  submitCheck(managementCard(), "已查 ✓");
+  check(routeWrites === 2 && runs.find(run => run.shiftId === duty.shiftId).entries.length === 1, "新班次可正常插入");
+  const other = { ...site, id: "fixture-other-scope", projectId: "示例异构项目乙" };
+  check(route.recordConstructionCheckForDuty(other, { startAt: record.arrivedAt, endAt: record.leftAt }) === null
+    && routeWrites === 2, "跨项目施工不写入本班巡查");
+  duty = { ...shift, shiftId: "fixture-shift-without-trip" };
+  submitCheck(managementCard(), "已查 ✓");
+  const standalone = runs.find(run => run.shiftId === duty.shiftId);
+  check(routeWrites === 3 && standalone?.entries.length === 1 && standalone.status === "finished",
+    "执勤班次尚无路线时保留检查记录，不创建进行中的路线");
+
+  const legacyLanes = document.createElement("div");
+  checks.appendConstructionLanePills(legacyLanes, { lanes: "①超 2 3" });
+  check([...legacyLanes.children].map(el => el.textContent).join(",") === "第一车道,第二车道,第三车道", "旧版车道缩写只显示语义胶囊");
+
+  duty = null;
+  submitCheck(managementCard(), "已查 ✓");
+  check(writes === 5 && routeWrites === 3 && databaseWrites === before && localWrites === 0, "非执勤只保存检查状态");
 }
 
 async function main() {
   await engineTests();
-  const files = ["js/ui.js", "js/fileStore.js", "lib/pizzip.min.js", "js/docx-photo-injector.js", "js/modules/vms-inspection.js", "js/modules/construction-photo-docx.js"];
+  const files = ["js/utils.js", "js/ui.js", "js/modules/construction-risk-engine.js", "js/modules/numeric-inputs.js", "js/modules/patrol-route-planner.js", "js/modules/patrol-route-ui.js", "js/modules/patrol-construction-summary.js", "js/modules/patrol-checks.js", "js/fileStore.js", "lib/pizzip.min.js", "js/docx-photo-injector.js", "js/modules/vms-inspection.js", "js/modules/construction-photo-docx.js"];
   const sw = fs.readFileSync("sw.js", "utf8");
   assert.ok([...files, "css/styles.css"].every(asset => sw.includes('"./' + asset + '"')), "离线资源齐备");
   await runBrowserTest({
@@ -245,7 +400,7 @@ async function main() {
     argument: Buffer.from(bytes(template())).toString("base64"), viewport: { width: 390, height: 844 },
     extraHead: '<link rel="stylesheet" href="/css/styles.css">', body: '<div id="modal-root"></div>'
   });
-  console.log("PASS: 双主题 390px、打开零写盘、上传与无网下载、Canvas、互换与草稿恢复、作用域隔离");
+  console.log("PASS: 双主题 390px、打开零写盘、上传与无网下载、Canvas、互换与草稿恢复、作用域隔离、双页共享操作栏、浮层清理与翻转、巡查记录去重");
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

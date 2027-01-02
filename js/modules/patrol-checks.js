@@ -372,7 +372,6 @@
     // 自动纠偏：
     // 1）未来日期（如明日）且无用户手动确认进场标记 → 强制恢复为「未进场」
     // 2）已过期日期（严格早于今天）且从未进场 → 自动归档为「不进场（已过期自动归档）」，不干扰今日施工与巡查路线
-    let autoArchivedAny = false;
     data.constructionSites.forEach(function (s) {
       if (!s || typeof s !== "object") return;
       if (s.status === "已结束" || s.exitStatus === "已撤场" || s.entryStatus === "不进场") return;
@@ -386,12 +385,9 @@
         s.status = "已结束";
         s.noEntryReason = "已过期自动归档";
         s.updatedAt = Date.now();
-        autoArchivedAny = true;
       }
     });
-    if (autoArchivedAny && App.Storage && typeof App.Storage.saveData === "function") {
-      try { App.Storage.saveData(data); } catch (_) {}
-    }
+    // 纠偏沿用内存中的施工台账，随下一次显式提交一起持久化。
     return data.constructionSites;
   }
 
@@ -1546,49 +1542,74 @@
   function openPasteConstructionModal() { return _ppm().openPasteConstructionModal ? _ppm().openPasteConstructionModal.apply(null, arguments) : undefined; }
 
 
+  function formatConstructionCheckTime(value) {
+    return String(value || "").replace(/^\d{4}-(\d{2}-\d{2})T(\d{2}:\d{2}).*$/, "$1 $2");
+  }
+
   /**
-   * 施工点点击「正常已查」：弹出精简检查时间选择框（默认当前时间、时长 15 分钟），
+   * 打开现场检查面板，确认后同步记录本班巡查。
    * 保存本班检查时间并联动当班统计「检查施工点 +1 个」（可选一键复制发群信息）。
    * @param {object} site - 施工点对象
+   * @param {{afterEntryId?: string, onDone?: Function}} [options] - 巡查时间线的插入位置及刷新回调
    * @returns {void}
    */
-  function markConstructionNormal(site) {
+  function markConstructionNormal(site, options) {
     if (getEntryStatus(site) !== "已进场") {
-      App.UI.showToast("请先点击「确认已进场」，进场后再检查才计入统计", "warning");
+      App.UI.showToast("请先在「更多」中确认已进场", "warning");
       return;
     }
 
-    const now = new Date();
-    const defaultTime = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
+    const now = new Date(Date.now() + 8 * 3600 * 1000);
+    const today = now.toISOString().slice(0, 10);
+    const numeric = App.NumericInputs;
+    const lifecycle = new AbortController();
+    const status = document.createElement("p");
+    status.className = "card-note";
+    const checked = isConstructionCheckedThisShift(site);
+    status.textContent = checked ? "本班已查 ✓ · " + formatConstructionCheckTime(site.lastCheckedAt) : "本班待确认正常检查";
+    const defaultTime = String(now.getUTCHours()).padStart(2, "0") + ":" + String(now.getUTCMinutes()).padStart(2, "0");
     const form = document.createElement("div");
     form.className = "section-stack";
 
     const row = document.createElement("div");
-    row.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:10px;";
+    row.className = "construction-check-fields";
 
     const timeInput = document.createElement("input");
-    timeInput.type = "time";
+    timeInput.type = "text";
     timeInput.className = "form-control";
     timeInput.value = defaultTime;
+    const timeBinding = numeric.bindTimeField(timeInput, {
+      getBaseDate: () => timeBinding.getIso().slice(0, 10) || today,
+      signal: lifecycle.signal,
+      onChange: updateHint
+    });
 
     const durInput = document.createElement("input");
-    durInput.type = "number";
+    durInput.type = "text";
+    durInput.inputMode = "numeric";
     durInput.className = "form-control";
-    durInput.min = "1";
-    durInput.max = "300";
-    durInput.step = "1";
     durInput.value = String(site.lastCheckDuration || 15);
+    durInput.addEventListener("wheel", event => event.preventDefault(), { passive: false });
 
-    row.appendChild(App.UI.createFormGroup("检查开始时间", timeInput));
+    const timeGroup = App.UI.createFormGroup("检查开始时间", timeInput);
+    const nudges = document.createElement("div");
+    nudges.className = "construction-check-nudges";
+    for (const minutes of [-5, -1, 1, 5]) {
+      const nudge = createConstructionAction((minutes > 0 ? "+" : "") + minutes, () => timeBinding.nudgeMinutes(minutes));
+      nudge.setAttribute("aria-label", (minutes > 0 ? "推迟" : "提前") + Math.abs(minutes) + "分钟");
+      nudges.appendChild(nudge);
+    }
+    timeGroup.appendChild(nudges);
+    row.appendChild(timeGroup);
     row.appendChild(App.UI.createFormGroup("检查时长（分钟）", durInput));
-    form.appendChild(row);
+    form.append(status, row);
 
     const hint = document.createElement("div");
     hint.className = "text-muted";
     hint.style.fontSize = "12px";
     function updateHint() {
-      const st = timeInput.value || defaultTime;
-      const dur = Math.max(1, Math.round(Number(durInput.value) || 15));
+      const st = numeric.parseCompactTime(timeInput.value) || defaultTime;
+      const dur = getDuration();
       const et = addMinutesToHHMM(st, dur);
       hint.textContent = "结束时间将按检查时长自动计算：" + formatTimeToZhCN(st) + " ～ " + formatTimeToZhCN(et);
     }
@@ -1599,41 +1620,45 @@
     updateHint();
     form.appendChild(hint);
 
-    const footer = document.createElement("div");
-    footer.className = "modal-footer-actions";
-    const cancelBtn = document.createElement("button");
-    cancelBtn.type = "button";
-    cancelBtn.className = "btn btn-outline";
-    cancelBtn.textContent = "取消";
     const saveBtn = document.createElement("button");
     saveBtn.type = "button";
-    saveBtn.className = "btn btn-secondary";
-    saveBtn.textContent = "仅记录检查";
+    saveBtn.className = "btn btn-primary";
+    saveBtn.textContent = "确认检查";
     const saveAndMsgBtn = document.createElement("button");
     saveAndMsgBtn.type = "button";
-    saveAndMsgBtn.className = "btn btn-primary";
+    saveAndMsgBtn.className = "btn btn-outline";
     saveAndMsgBtn.textContent = "记录并生成发群";
-    footer.appendChild(cancelBtn);
-    footer.appendChild(saveBtn);
-    footer.appendChild(saveAndMsgBtn);
-
+    form.append(saveBtn, saveAndMsgBtn);
     const close = App.UI.openModal({
-      title: "记录施工正常检查",
+      title: "施工检查",
       bodyEl: form,
-      footerEl: footer
+      onClose: () => lifecycle.abort()
     });
 
+    function getDuration() {
+      const value = durInput.value.trim();
+      return /^\d+$/.test(value) && Number(value) > 0 ? Math.min(300, Number(value)) : 15;
+    }
+
     function commitNormalCheck() {
+      const pickedTime = numeric.parseCompactTime(timeInput.value);
+      if (!pickedTime) {
+        App.UI.showToast("请输入有效的检查开始时间", "warning");
+        timeInput.focus();
+        return false;
+      }
       const ctx = getShiftCtx();
-      const pickedTime = timeInput.value || defaultTime;
-      const pickedDur = Math.max(1, Math.round(Number(durInput.value) || 15));
-      const mm = String(now.getMonth() + 1).padStart(2, "0");
-      const dd = String(now.getDate()).padStart(2, "0");
-      site.lastCheckedAt = mm + "-" + dd + " " + pickedTime;
+      const duty = App.Modules["shift-stats"]?.getActivePatrolShiftContext?.();
+      const pickedDur = getDuration();
+      const checkedDate = timeBinding.getIso().slice(0, 10) || today;
+      const start = numeric.shiftTimeMinutes(checkedDate, pickedTime, 0);
+      const end = numeric.shiftTimeMinutes(checkedDate, pickedTime, pickedDur);
+      site.lastCheckedAt = start.iso;
       site.lastCheckDuration = pickedDur;
       site.lastCheckShiftDate = ctx.date;
       site.lastCheckShiftKey = ctx.shiftKey;
       site.lastCheckResult = "正常";
+      site.stage = "检查";
       const hasUnresolved = (site.rectifyLogs || []).some(function (r) {
         return r && !r.resolved;
       });
@@ -1641,25 +1666,29 @@
         site.status = "在施";
       }
       site.updatedAt = Date.now();
-      const syncRes = syncConstructionCheckToShift(site, 0);
-      if (!App.commitData()) return;
+      const checkedAdded = duty ? syncConstructionCheckToShift(site, 0).checkedAdded : 0;
+      if (!App.commitData({ skipRender: true })) return false;
+      const routeSaved = App.PatrolRouteUI?.recordConstructionCheckForDuty?.(site, {
+        startAt: start.iso,
+        endAt: end.iso,
+        afterEntryId: options?.afterEntryId
+      });
+      rerenderActiveHost();
+      options?.onDone?.();
       App.UI.showToast(
-        syncRes.checkedAdded > 0
+        routeSaved === false ? "已保存检查，巡查记录保存失败，可再次确认重试"
+          : checkedAdded > 0
           ? "已记录检查正常（" + pickedTime + "），当班「检查施工点」自动 +1 个"
           : "已更新本班检查时间为 " + pickedTime,
-        "success"
+        routeSaved === false ? "warning" : "success"
       );
+      close();
+      return true;
     }
 
-    cancelBtn.addEventListener("click", close);
-    saveBtn.addEventListener("click", function () {
-      commitNormalCheck();
-      close();
-    });
+    saveBtn.addEventListener("click", commitNormalCheck);
     saveAndMsgBtn.addEventListener("click", function () {
-      commitNormalCheck();
-      close();
-      openConstructionCheckGroupMsgModal(site);
+      if (commitNormalCheck()) openConstructionCheckGroupMsgModal(site);
     });
   }
 
@@ -2523,181 +2552,201 @@
     });
   }
 
+  let closeConstructionMenu = null;
+
   /**
-   * 公共施工操作按钮组（供「施工检查」卡片与「当班巡查路线」施工项共用，保证两端逻辑完全同步）。
-   * @param {HTMLElement} targetEl - 按钮挂载容器
-   * @param {object} site - 施工点对象
-   * @param {{checkedThisShift?: boolean}} [opts] - 可选配置
-   * @returns {void}
+   * 将当前卡片的操作挂到 body，随触发按钮所在页面或弹窗一起清理。
    */
-  function openConstructionMoreActionsModal(site, exitStatus, isLt) {
-    const body = document.createElement("div");
-    body.className = "section-stack";
-    const info = document.createElement("div");
-    info.className = "text-muted";
-    info.style.fontSize = "13px";
-    info.textContent = (site.stake ? site.stake + " " : "") + (site.title || "涉路施工");
-    body.appendChild(info);
+  function toggleConstructionMenu(trigger, actions) {
+    const wasOpen = trigger.getAttribute("aria-expanded") === "true";
+    closeConstructionMenu?.();
+    if (wasOpen) return;
 
-    // 联系人与一键拨号电话（从施工方/联系人/安全员/备注提取）
-    const contactTextParts = [
-      site.contractor ? String(site.contractor).trim() : "",
-      site.contact ? String(site.contact).trim() : "",
-      site.safetyOfficer ? ("安全员：" + String(site.safetyOfficer).trim()) : "",
-      site.phone ? String(site.phone).trim() : ""
-    ].filter(Boolean);
-    const contactHaystack = contactTextParts.concat(site.note ? [String(site.note)] : []).join(" ");
-    const phoneMatches = [];
-    const phoneSeen = {};
-    const phoneRe = /(1[3-9]\d{9}|0\d{2,3}-?\d{7,8})/g;
-    let pm;
-    while ((pm = phoneRe.exec(contactHaystack)) !== null) {
-      if (!phoneSeen[pm[1]]) {
-        phoneSeen[pm[1]] = true;
-        phoneMatches.push(pm[1]);
-      }
-    }
-    if (contactTextParts.length > 0 || phoneMatches.length > 0) {
-      const contactBox = document.createElement("div");
-      contactBox.style.cssText = "padding:8px 10px;border-radius:10px;border:1px solid var(--border);background:var(--bg-subtle);display:flex;flex-direction:column;gap:6px;";
-      if (contactTextParts.length > 0) {
-        const cTxt = document.createElement("div");
-        cTxt.style.cssText = "font-size:12.5px;line-height:1.45;color:var(--text-main);";
-        cTxt.textContent = "施工/联系：" + contactTextParts.join(" · ");
-        contactBox.appendChild(cTxt);
-      }
-      if (phoneMatches.length > 0) {
-        const callRow = document.createElement("div");
-        callRow.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;";
-        phoneMatches.forEach(function (ph) {
-          const a = document.createElement("a");
-          a.href = "tel:" + ph;
-          a.className = "btn btn-sm btn-outline";
-          a.style.cssText = "text-decoration:none;min-height:32px;display:inline-flex;align-items:center;";
-          a.textContent = "拨打 " + ph;
-          callRow.appendChild(a);
-        });
-        contactBox.appendChild(callRow);
-      }
-      body.appendChild(contactBox);
-    }
-
-    let closeFn = null;
-    if (exitStatus !== "正在撤场") {
-      const exitingBtn = document.createElement("button");
-      exitingBtn.type = "button";
-      exitingBtn.className = "btn btn-outline btn-block";
-      exitingBtn.textContent = "标记为「正在撤场」";
-      exitingBtn.addEventListener("click", function () {
-        if (closeFn) closeFn();
-        setConstructionExitStatus(site, "正在撤场");
-      });
-      body.appendChild(exitingBtn);
-    }
-
-    const finishBtn = document.createElement("button");
-    finishBtn.type = "button";
-    finishBtn.className = "btn btn-secondary btn-block";
-    finishBtn.textContent = "标记为「已撤场」（归档）";
-    finishBtn.addEventListener("click", function () {
-      if (closeFn) closeFn();
-      setConstructionExitStatus(site, "已撤场");
+    const menu = document.createElement("div");
+    menu.className = "construction-more-menu";
+    menu.setAttribute("role", "group");
+    menu.setAttribute("aria-label", "更多施工操作");
+    const events = new AbortController();
+    const observer = new MutationObserver(() => {
+      if (!trigger.isConnected) close();
     });
-    body.appendChild(finishBtn);
 
-    if (isLt) {
-      const relocBtn = document.createElement("button");
-      relocBtn.type = "button";
-      relocBtn.className = "btn btn-outline btn-block";
-      relocBtn.textContent = "长期施工 · 转场";
-      relocBtn.addEventListener("click", function () {
-        if (closeFn) closeFn();
-        openRelocateConstructionModal(site);
-      });
-      body.appendChild(relocBtn);
+    function close() {
+      events.abort();
+      observer.disconnect();
+      menu.remove();
+      trigger.setAttribute("aria-expanded", "false");
+      closeConstructionMenu = null;
     }
 
-    const cancelBtn = document.createElement("button");
-    cancelBtn.type = "button";
-    cancelBtn.className = "btn btn-ghost-subtle btn-block";
-    cancelBtn.textContent = "取消";
-    closeFn = App.UI.openModal({
-      title: "撤场 / 转场操作",
-      bodyEl: body,
-      footerEl: cancelBtn
-    });
-    cancelBtn.addEventListener("click", closeFn);
+    for (const [label, action] of actions) {
+      menu.appendChild(createConstructionAction(label, () => {
+        close();
+        action();
+      }));
+    }
+    document.body.appendChild(menu);
+    closeConstructionMenu = close;
+    trigger.setAttribute("aria-expanded", "true");
+
+    const margin = 8;
+    const gap = 4;
+    const rect = trigger.getBoundingClientRect();
+    const root = document.documentElement;
+    const below = Math.max(0, root.clientHeight - rect.bottom - gap - margin);
+    const above = Math.max(0, rect.top - gap - margin);
+    const flip = menu.getBoundingClientRect().height > below && above > below;
+    menu.style.maxHeight = (flip ? above : below) + "px";
+    const size = menu.getBoundingClientRect();
+    menu.style.left = Math.max(margin, Math.min(rect.right - size.width, root.clientWidth - margin - size.width)) + "px";
+    menu.style.top = (flip ? rect.top - gap - size.height : rect.bottom + gap) + "px";
+
+    const capture = { capture: true, signal: events.signal };
+    document.addEventListener("click", event => {
+      if (!menu.contains(event.target) && !trigger.contains(event.target)) close();
+    }, capture);
+    window.addEventListener("scroll", event => {
+      if (!menu.contains(event.target)) close();
+    }, capture);
+    window.addEventListener("resize", close, { signal: events.signal });
+    document.addEventListener("keydown", event => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      event.preventDefault();
+      close();
+      if (trigger.isConnected) trigger.focus();
+    }, capture);
+    for (let ancestor = trigger.parentNode; ancestor; ancestor = ancestor.parentNode) {
+      observer.observe(ancestor, { childList: true });
+    }
+    menu.firstElementChild?.focus({ preventScroll: true });
   }
 
-  function appendConstructionActionButtons(targetEl, site, opts) {
-    const entryStatus = getEntryStatus(site);
-    const exitStatus = getExitStatus(site);
-    const checkedThisShift = Boolean(opts && opts.checkedThisShift);
-    const isLt = Boolean(site && (site.isLongTerm || /长期/.test(String(site.termType || ""))));
-    const compactBtnCss = "padding:5px 10px;white-space:nowrap;";
-
-    if (entryStatus !== "已进场") {
-      // 未进场（待确认）状态：仅显示「已进场」与「不进场」两个前置选择按钮
-      const enterBtn = document.createElement("button");
-      enterBtn.type = "button";
-      enterBtn.className = "btn btn-sm btn-primary";
-      enterBtn.style.cssText = compactBtnCss;
-      enterBtn.textContent = "已进场";
-      enterBtn.addEventListener("click", function () {
-        confirmConstructionEntry(site);
-      });
-      targetEl.appendChild(enterBtn);
-
-      const noEntryBtn = document.createElement("button");
-      noEntryBtn.type = "button";
-      noEntryBtn.className = "btn btn-sm btn-outline";
-      noEntryBtn.style.cssText = compactBtnCss;
-      noEntryBtn.textContent = "不进场";
-      noEntryBtn.addEventListener("click", function () {
-        openNoEntryModal(site);
-      });
-      targetEl.appendChild(noEntryBtn);
-    } else {
-      const okBtn = document.createElement("button");
-      okBtn.type = "button";
-      okBtn.className = checkedThisShift && site.lastCheckResult === "正常" ? "btn btn-sm btn-outline" : "btn btn-sm btn-primary";
-      okBtn.style.cssText = compactBtnCss;
-      okBtn.textContent = checkedThisShift && site.lastCheckResult === "正常" ? "已查 ✓" : "正常已查";
-      okBtn.addEventListener("click", function () {
-        markConstructionNormal(site);
-      });
-      targetEl.appendChild(okBtn);
-
-      const rectBtn = document.createElement("button");
-      rectBtn.type = "button";
-      rectBtn.className = "btn btn-sm btn-danger-outline";
-      rectBtn.style.cssText = compactBtnCss;
-      rectBtn.textContent = "问题整改";
-      rectBtn.addEventListener("click", function () {
-        openConstructionRectifyModal(site);
-      });
-      targetEl.appendChild(rectBtn);
-
-      const groupMsgBtn = document.createElement("button");
-      groupMsgBtn.type = "button";
-      groupMsgBtn.className = "btn btn-sm btn-outline";
-      groupMsgBtn.style.cssText = compactBtnCss;
-      groupMsgBtn.textContent = "发群";
-      groupMsgBtn.addEventListener("click", function () {
-        openConstructionCheckGroupMsgModal(site);
-      });
-      targetEl.appendChild(groupMsgBtn);
-
-      const moreBtn = document.createElement("button");
-      moreBtn.type = "button";
-      moreBtn.className = "btn btn-sm btn-ghost-subtle";
-      moreBtn.style.cssText = compactBtnCss + "margin-left:auto;";
-      moreBtn.textContent = "更多 ▾";
-      moreBtn.addEventListener("click", function () {
-        openConstructionMoreActionsModal(site, exitStatus, isLt);
-      });
-      targetEl.appendChild(moreBtn);
+  // 统一施工卡片的电话提取和显示，号码只出现在 tel 链接中。
+  function appendConstructionContact(target, site) {
+    const phonePattern = /(?:1[3-9](?:[ -]*\d){9}|0(?:[ -]*\d){9,11})(?![ -]*\d)/g;
+    const fields = [site.safetyOfficer, site.ownerName, site.contact, site.leader, site.manager, site.contractor, site.unit, site.company, site.note, site.remark, site.content];
+    const labeled = fields.filter(Boolean).join(" ").match(/(?:安全员|负责人|联系人)\s*[:：]?\s*([^\s\d:：,，;；()（）]+)/);
+    const name = String(site.safetyOfficer || site.ownerName || site.contact || site.leader || site.manager || (labeled && labeled[1]) || parseContractorPhone(site).officer || "")
+      .replace(phonePattern, "").replace(/\d+/g, "").replace(/^(?:安全员|负责人|联系人)(?:\s*[:：]\s*|\s+)/, "").replace(/[\s:：()（）]+$/g, "").trim();
+    const explicit = [site.safetyPhone, site.safetyOfficerPhone, site.ownerPhone, site.contactPhone, site.phone, site.leaderPhone]
+      .map(value => String(value || "").replace(/[\s-]/g, ""))
+      .find(value => /^(?:1[3-9]\d{9}|0\d{9,11})$/.test(value));
+    const match = fields.filter(Boolean).join("，").match(phonePattern);
+    const number = explicit || (match ? match[0].replace(/[\s-]/g, "") : "");
+    if (!name && !number) return;
+    const contact = document.createElement("span");
+    contact.className = "construction-contact";
+    if (name) contact.appendChild(document.createTextNode(name));
+    if (number) {
+      const link = document.createElement("a");
+      link.className = "construction-phone";
+      link.href = "tel:" + number;
+      link.setAttribute("aria-label", "拨打联系人电话");
+      const icon = document.createElement("span");
+      icon.setAttribute("aria-hidden", "true");
+      icon.textContent = "☎";
+      link.appendChild(icon);
+      contact.appendChild(link);
     }
+    target.appendChild(contact);
+  }
+
+  function appendConstructionLanePills(target, site, parsed) {
+    const raw = String(site.lanes || "").trim();
+    if (!raw) return;
+    const engine = App.ConstructionRiskEngine;
+    const legacyDiagram = /^①超(?:\s+[234])+(?:\s*(?:应急车道|应急))?$/;
+    const laneText = legacyDiagram.test(raw) ? raw.replace(/^①超/, "第一车道").replace(/\s+([234])/g, "、第$1车道") : raw;
+    const lanes = laneText === raw ? (parsed || engine?.parseLaneOccupancy?.(raw)) : engine?.parseLaneOccupancy?.(laneText);
+    const labels = [];
+    if (lanes && lanes.closure) labels.push((raw.match(/半幅封闭|全幅封闭|全封闭|导改/) || ["封闭"])[0]);
+    if (lanes) {
+      lanes.occupied.forEach(n => labels.push("第" + ("一二三四"[n - 1] || n) + "车道"));
+      if (lanes.emergency) labels.push("应急车道");
+    }
+    const high = lanes && (lanes.closure || lanes.multiLane || lanes.occupied.includes(1));
+    const tone = high ? "danger" : lanes && lanes.emergency ? "warning" : "neutral";
+    for (const label of labels.length ? labels : [laneText]) {
+      const pill = App.UI.createBadge(label, tone);
+      pill.classList.add("construction-lane-pill", "construction-lane-" + tone);
+      target.appendChild(pill);
+    }
+  }
+
+  function createConstructionAction(label, onClick, variant = "") {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "construction-action" + (variant ? " " + variant : "");
+    button.textContent = label;
+    button.addEventListener("click", onClick);
+    return button;
+  }
+
+  function isConstructionCheckedThisShift(site) {
+    const ctx = getShiftCtx();
+    return site.lastCheckResult === "正常" && site.lastCheckShiftDate === ctx.date && site.lastCheckShiftKey === ctx.shiftKey;
+  }
+
+  /**
+   * 两页共用的施工卡片操作栏。巡查入口可提供时间线定位和原有管理项。
+   */
+  function appendConstructionActionButtons(targetEl, site, options) {
+    const entered = getEntryStatus(site) === "已进场";
+    const exitStatus = getExitStatus(site);
+    const checked = isConstructionCheckedThisShift(site);
+    const actions = [];
+
+    if (!entered) {
+      actions.push(["已进场", () => { confirmConstructionEntry(site); options?.onDone?.(); }]);
+      actions.push(["不进场", () => openNoEntryModal(site)]);
+    } else {
+      actions.push(["重选进场/不进场", () => {
+        Object.assign(site, { entryStatus: "", stage: "", exitStatus: "", status: "待查", updatedAt: Date.now() });
+        if (App.commitData()) options?.onDone?.();
+      }]);
+      actions.push(["布设中", () => {
+        Object.assign(site, { stage: "布设中", status: "在施", exitStatus: "未撤场", updatedAt: Date.now() });
+        if (!App.commitData()) return;
+        options?.onDone?.();
+        promptCopyStageGroupMsg(site, "布设中");
+      }]);
+    }
+    if (entered) {
+      actions.push(["切换状态：在施", () => {
+        site.stage = "检查";
+        site.status = "在施";
+        setConstructionExitStatus(site, "未撤场");
+        options?.onDone?.();
+      }]);
+    }
+    if (exitStatus !== "正在撤场") {
+      actions.push(["标记为「正在撤场」", () => {
+        site.stage = "撤场中";
+        setConstructionExitStatus(site, "正在撤场");
+        options?.onDone?.();
+      }]);
+    }
+    actions.push(["标记为「已撤场」（归档）", () => openWithdrawConfirmDialog(site, options?.onDone)]);
+    if (site.isLongTerm || /长期/.test(String(site.termType || ""))) {
+      actions.push(["长期施工 · 转场", () => openRelocateConstructionModal(site)]);
+    }
+    if (options?.moreActions) actions.push(...options.moreActions);
+
+    targetEl.classList.add("construction-actions");
+    const more = createConstructionAction("更多 ▾", () => toggleConstructionMenu(more, actions));
+    more.setAttribute("aria-expanded", "false");
+    targetEl.append(
+      createConstructionAction(checked ? "已查 ✓" : "检查", () => markConstructionNormal(site, options), checked ? "is-checked" : "is-primary"),
+      createConstructionAction("整改", () => openConstructionRectifyModal(site), "is-danger"),
+      createConstructionAction("导表", () => App.Modules["construction-photo-docx"]?.openModal()),
+      createConstructionAction("发群", () => {
+        if (exitStatus === "正在撤场") promptCopyStageGroupMsg(site, "正在撤场");
+        else if (site.stage === "布设中") promptCopyStageGroupMsg(site, "布设中");
+        else openConstructionCheckGroupMsgModal(site);
+      }),
+      more
+    );
   }
 
   /**
@@ -2790,15 +2839,6 @@
     topBtnRow.appendChild(pasteBtn);
     topBtnRow.appendChild(excelBtn);
     topBtnRow.appendChild(histBtn);
-    const photoExport = App.Modules && App.Modules["construction-photo-docx"];
-    if (photoExport) {
-      const photoBtn = document.createElement("button");
-      photoBtn.type = "button";
-      photoBtn.className = "btn btn-sm btn-outline pc-top-btn";
-      photoBtn.textContent = "施工检查表 6 图导出";
-      photoBtn.addEventListener("click", photoExport.openModal);
-      topBtnRow.appendChild(photoBtn);
-    }
     topBtnRow.appendChild(excelFileInput);
     ctrlCard.appendChild(topBtnRow);
 
@@ -3124,7 +3164,7 @@
       head.appendChild(statusBadge);
       card.appendChild(head);
 
-      // 第 2 行：空间与车道核心胶囊（起止桩号 / 长度或反向 / 方向 / 微型车道槽位图 / 道路特征）
+      // 第 2 行：空间与车道核心胶囊（起止桩号 / 长度或反向 / 方向 / 占用车道 / 道路特征）
       const row2 = document.createElement("div");
       row2.className = "pc-cap-row";
       if (site.stake) {
@@ -3144,20 +3184,7 @@
       const dirB = App.UI.createBadge(normalizeDirection(site.direction), "neutral");
       dirB.classList.add("pc-cap-pill");
       row2.appendChild(dirB);
-      if (creMod && creMod.renderLaneSlotStrip && an && an.lanes) {
-        row2.appendChild(creMod.renderLaneSlotStrip(an.lanes));
-      }
-      if (an && an.lanes) {
-        if (an.lanes.closure) {
-          const cb = App.UI.createBadge("封闭", "danger"); cb.classList.add("pc-cap-pill"); row2.appendChild(cb);
-        } else if (an.lanes.occupied && an.lanes.occupied.indexOf(1) !== -1) {
-          const cb = App.UI.createBadge("①超车道", "danger"); cb.classList.add("pc-cap-pill"); row2.appendChild(cb);
-        } else if (an.lanes.multiLane) {
-          const cb = App.UI.createBadge("多车道", "danger"); cb.classList.add("pc-cap-pill"); row2.appendChild(cb);
-        } else if (an.lanes.emergency && (!an.lanes.occupied || an.lanes.occupied.length === 0)) {
-          const cb = App.UI.createBadge("应急车道", "warning"); cb.classList.add("pc-cap-pill"); row2.appendChild(cb);
-        }
-      }
+      appendConstructionLanePills(row2, site, an && an.lanes);
       if (an && Array.isArray(an.features)) {
         const seenFeat = {};
         an.features.forEach(function (ft) {
@@ -3237,22 +3264,7 @@
       // 第 4 行：施工单位与安全员一键拨号胶囊 + 近 30 天整改次数
       const row4 = document.createElement("div");
       row4.className = "pc-cap-row";
-      if (cp.unit) {
-        const uB = App.UI.createBadge(cp.unit, "neutral");
-        uB.classList.add("pc-cap-pill", "pc-cap-unit");
-        row4.appendChild(uB);
-      }
-      if (cp.phone) {
-        const telLink = document.createElement("a");
-        telLink.href = "tel:" + cp.phone.replace(/[^\d+]/g, "");
-        telLink.className = "pc-cap-pill pc-cap-tel";
-        telLink.textContent = "📞 " + (cp.officer ? (cp.officer + " ") : "") + cp.phone;
-        row4.appendChild(telLink);
-      } else {
-        const missTel = App.UI.createBadge("缺安全员电话", "warning");
-        missTel.classList.add("pc-cap-pill");
-        row4.appendChild(missTel);
-      }
+      appendConstructionContact(row4, site);
       if (rectCount30 > 0) {
         const rcB = App.UI.createBadge("近30天整改 " + rectCount30 + "次", "warning");
         rcB.classList.add("pc-cap-pill");
@@ -3262,7 +3274,7 @@
         const timeEl = document.createElement("span");
         timeEl.className = "text-muted pc-site-time";
         timeEl.style.marginLeft = "auto";
-        timeEl.textContent = "最近检查 " + site.lastCheckedAt;
+        timeEl.textContent = "最近检查 " + formatConstructionCheckTime(site.lastCheckedAt);
         row4.appendChild(timeEl);
       }
       card.appendChild(row4);
@@ -3402,7 +3414,7 @@
       leftOps.className = "pc-actions-left";
 
       if (!isEnded) {
-        appendConstructionActionButtons(leftOps, site, { checkedThisShift: checkedThisShift });
+        appendConstructionActionButtons(leftOps, site);
       } else {
         const reopenBtn = document.createElement("button");
         reopenBtn.type = "button";
@@ -3606,35 +3618,6 @@
     nlListBox.className = "section-stack";
     nlBody.appendChild(nlListBox);
 
-    function appendClickablePhones(containerEl, label, rawText) {
-      if (!rawText) return;
-      const line = document.createElement("div");
-      line.style.fontSize = "12px";
-      const prefix = document.createElement("span");
-      prefix.className = "text-muted";
-      prefix.textContent = label + "：";
-      line.appendChild(prefix);
-      const phoneRe = /(1[3-9]\d{9})/g;
-      let lastIdx = 0;
-      let m;
-      while ((m = phoneRe.exec(rawText)) !== null) {
-        if (m.index > lastIdx) {
-          line.appendChild(document.createTextNode(rawText.slice(lastIdx, m.index)));
-        }
-        const a = document.createElement("a");
-        a.href = "tel:" + m[1];
-        a.textContent = m[1];
-        a.style.color = "var(--primary, #1D4ED8)";
-        a.style.fontWeight = "600";
-        line.appendChild(a);
-        lastIdx = m.index + m[1].length;
-      }
-      if (lastIdx < rawText.length) {
-        line.appendChild(document.createTextNode(rawText.slice(lastIdx)));
-      }
-      containerEl.appendChild(line);
-    }
-
     function renderNonLaneList() {
       nlListBox.textContent = "";
       const kw = nonLaneKeyword.trim().toLowerCase();
@@ -3674,15 +3657,8 @@
           sd.textContent = "时段：" + s.schedule;
           c.appendChild(sd);
         }
-        if (s.company) {
-          const cp = document.createElement("div");
-          cp.className = "text-muted";
-          cp.style.fontSize = "12px";
-          cp.textContent = "单位：" + s.company;
-          c.appendChild(cp);
-        }
-        appendClickablePhones(c, "现场负责人", s.siteLead);
-        appendClickablePhones(c, "安全员", s.safetyOfficer ? [s.safetyOfficer, s.phone].filter(Boolean).join(" ") : (s.phone || ""));
+        if (s.siteLead) appendConstructionContact(c, { contact: s.siteLead });
+        appendConstructionContact(c, s);
         if (s.vehicles) {
           const vEl = document.createElement("div");
           vEl.className = "text-muted";
@@ -3851,7 +3827,7 @@
         stakeLabel: site.stake || "未标桩号",
         direction: normalizeDirection(site.direction),
         title: site.title || "涉路施工",
-        sub: [site.schedule ? "时段：" + site.schedule : "", site.lastCheckedAt ? "最近查：" + site.lastCheckedAt : "本班待查"]
+        sub: [site.schedule ? "时段：" + site.schedule : "", site.lastCheckedAt ? "最近查：" + formatConstructionCheckTime(site.lastCheckedAt) : "本班待查"]
           .filter(Boolean)
           .join(" ｜ "),
         raw: site
@@ -3991,6 +3967,8 @@
     getEntryStatus: getEntryStatus,
     getExitStatus: getExitStatus,
     appendConstructionActionButtons: appendConstructionActionButtons,
+    appendConstructionContact: appendConstructionContact,
+    appendConstructionLanePills: appendConstructionLanePills,
     openConstructionModal: openConstructionModal,
     openRelocateConstructionModal: openRelocateConstructionModal,
     parseConstructionPlanText: parseConstructionPlanText,

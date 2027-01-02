@@ -2257,6 +2257,11 @@
                 schedEl.textContent = "时段：" + cleanSched;
                 leftInfo.appendChild(schedEl);
               }
+              const meta = document.createElement("div");
+              meta.className = "pc-cap-row";
+              _pc().appendConstructionLanePills?.(meta, rawS);
+              _pc().appendConstructionContact?.(meta, rawS);
+              if (meta.childNodes.length) leftInfo.appendChild(meta);
             }
 
             // 操作按钮行（单行主操作 + 「更多 ▾」收纳撤场/转场，防车载误触）
@@ -2266,7 +2271,7 @@
 
             if (isCons) {
               if (_pc().appendConstructionActionButtons) {
-                _pc().appendConstructionActionButtons(actRow, wp.raw, { checkedThisShift: checkedThisShift });
+                _pc().appendConstructionActionButtons(actRow, wp.raw);
               }
             } else if (wp.kind === "underBridge") {
               const ubMod = App.Modules && App.Modules["under-bridge"];

@@ -85,7 +85,7 @@
     }
   }
 
-  function attachStableLifecycle(el, handlers) {
+  function attachStableLifecycle(el, handlers, signal) {
     var composing = false;
     var timer = null;
     function flush() {
@@ -116,14 +116,16 @@
       if (handlers && typeof handlers.onBlur === "function") handlers.onBlur();
       flush();
     });
+    var lifecycleOptions = signal ? { signal: signal } : undefined;
     if (global.document && global.document.addEventListener) {
       global.document.addEventListener("visibilitychange", function () {
         if (global.document.visibilityState === "hidden") flush();
-      });
+      }, lifecycleOptions);
     }
     if (global.addEventListener) {
-      global.addEventListener("pagehide", flush);
+      global.addEventListener("pagehide", flush, lifecycleOptions);
     }
+    if (signal) signal.addEventListener("abort", function () { clearTimeout(timer); }, { once: true });
     return { flush: flush, isComposing: function () { return composing; } };
   }
 
@@ -166,7 +168,7 @@
       onCommit: function () {
         if (typeof o.onCommit === "function") o.onCommit(state.iso);
       }
-    });
+    }, o.signal);
     return {
       isDirty: function () { return state.dirty; },
       getIso: function () { return state.iso; },
