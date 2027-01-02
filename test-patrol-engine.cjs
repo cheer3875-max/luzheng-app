@@ -143,7 +143,7 @@ function runTests() {
     assert.strictEqual(stCross.nextStop.nodeId, "br_1");
     assert.strictEqual(stCross.nextStop.mode, "normal");
 
-    // 场景 2B：同主线经枢纽互通折返往西（hub_transfer -> 往西），前方经过 B、A 所在桩号区间去往北侧服务区与西段站点，不得回显 B 或 A
+    // 场景 2B：同主线经枢纽互通折返往西（hub_transfer -> 往西），跳过已查 B，顺路补查 A，再前往北侧服务区
     const logsSameCorridor = [
       { type: "depart", nodeId: "alpha_base", dir: "往东", timestamp: "10:00" },
       { type: "checkin", nodeId: "sa_east", timestamp: "10:15" },
@@ -153,10 +153,11 @@ function runTests() {
     ];
     const stSame = derivePatrolState(SQUAD_ALPHA_CONFIG, logsSameCorridor);
     assert.strictEqual(stSame.currentDir, "往西");
-    assert.notStrictEqual(stSame.nextStop.nodeId, "st_a", "同线枢纽掉头返程不得回显已跳过站 A");
+    assert.strictEqual(stSame.nextStop.nodeId, "st_a", "同线掉头后顺路补查 A");
     assert.notStrictEqual(stSame.nextStop.nodeId, "st_b", "同线枢纽掉头返程不得回显已打卡站 B");
-    assert.strictEqual(stSame.nextStop.nodeId, "sa_west");
-    assert.strictEqual(stSame.nextStop.mode, "normal");
+    assert.strictEqual(stSame.nextStop.mode, "resume_skip");
+    const afterResume = derivePatrolState(SQUAD_ALPHA_CONFIG, logsSameCorridor.concat({ type: "checkin", nodeId: "st_a", dir: "往西" }));
+    assert.strictEqual(afterResume.nextStop.nodeId, "sa_west");
   }
 
   // ③ 出发后连续掉头 2 次返程（居中中心站全线巡查），断言 baseNodeId 的 depart 不等于已归队，末尾稳定输出 return_base
@@ -230,3 +231,28 @@ function runTests() {
 }
 
 runTests();
+
+for (const [asc, desc, south] of [
+  ["广州方向", "广西方向", "龙甫服务区南区"], ["内环方向", "外环方向", "虚构服务区南侧"]
+]) {
+  const cfg = { baseNodeId: "base", directions: { asc, desc }, nodes: [
+    { id: "base", type: "base", order: 0 },
+    { id: "south", name: south, type: "service_area", order: 0, directions: [asc] },
+    { id: "other-side", type: "service_area", order: 0, directions: [desc] },
+    { id: "boundary", type: "toll_gate", order: 10, isBoundary: true },
+    { id: "far", type: "toll_gate", order: 20 }
+  ] };
+  const logs = [{ type: "depart", nodeId: "base", dir: asc }];
+  const derive = () => derivePatrolState(cfg, logs);
+  assert.strictEqual(derive().nextStop.name, south);
+  logs.push({ type: "checkin", nodeId: "south" }, { type: "skip", nodeId: "boundary" },
+    { type: "checkin", nodeId: "far" }, { type: "uturn", nodeId: "far", toDir: desc });
+  assert.strictEqual(derive().nextStop.nodeId, "boundary");
+  assert.strictEqual(derive().nextStop.mode, "resume_skip");
+  const skippedAgain = derivePatrolState(cfg, logs.concat({ type: "skip", nodeId: "boundary" }));
+  assert.strictEqual(skippedAgain.nextStop.nodeId, "other-side");
+  logs.push({ type: "checkin", nodeId: "boundary", dir: desc }, { type: "uturn", nodeId: "boundary", toDir: asc });
+  assert.strictEqual(derive().nextStop.mode, "return_base");
+  assert.strictEqual(derive().nextStop.dir, asc);
+}
+console.log("PASS: 二广与虚构路线的服务区方向、返程补查、掉头归队");

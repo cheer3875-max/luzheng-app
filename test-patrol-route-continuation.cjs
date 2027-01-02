@@ -580,3 +580,62 @@ for (const model of [
 }
 assert.equal(fs.readFileSync(path.join(__dirname, "css/styles.css"), "utf8").includes("(" + "?<!"), false);
 console.log("PASS: 递增与递减模板均排除上游站B、规则桩号与手改桩号全链透传、异常格式阻止保存、已识别桩号回显、零写盘渲染");
+
+for (const custom of [false, true]) {
+  const fixture = createFixture();
+  const { app, ui } = fixture;
+  const prior = fixture.current();
+  const direction = custom ? ["内环方向", "外环方向"] : ["广州方向", "广西方向"];
+  const south = custom ? "虚构服务区南侧" : "龙甫服务区南区";
+  if (custom) {
+    const context = app.ProjectConfig.getActiveProjectContext();
+    app.ProjectConfig.getActiveProjectContext = () => ({ ...context, config: { ...context.config, stakeFormat: {
+      ascendingDir: { code: "in", label: direction[0] }, descendingDir: { code: "out", label: direction[1] }
+    } } });
+  }
+  const [asc, desc] = direction;
+  const baseStake = custom ? 100000 : 2677794;
+  const template = { id: "resume-fixture", squadId: prior.squadId, name: "补查测试路线", nodes: [
+    { nodeId: "start", name: "站点驻地", nodeType: "base", stakeM: baseStake, outDirection: asc },
+    { nodeId: "south", name: south, nodeType: "service_area", stakeM: baseStake, outDirection: asc },
+    { nodeId: "opposite-side", name: "服务区另一侧", nodeType: "service_area", stakeM: baseStake, outDirection: desc },
+    { nodeId: "boundary", name: "站点A", nodeType: "toll_gate", stakeM: baseStake + 1000, outDirection: desc, defaultUturn: true },
+    { nodeId: "far", name: "站点B", nodeType: "toll_gate", stakeM: baseStake + 2000, outDirection: asc }
+  ] };
+  assert.ok(app.CustomDB.savePatrolRouteTemplate(template));
+  const run = ui.createRunFromTemplate(template, prior);
+  run.id = prior.id;
+  const [base, service, , boundary, far] = run.entries;
+  base.arrivedAt = "2026-12-31T19:00:00+08:00";
+  run.entries = [base];
+  assert.equal(ui.deriveRunPatrolEngineState(run).state.nextStop.name, south, "裁剪队列后仍从模板恢复南区");
+  service.arrivedAt = "2026-12-31T19:10:00+08:00";
+  boundary.skipped = true;
+  boundary.didUturn = false;
+  boundary.direction = asc;
+  boundary.actionMode = "pass";
+  far.arrivedAt = "2026-12-31T19:25:00+08:00";
+  far.direction = desc;
+  far.didUturn = true;
+  far.actionMode = "uturn";
+  run.entries.push(service, boundary, far);
+  const resume = ui.syncNextPendingEntryFromEngine(run).state.nextStop;
+  assert.equal(resume.mode, "resume_skip");
+  assert.equal(resume.name, boundary.name);
+  const pending = run.entries.at(-1);
+  assert.equal(pending.actionMode, "uturn");
+  assert.equal(pending.direction, asc);
+  assert.ok(app.CustomDB.savePatrolRouteRun(run));
+  const writes = fixture.writes();
+  fixture.render();
+  fixture.flush();
+  ui.openPatrolRouteModal();
+  fixture.flush();
+  assert.equal(fixture.writes(), writes, "重绘和打开路线视图均零写盘");
+  pending.arrivedAt = "2026-12-31T19:40:00+08:00";
+  const returned = ui.syncNextPendingEntryFromEngine(run);
+  assert.equal(returned.logs.at(-1).toDir, asc);
+  assert.equal(returned.state.nextStop.mode, "return_base");
+  assert.equal(run.entries.at(-1).direction, asc);
+}
+console.log("PASS: 双场景南区保留、顺路补查掉头、归队方向和渲染零写盘");

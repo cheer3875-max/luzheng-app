@@ -2123,9 +2123,6 @@
           return item && item.id === run.templateId && (!run.squadId || !item.squadId || item.squadId === run.squadId);
         }) ||
         list.find(function (item) {
-          return item && item.id === run.templateId;
-        }) ||
-        list.find(function (item) {
           return item && item.name === run.templateName && (!run.squadId || !item.squadId || item.squadId === run.squadId);
         });
     }
@@ -2139,9 +2136,10 @@
         runEntries.some(function (e) {
           if (!e) return false;
           if (e.entryType === "base") return true;
-          var ek = normalizeStationKey(e.name);
+          var ek = canonicalEngineStopId(e);
           return tplNodes.some(function (n) {
-            return n && n.nodeType !== "base" && normalizeStationKey(n.name) === ek;
+            return n && n.nodeType !== "base" && (canonicalEngineStopId(n) === ek ||
+              (e.entryType === "service_area" && n.nodeType === "service_area" && n.name === e.name));
           });
         }));
 
@@ -2183,14 +2181,16 @@
       stake: stake,
       stakeM: Number.isFinite(stakeM) ? stakeM : null,
       returnNoteTemplate: returnNoteTpl,
-      matchedTemplate: entriesMatchTpl ? matchedTpl : null
+      matchedTemplate: entriesMatchTpl || (run?.templateId && matchedTpl?.id === run.templateId &&
+        runEntries.every(function (e) { return !e || e.isTempStop || e.isManualExtra; })) ? matchedTpl : null
     };
   }
 
   function createReturnBaseEntry(direction, run, templates) {
     var dirCfg = getPatrolDirectionConfig(run);
     var fallbackDir = (dirCfg && dirCfg.descending && dirCfg.descending.label) || "";
-    var d = dirToLabel(direction || fallbackDir);
+    var side = patrolDirectionSide(dirCfg, direction);
+    var d = side === 1 ? dirCfg.ascending.label : side === -1 ? dirCfg.descending.label : dirToLabel(direction || fallbackDir);
     var baseMeta = resolveBaseStationMeta(run, templates);
     return {
       entryId: "e_ret_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1000),
@@ -2229,9 +2229,24 @@
     if (!nodeOrEntry) return "";
     var nt = String(nodeOrEntry.entryType || nodeOrEntry.nodeType || nodeOrEntry.type || "toll_gate").trim();
     if (nt === "base") return baseId || "base:main";
-    if (nt === "service_area") return "sa:" + String(nodeOrEntry.name || "").trim();
+    if (nt === "service_area") {
+      var serviceId = String(nodeOrEntry.nodeId || "").trim();
+      var line = String(nodeOrEntry.lineCode || "main").trim();
+      return serviceId ? "sa:" + line + ":id:" + serviceId : "sa:" + line + ":name:" + String(nodeOrEntry.name || "").trim();
+    }
     var k = normalizeStationKey(nodeOrEntry.name || nodeOrEntry.nodeId || nodeOrEntry.id || "");
     return k ? "tg:" + k : "";
+  }
+
+  function resolveEngineStopId(entry, routeConfig) {
+    var id = canonicalEngineStopId(entry, routeConfig.baseNodeId);
+    if (routeConfig._metaById[id] || (entry.entryType || entry.nodeType) !== "service_area") return id;
+    var matches = routeConfig.nodes.filter(function (node) {
+      var raw = routeConfig._metaById[node.id]?.rawNode;
+      return node.type === "service_area" && (!entry.lineCode || node.lineId === entry.lineCode) &&
+        (entry.nodeId ? raw?.nodeId === entry.nodeId : node.name === String(entry.name || "").trim());
+    });
+    return matches.length === 1 ? matches[0].id : id;
   }
 
   /**
@@ -2289,10 +2304,14 @@
       }
     }
 
+    function engineDirection(value) {
+      var side = patrolDirectionSide(dirCfg, value);
+      return side > 0 ? ascLabel : side < 0 ? descLabel : dirToLabel(value);
+    }
     var effAsc = invertPolarity ? descLabel : ascLabel;
     var effDesc = invertPolarity ? ascLabel : descLabel;
     function stepForLabel(lbl) {
-      var normLbl = dirToLabel(lbl);
+      var normLbl = engineDirection(lbl);
       if (normLbl === effAsc) return 1;
       if (normLbl === effDesc) return -1;
       var s = patrolDirectionSide(dirCfg, lbl);
@@ -2311,8 +2330,8 @@
 
       var nt = String(n.nodeType || "toll_gate").trim();
       var rawDir = n.defaultUturn
-        ? getOppositePatrolDirection(run, dirToLabel(n.outDirection))
-        : dirToLabel(n.outDirection || effAsc);
+        ? getOppositePatrolDirection(run, engineDirection(n.outDirection))
+        : engineDirection(n.outDirection || effAsc);
       var step = stepForLabel(rawDir);
       var sm = resolveEntryStakeM(n, true);
       var orderVal;
@@ -2358,10 +2377,10 @@
     // 若运行记录中包含未出现在模板中的常规站点（非临时插站），一并纳入引擎节点表防漏算
     runEntries.forEach(function (e, idx) {
       if (!e || e.entryType === "base" || e.isTempStop || e.isManualExtra) return;
-      var cid = canonicalEngineStopId(e, baseMeta.id);
+      var cid = resolveEngineStopId(e, { baseNodeId: baseMeta.id, nodes: nodes, _metaById: metaById });
       if (!cid || metaById[cid]) return;
       var nt = String(e.entryType || "toll_gate").trim();
-      var inDir = dirToLabel(getPatrolIncomingDirection(run, e) || effAsc);
+      var inDir = engineDirection(getPatrolIncomingDirection(run, e) || effAsc);
       var sm = resolveEntryStakeM(e, true);
       var orderVal = Number.isFinite(sm) ? sm : (nodes.length + idx + 1) * 1000;
       nodes.push({
@@ -2441,6 +2460,7 @@
       _metaById: metaById,
       _baseMeta: baseMeta,
       _stepForLabel: stepForLabel,
+      _direction: engineDirection,
       _dirCfg: dirCfg
     };
   }
@@ -2462,6 +2482,7 @@
     if (!run || !routeConfig) return logs;
     var entries = Array.isArray(run.entries) ? run.entries : [];
     var stepForLabel = routeConfig._stepForLabel || function () { return 1; };
+    var engineDirection = routeConfig._direction || dirToLabel;
     var nodeById = Object.create(null);
     (routeConfig.nodes || []).forEach(function (n) {
       nodeById[n.id] = n;
@@ -2477,12 +2498,12 @@
 
     if (run.departAnchor && typeof run.departAnchor === "object") {
       var anc = run.departAnchor;
-      var ancId = anc.nodeId ? canonicalEngineStopId({ name: anc.name, nodeId: anc.nodeId, nodeType: anc.nodeType }, routeConfig.baseNodeId) : "";
+      var ancId = anc.nodeId ? resolveEngineStopId({ name: anc.name, nodeId: anc.nodeId, nodeType: anc.nodeType }, routeConfig) : "";
       logs.push({
         type: "depart",
         anchorNodeId: ancId && nodeById[ancId] ? ancId : undefined,
         order: Number.isFinite(anc.order) ? anc.order : Number.isFinite(anc.stakeM) ? anc.stakeM : undefined,
-        dir: dirToLabel(anc.dir || anc.direction || (e0 && e0.direction) || routeConfig.directions.asc),
+        dir: engineDirection(anc.dir || anc.direction || (e0 && e0.direction) || routeConfig.directions.asc),
         timestamp: run.startedAt || null
       });
     } else if (isStartBase) {
@@ -2493,12 +2514,12 @@
       logs.push({
         type: "depart",
         nodeId: routeConfig.baseNodeId,
-        dir: dirToLabel(e0.direction || routeConfig.directions.asc),
+        dir: engineDirection(e0.direction || routeConfig.directions.asc),
         timestamp: e0.arrivedAt || run.startedAt || null
       });
     } else if (e0) {
-      var firstInDir = dirToLabel(getPatrolIncomingDirection(run, e0) || routeConfig.directions.asc);
-      var firstCid = canonicalEngineStopId(e0, routeConfig.baseNodeId);
+      var firstInDir = engineDirection(getPatrolIncomingDirection(run, e0) || routeConfig.directions.asc);
+      var firstCid = resolveEngineStopId(e0, routeConfig);
       var firstNode = firstCid ? nodeById[firstCid] : null;
       var initStep = stepForLabel(firstInDir);
       var startOrd = firstNode ? firstNode.order - initStep * 0.5 : undefined;
@@ -2530,7 +2551,7 @@
         return;
       }
 
-      var cid = canonicalEngineStopId(e, routeConfig.baseNodeId);
+      var cid = resolveEngineStopId(e, routeConfig);
       var knownNode = cid ? nodeById[cid] : null;
 
       if (e.skipped) {
@@ -2546,7 +2567,7 @@
       }
 
       if (e.arrivedAt) {
-        var inDir = dirToLabel(getPatrolIncomingDirection(run, e));
+        var inDir = engineDirection(getPatrolIncomingDirection(run, e));
         var didTurn = isRealUturnNode(e);
         if (knownNode && (!e.isTempStop || !didTurn)) {
           logs.push({
@@ -2557,7 +2578,7 @@
           });
         }
         if (didTurn) {
-          var outDir = dirToLabel(e.direction || getOppositePatrolDirection(run, inDir));
+          var outDir = engineDirection(e.direction || getOppositePatrolDirection(run, inDir));
           var outStep = stepForLabel(outDir);
           var rule = getStationRuleSafe(e.name, e.entryType, run);
           var isHub = Boolean(e.crossHighwayUturn || e.uturnStake || (rule && rule.crossHighwayUturn));
@@ -2624,7 +2645,6 @@
   function createPendingEntryFromEngineStop(nextStop, run, routeConfig, templates, reusablePool) {
     if (!nextStop) return null;
     var pool = Array.isArray(reusablePool) ? reusablePool : [];
-    var baseId = routeConfig && routeConfig.baseNodeId;
 
     if (nextStop.mode === "return_base") {
       var existingBase = pool.find(function (x) {
@@ -2632,7 +2652,7 @@
       });
       if (existingBase) {
         existingBase.name = nextStop.name;
-        existingBase.direction = dirToLabel(nextStop.dir || existingBase.direction);
+        existingBase.direction = nextStop.dir || existingBase.direction;
         existingBase.engineMode = "return_base";
         if (existingBase.recheckBadge !== "提前归队") existingBase.recheckBadge = "";
         return existingBase;
@@ -2641,19 +2661,26 @@
     }
 
     var matchedExisting = pool.find(function (x) {
-      return x && canonicalEngineStopId(x, baseId) === nextStop.nodeId;
+      return x && resolveEngineStopId(x, routeConfig) === nextStop.nodeId;
     });
 
     var meta = (routeConfig && routeConfig._metaById && routeConfig._metaById[nextStop.nodeId]) || {};
     var isService = nextStop.type === "service_area";
-    var autoUturn = Boolean(!isService && meta.isBoundary && nextStop.mode === "normal");
-    var inDir = dirToLabel(nextStop.dir || "");
+    var autoUturn = Boolean(!isService && meta.isBoundary);
+    var inDir = (routeConfig._direction || dirToLabel)(nextStop.dir || "");
     var outDir = autoUturn ? getOppositePatrolDirection(run, inDir) : inDir;
     var badge = nextStop.mode === "resume_skip" ? "续巡补查" : "";
 
     if (matchedExisting) {
       matchedExisting.engineMode = nextStop.mode;
-      matchedExisting.recheckBadge = badge;
+      // 自定义库保留补查标记，用它区分重新投影的默认动作和用户已明确选择的动作。
+      var chosen = matchedExisting.recheckBadge === "续巡补查·已选动作";
+      matchedExisting.recheckBadge = chosen ? matchedExisting.recheckBadge : badge;
+      if (!chosen && nextStop.mode === "resume_skip" && autoUturn) {
+        matchedExisting.didUturn = true;
+        matchedExisting.actionMode = "uturn";
+        matchedExisting.note = TOLL_GATE_MODES[3].tpl;
+      }
       if (!matchedExisting.arrivedAt) {
         matchedExisting.direction = matchedExisting.didUturn
           ? getOppositePatrolDirection(run, inDir)
@@ -2803,7 +2830,7 @@
 
   // recheckBadge 是已持久化的字段，续巡队列和跳过位置可在刷新后继续识别。
   function isPatrolContinuation(entry) {
-    return entry && ["重复过站", "折返补查", "续巡补查", "续巡掉头"].indexOf(entry.recheckBadge) !== -1;
+    return entry && ["重复过站", "折返补查", "续巡补查", "续巡掉头", "续巡补查·已选动作"].indexOf(entry.recheckBadge) !== -1;
   }
 
   function getPatrolDirectionConfig(run) {
@@ -3857,15 +3884,17 @@
       if (!n) return;
       var nt = n.nodeType || "toll_gate";
       if (nt !== "base" && !n.isManualExtra) {
-        var sk = nt === "service_area" ? ("sa:" + String(n.name || "").trim()) : ("tg:" + normalizeStationKey(n.name));
+        var sk = canonicalEngineStopId(n);
         if (sk && seenStopKeys.has(sk)) return;
         if (sk) seenStopKeys.add(sk);
       }
       dedupedNodes.push(Object.assign({}, n, { _srcIdx: idx }));
     });
     var baseCount = 0;
+    var directionConfig = getPatrolDirectionConfig(scope);
     var entries = dedupedNodes.map(function (n, idx) {
       var nt = n.nodeType || "toll_gate";
+      var side = patrolDirectionSide(directionConfig, n.outDirection);
       var bRole = "";
       if (nt === "base") {
         bRole = baseCount === 0 && n.defaultAction !== "return_standby" ? "start" : "end";
@@ -3884,7 +3913,8 @@
         arrivedAt: "",
         leftAt: "",
         subLeftAt: "",
-        direction: dirToLabel(n.outDirection || "up"),
+        direction: side === -1 ? directionConfig.descending.label :
+          side === 1 ? directionConfig.ascending.label : dirToLabel(n.outDirection || "up"),
         didUturn: Boolean(n.defaultUturn),
         actionMode: n.defaultAction || (bRole === "end" ? "return_standby" : "pass"),
         serviceAreaFlags: saFlags,
@@ -3943,9 +3973,7 @@
         next.push(e);
         return;
       }
-      var key = e.entryType === "service_area"
-        ? ("sa:" + String(e.name || "").trim())
-        : ("tg:" + normalizeStationKey(e.name));
+      var key = canonicalEngineStopId(e);
       if (e.arrivedAt && !e.skipped) {
         doneSet.add(key);
         next.push(e);
@@ -5143,11 +5171,11 @@
                     return k !== restKey && (!shortRest || String(k || "").slice(String(k || "").indexOf("|")) !== shortRest);
                   });
                 }
-                var deCid = canonicalEngineStopId(de, engineRouteConfig && engineRouteConfig.baseNodeId);
+                var deCid = (engineRouteConfig ? resolveEngineStopId(de, engineRouteConfig) : canonicalEngineStopId(de));
                 currentRun.entries = currentRun.entries.filter(function (item) {
                   if (!item) return false;
                   if (item === de) return true;
-                  if (!item.arrivedAt && !item.skipped && !item.isTempStop && deCid && canonicalEngineStopId(item, engineRouteConfig && engineRouteConfig.baseNodeId) === deCid) {
+                  if (!item.arrivedAt && !item.skipped && !item.isTempStop && deCid && (engineRouteConfig ? resolveEngineStopId(item, engineRouteConfig) : canonicalEngineStopId(item)) === deCid) {
                     return false;
                   }
                   return true;
@@ -5269,7 +5297,7 @@
           (function (ci) {
             var ce = entries[ci];
             if (!ce || !isRealStationEntry(ce)) return;
-            var ceCid = canonicalEngineStopId(ce, engineRouteConfig && engineRouteConfig.baseNodeId);
+            var ceCid = (engineRouteConfig ? resolveEngineStopId(ce, engineRouteConfig) : canonicalEngineStopId(ce));
             var ceNodeState = ceCid && engineState && engineState.nodeStates ? engineState.nodeStates[ceCid] : null;
             // 若某跳过节点已在后续 resume_skip 阶段完成补查打卡，圆点轨由已完成圆点表达，不再重复渲染旧跳过虚环
             if (ce.skipped && ceNodeState && ceNodeState.status === "checked") return;
@@ -5613,9 +5641,9 @@
         var tempSuffix = e.isTempStop ? " · 临时下站" : "";
 
         // 严格按引擎推导的 nextStop.mode 决定标题后缀：normal 严禁拼接「续巡补查」，resume_skip 显示「续巡补查」
-        var entryMode = e.engineMode || (e.recheckBadge === "续巡补查" ? "resume_skip" : null);
+        var entryMode = e.engineMode || (String(e.recheckBadge || "").startsWith("续巡补查") ? "resume_skip" : null);
         if (!e.arrivedAt && !e.skipped && !e.isTempStop && !e.isManualExtra && idx === activeEntryIdx && engineState && engineState.nextStop) {
-          var expectedId = canonicalEngineStopId(e, engineRouteConfig && engineRouteConfig.baseNodeId);
+          var expectedId = (engineRouteConfig ? resolveEngineStopId(e, engineRouteConfig) : canonicalEngineStopId(e));
           if (expectedId === engineState.nextStop.nodeId || (e.entryType === "base" && engineState.nextStop.mode === "return_base")) {
             entryMode = engineState.nextStop.mode;
           }
@@ -5757,9 +5785,9 @@
 
                 if (isResumeSkipAction) {
                   // resume_skip 二次手动跳过：传入 confirmSkip: true 豁免待补查阻塞，清理当前补查待办卡并推进到下一站/归队卡
-                  var targetCid = canonicalEngineStopId(target, engineRouteConfig && engineRouteConfig.baseNodeId);
+                  var targetCid = (engineRouteConfig ? resolveEngineStopId(target, engineRouteConfig) : canonicalEngineStopId(target));
                   var origSkipped = working.entries.find(function (item) {
-                    return item && item.skipped && canonicalEngineStopId(item, engineRouteConfig && engineRouteConfig.baseNodeId) === targetCid;
+                    return item && item.skipped && (engineRouteConfig ? resolveEngineStopId(item, engineRouteConfig) : canonicalEngineStopId(item)) === targetCid;
                   });
                   if (origSkipped) {
                     origSkipped.confirmSkip = true;
@@ -6037,6 +6065,7 @@
               e.didUturn = willUturn;
               e.direction = willUturn ? getOppositePatrolDirection(currentRun, incomingDir) : incomingDir;
               if (willUturn !== wasUturn) updateContinuationTurn(e, willUturn);
+              if (entryMode === "resume_skip") e.recheckBadge = "续巡补查·已选动作";
               var activeDirNow = dirToLabel(e.direction || dir);
               var oldLast = actionTpl.timeSlots[actionTpl.timeSlots.length - 1].key;
               var newLast = m.timeSlots[m.timeSlots.length - 1].key;

@@ -3,7 +3,7 @@
  *
  * 设计目标：
  * 1. 所有巡查状态仅由中队路线配置（routeConfig）与本趟原子事件日志（logs）唯一确定性推导；
- * 2. 跳过不豁免：常规巡段期间跳过某站后立即推进至下一常规站（mode: "normal"），待常规站清空后再按序输出待补查站（mode: "resume_skip"）；
+ * 2. 跳过不豁免：跳过后继续前进，返程顺路补查优先按行驶顺序安排，剩余点位在常规站清空后补查；
  * 3. 中心站兜底归队：depart 仅代表出发，无论中途掉头多少次，只要未触发 return_base 或 handover_end，清空常规与待补查站后必输出归队兜底卡（mode: "return_base"）；
  * 4. 事故现场交接班：支持从非 baseNodeId 锚点或任意桩号序位出发顺延后续站点，并支持 handover_end 现场直接闭环；
  * 5. 多中队配置驱动：零硬编码任何真实站名、方向名、桩号或中队参数。
@@ -224,9 +224,11 @@
    * @param {Object<string, object>} nodeStates - 节点实时状态表
    * @param {object} cursor - 当前游标状态
    * @param {number} step - 方向推进步长（1 或 -1）
-   * @returns {object | null} 命中的下一个常规节点或 null
+   * @param {Array} [skippedQueue] - 可参与返程排序的待补查记录
+   * @param {string} [oppositeDir] - 当前行驶方向的反向
+   * @returns {object | null} 顺路的下一个常规或补查节点
    */
-  function findNextRegularNode(nodes, nodeStates, cursor, step) {
+  function findNextRegularNode(nodes, nodeStates, cursor, step, skippedQueue, oppositeDir) {
     if (!cursor.dir || !cursor.lineId) return null;
 
     var candidates = nodes.filter(function (node) {
@@ -235,7 +237,11 @@
       if (!nodeMatchesDir(node, cursor.dir)) return false;
 
       var st = nodeStates[node.id];
-      if (!st || st.status === "checked" || st.status === "skipped") return false;
+      if (!st || st.status === "checked") return false;
+      if (st.status === "skipped" && !skippedQueue?.some(function (item) {
+        return item.nodeId === node.id && item.lineId === cursor.lineId &&
+          item.dir === oppositeDir;
+      })) return false;
 
       if (cursor.order === null) return true;
 
@@ -449,6 +455,8 @@
         }
 
         var wasSkipped = isInSkippedQueue(chkNode.id);
+        var onPath = wasSkipped && findNextRegularNode([chkNode], nodeStates, cursor,
+          getDirInfo(dirMap, cursor.dir).step, skippedQueue, getDirInfo(dirMap, cursor.dir).opposite);
         removeFromSkippedQueue(chkNode.id);
 
         var chkState = nodeStates[chkNode.id];
@@ -459,8 +467,8 @@
         chkState.lastEventType = "checkin";
         chkState.lastTimestamp = ts;
 
-        // 常规巡段内正常打卡时推进游标；处于末尾补查阶段打卡不回退主走廊游标，防止把后方站点误判为前方站点
-        if (!wasSkipped) {
+        // 顺路补查推进游标，队尾补查保留原走廊游标，避免把后方站点误判为前方站点。
+        if (!wasSkipped || onPath) {
           if (ev.dir || ev.direction) {
             cursor.dir = String(ev.dir || ev.direction).trim();
           }
@@ -480,9 +488,10 @@
         hasPostDepartAction = true;
         var skpState = nodeStates[skpNode.id];
         var curStepForSkip = getDirInfo(dirMap, cursor.dir).step;
-        var regularStillPending = findNextRegularNode(nodes, nodeStates, cursor, curStepForSkip) !== null;
+        var upcoming = findNextRegularNode(nodes, nodeStates, cursor, curStepForSkip, skippedQueue,
+          getDirInfo(dirMap, cursor.dir).opposite);
 
-        if (isInSkippedQueue(skpNode.id) && (!regularStillPending || ev.confirmSkip)) {
+        if (isInSkippedQueue(skpNode.id) && (ev.confirmSkip || !upcoming || upcoming.id === skpNode.id)) {
           // 已处于 resume_skip 待补查队列中，用户再次手动跳过：解除待补查阻塞，允许推进到下一待补查站或归队兜底站
           removeFromSkippedQueue(skpNode.id);
           skpState.skipCount += 1;
@@ -626,11 +635,13 @@
     var nextStop = null;
     var activeStep = getDirInfo(dirMap, cursor.dir).step;
 
-    // 阶段 1：优先推进当前方向走廊内的常规未查/未跳站点（mode: "normal"）
-    var regularNext = findNextRegularNode(nodes, nodeStates, cursor, activeStep);
+    // 顺路补查与常规待办共用当前方向的桩号排序。
+    var regularNext = findNextRegularNode(nodes, nodeStates, cursor, activeStep, skippedQueue,
+      getDirInfo(dirMap, cursor.dir).opposite);
     if (regularNext) {
-      nextStop = toStopDescriptor(regularNext, "normal", cursor.dir);
-      nodeStates[regularNext.id].mode = "normal";
+      var nextMode = isInSkippedQueue(regularNext.id) ? "resume_skip" : "normal";
+      nextStop = toStopDescriptor(regularNext, nextMode, cursor.dir);
+      nodeStates[regularNext.id].mode = nextMode;
     } else if (skippedQueue.length > 0) {
       // 阶段 2：常规待办清空后，按跳过先后顺序进入待补查阶段（mode: "resume_skip"）
       var resumeEntry = skippedQueue[0];
